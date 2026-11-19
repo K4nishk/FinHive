@@ -256,7 +256,8 @@ class SettingsTab(QWidget):
 
     def _on_import(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Select CSV File", "", "CSV Files (*.csv);;All Files (*)"
+            self, "Select a CSV or Excel file", "",
+            "Spreadsheets (*.csv *.xlsx);;CSV Files (*.csv);;Excel Files (*.xlsx);;All Files (*)",
         )
         if not file_path:
             return
@@ -274,9 +275,13 @@ class SettingsTab(QWidget):
                     f"Updated: {result.updated}\n"
                     f"Skipped: {result.skipped}"
                 )
+                box = QMessageBox(QMessageBox.Icon.Information, "Import Result", msg, parent=self)
                 if result.errors:
-                    msg += f"\nErrors: {len(result.errors)}"
-                QMessageBox.information(self, "Import Result", msg)
+                    # The reasons, not just a count: "Line 4: amount '12.5' has paise ..."
+                    box.setInformativeText(f"{len(result.errors)} rows were not imported. "
+                                           "Show Details lists each one and why.")
+                    box.setDetailedText("\n".join(result.errors))
+                box.exec()
 
                 if self._main_window and hasattr(self._main_window, '_view_tab'):
                     self._main_window._view_tab.refresh()

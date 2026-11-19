@@ -46,7 +46,8 @@ class CreateLoan:
         # Insert-only skip-ahead (KCH-242 review, blocker): `uow.loans.save`
         # is an upsert by reference_id, so a `loan_meta` counter that lagged
         # behind an import carrying its own explicit reference_ids
-        # (ImportLoans never bumps the counter for those rows -- DEBT) would
+        # (ImportLoans advances it since the 2026-11 import fix, but ledgers
+        # written before that can still lag) would
         # otherwise mint a ref that already names a real loan and silently
         # OVERWRITE it. Walk forward past every ref that already exists --
         # active OR inactive/paid-off, since a paid-off loan stays in
