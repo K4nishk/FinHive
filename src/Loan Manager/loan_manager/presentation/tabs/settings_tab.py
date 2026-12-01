@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -19,8 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from loan_manager.application.use_cases.data.export_loans import ExportLoans
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.config import DATA_DIR, SETTINGS_FILE
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+from loan_manager.config import DATA_DIR, EXPORT_DIR, SETTINGS_FILE
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.presentation.dialogs.import_preview_dialog import ImportPreviewDialog
@@ -263,12 +264,15 @@ class SettingsTab(QWidget):
             return
 
         try:
-            import_uc = ImportLoans(self._container.get_uow)
-            preview = import_uc.preview(file_path)
+            # Read once: commit then needs the bytes, not the file on disk.
+            path = Path(file_path)
+            source = SpreadsheetSource(path.name, path.read_bytes())
+            import_uc = self._container.get_import_loans()
+            preview = import_uc.preview(source)
 
             dlg = ImportPreviewDialog(preview, self)
             if dlg.exec() == ImportPreviewDialog.DialogCode.Accepted and dlg.should_proceed():
-                result = import_uc.commit(file_path, overwrite_existing=True)
+                result = import_uc.commit(source, overwrite_existing=True)
                 msg = (
                     f"Import complete.\n"
                     f"Inserted: {result.inserted}\n"
@@ -291,7 +295,10 @@ class SettingsTab(QWidget):
     def _on_export(self, fmt: str) -> None:
         try:
             export_uc = ExportLoans(self._container.get_uow)
-            output_path = export_uc.execute(format=fmt)
+            exported = export_uc.execute(format=fmt)
+            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+            output_path = EXPORT_DIR / exported.file_name
+            output_path.write_bytes(exported.data)
             if self._main_window:
                 self._main_window.show_status(f"Exported to {output_path}")
             QMessageBox.information(

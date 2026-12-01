@@ -15,7 +15,7 @@ import csv
 import tempfile
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import Path
+
 
 import pytest
 from sqlalchemy import create_engine
@@ -311,11 +311,8 @@ class TestCsvImportRoundTrip:
             due_date=date(2026, 9, 1),
         ))
 
-        export_path = str(tmp_path / "export.csv")
         export = ExportLoans(uow_factory)
-        result_path = export.execute(format="csv", output_path=export_path)
+        result = export.execute(format="csv")
 
-        assert Path(result_path).exists()
-        with open(result_path, encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
+        rows = list(csv.DictReader(result.data.decode("utf-8").splitlines()))
         assert any(r.get("borrower_name") == "irene" for r in rows)
