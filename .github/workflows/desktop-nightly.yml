@@ -7,6 +7,17 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+  # GitHub runs schedule and workflow_dispatch only from the default branch
+  # (main), and PRs target development. So the Windows job also runs on any PR
+  # that touches the launcher: the only way to prove a launcher change before
+  # it merges. The macOS job stays on demand only.
+  pull_request:
+    paths:
+      - "run_local_windows.bat"
+      - "src/Loan Manager/run_windows.bat"
+      - "src/Loan Manager/loan_manager/selfcheck.py"
+      - "src/Loan Manager/loan_manager/config.py"
+      - ".github/workflows/desktop-nightly.yml"
 
 permissions:
   contents: read

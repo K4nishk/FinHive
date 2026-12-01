@@ -54,9 +54,26 @@ def _run_event_loop(app) -> int:
     return app.exec()
 
 
+def warn_if_data_dir_overridden(env: dict[str, str] | None = None) -> bool:
+    """FINHIVE_DATA_DIR points the app at another data folder. Set by mistake,
+    the app opens an empty ledger and looks as if the data has gone, so say so
+    in the log every time (ARB D-19 review, decision 5). Returns True if set."""
+    import os
+
+    from loan_manager.config import DATA_DIR
+
+    value = (env if env is not None else os.environ).get("FINHIVE_DATA_DIR", "").strip()
+    if value:
+        logger.warning(
+            "FINHIVE_DATA_DIR is set, so the app is using another data folder: %s", DATA_DIR
+        )
+    return bool(value)
+
+
 def main() -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
+    warn_if_data_dir_overridden()
 
     # Step 1: Check for crash recovery file
     recovery = RecoveryService()
