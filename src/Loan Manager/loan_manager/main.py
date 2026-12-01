@@ -18,6 +18,42 @@ from loan_manager.container import Container
 logger = get_logger(__name__)
 
 
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def recovery_commands(db_path: Path, app_dir: Path, windows: bool | None = None) -> tuple[str, str]:
+    """The (backup, change-directory) commands the recovery text prints.
+
+    Windows gets cmd.exe wording, everything else gets shell wording. `windows`
+    is injectable so tests can check both on any machine.
+    """
+    if windows is None:
+        windows = _on_windows()
+    if windows:
+        return (
+            f'copy "{db_path}" "%USERPROFILE%\\Desktop\\loans-backup-before-encryption.db"',
+            f'cd /d "{app_dir}"',
+        )
+    return (
+        f'cp "{db_path}" ~/Desktop/loans-backup-before-encryption.db',
+        f'cd "{app_dir}"',
+    )
+
+
+def _run_event_loop(app) -> int:
+    """Run the Qt event loop. Under `loan_manager.selfcheck` (which sets
+    FINHIVE_SELFCHECK and a throwaway FINHIVE_DATA_DIR) the loop quits itself
+    shortly after the window shows, so a launcher smoke run can exit 0."""
+    import os
+
+    if os.environ.get("FINHIVE_SELFCHECK") == "1" and os.environ.get("FINHIVE_DATA_DIR"):
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(500, app.quit)
+    return app.exec()
+
+
 def main() -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
@@ -80,6 +116,7 @@ def main() -> None:
     if needs_migration(DB_PATH):
         logger.error("Database predates encryption at rest — refusing to start")
         app_dir = Path(__file__).resolve().parent.parent
+        backup_cmd, cd_cmd = recovery_commands(DB_PATH, app_dir)
         print(
             f"""
 Cannot start Loan Manager.
@@ -97,7 +134,7 @@ book.
 
 STEP 1 — Take your own backup, somewhere outside the app folder.
 
-    cp "{DB_PATH}" ~/Desktop/loans-backup-before-encryption.db
+    {backup_cmd}
 
   Keep it until you have confirmed the app opens and your records look
   right. The migration also writes its own copy beside the database, as
@@ -118,7 +155,7 @@ STEP 2 — Back up your master key, if you have not already.
 
 STEP 3 — Run the migration.
 
-    cd "{app_dir}"
+    {cd_cmd}
     python -m loan_manager.infrastructure.migrations.encrypt_existing_rows
 
   It encrypts every record in a single transaction, then decrypts each one
@@ -156,6 +193,7 @@ STEP 4 — Start Loan Manager again.
     if needs_report_proposal_migration(DB_PATH):
         logger.error("Database predates report proposals (KCH-242) — refusing to start")
         app_dir = Path(__file__).resolve().parent.parent
+        _, cd_cmd = recovery_commands(DB_PATH, app_dir)
         print(
             f"""
 Cannot start Loan Manager.
@@ -173,7 +211,7 @@ the same way Step 3b's encryption migration writes one.
 
 Run the migration, then start Loan Manager again:
 
-    cd "{app_dir}"
+    {cd_cmd}
     python -m loan_manager.infrastructure.migrations.add_report_proposal_columns --db "{DB_PATH}"
 """,
             file=sys.stderr,
@@ -199,7 +237,7 @@ Run the migration, then start Loan Manager again:
 
     window = MainWindow(container, ThemeManager)
     window.show()
-    sys.exit(app.exec())
+    sys.exit(_run_event_loop(app))
 
 
 def _load_saved_theme() -> str:

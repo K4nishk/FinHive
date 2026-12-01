@@ -1,0 +1,71 @@
+name: Desktop nightly
+
+# Proves a clean machine can start the Loan Manager desktop app through its own
+# launcher. Windows runs nightly and on demand; macOS runs on demand only.
+# Not a required check: it watches the launchers, it does not gate merges.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows launcher and desktop suite
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: cmd
+        working-directory: src/Loan Manager
+    env:
+      # The launcher normally pauses before closing; a CI step has no keyboard.
+      FINHIVE_NO_PAUSE: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # No setup-python on purpose: the launcher must find Python the way it
+      # does on a new machine (py -3.13, py -3.12, py -3, python).
+      - name: Launcher smoke run (venv, dependencies, offscreen self-check)
+        run: call run_windows.bat --smoke
+
+      - name: Desktop test suite (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv\Scripts\python.exe -m pytest tests/ -q -p no:cacheprovider
+
+      - name: Upload launcher log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-launcher-log
+          path: src/Loan Manager/data/logs/launcher.log
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS launcher and desktop suite (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src/Loan Manager
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Launcher smoke run (venv, dependencies, offscreen self-check)
+        run: ./run_mac.sh --smoke
+
+      - name: Desktop test suite (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv/bin/python -m pytest tests/ -q -p no:cacheprovider
