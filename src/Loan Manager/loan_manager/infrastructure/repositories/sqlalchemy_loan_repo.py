@@ -3,13 +3,17 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from finhive.db.blind_index import compute_blind_index
 from finhive.db.encryption import DecryptionError
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import DataUnreadableError
-from loan_manager.domain.repositories.loan_repository import ILoanRepository
+from loan_manager.domain.repositories.loan_repository import (
+    DuplicateReferenceIdError,
+    ILoanRepository,
+)
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
@@ -159,9 +163,35 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             return loan_model_to_entity(existing)
         else:
             model = loan_entity_to_model(loan)
-            self._session.add(model)
-            self._session.flush()
+            # A SAVEPOINT, so a lost race undoes this INSERT only and the
+            # rows already staged in the unit of work survive.
+            self._open_dbapi_transaction()
+            try:
+                with self._session.begin_nested():
+                    self._session.add(model)
+                    self._session.flush()
+            except IntegrityError as exc:
+                if not self._is_reference_id_clash(exc):
+                    raise
+                raise DuplicateReferenceIdError(ref_id_str) from None
             return loan_model_to_entity(model)
+
+    def _open_dbapi_transaction(self) -> None:
+        """pysqlite only begins a transaction at the first INSERT, UPDATE or
+        DELETE. A SAVEPOINT issued before that starts the transaction itself,
+        and RELEASE then COMMITS it: the loans staged so far would be saved
+        and a later rollback could not undo them. Begin explicitly first."""
+        connection = self._session.connection()
+        if connection.dialect.name != "sqlite":
+            return
+        raw = connection.connection.dbapi_connection
+        if not raw.in_transaction:
+            connection.exec_driver_sql("BEGIN")
+
+    @staticmethod
+    def _is_reference_id_clash(exc: IntegrityError) -> bool:
+        # The driver text names the column; it is checked here and never shown.
+        return "reference_id" in str(exc.orig).lower()
 
     def delete(self, reference_id: str) -> None:
         model = (
