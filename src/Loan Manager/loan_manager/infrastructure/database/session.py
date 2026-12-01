@@ -36,6 +36,33 @@ def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
     cursor.close()
 
 
+def _leave_transactions_to_sqlalchemy(dbapi_connection, connection_record) -> None:
+    """Switch off pysqlite's own transaction handling on every new connection.
+
+    pysqlite only begins a transaction at the first INSERT, UPDATE or DELETE.
+    A SAVEPOINT issued before that (the loan repository uses one per insert,
+    to retry a reference-id clash) starts a transaction itself, and RELEASE
+    then COMMITS it: rows staged earlier in the unit of work would be saved,
+    and a later rollback could not undo them. This and `_begin` are
+    SQLAlchemy's documented pysqlite recipe. It is connection CONFIGURATION,
+    like the WAL pragma above, so it lives here and not in a repository.
+    """
+    dbapi_connection.isolation_level = None
+
+
+def _begin(connection) -> None:
+    """Begin every SQLAlchemy transaction explicitly (see above)."""
+    connection.exec_driver_sql("BEGIN")
+
+
+def configure_sqlite_transactions(engine: Engine) -> Engine:
+    """Make SAVEPOINT and rollback behave on SQLite. Every SQLite engine that
+    repositories write through must have it: the app's (below) and the tests'."""
+    event.listen(engine, "connect", _leave_transactions_to_sqlalchemy)
+    event.listen(engine, "begin", _begin)
+    return engine
+
+
 def create_sqlite_engine(db_path: Path) -> Engine:
     """One SQLite `Engine` bound to `db_path`, WAL-enabled via the `connect`
     listener above.
@@ -52,7 +79,7 @@ def create_sqlite_engine(db_path: Path) -> Engine:
         echo=False,
     )
     event.listen(engine, "connect", _set_sqlite_pragmas)
-    return engine
+    return configure_sqlite_transactions(engine)
 
 
 class DatabaseSession:

@@ -9,6 +9,7 @@ import loan_manager.infrastructure.recovery.recovery_service as _recovery_servic
 import loan_manager.presentation.tabs.settings_tab as _settings_tab_module
 import pytest
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -177,7 +178,9 @@ def _redirect_data_paths(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="function")
 def in_memory_engine():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = configure_sqlite_transactions(
+        create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    )
     Base.metadata.create_all(engine)
     yield engine
     Base.metadata.drop_all(engine)

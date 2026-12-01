@@ -164,8 +164,9 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         else:
             model = loan_entity_to_model(loan)
             # A SAVEPOINT, so a lost race undoes this INSERT only and the
-            # rows already staged in the unit of work survive.
-            self._open_dbapi_transaction()
+            # rows already staged in the unit of work survive. On SQLite this
+            # is only safe because the engine begins its own transactions:
+            # see session.configure_sqlite_transactions.
             try:
                 with self._session.begin_nested():
                     self._session.add(model)
@@ -175,18 +176,6 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                     raise
                 raise DuplicateReferenceIdError(ref_id_str) from None
             return loan_model_to_entity(model)
-
-    def _open_dbapi_transaction(self) -> None:
-        """pysqlite only begins a transaction at the first INSERT, UPDATE or
-        DELETE. A SAVEPOINT issued before that starts the transaction itself,
-        and RELEASE then COMMITS it: the loans staged so far would be saved
-        and a later rollback could not undo them. Begin explicitly first."""
-        connection = self._session.connection()
-        if connection.dialect.name != "sqlite":
-            return
-        raw = connection.connection.dbapi_connection
-        if not raw.in_transaction:
-            connection.exec_driver_sql("BEGIN")
 
     @staticmethod
     def _is_reference_id_clash(exc: IntegrityError) -> bool:
