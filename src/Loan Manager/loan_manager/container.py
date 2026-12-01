@@ -121,3 +121,36 @@ class Container:
             GetProtectedNames(get_autocomplete, GetPendingReports(uow_factory)),
             new_id=lambda: uuid.uuid4().hex,
         )
+
+    # --- identity (lane E, ARB D-19 item 7) ---------------------------------
+
+    def identity_provider(self):
+        """The sign-in provider `auth.provider` in settings.json selects (default
+        "local"). Built once per Container."""
+        provider = getattr(self, "_identity_provider_instance", None)
+        if provider is None:
+            from loan_manager import config
+            from loan_manager.infrastructure.auth.settings import (
+                build_identity_provider,
+                load_auth_settings,
+            )
+
+            provider = build_identity_provider(
+                load_auth_settings(config.SETTINGS_FILE), config.DATA_DIR
+            )
+            self._identity_provider_instance = provider
+        return provider
+
+    def memberships(self):
+        """The `memberships` repository. Makes sure the Alembic migration has run."""
+        repo = getattr(self, "_memberships_instance", None)
+        if repo is None:
+            from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+            from loan_manager.infrastructure.auth.membership_repo import (
+                SqlAlchemyMembershipRepository,
+            )
+
+            upgrade_to_head(DatabaseSession.get_engine())
+            repo = SqlAlchemyMembershipRepository(DatabaseSession.get_session)
+            self._memberships_instance = repo
+        return repo

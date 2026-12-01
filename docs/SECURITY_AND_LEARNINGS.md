@@ -66,7 +66,7 @@
 |---|---|---|---|
 | ASI01 Agent Goal Hijack | Fixed graph edges: the model picks only the tool | Hijack prompts end as a normal answer or a refusal | lane F, G |
 | ASI02 Tool Misuse and Exploitation | Typed arguments; amounts must be `AMOUNT_n` tokens (exists); role check; idempotency keys | Invented amounts, wrong types, repeated proposals | exists + lane F |
-| ASI03 Identity and Privilege Abuse | Role from `memberships`, never from the model | Each role's allowed and refused tools | lane E |
+| ASI03 Identity and Privilege Abuse | Role from `memberships`, never from the model | Each role's allowed and refused tools | lane E built the source of truth (#73): the role comes only from `memberships`; a `role` claim in a signed token, a header or a query field changes nothing (`test_api_identity.py`). Lane F tests the tool gate on top. |
 | ASI04 Agentic Supply Chain Vulnerabilities | Tools defined in code; no dynamic or MCP tools | Registry snapshot test | lane K |
 | ASI05 Unexpected Code Execution | No code-execution tool | Registry has no exec, eval or shell tool | lane K |
 | ASI06 Memory and Context Poisoning | No long-term memory; history is per conversation | — | N/A until memory exists |
@@ -80,10 +80,10 @@
 | Item | Control | Test | Status |
 |---|---|---|---|
 | API1 Broken Object Level Authorization | Every lookup by id is scoped to the caller's org; RLS in the hosted phase | Another org's id returns 404 | wave 2-3 lanes, K |
-| API2 Broken Authentication | Token verification, expiry, refresh | Missing, bad and expired tokens | lane E |
+| API2 Broken Authentication | Token verification, expiry, refresh | Missing, bad and expired tokens | lane E, built (#73): `tests/unit/infrastructure/auth/` and `tests/integration/test_api_identity.py` cover missing, garbage, tampered, alg=none, wrong-audience, wrong-issuer and expired tokens, and refresh-token reuse. Local passwords are not a boundary on the owner's own machine (D-19). |
 | API3 Broken Object Property Level Authorization | Response models list their fields; PATCH refuses `reference_id` | Extra fields ignored or refused | wave 3 |
 | API4 Unrestricted Resource Consumption | Page limits; 5 MB upload cap; rate limits | Oversized upload, huge page size | lane K |
-| API5 Broken Function Level Authorization | `require_role` on every route | Each role on each route | lane E + every route lane |
+| API5 Broken Function Level Authorization | `require_role` on every route | Each role on each route | lane E built the check (#73): `require_role` refuses lower roles in `test_api_identity.py`. Each route lane adds its own rows. |
 | API6 Unrestricted Access to Sensitive Business Flows | Approve, reject and revert owner-only; bulk extend and import overwrites as proposals | A bookkeeper cannot approve | wave 3 |
 | API7 Server Side Request Forgery | — | — | N/A: the API never fetches an address a user supplies |
 | API8 Security Misconfiguration | Bind to 127.0.0.1; CORS off; problem+json with no stack trace | Headers and error bodies | lane K |
