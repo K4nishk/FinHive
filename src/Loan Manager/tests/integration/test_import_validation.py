@@ -159,3 +159,21 @@ def test_reference_id_repeated_in_the_file_is_a_problem_on_the_later_line(
 
     importer.commit(path)
     assert _loans(uow_factory)["2026_01_001"].borrower_name == "alice"
+
+
+def test_failed_save_rolls_back_and_flags_the_result(importer, uow_factory, tmp_path, monkeypatch):
+    from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
+        SqlAlchemyLoanRepository,
+    )
+
+    def boom(self, loan):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(SqlAlchemyLoanRepository, "save", boom)
+    result = importer.commit(_csv(tmp_path, "borrower_name,amount\nalice,100\n"))
+
+    assert result.rolled_back is True
+    assert (result.inserted, result.updated) == (0, 0)
+    assert result.errors and "Nothing was imported" in result.errors[0]
+    monkeypatch.undo()
+    assert _loans(uow_factory) == {}

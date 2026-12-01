@@ -278,8 +278,15 @@ class SettingsTab(QWidget):
                 box = QMessageBox(QMessageBox.Icon.Information, "Import Result", msg, parent=self)
                 if result.errors:
                     # The reasons, not just a count: "Line 4: amount '12.5' has paise ..."
-                    box.setInformativeText(f"{len(result.errors)} rows were not imported. "
-                                           "Show Details lists each one and why.")
+                    if result.rolled_back:
+                        box.setText("Nothing was imported.")
+                        box.setInformativeText("Show Details gives the reason.")
+                    else:
+                        n = len(result.errors)
+                        box.setInformativeText(
+                            f"{n} {'row was' if n == 1 else 'rows were'} not imported. "
+                            "Show Details lists each one and why."
+                        )
                     box.setDetailedText("\n".join(result.errors))
                 box.exec()
 

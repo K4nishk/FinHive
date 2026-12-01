@@ -111,7 +111,7 @@ class ImportLoans:
                     uow.rollback()
                     # Type name only: str(exc) can carry names or amounts.
                     return ImportResultDTO(
-                        inserted=0, updated=0, skipped=len(plans),
+                        inserted=0, updated=0, skipped=len(plans), rolled_back=True,
                         errors=[
                             f"Nothing was imported: line {plan.row.line} could not be saved "
                             f"({type(exc).__name__})."

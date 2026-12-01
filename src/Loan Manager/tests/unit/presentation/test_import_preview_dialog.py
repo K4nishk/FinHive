@@ -46,3 +46,13 @@ def test_proceed_is_disabled_when_no_row_can_be_imported(qapp):
     dialog = ImportPreviewDialog(preview)
     button = _proceed(dialog)
     assert button is not None and not button.isEnabled()
+
+
+def test_disabled_button_says_nothing_to_import(qapp):
+    preview = ImportPreviewDTO(
+        total_new=0, total_overwrite=0, sample_overwrite_ids=[], file_path="/x/in.csv",
+        total_invalid=1, problems=["Line 2: borrower_name is blank"],
+    )
+    dialog = ImportPreviewDialog(preview)
+    button = _proceed(dialog)
+    assert button is not None and button.text() == "Nothing to import"

@@ -26,3 +26,5 @@ class ImportResultDTO(BaseModel):
     updated: int
     skipped: int
     errors: list[str]
+    # True when a failed save undid the whole import, so nothing was written.
+    rolled_back: bool = False
