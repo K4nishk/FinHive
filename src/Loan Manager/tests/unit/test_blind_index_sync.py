@@ -17,6 +17,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from loan_manager.infrastructure.database.models import Base, LoanModel
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 
 
@@ -66,6 +67,7 @@ def _active_key_ring():
 @pytest.fixture()
 def session():
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    configure_sqlite_transactions(engine)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=True)
     s = Session()

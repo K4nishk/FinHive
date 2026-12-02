@@ -40,7 +40,7 @@ def load_llm_settings(path: Path = SETTINGS_FILE) -> LLMSettings:
     # local edit) is a configuration gap, so it raises LLMConfigError and the
     # tab shows its "not configured" text instead of a generic failure.
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise LLMConfigError(f"settings file not found: {path}") from exc
     if "llm" not in data:

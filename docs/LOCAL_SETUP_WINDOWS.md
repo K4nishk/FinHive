@@ -1,5 +1,81 @@
 # Local Setup — Windows
 
+## Desktop app (Loan Manager)
+
+This is what most people need. Run the launcher from `cmd.exe`, or double-click it:
+
+```bat
+run_local_windows.bat
+```
+
+or `src\Loan Manager\run_windows.bat`. Both start the same app. Add `demo` to use the
+synthetic demo ledger, or `demo-reset` to reseed it.
+
+What the launcher does, in order. Each step checks its result. On a failure it stops,
+names the step, and keeps the window open.
+
+1. Warns if the folder path is longer than 150 characters. Windows stops at 260, and
+   Python packages nest deeply. Keep the repository in a short path such as `C:\FinHive`.
+2. Finds Python 3.10 or newer. It tries `py -3.13`, `py -3.12`, `py -3`, then `python`.
+   It rejects the Microsoft Store `python` stub and any version below 3.10.
+3. Reads a `.env` file next to the launcher, if there is one (see below).
+4. Uses the existing `.venv`. If it does not run, the launcher deletes it and builds a new one.
+5. Installs `requirements.txt` and the `finhive` package. pip errors show in the window.
+6. Checks that `PySide6`, `sqlalchemy` and `cryptography` import. If they do not, it
+   rebuilds `.venv` once, then stops.
+7. Starts the app.
+
+Every step is written to `src\Loan Manager\data\logs\launcher.log`. The log holds no
+secrets. If the app does not start, send that file.
+
+### The `.env` file
+
+Put `KEY=VALUE` lines in `src\Loan Manager\.env`. Lines that start with `#` are skipped.
+Example:
+
+```
+OPENROUTER_API_KEY=your-key-here
+```
+
+- Git ignores `.env`. Never commit it.
+- A variable that is already set in your environment wins over the file.
+- The launcher never prints or logs the values. You do not need `setx`.
+
+### Check a new machine without opening the app
+
+```bat
+run_windows.bat --smoke
+```
+
+This builds `.venv`, installs the packages, then starts the app offscreen against a
+throwaway data folder. It exits 0 if the app starts. It never reads or writes your real
+`data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
+runs this on a clean Windows machine every night.
+
+### If the app says there is no key for a ledger
+
+You copied `loans.db` without its key file. Copy `data\encryption\master_key.key` from
+the old machine to the same place on this one. Do not delete it and let the app make a new
+one: a new key cannot read old data.
+
+### If the app says the ledger must be encrypted or migrated
+
+The app prints numbered steps. On Windows they use `copy` and `cd /d`. Follow them in
+`cmd.exe`.
+
+### Launcher problems
+
+- **No usable Python.** Install Python 3.13 from https://www.python.org/downloads/. Tick
+  "py launcher" and "Add python.exe to PATH". If `python` opens the Microsoft Store, turn off
+  its alias in Settings, Apps, Advanced app settings, App execution aliases.
+- **A pip install fails with a long path error.** Move the repository to a shorter path, or
+  turn on Windows long paths.
+- **The launcher stops at some step.** Open `data\logs\launcher.log`. The last line names it.
+
+The rest of this page covers the paused MVP2 web app only.
+
+## MVP2 web app (paused)
+
 One command brings up the FinHive web app locally: backend, frontend, and a
 local database.
 
