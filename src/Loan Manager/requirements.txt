@@ -1,12 +1,12 @@
-PySide6>=6.8.0              # Python 3.13 support
-SQLAlchemy>=2.0.0
-alembic>=1.13.0
-pydantic>=2.5.0             # Python 3.13 compatible
-python-dateutil>=2.8.2
-openpyxl>=3.1.2
+PySide6>=6.8.0,<7              # Python 3.13 support
+SQLAlchemy>=2.0.0,<3
+alembic>=1.13.0,<2
+pydantic>=2.5.0,<3             # Python 3.13 compatible
+python-dateutil>=2.8.2,<5
+openpyxl>=3.1.2,<4
 pytest>=8.0.0
 pytest-cov>=5.0.0
-cryptography>=42.0.0        # AES-256-GCM + HKDF, via finhive.db (ARB D-15)
+cryptography>=42.0.0,<51        # AES-256-GCM + HKDF, via finhive.db (ARB D-15)
 openai>=1.40,<3              # OpenAI-compatible client for OpenRouter (ARB D-4a);
                               # only infrastructure/llm/openai_compat_client.py may import it
 fastapi>=0.115,<1           # the HTTP API (ARB D-19); only loan_manager/api imports it

@@ -1,0 +1,812 @@
+"""OWASP API Security Top 10 (2023) against the FastAPI app (ARB D-19 item 23, lane K).
+
+The app today has two routes: GET /api/me and GET /api/admin/health. Routes for
+loans, imports, approvals and the agent arrive in waves 2 and 3. So most tests
+here come in two parts:
+
+* a check on the real app and the real Container (temp data dir, TestClient);
+* a self-test that runs the same guard on a deliberately bad probe route and
+  expects it to be flagged, which proves the guard will fail the day a real route
+  appears without its control.
+
+Gaps the tests found are strict xfails named `test_gap_...`: they stay green now
+and turn red the day the gap is closed, so the xfail gets removed with the fix.
+"""
+
+import inspect
+import json
+import os
+import re
+import socket
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import jwt
+import loan_manager.api.app as api_app
+import pytest
+from fastapi import APIRouter, Depends, Query
+from loan_manager.application.interfaces.identity import (
+    IdentityError,
+    Principal,
+    Role,
+)
+from loan_manager.infrastructure.auth.supabase_provider import SupabaseIdentityProvider
+from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
+from loan_manager.infrastructure.llm.settings import LLMSettings
+from pydantic import BaseModel
+
+from tests.security import api_guards as g
+from tests.security.coverage_table import REPO_ROOT
+
+SNAPSHOT = Path(__file__).resolve().parents[1] / "api" / "openapi.json"
+PROBE = "/api/_probe"
+
+
+def _real_app(stack):
+    return stack.client(*g.extra_routers_from_package()).app
+
+
+def _probe(build):
+    router = APIRouter(prefix=PROBE)
+    build(router)
+    return router
+
+
+def _principal(role: Role):
+    return Annotated[Principal, Depends(api_app.require_role(role))]
+
+
+def _protected_routes(app):
+    return [
+        (m, r.path_format) for r in g.api_routes(app) if g.has_principal(r) for m in g.methods_of(r)
+    ]
+
+
+def _send(client, method: str, path: str, headers=None):
+    return client.request(
+        method, g.fill_path(path), headers=headers, json={} if method != "GET" else None
+    )
+
+
+# =========================================================================== API1
+
+
+def test_no_route_takes_an_org_or_user_id_that_could_override_the_principal(stack):
+    assert g.identity_override_violations(_real_app(stack)) == []
+
+
+def test_the_guard_flags_a_route_with_an_org_id_and_no_principal(stack):
+    class Body(BaseModel):
+        org_id: str
+
+    def build(router: APIRouter):
+        @router.get("/orgs/{org_id}/loans")
+        def no_principal(org_id: str) -> dict:
+            return {}
+
+        @router.get("/by-query")
+        def by_query(user_id: str, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.post("/by-body")
+        def by_body(body: Body, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.get("/orgs/{org_id}/safe")
+        def with_principal(org_id: str, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+    found = g.identity_override_violations(stack.client(_probe(build)).app)
+    text = "\n".join(found)
+    assert "/orgs/{org_id}/loans: path id 'org_id' but no principal dependency" in text
+    assert "query field 'user_id'" in text
+    assert "body field 'org_id'" in text
+    assert "/orgs/{org_id}/safe" not in text  # a path id behind the principal is allowed
+
+
+def test_org_user_and_role_in_the_request_never_change_who_the_caller_is(stack):
+    """A viewer in org A asks as the owner of org B in every channel a request has."""
+    other = stack.ids["outsider"]
+    headers = {
+        **stack.auth(Role.VIEWER),
+        "X-Org-Id": "org-b",
+        "X-User-Id": other,
+        "X-Role": "owner",
+        "X-Tenant-Id": "org-b",
+    }
+    response = stack.client().get(
+        "/api/me", params={"org_id": "org-b", "user_id": other, "role": "owner"}, headers=headers
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["org_id"], body["user_id"], body["role"]) == (
+        "org-a",
+        stack.ids[Role.VIEWER],
+        "viewer",
+    )
+    assert "Org B" not in response.text
+
+
+def test_a_route_with_an_org_or_user_id_refuses_another_orgs_id(stack):
+    """Behavioural half of the guard: routes that take an `{org_id}` or `{user_id}`
+    must not answer 200 when org B's owner asks for org A's id. Vacuous today (no
+    such route); it bites the day a wave 2-3 router adds one."""
+    app = _real_app(stack)
+    client = stack.client(*g.extra_routers_from_package())
+    headers = stack.auth("outsider")
+    for route in g.api_routes(app):
+        names = re.findall(r"\{(org_id|user_id)\}", route.path_format)
+        for name in names:
+            value = "org-a" if name == "org_id" else stack.ids[Role.OWNER]
+            path = route.path_format.replace("{" + name + "}", value)
+            path = g.fill_path(path)
+            for method in g.methods_of(route):
+                got = client.request(
+                    method, path, headers=headers, json={} if method != "GET" else None
+                )
+                assert got.status_code in {401, 403, 404}, (
+                    f"{method} {route.path_format} -> {got.status_code}"
+                )
+
+
+# =========================================================================== API2
+
+
+def _bad_tokens(stack) -> dict[str, dict[str, str]]:
+    wrong_key = jwt.encode(
+        {"sub": "x", "email": "x", "aud": "authenticated", "iss": "local", "exp": 4102444800},
+        "k" * 40,
+        algorithm="HS256",
+    )
+    none_alg = jwt.encode(
+        {
+            "sub": stack.ids[Role.OWNER],
+            "email": "x",
+            "aud": "authenticated",
+            "iss": "local",
+            "exp": 4102444800,
+        },
+        None,
+        algorithm="none",
+    )
+    bearer = lambda t: {"Authorization": f"Bearer {t}"}  # noqa: E731
+    return {
+        "missing": {},
+        "basic scheme": {"Authorization": "Basic b3duZXI6cGFzcw=="},
+        "no token": {"Authorization": "Bearer"},
+        "blank token": {"Authorization": "Bearer  "},
+        "not a jwt": bearer("not-a-jwt"),
+        "three dots": bearer("a.b.c"),
+        "very long": bearer("A" * 20000),
+        "expired": bearer(stack.forged(exp=2)),
+        "wrong audience": bearer(stack.forged(aud="other")),
+        "wrong issuer": bearer(stack.forged(iss="evil")),
+        "no expiry": bearer(
+            jwt.encode(
+                {"sub": "x", "aud": "authenticated", "iss": "local"},
+                stack.provider._signing_key(),
+                algorithm="HS256",
+            )
+        ),
+        "signed with another key": bearer(wrong_key),
+        "alg none": bearer(none_alg),
+    }
+
+
+def test_every_protected_route_refuses_a_missing_malformed_expired_or_wrong_audience_token(stack):
+    client = stack.client(*g.extra_routers_from_package())
+    routes = _protected_routes(client.app)
+    assert ("GET", "/api/me") in routes
+    for label, headers in _bad_tokens(stack).items():
+        for method, path in routes:
+            got = _send(client, method, path, headers)
+            where = f"{label}: {method} {path}"
+            assert got.status_code == 401, where
+            assert got.headers["content-type"].startswith("application/problem+json"), where
+            body = got.json()
+            assert body["status"] == 401, where
+            assert body["code"] in {"invalid_token", "token_expired"}, where
+            token = headers.get("Authorization", "").split(" ")[-1]
+            assert len(token) < 30 or token not in got.text, f"{where}: token echoed"
+    expired = stack.client().get(
+        "/api/me", headers={"Authorization": f"Bearer {stack.forged(exp=2)}"}
+    )
+    assert expired.json()["code"] == "token_expired"
+
+
+# =========================================================================== API3
+
+
+def test_responses_hold_exactly_the_declared_model_fields(stack):
+    client = stack.client()
+    secrets_seen = _secret_strings(stack)
+    for role in Role:
+        got = client.get("/api/me", headers=stack.auth(role))
+        route = next(r for r in g.api_routes(client.app) if r.path_format == "/api/me")
+        assert set(got.json()) == set(route.response_model.model_fields)
+        for secret in secrets_seen:
+            assert secret not in got.text
+    health = client.get("/api/admin/health")
+    route = next(r for r in g.api_routes(client.app) if r.path_format == "/api/admin/health")
+    assert set(health.json()) == set(route.response_model.model_fields)
+
+
+def _secret_strings(stack) -> list[str]:
+    """Everything a response must never carry: password hashes, token digests and tokens."""
+    accounts = json.loads(stack.provider.accounts_file.read_text())
+    found = [a["password_hash"] for a in accounts["accounts"]]
+    tokens = stack.provider.sign_in("owner@finhive.local", stack.passwords[Role.OWNER])
+    import hashlib
+
+    found += [
+        tokens.refresh_token,
+        hashlib.sha256(tokens.refresh_token.encode()).hexdigest(),
+        stack.passwords[Role.OWNER],
+        "$argon2",
+        "password_hash",
+        "token_hash",
+    ]
+    assert all(found) and len(found) >= 6
+    return found
+
+
+def test_a_response_model_filters_a_field_it_does_not_declare(stack):
+    """If a route returns a dict or object holding a hash or an internal id, the
+    declared response model is what stops it leaving."""
+
+    class Out(BaseModel):
+        name: str
+
+    def build(router: APIRouter):
+        @router.get("/leak", response_model=Out)
+        def leak(p: _principal(Role.VIEWER)) -> dict:
+            return {"name": "x", "password_hash": "$argon2id$leak", "id": 17, "token_hash": "abc"}
+
+    got = stack.client(_probe(build)).get(f"{PROBE}/leak", headers=stack.auth(Role.VIEWER))
+    assert got.json() == {"name": "x"}
+
+
+def test_no_response_or_request_model_has_a_secret_or_internal_field(stack):
+    assert g.secret_field_violations(_real_app(stack)) == []
+
+    class Bad(BaseModel):
+        password_hash: str
+        id: int
+
+    class EvilRequest(BaseModel):
+        role: str
+        reference_id: str
+
+    def build(router: APIRouter):
+        @router.get("/bad", response_model=Bad)
+        def bad(p: _principal(Role.VIEWER)) -> Bad:
+            return Bad(password_hash="x", id=1)  # noqa: S106
+
+        @router.patch("/evil")
+        def evil(body: EvilRequest, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+    found = "\n".join(g.secret_field_violations(stack.client(_probe(build)).app))
+    assert "Bad.password_hash" in found and "Bad.id" in found
+    assert "EvilRequest.role" in found and "PATCH" in found and "reference_id" in found
+
+
+def test_every_route_declares_a_response_model(stack):
+    assert g.routes_without_response_model(_real_app(stack)) == []
+
+    def build(router: APIRouter):
+        @router.get("/untyped")
+        def untyped(p: _principal(Role.VIEWER)):
+            return {"anything": 1}
+
+    assert g.routes_without_response_model(stack.client(_probe(build)).app)
+
+
+# =========================================================================== API4
+
+
+def test_page_size_parameters_are_bounded(stack):
+    assert g.unbounded_page_params(_real_app(stack)) == []
+
+    def build(router: APIRouter):
+        @router.get("/open")
+        def open_page(p: _principal(Role.VIEWER), limit: int = 10) -> dict:
+            return {}
+
+        @router.get("/shut")
+        def shut_page(
+            p: _principal(Role.VIEWER), limit: Annotated[int, Query(le=100)] = 10
+        ) -> dict:
+            return {}
+
+    found = g.unbounded_page_params(stack.client(_probe(build)).app)
+    assert [f for f in found if "/open" in f] and not [f for f in found if "/shut" in f]
+
+
+def _has_limit_controls() -> bool:
+    size = getattr(api_app, "MAX_BODY_BYTES", None)
+    rate = getattr(api_app, "RATE_LIMIT_PER_MINUTE", None)
+    middleware = any(
+        "limit" in m.cls.__name__.lower() for m in api_app.create_app(object()).user_middleware
+    )
+    return (isinstance(size, int) and size > 0 and isinstance(rate, int) and rate > 0) or middleware
+
+
+def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
+    """API4. Today the API has only two GET routes with no body, so there is nothing
+    to limit (docs/SECURITY_AND_LEARNINGS.md names the wave). The day a route takes a
+    body, an upload or changes state, this fails until `loan_manager/api/app.py`
+    defines MAX_BODY_BYTES and RATE_LIMIT_PER_MINUTE (or adds a *Limit* middleware)
+    and an oversized-request test exists."""
+    routes = g.body_routes(_real_app(stack))
+    assert routes == [] or _has_limit_controls(), (
+        f"{routes} take a body or change state, but no body-size or rate limit exists"
+    )
+
+
+def test_the_limit_guard_flags_a_post_route_without_limits(stack):
+    def build(router: APIRouter):
+        @router.post("/upload")
+        def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+    assert g.body_routes(stack.client(_probe(build)).app) == [f"POST {PROBE}/upload"]
+    assert not _has_limit_controls()  # so the guard above would fail for it
+
+
+# =========================================================================== API5
+
+
+def test_an_owner_route_refuses_a_viewer_and_a_bookkeeper_with_403(stack):
+    def build(router: APIRouter):
+        @router.get("/owner")
+        def owner_only(p: _principal(Role.OWNER)) -> dict:
+            return {"ok": True}
+
+        @router.get("/bookkeeper")
+        def bookkeeper_up(p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {"ok": True}
+
+    client = stack.client(_probe(build))
+    for role in (Role.VIEWER, Role.BOOKKEEPER):
+        got = client.get(f"{PROBE}/owner", headers=stack.auth(role))
+        assert got.status_code == 403, role
+        assert got.headers["content-type"].startswith("application/problem+json")
+        assert got.json()["code"] == "forbidden"
+    assert client.get(f"{PROBE}/owner", headers=stack.auth(Role.OWNER)).status_code == 200
+    assert client.get(f"{PROBE}/bookkeeper", headers=stack.auth(Role.VIEWER)).status_code == 403
+    assert client.get(f"{PROBE}/bookkeeper", headers=stack.auth(Role.BOOKKEEPER)).status_code == 200
+
+
+def _lower_role_violations(stack, *routers) -> list[str]:
+    """Routes that must be owner-only (anything under /api/admin but health, and any
+    non-GET route whose path says approve, reject or revert) and that a viewer or a
+    bookkeeper can still reach."""
+    client = stack.client(*routers)
+    problems = []
+    for route in g.api_routes(client.app):
+        for method in g.methods_of(route):
+            if (method, route.path_format) in g.PUBLIC_ROUTES:
+                continue
+            owner_only = route.path_format.startswith("/api/admin") or (
+                method != "GET" and g.APPROVAL_PATH.search(route.path_format)
+            )
+            if not owner_only:
+                continue
+            for role in (Role.VIEWER, Role.BOOKKEEPER):
+                got = _send(client, method, route.path_format, stack.auth(role))
+                if got.status_code != 403:
+                    problems.append(
+                        f"{method} {route.path_format}: {role.value} got {got.status_code}"
+                    )
+    return problems
+
+
+def test_admin_and_approval_routes_refuse_lower_roles(stack):
+    assert _lower_role_violations(stack, *g.extra_routers_from_package()) == []
+
+    def build(router: APIRouter):
+        @router.post("/loans/{loan_id}/approve")
+        def approve(loan_id: str, p: _principal(Role.BOOKKEEPER)) -> dict:  # wrong: must be owner
+            return {}
+
+    found = _lower_role_violations(stack, _probe(build))
+    assert any("approve" in f and "bookkeeper got 200" in f for f in found)
+
+
+def test_every_route_but_health_depends_on_the_principal(stack):
+    assert g.principal_violations(_real_app(stack)) == []
+
+    def build(router: APIRouter):
+        @router.get("/open")
+        def open_route() -> dict:
+            return {}
+
+    assert g.principal_violations(stack.client(_probe(build)).app) == [
+        f"GET {PROBE}/open: no principal dependency"
+    ]
+
+
+# =========================================================================== API7
+
+
+def test_no_route_takes_a_url_or_an_address(stack):
+    assert g.url_field_violations(_real_app(stack)) == []
+
+    class Hook(BaseModel):
+        callback_url: str
+
+    def build(router: APIRouter):
+        @router.post("/fetch")
+        def fetch(body: Hook, p: _principal(Role.VIEWER), url: str = "") -> dict:
+            return {}
+
+    found = "\n".join(g.url_field_violations(stack.client(_probe(build)).app))
+    assert "'url'" in found and "'callback_url'" in found
+
+
+def test_the_api_package_makes_no_outbound_call():
+    files = g.python_files(g.API_DIR)
+    assert files
+    for path in files:
+        assert g.outbound_imports(path.read_text()) == [], f"{path.name} imports an outbound client"
+    assert g.outbound_imports(
+        "import httpx\nfrom urllib.request import urlopen\nimport socket"
+    ) == [
+        "httpx",
+        "socket",
+        "urllib.request",
+    ]
+
+
+def test_a_url_in_a_request_triggers_no_connection(stack, monkeypatch):
+    seen: list = []
+    real_connect = socket.socket.connect
+    monkeypatch.setattr(socket.socket, "connect", lambda s, a: seen.append(a) or real_connect(s, a))
+    monkeypatch.setattr(socket.socket, "connect_ex", lambda s, a: seen.append(a) or 1)
+    client = stack.client()
+    attack = {
+        "url": "http://169.254.169.254/latest/meta-data",
+        "callback": "http://127.0.0.1:1/x",
+        "redirect": "file:///etc/passwd",
+        "host": "internal.example",
+    }
+    for path in ("/api/me", "/api/admin/health"):
+        got = client.get(
+            path,
+            params=attack,
+            headers={
+                **stack.auth(Role.OWNER),
+                "Referer": attack["url"],
+                "X-Forwarded-Host": "internal.example",
+            },
+        )
+        assert got.status_code == 200
+    assert seen == []
+
+
+# =========================================================================== API8
+
+
+def test_debug_is_off_and_docs_sit_under_api(stack):
+    app = stack.client().app
+    assert app.debug is False
+    assert app.docs_url == "/api/docs" and app.openapi_url == "/api/openapi.json"
+    assert app.redoc_url is None
+    extra = (
+        {r.path for r in app.routes}
+        - {r.path_format for r in g.api_routes(app)}
+        - g.FRAMEWORK_PATHS
+    )
+    assert extra == set()
+
+    # an error never switches on a debugger page
+    def build(router: APIRouter):
+        @router.get("/boom")
+        def boom() -> dict:
+            raise RuntimeError("secret path /Users/x/ledger.db")
+
+    got = stack.client(_probe(build)).get(f"{PROBE}/boom")
+    assert got.status_code == 500 and "Traceback" not in got.text and "/Users/" not in got.text
+
+
+def test_cors_is_off(stack):
+    app = stack.client().app
+    assert not [m for m in app.user_middleware if "cors" in m.cls.__name__.lower()]
+    client = stack.client()
+    simple = client.get("/api/admin/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in {k.lower() for k in simple.headers}
+    preflight = client.options(
+        "/api/me",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert preflight.status_code == 405
+    assert "access-control-allow-origin" not in {k.lower() for k in preflight.headers}
+
+
+def test_the_local_server_binds_to_127_0_0_1_only():
+    assert api_app.LOCAL_HOST == "127.0.0.1" and api_app.LOCAL_PORT == 8765
+    offenders = []
+    suffixes = {".py", ".sh", ".bat", ".md", ".toml", ".yml", ".yaml", ".cfg", ".ini"}
+    skip = {".git", "node_modules", ".venv", "__pycache__", "output", "input", "web", "security"}
+    for root, dirs, names in os.walk(REPO_ROOT):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for name in names:
+            path = Path(root, name)
+            if path.suffix not in suffixes:
+                continue
+            for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+                api_cmd = "uvicorn" in line and "loan_manager.api" in line and "--host" in line
+                if api_cmd and "--host 127.0.0.1" not in line:
+                    offenders.append(f"{path.name}:{number}: {line.strip()}")
+                if re.search(r"--host[ =]0\.0\.0\.0", line) and "loan_manager" in line:
+                    offenders.append(f"{path.name}:{number}: {line.strip()}")
+    assert offenders == []
+    for path in g.python_files(g.PACKAGE_DIR):
+        assert '"0.0.0.0"' not in path.read_text() or path.name == "app.py", path
+
+
+def test_error_bodies_hold_no_stack_trace_path_or_input(stack):
+    def build(router: APIRouter):
+        @router.get("/boom")
+        def boom() -> dict:
+            raise ValueError("borrower Ravi Sharma owes 100000 at /Users/x/data/loans.db")
+
+    got = stack.client(_probe(build)).get(f"{PROBE}/boom")
+    assert got.status_code == 500
+    assert got.headers["content-type"].startswith("application/problem+json")
+    assert got.json() == {
+        "type": "about:blank",
+        "title": "Something went wrong",
+        "status": 500,
+        "code": "internal_error",
+        "detail": "ValueError",
+    }
+    for banned in ("Ravi", "100000", "/Users/", "Traceback", 'File "', "loans.db"):
+        assert banned not in got.text
+    for response in (got, stack.client().get("/api/me"), stack.client().get("/api/admin/health")):
+        names = {k.lower() for k in response.headers}
+        assert not names & {"x-powered-by", "x-debug", "x-error-trace", "x-stack"}
+
+
+def test_a_hosted_entry_point_needs_a_way_to_turn_the_docs_off():
+    """API8 for the hosted phase (API_CONVENTIONS rule 20). `create_app` always serves
+    /api/docs and /api/openapi.json, which is acceptable on 127.0.0.1 only. The day a
+    hosted entry point (api/index.py) exists, create_app must take a switch for them."""
+    if not (REPO_ROOT / "api" / "index.py").exists():
+        return
+    params = set(inspect.signature(api_app.create_app).parameters)
+    assert params & {"docs_enabled", "docs", "environment", "expose_docs", "production"}, (
+        "api/index.py exists but create_app has no switch to turn the docs routes off"
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GAP (API8): the documented uvicorn target "
+    "`loan_manager.api.app:app` does not exist; app.py only has create_app",
+)
+def test_gap_the_documented_uvicorn_target_exists():
+    assert hasattr(api_app, "app")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GAP (API8, API9): FastAPI mounts the unused Swagger "
+    "OAuth redirect at /docs/oauth2-redirect, outside /api and outside the OpenAPI "
+    "snapshot; pass swagger_ui_oauth2_redirect_url=None to create_app",
+)
+def test_gap_every_route_lives_under_api(stack):
+    outside = [r.path for r in stack.client().app.routes if not r.path.startswith("/api/")]
+    assert outside == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GAP (API8): an unknown route and a wrong method return "
+    "FastAPI's default {'detail': ...} as application/json, not problem+json "
+    "(API_CONVENTIONS rule 11)",
+)
+def test_gap_unknown_route_and_wrong_method_are_problem_json(stack):
+    client = stack.client()
+    for got in (client.get("/api/nope"), client.post("/api/me", headers=stack.auth(Role.VIEWER))):
+        assert got.headers["content-type"].startswith("application/problem+json")
+        assert {"code", "status", "title"} <= set(got.json())
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GAP (API8, rule 13): a 422 validation error is FastAPI's "
+    "default body, which echoes the rejected input back (names and amounts could "
+    "be in it) and is not problem+json; no RequestValidationError handler exists",
+)
+def test_gap_a_validation_error_never_echoes_the_input(stack):
+    def build(router: APIRouter):
+        @router.get("/typed")
+        def typed(p: _principal(Role.VIEWER), amount: int = 0) -> dict:
+            return {}
+
+    got = stack.client(_probe(build)).get(
+        f"{PROBE}/typed", params={"amount": "Ravi Sharma 100000"}, headers=stack.auth(Role.VIEWER)
+    )
+    assert got.status_code == 422
+    assert "Ravi Sharma" not in got.text
+    assert got.headers["content-type"].startswith("application/problem+json")
+    assert got.json()["code"] == "validation_failed"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GAP (API8): responses carry no X-Content-Type-Options: "
+    "nosniff and no Cache-Control: no-store (identity data on /api/me)",
+)
+def test_gap_json_responses_carry_nosniff_and_authenticated_ones_no_store(stack):
+    got = stack.client().get("/api/me", headers=stack.auth(Role.VIEWER))
+    assert got.headers.get("x-content-type-options") == "nosniff"
+    assert "no-store" in got.headers.get("cache-control", "")
+
+
+# =========================================================================== API9
+
+
+def test_every_route_is_in_the_snapshot_and_in_the_openapi_document(stack):
+    app = _real_app(stack)
+    snapshot = json.loads(SNAPSHOT.read_text())
+    document = app.openapi()
+    for route in g.api_routes(app):
+        assert route.include_in_schema, f"{route.path_format} is hidden from the OpenAPI document"
+        assert route.path_format.startswith("/api/")
+        for method in g.methods_of(route):
+            assert method.lower() in snapshot["paths"].get(route.path_format, {}), (
+                f"{method} {route.path_format} is not in tests/api/openapi.json"
+            )
+            assert method.lower() in document["paths"][route.path_format]
+    real = {(m.lower(), r.path_format) for r in g.api_routes(app) for m in g.methods_of(r)}
+    listed = {(m, p) for p, item in snapshot["paths"].items() for m in item}
+    assert listed == real, "the snapshot lists a route the app does not have, or the reverse"
+    unknown = {r.path for r in app.routes if not isinstance(r, g.APIRoute)} - g.FRAMEWORK_PATHS
+    assert unknown == set(), f"routes or mounts outside the OpenAPI inventory: {unknown}"
+
+
+def test_the_inventory_check_sees_a_hidden_route(stack):
+    def build(router: APIRouter):
+        @router.get("/secret", include_in_schema=False)
+        def secret(p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+    app = stack.client(_probe(build)).app
+    hidden = [r.path_format for r in g.api_routes(app) if not r.include_in_schema]
+    assert hidden == [f"{PROBE}/secret"]
+    assert f"{PROBE}/secret" not in app.openapi()["paths"]
+    snapshot = json.loads(SNAPSHOT.read_text())
+    assert f"{PROBE}/secret" not in snapshot["paths"]
+
+
+def test_every_router_module_is_a_named_service():
+    routers = g.API_DIR / "routers"
+    if not routers.is_dir():
+        return
+    names = {p.stem for p in routers.glob("*.py") if p.stem != "__init__"}
+    assert names <= set(api_app.ROUTERS), (
+        f"router files outside ROUTERS: {names - set(api_app.ROUTERS)}"
+    )
+
+
+# ========================================================================== API10
+
+
+def test_every_outbound_client_is_built_with_a_timeout():
+    for path in g.python_files(g.PACKAGE_DIR):
+        found = g.calls_without_timeout(path.read_text())
+        assert found == [], f"{path.relative_to(g.PACKAGE_DIR)}: {found}"
+    bad = "import httpx\nc = httpx.Client()\nhttpx.get('http://x')\nOpenAI(base_url='x')\nurlopen('u')"
+    assert len(g.calls_without_timeout(bad)) == 4
+    assert g.calls_without_timeout("c = httpx.Client(timeout=10.0)\nOpenAI(timeout=5)") == []
+
+
+def test_the_real_outbound_clients_carry_their_timeouts(monkeypatch):
+    # Supabase JWKS and sign-in: the default client.
+    supabase = SupabaseIdentityProvider("https://p.supabase.test", "anon")
+    timeout = supabase._client.timeout
+    assert all(
+        v is not None and 0 < v <= 30 for v in (timeout.connect, timeout.read, timeout.write)
+    )
+    supabase._client.close()
+
+    # OpenRouter: LLMSettings refuses a missing, zero or huge timeout, and the SDK gets it.
+    settings = LLMSettings(
+        base_url="https://openrouter.ai/api/v1",
+        model="openai/gpt-6-luna",
+        api_key_env="K",
+        max_steps=6,
+        timeout_s=45,
+    )
+    client = OpenAICompatClient(settings, api_key="test-key")
+    assert client._client.timeout == 45
+    for bad in (0, -1, 301):
+        with pytest.raises(ValueError):
+            LLMSettings(
+                base_url="https://x.test/v1",
+                model="m/n",
+                api_key_env="K",
+                max_steps=6,
+                timeout_s=bad,
+            )
+    with pytest.raises(ValueError):
+        LLMSettings(base_url="https://x.test/v1", model="m/n", api_key_env="K", max_steps=6)
+
+    # Arize OTLP exporter: built with a short timeout.
+    from loan_manager.infrastructure.tracing import arize
+    from opentelemetry.exporter.otlp.proto.http import trace_exporter
+
+    built: dict = {}
+
+    class Recording:
+        def __init__(self, **kwargs):
+            built.update(kwargs)
+
+        def export(self, spans):  # pragma: no cover - never reached, no spans are made
+            raise AssertionError("no export expected")
+
+        def shutdown(self):
+            pass
+
+        def force_flush(self, timeout_millis=30000):
+            return True
+
+    monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", Recording)
+    from tests.unit.infrastructure.tracing.demo_turn import ledger_gate
+
+    tracer = arize.ArizeTurnTracer(ledger_gate(), api_key="a" * 32, space_id="U3BhY2U6MTIzNDU=")
+    try:
+        assert 0 < built["timeout"] <= 5
+        assert 0 < arize.EXPORT_TIMEOUT_S <= 5 and 0 < arize.FLUSH_MAX_MS <= 5000
+    finally:
+        tracer.shutdown()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(200, text="<html>not json</html>"),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"keys": "nope"}),
+        httpx.Response(200, json={"keys": [1, "two", None]}),
+        httpx.Response(200, json={"keys": [{"kty": "RSA"}]}),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, content=b"null"),
+        httpx.Response(500, json={"error": "x"}),
+        httpx.Response(302, headers={"location": "http://169.254.169.254/"}),
+        "timeout",
+    ],
+    ids=[
+        "html",
+        "empty-object",
+        "keys-string",
+        "keys-junk",
+        "key-incomplete",
+        "list",
+        "null",
+        "http-500",
+        "redirect",
+        "read-timeout",
+    ],
+)
+def test_a_malformed_jwks_reply_is_a_refusal_and_never_a_crash(reply):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if reply == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        return reply
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), timeout=10.0)
+    provider = SupabaseIdentityProvider("https://p.supabase.test", "anon", client=client)
+    token = jwt.encode(
+        {"sub": "u", "aud": "authenticated"}, "k" * 40, algorithm="HS256", headers={"kid": "k1"}
+    )
+    with pytest.raises(IdentityError):
+        provider.verify(token)
