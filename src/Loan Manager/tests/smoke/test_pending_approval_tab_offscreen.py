@@ -58,6 +58,7 @@ from loan_manager.domain.value_objects.status import (
     ReportActor,
 )
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.backup_service import BackupService
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
@@ -214,6 +215,7 @@ def test_pending_approval_tab_offscreen(qapp, tmp_path, monkeypatch):
     engine = create_engine(
         f"sqlite:///{tmp_path / 'smoke.db'}", connect_args={"check_same_thread": False}
     )
+    configure_sqlite_transactions(engine)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     session = Session()

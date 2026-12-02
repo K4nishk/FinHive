@@ -30,6 +30,7 @@ from loan_manager.infrastructure.database.models import (
     ReportModel,
     ReportRecordModel,
 )
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.security.key_provider import (
     KeyConfigurationError,
     active_key_data,
@@ -95,6 +96,7 @@ def _this_modules_key_ring():
 @pytest.fixture()
 def session():
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    configure_sqlite_transactions(engine)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=True)
     s = Session()
@@ -227,6 +229,7 @@ class TestNoPlaintextOnDisk:
         """
         db_path = tmp_path / "no_plaintext.db"
         engine = create_engine(f"sqlite:///{db_path}")
+        configure_sqlite_transactions(engine)
         Base.metadata.create_all(engine)
         Session = sessionmaker(bind=engine, expire_on_commit=True)
         s = Session()
