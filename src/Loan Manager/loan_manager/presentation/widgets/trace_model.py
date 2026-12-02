@@ -11,6 +11,7 @@ and the answer belongs in the answer label, not in a debug feed.
 """
 from __future__ import annotations
 
+import html
 import json
 from typing import Any
 
@@ -42,6 +43,8 @@ OUTCOME_LABEL = {
     TurnOutcome.CONVERSATION_FULL: "Stopped: conversation full",
     TurnOutcome.LLM_ERROR: "Stopped: assistant unavailable",
     TurnOutcome.INTERNAL_ERROR: "Stopped: internal error",
+    TurnOutcome.LOOP_DETECTED: "Stopped: repeated the same step",
+    TurnOutcome.SPEND_CAP_REACHED: "Stopped: monthly limit reached",
 }
 
 
@@ -217,7 +220,10 @@ class TraceModel(QAbstractItemModel):
     def _tooltip(self, event: TraceEvent | None, column: int) -> str | None:
         if event is None or column != 2:
             return None
-        return self._detail(event, full=True)
+        # Qt shows a tooltip as rich text when it looks like markup, and the
+        # detail can hold model text: escape it (LLM10).
+        text = html.escape(self._detail(event, full=True)).replace("\n", "<br>")
+        return f"<p>{text}</p>"
 
     def _foreground(self, event: TraceEvent) -> QBrush | None:
         if event.kind is TraceKind.FINAL and event.outcome is not TurnOutcome.ANSWERED:

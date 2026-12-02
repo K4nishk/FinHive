@@ -35,10 +35,11 @@ Conversation.turns, which the existing encrypted agent-turn store keeps.
 """
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Optional, Protocol, TypedDict
+from typing import Annotated, Any, Protocol, TypedDict
 
 from loan_manager.application.agent.trace import TraceEvent, TurnOutcome
 from loan_manager.application.interfaces.identity import Principal
@@ -80,18 +81,35 @@ class StepJudge(Protocol):
     def judge(self, step: ProposedStep) -> StepVerdict: ...
 
 
+def _merge_dicts(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    return {**left, **right}
+
+
 class AgentState(TypedDict, total=False):
+    """One turn's state. Nodes return partial updates, never mutate it. Every list
+    key has an append reducer (so a node returns only what it adds); the dict
+    key merges. The keys below the first block were added by lane F (#74)."""
+
     turn_id: str
     principal: Principal
     question_tokenised: str
-    messages: list[dict[str, Any]]
+    messages: Annotated[list[dict[str, Any]], operator.add]
     step: int
     rejections: int
     proposals: int
-    verdicts: list[StepVerdict]
-    routes_used: list[str]  # RoutedCompletion.route per model call
-    answer_tokenised: Optional[str]
-    outcome: Optional[TurnOutcome]
+    verdicts: Annotated[list[StepVerdict], operator.add]
+    routes_used: Annotated[list[str], operator.add]  # RoutedCompletion.route per model call
+    answer_tokenised: str | None
+    outcome: TurnOutcome | None
+    # Added by lane F:
+    pending_calls: tuple[Any, ...]  # the tool calls the last completion asked for
+    completions: Annotated[list[Any], operator.add]  # llm_port.Completion, for the recorder
+    events: Annotated[list[TraceEvent], operator.add]
+    call_hashes: Annotated[list[str], operator.add]  # loop detection: tool + arguments
+    proposal_keys: Annotated[dict[str, Any], _merge_dicts]  # idempotency key -> observation
+    read_results: Annotated[dict[str, Any], _merge_dicts]  # validated READ call -> result
+    answered_by: dict[str, Any] | None  # model, route, from_cloud, fell_back
+    text: str  # the text the person sees
 
 
 class TurnRunner(Protocol):
