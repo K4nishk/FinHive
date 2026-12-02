@@ -7,10 +7,12 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
-  # GitHub runs schedule and workflow_dispatch only from the default branch
-  # (main), and PRs target development. So the Windows job also runs on any PR
-  # that touches the launcher: the only way to prove a launcher change before
-  # it merges. The macOS job stays on demand only.
+  # GitHub starts a scheduled run on the default branch (main), but the nightly
+  # tests `development`, where the work lands first: a scheduled run checks out
+  # `development` (the `ref` on each checkout below). A manual run and a PR run
+  # keep their own ref. The Windows job also runs on any PR that touches the
+  # launcher: the only way to prove a launcher change before it merges. The
+  # macOS job stays on demand only.
   pull_request:
     paths:
       - "run_local_windows.bat"
@@ -37,6 +39,9 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Empty means the event's own ref (manual and PR runs).
+          ref: ${{ github.event_name == 'schedule' && 'development' || '' }}
 
       # No setup-python on purpose: the launcher must find Python the way it
       # does on a new machine (py -3.13, py -3.12, py -3, python).
@@ -74,6 +79,9 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Empty means the event's own ref (manual and PR runs).
+          ref: ${{ github.event_name == 'schedule' && 'development' || '' }}
 
       - uses: actions/setup-python@v5
         with:

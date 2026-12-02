@@ -245,3 +245,16 @@ def test_the_guard_notices_a_regression(tmp_path: Path, bad: str) -> None:
         marts.mkdir()
         (marts / "m.sql").write_text("select org_id, sum(amount_ct) from x group by 1")
         assert any("OQ-04" in p for p in _mart_problems(marts))
+
+
+def test_proposed_mutations_status_set_matches_the_api_and_is_an_error() -> None:
+    """Q3: one status set, the API's words, enforced at error (not warn)."""
+    status = next(
+        c for c in _models(STAGING)["stg_proposed_mutations"]["columns"] if c["name"] == "status"
+    )
+    tests = [t["accepted_values"] for t in status["data_tests"] if "accepted_values" in t]
+    assert len(tests) == 1
+    assert tests[0]["arguments"]["values"] == ["pending", "approved", "rejected", "reverted"]
+    assert tests[0].get("config", {}).get("severity") == "error"
+    description = status["description"].lower()
+    assert "reports" in description and "dormant" in description
