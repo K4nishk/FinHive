@@ -36,30 +36,36 @@ def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
     cursor.close()
 
 
-def _leave_transactions_to_sqlalchemy(dbapi_connection, connection_record) -> None:
-    """Switch off pysqlite's own transaction handling on every new connection.
+def _begin_before_first_savepoint(connection, name) -> None:
+    """Open the driver's transaction before a SAVEPOINT, if none is open yet.
 
     pysqlite only begins a transaction at the first INSERT, UPDATE or DELETE.
     A SAVEPOINT issued before that (the loan repository uses one per insert,
     to retry a reference-id clash) starts a transaction itself, and RELEASE
     then COMMITS it: rows staged earlier in the unit of work would be saved,
-    and a later rollback could not undo them. This and `_begin` are
-    SQLAlchemy's documented pysqlite recipe. It is connection CONFIGURATION,
-    like the WAL pragma above, so it lives here and not in a repository.
+    and a later rollback could not undo them. SQLAlchemy fires this event
+    before it sends the SAVEPOINT.
+
+    Only savepoints get an explicit BEGIN. Beginning EVERY transaction (the
+    full pysqlite recipe) takes the read snapshot at a unit of work's first
+    SELECT. In WAL, a later write then fails at once with `database is locked`
+    if any other connection committed in between, such as the Ask FinHive
+    worker saving a turn (Opus review, 2026-12-01).
+
+    It is connection configuration, like the WAL pragma above, so it lives
+    here and not in a repository. Nothing sets an `isolation_level` execution
+    option today; one that does changes pysqlite's transaction handling, so
+    re-check this hook against it.
     """
-    dbapi_connection.isolation_level = None
-
-
-def _begin(connection) -> None:
-    """Begin every SQLAlchemy transaction explicitly (see above)."""
-    connection.exec_driver_sql("BEGIN")
+    if not connection.connection.dbapi_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN")
 
 
 def configure_sqlite_transactions(engine: Engine) -> Engine:
-    """Make SAVEPOINT and rollback behave on SQLite. Every SQLite engine that
-    repositories write through must have it: the app's (below) and the tests'."""
-    event.listen(engine, "connect", _leave_transactions_to_sqlalchemy)
-    event.listen(engine, "begin", _begin)
+    """Make a rollback undo every insert of a unit of work on SQLite,
+    savepoints included. Every SQLite engine that repositories write through
+    must have it: the app's (below) and the tests'."""
+    event.listen(engine, "savepoint", _begin_before_first_savepoint)
     return engine
 
 

@@ -28,6 +28,7 @@ from loan_manager.domain.value_objects.status import (
     CalculationMode, ExtensionPeriodUnit, LoanStatus, ReportStatus
 )
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
@@ -49,6 +50,7 @@ from loan_manager.application.event_bus import EventBus
 @pytest.fixture()
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    configure_sqlite_transactions(eng)
     Base.metadata.create_all(eng)
     yield eng
     Base.metadata.drop_all(eng)

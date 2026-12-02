@@ -103,16 +103,12 @@ def test_worker_thread_reads_while_main_thread_holds_write(tmp_path: Path) -> No
             except Exception as exc:  # noqa: BLE001 - reported through the assert below
                 outcome["error"] = type(exc).__name__
 
-        # The writer holds its lock on the raw driver connection: the engine
-        # begins its own transactions (session.configure_sqlite_transactions),
-        # so a BEGIN EXCLUSIVE through SQLAlchemy would nest inside that BEGIN.
-        writer = engine.raw_connection()
+        writer = engine.connect()
         try:
             # EXCLUSIVE is the strongest write lock: in a rollback journal it shuts
             # every reader out; in WAL it degrades to a plain write lock.
-            cursor = writer.cursor()
-            cursor.execute("BEGIN EXCLUSIVE")
-            cursor.execute("INSERT INTO t (v) VALUES ('uncommitted')")
+            writer.exec_driver_sql("BEGIN EXCLUSIVE")
+            writer.execute(text("INSERT INTO t (v) VALUES ('uncommitted')"))
             thread = threading.Thread(target=reader)
             thread.start()
             thread.join(timeout=3)
