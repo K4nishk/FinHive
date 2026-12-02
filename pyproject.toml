@@ -102,7 +102,7 @@ forbidden_modules = ["finhive.db", "finhive.agent", "httpx", "asyncpg"]
 name = "agent never touches SQL directly"
 type = "forbidden"
 source_modules = ["finhive.agent"]
-forbidden_modules = ["asyncpg", "finhive.db.raw"]
+forbidden_modules = ["asyncpg", "finhive.db"]
 
 [[tool.importlinter.contracts]]
 name = "domain does not depend on infrastructure or presentation"
