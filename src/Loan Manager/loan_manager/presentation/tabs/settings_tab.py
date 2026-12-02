@@ -123,7 +123,7 @@ class SettingsTab(QWidget):
             self._custom_colours_loaded = True
             return
         try:
-            data = json.loads(SETTINGS_FILE.read_text())
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             # ValueError also catches UnicodeDecodeError (invalid UTF-8) and
             # json.JSONDecodeError, not just the latter -- either way this
@@ -169,7 +169,7 @@ class SettingsTab(QWidget):
         current: dict = {}
         if SETTINGS_FILE.exists():
             try:
-                current = json.loads(SETTINGS_FILE.read_text())
+                current = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 logger.error(
                     "refusing to save settings: could not re-read %s: %s",
@@ -206,7 +206,7 @@ class SettingsTab(QWidget):
         self._settings = current
 
         SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(current, indent=2))
+        SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
         return True
 
     def _on_apply_theme(self) -> None:
