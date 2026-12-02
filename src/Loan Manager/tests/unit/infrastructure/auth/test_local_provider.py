@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 import stat
+import sys
 import threading
 
 import jwt
@@ -70,6 +71,7 @@ def test_passwords_are_stored_as_argon2id_never_plaintext(provider, password):
     assert json.loads(raw)["accounts"][0]["password_hash"].startswith("$argon2id$")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 def test_signing_key_and_stores_are_owner_only(provider, password):
     provider.sign_in(EMAIL, password)
     for path in (provider._key_file, provider.accounts_file):
@@ -324,6 +326,7 @@ def test_a_corrupt_key_file_is_a_401_not_a_crash(tmp_path, ledger_sessions, cont
         LocalIdentityProvider(auth, ledger_sessions).verify("a.b.c")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 def test_auth_folder_is_owner_only(provider):
     assert stat.S_IMODE(provider._dir.stat().st_mode) == 0o700
 
