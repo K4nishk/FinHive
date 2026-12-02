@@ -1,0 +1,323 @@
+{
+  "calculate_interest": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "months": {
+          "description": "Whole calendar months (integer)",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rate": {
+          "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "ref_id": {
+          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "pattern": "^\\d{4}_\\d{2}_\\d+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref_id",
+        "rate",
+        "months"
+      ],
+      "type": "object"
+    }
+  },
+  "create_loan": {
+    "mode": "propose",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
+          "maximum": 10000000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "borrower_group": {
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "borrower_name": {
+          "description": "Borrower's full name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_name": {
+          "description": "Depositor's full name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "due_period": {
+          "default": null,
+          "description": "Whole calendar months (integer)",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "borrower_name",
+        "borrower_group",
+        "depositor_name",
+        "amount"
+      ],
+      "type": "object"
+    }
+  },
+  "extend_loan": {
+    "mode": "propose",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "months": {
+          "description": "Whole calendar months (integer)",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "new_due_date": {
+          "default": null,
+          "description": "ONLY for a loan with no due date: agreed new due date, ISO YYYY-MM-DD; omit otherwise",
+          "format": "date",
+          "type": "string"
+        },
+        "rate": {
+          "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "ref_id": {
+          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "pattern": "^\\d{4}_\\d{2}_\\d+$",
+          "type": "string"
+        },
+        "tds_flag": {
+          "default": false,
+          "description": "Whether TDS applies to this extension",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ref_id",
+        "months",
+        "rate"
+      ],
+      "type": "object"
+    }
+  },
+  "extend_overdue_batch": {
+    "mode": "propose",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "borrower_group": {
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "months": {
+          "description": "Whole calendar months (integer)",
+          "maximum": 120,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rate": {
+          "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "borrower_group",
+        "months",
+        "rate"
+      ],
+      "type": "object"
+    }
+  },
+  "format_inr": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "description": "INR rupees, paise allowed. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "amount"
+      ],
+      "type": "object"
+    }
+  },
+  "get_current_context": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "description": "No arguments: today's date, quarter and financial-year boundaries.",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "get_portfolio_summary": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "description": "number of borrowers",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "query_loans": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "borrower_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "borrower_name": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_name": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "overdue",
+            "paidoff",
+            "pending"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "resolve_entity": {
+    "mode": "read",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "description": "Free text naming a borrower or group, e.g. as the user typed it",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "update_loan": {
+    "mode": "propose",
+    "parameters": {
+      "additionalProperties": false,
+      "description": "PROPOSE changing borrower_name, depositor_name and/or amount on an\nexisting loan. borrower_group/depositor_group, if given, are MEMBERSHIP\nCHECKS ONLY -- verified against the loan's own current group\n(GROUP_MISMATCH if it doesn't match) and never written; update_loan has\nno way to move a loan to a different group ([REVIEW REQUIRED], plan\nDEBT). A group alone, with no other field set, does not satisfy\n`_require_at_least_one_field` below -- checking a group is not\nproposing a change.",
+      "properties": {
+        "amount": {
+          "default": null,
+          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
+          "maximum": 10000000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "borrower_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "borrower_name": {
+          "default": null,
+          "description": "New borrower name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_name": {
+          "default": null,
+          "description": "New depositor name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ref_id": {
+          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "pattern": "^\\d{4}_\\d{2}_\\d+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref_id"
+      ],
+      "type": "object"
+    }
+  }
+}
