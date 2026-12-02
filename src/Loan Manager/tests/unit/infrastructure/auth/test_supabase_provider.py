@@ -49,9 +49,17 @@ def _token(private=KEY, kid="k1", **over):
     return jwt.encode(claims, private, algorithm="RS256", headers={"kid": kid})
 
 
-def _provider(handler):
+class _Clock:
+    t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def _provider(handler, now=None):
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return SupabaseIdentityProvider(URL, "anon-test-key", client=client)
+    kwargs = {"now": now} if now else {}
+    return SupabaseIdentityProvider(URL, "anon-test-key", client=client, **kwargs)
 
 
 def _jwks_handler(jwks):
@@ -130,7 +138,7 @@ def test_verify_refuses_a_token_signed_by_another_key():
 def test_verify_refuses_expired_wrong_audience_and_wrong_issuer():
     p = _provider(_jwks_handler(_jwks()))
     with pytest.raises(TokenExpiredError):
-        p.verify(_token(exp=int(time.time()) - 10))
+        p.verify(_token(exp=int(time.time()) - 120))
     with pytest.raises(InvalidTokenError):
         p.verify(_token(aud="other"))
     with pytest.raises(InvalidTokenError):
@@ -157,25 +165,74 @@ def test_verify_refuses_hs256_confusion_and_garbage():
         p.verify("garbage")
 
 
-def test_unknown_kid_refetches_once_then_refuses():
+def test_random_key_ids_cost_one_fetch_not_one_each():
     calls = []
 
     def handler(request):
         calls.append(1)
         return httpx.Response(200, json=_jwks())
 
-    p = _provider(handler)
-    with pytest.raises(InvalidTokenError):
-        p.verify(_token(kid="rotated"))
-    assert len(calls) == 2
+    p = _provider(handler, _Clock())
+    for i in range(50):
+        with pytest.raises(InvalidTokenError):
+            p.verify(_token(kid=f"random-{i}"))
+    assert len(calls) == 1
 
 
-def test_rotated_key_is_picked_up_by_the_refetch():
+def test_rotated_key_is_picked_up_after_the_minimum_refetch_gap():
+    clock = _Clock()
     state = {"jwks": _jwks(kid="old")}
-    p = _provider(lambda r: httpx.Response(200, json=state["jwks"]))
+    p = _provider(lambda r: httpx.Response(200, json=state["jwks"]), clock)
     p.verify(_token(kid="old"))
     state["jwks"] = _jwks(kid="new")
+    clock.t += 61
     assert p.verify(_token(kid="new")).user_id == "user-1"
+
+
+def test_a_key_removed_upstream_stops_being_trusted_after_ten_minutes():
+    clock = _Clock()
+    state = {"jwks": _jwks(kid="old")}
+    p = _provider(lambda r: httpx.Response(200, json=state["jwks"]), clock)
+    p.verify(_token(kid="old"))
+    state["jwks"] = {"keys": []}
+    clock.t += 599
+    p.verify(_token(kid="old"))  # still cached
+    clock.t += 2
+    with pytest.raises(InvalidTokenError):
+        p.verify(_token(kid="old"))
+
+
+def test_algorithm_key_mismatch_is_a_401_not_a_crash():
+    """An ES256 token naming an RSA key used to raise TypeError (a 500)."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    forged = jwt.encode(
+        {
+            "sub": "x",
+            "email": "a@b.test",
+            "aud": "authenticated",
+            "iss": ISS,
+            "exp": int(time.time()) + 60,
+        },
+        ec_key,
+        algorithm="ES256",
+        headers={"kid": "k1"},
+    )
+    with pytest.raises(InvalidTokenError):
+        _provider(_jwks_handler(_jwks())).verify(forged)
+
+
+def test_a_small_clock_skew_is_allowed():
+    ahead = int(time.time()) + 2
+    assert _provider(_jwks_handler(_jwks())).verify(_token(iat=ahead)).user_id == "user-1"
+
+
+def test_non_json_ok_reply_is_an_auth_failure():
+    with pytest.raises(InvalidTokenError):
+        _provider(lambda r: httpx.Response(200, text="<html>")).sign_in("a", "b")
+    with pytest.raises(InvalidTokenError):
+        _provider(lambda r: httpx.Response(200, json=["x"])).sign_in("a", "b")
 
 
 def test_jwks_failure_is_a_refusal():
@@ -183,8 +240,34 @@ def test_jwks_failure_is_a_refusal():
         _provider(lambda r: httpx.Response(500)).verify(_token())
 
 
-def test_sign_out_is_a_no_op():
-    assert _provider(lambda r: httpx.Response(500)).sign_out("r") is None
+def test_sign_out_refreshes_then_logs_the_new_session_out():
+    seen = []
+
+    def handler(request):
+        seen.append(
+            (
+                request.url.path,
+                request.url.params.get("scope"),
+                request.headers.get("authorization"),
+            )
+        )
+        if request.url.path.endswith("/token"):
+            return httpx.Response(
+                200, json={"access_token": "NEW", "refresh_token": "R2", "expires_in": 60}
+            )
+        return httpx.Response(204)
+
+    _provider(handler).sign_out("R1")
+    assert seen[-1] == ("/auth/v1/logout", "local", "Bearer NEW")
+
+
+def test_sign_out_survives_a_refused_refresh_and_an_outage():
+    assert _provider(lambda r: httpx.Response(400)).sign_out("r") is None
+
+    def boom(request):
+        raise httpx.ConnectError("down")
+
+    assert _provider(boom).sign_out("r") is None
 
 
 def test_settings_default_to_local_and_load_block(tmp_path):
@@ -196,7 +279,10 @@ def test_settings_default_to_local_and_load_block(tmp_path):
 
 
 def test_factory_builds_each_provider_and_refuses_bad_config(tmp_path):
-    assert build_identity_provider(AuthSettings(), tmp_path).name == "local"
+    local = build_identity_provider(AuthSettings(), tmp_path, session_factory=lambda: None)
+    assert local.name == "local"
+    with pytest.raises(AuthConfigError):
+        build_identity_provider(AuthSettings(), tmp_path)
     sb = AuthSettings(provider="supabase", supabase=SupabaseSettings(url=URL))
     assert build_identity_provider(sb, tmp_path, env={"SUPABASE_ANON_KEY": "k"}).name == "supabase"
     with pytest.raises(AuthConfigError):

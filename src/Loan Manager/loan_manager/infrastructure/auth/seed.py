@@ -15,10 +15,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from loan_manager.application.interfaces.identity import Membership, Role
-from loan_manager.infrastructure.auth.local_provider import LocalIdentityProvider
+from loan_manager.infrastructure.auth.local_provider import (
+    MIN_PASSWORD_LENGTH,
+    LocalIdentityProvider,
+)
 from loan_manager.infrastructure.auth.membership_repo import SqlAlchemyMembershipRepository
 
-MIN_PASSWORD_LENGTH = 12
 ACCOUNTS: tuple[tuple[Role, str], ...] = (
     (Role.OWNER, "owner@finhive.local"),
     (Role.BOOKKEEPER, "bookkeeper@finhive.local"),
@@ -38,8 +40,15 @@ def seed(
     org_id, org_name = existing if existing else (str(uuid.uuid4()), org_name)
     created: list[str] = []
     for role, email in ACCOUNTS:
-        if provider._find(email) is not None:
-            out(f"{email}: exists, skipped")
+        existing_id = provider.user_id_for(email)
+        if existing_id is not None:
+            # The accounts file lives under DATA_DIR but memberships follow the
+            # ledger (FINHIVE_DB_PATH): a second ledger may lack the membership.
+            if memberships.for_user(existing_id) is None:
+                memberships.add(Membership(existing_id, org_id, org_name, role, True))
+                out(f"{email}: exists, membership added as {role.value}")
+            else:
+                out(f"{email}: exists, skipped")
             continue
         while True:
             password = ask_password(f"Password for {email} ({role.value}): ")
@@ -71,8 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     engine = create_sqlite_engine(Path(config.DB_PATH))
     upgrade_to_head(engine)
-    repo = SqlAlchemyMembershipRepository(sessionmaker(bind=engine, expire_on_commit=False))
-    provider = LocalIdentityProvider(Path(config.DATA_DIR) / "auth")
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    repo = SqlAlchemyMembershipRepository(sessions)
+    provider = LocalIdentityProvider(Path(config.DATA_DIR) / "auth", sessions)
     seed(provider, repo, getpass.getpass, org_name=args.org_name)
     return 0
 

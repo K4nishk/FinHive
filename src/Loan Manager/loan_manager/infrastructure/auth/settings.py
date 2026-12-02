@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
 from loan_manager.application.interfaces.identity import IdentityProvider
 
@@ -40,13 +41,18 @@ def load_auth_settings(path: Path) -> AuthSettings:
 
 
 def build_identity_provider(
-    settings: AuthSettings, data_dir: Path, env: Mapping[str, str] | None = None
+    settings: AuthSettings,
+    data_dir: Path,
+    env: Mapping[str, str] | None = None,
+    session_factory: Callable[[], Session] | None = None,
 ) -> IdentityProvider:
     env = os.environ if env is None else env
     if settings.provider == "local":
         from loan_manager.infrastructure.auth.local_provider import LocalIdentityProvider
 
-        return LocalIdentityProvider(Path(data_dir) / "auth")
+        if session_factory is None:
+            raise AuthConfigError("the local provider needs a ledger session factory")
+        return LocalIdentityProvider(Path(data_dir) / "auth", session_factory)
     if settings.provider == "supabase":
         from loan_manager.infrastructure.auth.supabase_provider import SupabaseIdentityProvider
 

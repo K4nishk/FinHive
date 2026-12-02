@@ -7,6 +7,7 @@ OWASP API2 (authentication), API5 (function-level authorisation) and ASI03
 from __future__ import annotations
 
 import secrets
+import time
 from typing import Annotated
 
 import jwt
@@ -135,6 +136,7 @@ def test_refresh_token_reuse_is_refused(stack):
 
     tokens = stack.provider.sign_in(EMAILS[Role.OWNER], stack.passwords[Role.OWNER])
     stack.provider.refresh(tokens.refresh_token)
+    stack.provider._now = lambda: time.time() + 11  # past the 10 s reuse grace
     with pytest.raises(InvalidTokenError):
         stack.provider.refresh(tokens.refresh_token)
 

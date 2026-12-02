@@ -31,16 +31,14 @@ class SqlAlchemyMembershipRepository:
         self._session_factory = session_factory
 
     def for_user(self, user_id: str) -> Membership | None:
-        """The user's active membership if there is one, else any row, else None.
-        The caller checks `active`."""
+        """The user's membership, or None. One row per user until multi-org exists:
+        a user with several rows gets None (fail closed), never a pick among them."""
         session = self._session_factory()
         try:
             rows = session.scalars(
-                select(MembershipModel)
-                .where(MembershipModel.user_id == user_id)
-                .order_by(MembershipModel.active.desc(), MembershipModel.org_id)
+                select(MembershipModel).where(MembershipModel.user_id == user_id)
             ).all()
-            return _to_membership(rows[0]) if rows else None
+            return _to_membership(rows[0]) if len(rows) == 1 else None
         finally:
             session.close()
 
@@ -60,8 +58,10 @@ class SqlAlchemyMembershipRepository:
         """Insert a membership. Refuses a duplicate (user_id, org_id)."""
         session = self._session_factory()
         try:
-            if session.get(MembershipModel, (membership.user_id, membership.org_id)) is not None:
-                raise ValueError("membership already exists")
+            if session.scalars(
+                select(MembershipModel).where(MembershipModel.user_id == membership.user_id)
+            ).first():
+                raise ValueError("user already has a membership")
             now = _now()
             session.add(
                 MembershipModel(

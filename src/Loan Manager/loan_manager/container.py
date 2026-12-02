@@ -135,8 +135,16 @@ class Container:
                 load_auth_settings,
             )
 
+            settings = load_auth_settings(config.SETTINGS_FILE)
+            sessions = None
+            if settings.provider == "local":
+                # The local provider keeps refresh tokens in the ledger.
+                from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+                upgrade_to_head(DatabaseSession.get_engine())
+                sessions = DatabaseSession.get_session
             provider = build_identity_provider(
-                load_auth_settings(config.SETTINGS_FILE), config.DATA_DIR
+                settings, config.DATA_DIR, session_factory=sessions
             )
             self._identity_provider_instance = provider
         return provider

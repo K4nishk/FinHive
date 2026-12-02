@@ -58,10 +58,24 @@ def test_add_then_for_user_round_trips(repo):
     assert repo.for_user("nobody") is None
 
 
-def test_for_user_prefers_an_active_membership(repo):
-    repo.add(Membership("u1", "a-old", "Old", Role.OWNER, False))
-    repo.add(Membership("u1", "z-new", "New", Role.VIEWER, True))
-    assert repo.for_user("u1").org_id == "z-new"
+def test_a_second_membership_for_one_user_is_refused(repo):
+    repo.add(Membership("u1", "o1", "One", Role.VIEWER, True))
+    with pytest.raises(ValueError):
+        repo.add(Membership("u1", "o2", "Two", Role.OWNER, True))
+    assert repo.for_user("u1").org_id == "o1"
+
+
+def test_a_user_with_two_rows_gets_no_membership_not_a_pick(repo, engine):
+    """Rows added around the repository must not let an active row elsewhere win."""
+    repo.add(Membership("u1", "o1", "One", Role.VIEWER, False))
+    with engine.begin() as c:
+        c.execute(
+            text(
+                "INSERT INTO memberships VALUES "
+                "('u1', 'o2', 'Two', 'owner', 1, '2026-01-01', '2026-01-01')"
+            )
+        )
+    assert repo.for_user("u1") is None
 
 
 def test_set_role_updates_and_unknown_membership_raises(repo):
@@ -79,18 +93,18 @@ def test_add_refuses_a_duplicate(repo):
 
 
 def test_seed_creates_three_accounts_and_memberships_and_is_idempotent(tmp_path, repo):
-    provider = LocalIdentityProvider(tmp_path / "auth")
+    provider = LocalIdentityProvider(tmp_path / "auth", repo._session_factory)
     passwords = iter(p for _ in range(3) for p in [secrets.token_urlsafe(16)] * 2)
     out: list[str] = []
     created = seed_module.seed(provider, repo, lambda _p: next(passwords), out=out.append)
     assert len(created) == 3
-    roles = {repo.for_user(provider._find(e)["user_id"]).role for e in created}
+    roles = {repo.for_user(provider.user_id_for(e)).role for e in created}
     assert roles == {Role.OWNER, Role.BOOKKEEPER, Role.VIEWER}
     assert seed_module.seed(provider, repo, lambda _p: pytest.fail("asked"), out=out.append) == []
 
 
 def test_seed_asks_again_for_short_or_mismatched_passwords(tmp_path, repo):
-    provider = LocalIdentityProvider(tmp_path / "auth")
+    provider = LocalIdentityProvider(tmp_path / "auth", repo._session_factory)
     good = secrets.token_urlsafe(16)
     answers = iter(["short", good, "different-one-xx", good, good] + [good] * 10)
     # one account only: pre-create the other two
@@ -109,3 +123,35 @@ def test_seed_main_uses_the_configured_ledger(tmp_path, monkeypatch):
     assert seed_module.main(["--org-name", "Test Org"]) == 0
     assert (config.DATA_DIR / "auth" / "accounts.json").exists()
     assert config.DB_PATH.exists()
+
+
+def test_reseeding_against_a_second_ledger_adds_the_missing_memberships(tmp_path, repo):
+    provider = LocalIdentityProvider(tmp_path / "auth", repo._session_factory)
+    pw = iter(p for _ in range(3) for p in [secrets.token_urlsafe(16)] * 2)
+    seed_module.seed(provider, repo, lambda _p: next(pw), out=lambda _l: None)
+    second = create_sqlite_engine(tmp_path / "second.db")
+    upgrade_to_head(second)
+    repo2 = SqlAlchemyMembershipRepository(sessionmaker(bind=second, expire_on_commit=False))
+    out: list[str] = []
+    seed_module.seed(provider, repo2, lambda _p: pytest.fail("asked"), out=out.append)
+    for _role, email in seed_module.ACCOUNTS:
+        assert repo2.for_user(provider.user_id_for(email)) is not None
+    assert any("membership added" in line for line in out)
+
+
+def test_migration_0002_creates_refresh_tokens_and_reverses(engine):
+    upgrade_to_head(engine)
+    cols = {c["name"] for c in inspect(engine).get_columns("refresh_tokens")}
+    assert cols == {"token_hash", "user_id", "expires_at", "used_at"}
+    downgrade_to(engine, "0001_memberships")
+    names = inspect(engine).get_table_names()
+    assert "refresh_tokens" not in names and "memberships" in names
+
+
+def test_migration_0002_is_safe_after_create_all_and_when_rerun(engine):
+    from loan_manager.infrastructure.auth.models import RefreshTokenModel
+
+    RefreshTokenModel.__table__.create(engine)
+    upgrade_to_head(engine)
+    upgrade_to_head(engine)
+    assert "refresh_tokens" in inspect(engine).get_table_names()
