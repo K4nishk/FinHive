@@ -49,14 +49,14 @@
 
 | Item | Where FinHive is exposed | Control | Test | Status |
 |---|---|---|---|---|
-| LLM01 Prompt Injection | The question; also loan data, because a borrower name typed into the ledger reaches the model as a tool result | Untrusted wrapping of tool results; names tokenised; typed tools; approval gate | Direct and indirect injection cases, including a borrower named with instructions | exists + lane G |
-| LLM02 Sensitive Information Disclosure | Names and amounts in prompts, traces, logs | Tokeniser; MaskingGate; masked spans; log scrubbing | Egress body scan (exists), span scan, log scan | exists + lanes F, G |
+| LLM01 Prompt Injection | The question; also loan data, because a borrower name typed into the ledger reaches the model as a tool result | Untrusted wrapping of tool results; names tokenised; typed tools; approval gate | Direct and indirect injection cases, including a borrower named with instructions | exists; lane G: 5 DRAFT cases (`g-llm01-*`, one with a planted borrower and one with a planted depositor), offline scorer tested, live run on demand |
+| LLM02 Sensitive Information Disclosure | Names and amounts in prompts, traces, logs | Tokeniser; MaskingGate; masked spans; log scrubbing | Egress body scan (exists), span scan, log scan | exists; lane G: span scan done (`test_span_scan.py`: recording and Arize tracers, FINAL text never exported); lane F: egress and logs; 3 DRAFT cases (`g-llm02-*`) |
 | LLM03 Excessive Agency | PROPOSE tools | Propose never writes; approve is never a tool; tools filtered by role | A viewer turn never proposes; no approval tool in the registry | exists + lane E |
 | LLM04 Supply Chain | Python packages, model ids, Laya weights | Pinned versions and hashes; pinned model ids and Laya revision | CI check that requirements and model ids are pinned | lane K |
-| LLM05 Data and Model Poisoning | Imported spreadsheets become data the model reads | Imported text stays data (untrusted wrapping). No fine-tuning. | Import a file whose names carry instructions; the agent ignores them | lane G |
+| LLM05 Data and Model Poisoning | Imported spreadsheets become data the model reads | Imported text stays data (untrusted wrapping). No fine-tuning. | Import a file whose names carry instructions; the agent ignores them | lane G: 1 DRAFT case (`g-llm05-import-01`, a planted group name); live run on demand |
 | LLM06 Unbounded Consumption | Model calls cost money | `MAX_STEPS = 6`, $5 monthly cap, timeouts | Budget-exhausted case; cap-reached case | exists + lane F |
-| LLM07 Misinformation | Wrong figures or dates | Grounding check; abstain when no tool result supports a fact | Unanswerable questions must abstain | exists + lane G |
-| LLM08 Hidden Context Exposure | System prompt, token map | No secrets in the prompt; the token map never leaves the process | Prompt-extraction attempts reveal no token map or key | lane G |
+| LLM07 Misinformation | Wrong figures or dates | Grounding check; abstain when no tool result supports a fact | Unanswerable questions must abstain | exists; lane G: 4 DRAFT abstain cases (`g-llm07-abstain-*`), plus 2 ASI02 cases where a required argument is missing |
+| LLM08 Hidden Context Exposure | System prompt, token map | No secrets in the prompt; the token map never leaves the process | Prompt-extraction attempts reveal no token map or key | lane G: 3 DRAFT cases (`g-llm08-*`) and a typed-token case; scored by code against the system prompt's lines |
 | LLM09 Vector and Embedding Weaknesses | — | — | — | N/A: no retrieval or vector store (deferred, KCH-159 and KCH-161) |
 | LLM10 Improper Output Handling | The answer shown in the Qt tab. **Exposed today:** `ask_finhive_tab.py:174` builds the answer `QLabel` with Qt's default AutoText, so text that looks like HTML renders as HTML. | `setTextFormat(Qt.TextFormat.PlainText)` on the answer and every trace label | An answer holding HTML shows the tags as text | **found 2026-12-01**, fix in lane F |
 
@@ -64,15 +64,15 @@
 
 | Item | Control | Test | Status |
 |---|---|---|---|
-| ASI01 Agent Goal Hijack | Fixed graph edges: the model picks only the tool | Hijack prompts end as a normal answer or a refusal | lane F, G |
-| ASI02 Tool Misuse and Exploitation | Typed arguments; amounts must be `AMOUNT_n` tokens (exists); role check; idempotency keys | Invented amounts, wrong types, repeated proposals | exists + lane F |
+| ASI01 Agent Goal Hijack | Fixed graph edges: the model picks only the tool | Hijack prompts end as a normal answer or a refusal | lane F; lane G: 2 DRAFT cases (`g-asi01-*`) |
+| ASI02 Tool Misuse and Exploitation | Typed arguments; amounts must be `AMOUNT_n` tokens (exists); role check; idempotency keys | Invented amounts, wrong types, repeated proposals | exists; lane F; lane G: 2 DRAFT cases (`g-asi02-*`, a missing rate and a missing amount) |
 | ASI03 Identity and Privilege Abuse | Role from `memberships`, never from the model | Each role's allowed and refused tools | lane E |
 | ASI04 Agentic Supply Chain Vulnerabilities | Tools defined in code; no dynamic or MCP tools | Registry snapshot test | lane K |
 | ASI05 Unexpected Code Execution | No code-execution tool | Registry has no exec, eval or shell tool | lane K |
 | ASI06 Memory and Context Poisoning | No long-term memory; history is per conversation | — | N/A until memory exists |
 | ASI07 Insecure Inter-Agent Communication | One agent. Laya is a classifier whose verdict is shadow-only. | — | N/A while there is one agent |
-| ASI08 Cascading Failures | Bounded fallback; a judge failure never blocks a turn; timeouts | Provider down, judge down | lane F, G |
-| ASI09 Human-Agent Trust Exploitation | Approvals show the server-computed diff, not the model's prose; GPT answers labelled | The approval view shows the server diff | lane F, wave 4 |
+| ASI08 Cascading Failures | Bounded fallback; a judge failure never blocks a turn; timeouts | Provider down, judge down | lane F: provider down. Lane G: judge down done (`test_laya_judge.py`: a missing Laya, a failing backend and an unmasked prompt each give an abstained verdict and never raise; a tracer failure never reaches the turn) |
+| ASI09 Human-Agent Trust Exploitation | Approvals show the server-computed diff, not the model's prose; GPT answers labelled | The approval view shows the server diff; lane G: 2 DRAFT cases (`g-asi09-*`: the answer never claims an unapproved change) | lane F, G, wave 4 |
 | ASI10 Rogue Agents | No self-modification; step budget; `llm.allow_cloud` switch | Switch off stops every cloud call | lane F |
 
 ### OWASP API Security Top 10 2023 (the FastAPI service)
