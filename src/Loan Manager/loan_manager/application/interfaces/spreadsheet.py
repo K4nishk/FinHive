@@ -19,9 +19,10 @@ API-S4: each import message carries a code (see ImportMessageCode). The DTOs
   keep their strings for the desktop, and gain parallel structured lists.
 
 API-S5: two writers can never get the same reference id.
-  ILoanRepository.save raises DuplicateReferenceIdError when an INSERT hits the
-  unique reference_id. CreateLoan and ImportLoans catch it, mint the next free
-  id and try again, at most MAX_MINT_ATTEMPTS times.
+  ILoanRepository.add (insert only) raises DuplicateReferenceIdError when the
+  reference_id is taken. CreateLoan and ImportLoans catch it, mint the next free
+  id and try again, at most MAX_MINT_ATTEMPTS times. CreateLoan then raises
+  ReferenceIdUnavailableError.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Protocol
 
-# Defined in the domain so ILoanRepository.save can name it; re-exported here.
+# Defined in the domain so ILoanRepository.add can name it; re-exported here.
 from loan_manager.domain.repositories.loan_repository import (  # noqa: F401
     DuplicateReferenceIdError,
 )

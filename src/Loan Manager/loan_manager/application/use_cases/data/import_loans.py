@@ -203,14 +203,23 @@ class ImportLoans:
 
     def _save(self, uow, plan: _Plan, existing, today: date, now: datetime) -> None:
         """Save one row. A row without its own id is minted one; if another
-        writer takes that id first, mint the next free one and try again."""
+        writer takes that id first, mint the next free one and try again.
+
+        Only a row whose id already named a loan, and only when the owner
+        chose to overwrite, replaces anything. A new row is inserted, so a
+        loan another writer commits under the same id after the read is a
+        clash that undoes the import, never a silent overwrite (#83)."""
         if plan.reference_id:
-            uow.loans.save(self._loan(plan.row.values, plan.reference_id, existing, today, now))
+            loan = self._loan(plan.row.values, plan.reference_id, existing, today, now)
+            if existing:
+                uow.loans.replace(plan.reference_id, loan)
+            else:
+                uow.loans.add(loan)
             return
         for attempt in range(MAX_MINT_ATTEMPTS):
             ref_id = self._mint_reference_id(uow, today)
             try:
-                uow.loans.save(self._loan(plan.row.values, ref_id, existing, today, now))
+                uow.loans.add(self._loan(plan.row.values, ref_id, existing, today, now))
                 return
             except DuplicateReferenceIdError:
                 if attempt == MAX_MINT_ATTEMPTS - 1:

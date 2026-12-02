@@ -29,6 +29,7 @@ from loan_manager.application.use_cases.data.export_loans import ExportLoans
 from loan_manager.application.use_cases.data.import_loans import ImportLoans
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
+from loan_manager.domain.errors import ReferenceIdUnavailableError
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
@@ -256,33 +257,22 @@ def test_row_level_codes_for_extra_cells_negative_amount_and_repeated_id(uow_fac
 
 class _BlindOnce:
     """Wraps a unit of work so the other writer's row is invisible to the
-    first lookup of `ref` AND to the upsert check inside `save`, as if it
-    had not committed yet. The INSERT then meets the real unique index."""
+    first lookup of `ref`, as if it had not committed yet when the id was
+    minted. The INSERT then meets the real unique index."""
 
     def __init__(self, uow, ref):
         self._uow, self._ref, self._used = uow, ref, False
         self.loan_meta = uow.loan_meta
         self.loans = uow.loans
-        session = uow.session
         real_get = uow.loans.get_by_reference_id
-        real_query = session.query
-        armed = []
 
         def blind_get(ref_id):
             if ref_id == self._ref and not self._used:
                 self._used = True
-                armed.append(1)
                 return None
             return real_get(ref_id)
 
-        def query(*a, **k):
-            if armed:
-                armed.clear()
-                return SimpleNamespace(filter=lambda *_: SimpleNamespace(first=lambda: None))
-            return real_query(*a, **k)
-
         uow.loans.get_by_reference_id = blind_get
-        session.query = query
 
     def __getattr__(self, name):
         return getattr(self._uow, name)
@@ -294,28 +284,17 @@ def _seed(uow_factory, ref="2026_01_001"):
     )
 
 
-def test_repository_save_raises_duplicate_error_on_a_lost_insert_race(uow_factory, db_session):
+def test_repository_add_raises_duplicate_error_on_a_lost_insert_race(uow_factory):
     _seed(uow_factory)
     uow = uow_factory()
     clash = uow.loans.get_by_reference_id("2026_01_001")
     clash.id = None
-    real_query = db_session.query
-    calls = []
-
-    def query(*a, **k):
-        if not calls:
-            calls.append(1)
-            return SimpleNamespace(filter=lambda *_: SimpleNamespace(first=lambda: None))
-        return real_query(*a, **k)
-
-    db_session.query = query
-    try:
-        with pytest.raises(DuplicateReferenceIdError) as err:
-            uow.loans.save(clash)
-    finally:
-        db_session.query = real_query
+    clash.borrower_name = "newcomer"
+    with pytest.raises(DuplicateReferenceIdError) as err:
+        uow.loans.add(clash)
     assert err.value.reference_id == "2026_01_001"
-    assert "seed" not in str(err.value)
+    assert "newcomer" not in str(err.value)
+    assert uow.loans.get_by_reference_id("2026_01_001").borrower_name == "seed"
 
 
 def test_a_real_clash_is_retried_and_earlier_staged_loans_survive(uow_factory):
@@ -336,51 +315,63 @@ def test_a_real_clash_is_retried_and_earlier_staged_loans_survive(uow_factory):
     }
 
 
-def test_create_loan_retries_with_the_next_id_after_duplicate(uow_factory):
-    _seed(uow_factory)  # 2026_01_001 exists, counter is at 1
-    seen = []
+def _clashing_uow(clashes, seen):
+    """A unit of work whose `add` loses the race `clashes` times, then works."""
 
     class Flaky(SqlAlchemyUnitOfWork):
         def __init__(self, session):
             super().__init__(session)
-            real = self.loans.save
+            real = self.loans.add
 
-            def save(loan):
+            def add(loan):
                 seen.append(str(loan.reference_id))
-                if len(seen) == 1:
+                if len(seen) <= clashes:
                     raise DuplicateReferenceIdError(str(loan.reference_id))
                 return real(loan)
 
-            self.loans.save = save
+            self.loans.add = add
 
+    return Flaky
+
+
+def test_create_loan_retries_with_the_next_id_after_duplicate(uow_factory):
+    _seed(uow_factory)  # 2026_01_001 exists, counter is at 1
+    seen = []
     session = uow_factory().session
-    create = CreateLoan(lambda: Flaky(session), ReferenceIdService(), EventBus(), FixedClock(TODAY))
+    flaky = _clashing_uow(1, seen)
+    create = CreateLoan(lambda: flaky(session), ReferenceIdService(), EventBus(), FixedClock(TODAY))
     out = create.execute(_dto("bob"))
     assert seen == ["2026_01_002", "2026_01_003"]
     assert out.reference_id == "2026_01_003"
 
 
-def test_create_loan_gives_up_after_max_attempts(uow_factory):
-    attempts = []
-
-    class Always(SqlAlchemyUnitOfWork):
-        def __init__(self, session):
-            super().__init__(session)
-
-            def save(loan):
-                attempts.append(1)
-                raise DuplicateReferenceIdError(str(loan.reference_id))
-
-            self.loans.save = save
-
+def test_create_loan_succeeds_after_two_clashes(uow_factory):
+    _seed(uow_factory)
+    seen = []
     session = uow_factory().session
+    flaky = _clashing_uow(2, seen)
+    create = CreateLoan(lambda: flaky(session), ReferenceIdService(), EventBus(), FixedClock(TODAY))
+    out = create.execute(_dto("bob"))
+    assert seen == ["2026_01_002", "2026_01_003", "2026_01_004"]
+    assert out.reference_id == "2026_01_004"
+    stored = {str(x.reference_id): x.borrower_name for x in GetAllLoans(uow_factory).execute()}
+    assert stored == {"2026_01_001": "seed", "2026_01_004": "bob"}
+
+
+def test_create_loan_gives_up_after_max_attempts_with_a_domain_error(uow_factory):
+    seen = []
+    session = uow_factory().session
+    always = _clashing_uow(99, seen)
     create = CreateLoan(
-        lambda: Always(session), ReferenceIdService(), EventBus(), FixedClock(TODAY)
+        lambda: always(session), ReferenceIdService(), EventBus(), FixedClock(TODAY)
     )
-    with pytest.raises(DuplicateReferenceIdError):
-        create.execute(_dto())
+    with pytest.raises(ReferenceIdUnavailableError) as err:
+        create.execute(_dto("secret-name"))
     assert MAX_MINT_ATTEMPTS == 3
-    assert len(attempts) == 3
+    assert len(seen) == 3
+    assert err.value.attempts == 3
+    assert "secret-name" not in str(err.value) and "2026_01" not in str(err.value)
+    assert GetAllLoans(uow_factory).execute() == []
 
 
 def test_import_retries_a_minted_id_that_clashes(uow_factory):
@@ -389,15 +380,15 @@ def test_import_retries_a_minted_id_that_clashes(uow_factory):
     class Flaky(SqlAlchemyUnitOfWork):
         def __init__(self, session):
             super().__init__(session)
-            real = self.loans.save
+            real = self.loans.add
 
-            def save(loan):
+            def add(loan):
                 seen.append(str(loan.reference_id))
                 if len(seen) == 1:
                     raise DuplicateReferenceIdError(str(loan.reference_id))
                 return real(loan)
 
-            self.loans.save = save
+            self.loans.add = add
 
     session = uow_factory().session
     uc = ImportLoans(lambda: Flaky(session), CsvImportService(), clock=FixedClock(TODAY))
@@ -411,10 +402,10 @@ def test_import_reports_and_undoes_everything_when_retries_run_out(uow_factory):
         def __init__(self, session):
             super().__init__(session)
 
-            def save(loan):
+            def add(loan):
                 raise DuplicateReferenceIdError(str(loan.reference_id))
 
-            self.loans.save = save
+            self.loans.add = add
 
     session = uow_factory().session
     uc = ImportLoans(lambda: Always(session), CsvImportService(), clock=FixedClock(TODAY))

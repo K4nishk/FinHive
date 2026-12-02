@@ -55,7 +55,7 @@ def _seed_loan(
         created_at=now,
         updated_at=now,
     )
-    uow.loans.save(loan)
+    uow.loans.add(loan)
     return loan
 
 
@@ -816,10 +816,9 @@ class TestApproveCreateReport:
         `report_records.amount`'s `EncryptedRupees` at `uow.reports.save()`
         time in fixture setup itself (one layer too early -- it never
         reaches ApproveReport at all), and a reference_id collision with an
-        existing loan is silently absorbed by `SqlAlchemyLoanRepository.save`
-        being an upsert-by-reference_id (it UPDATEs instead of raising --
-        itself worth a DEBT note, since a real such collision would silently
-        overwrite a stranger's loan rather than fail loudly). Patching
+        existing loan is now retried by `CreateLoan.stage` (#83: `add` is
+        insert-only, so it raises instead of overwriting), not failed
+        outright. Patching
         `stage()` isolates the property actually under test -- ApproveReport
         commits once, atomically -- from both of those unrelated layers.
 
@@ -1008,8 +1007,8 @@ class TestApproveCreateReport:
 
 class TestApproveCreateReportNeverOverwritesAnExistingLoan:
     """KCH-242 review cycle 1 (BLOCKER): `CreateLoan.stage` mints a
-    reference_id from the `loan_meta` counter, but `SqlAlchemyLoanRepository
-    .save()` upserts BY reference_id. `ImportLoans.commit()` never bumps
+    reference_id from the `loan_meta` counter, and (before #83) `SqlAlchemyLoanRepository
+    .save()` upserted BY reference_id. `ImportLoans.commit()` never bumps
     `loan_meta` for a CSV row that already carries its own reference_id, so
     the counter can lag behind a loan that already exists under the very id
     `stage()` would otherwise mint next -- an approval then silently

@@ -13,6 +13,7 @@ from loan_manager.domain.errors import DataUnreadableError
 from loan_manager.domain.repositories.loan_repository import (
     DuplicateReferenceIdError,
     ILoanRepository,
+    LoanNotFoundError,
 )
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
@@ -138,44 +139,70 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         models = query.all()
         return [loan_model_to_entity(m) for m in models]
 
-    def save(self, loan: Loan) -> Loan:
-        """Upsert by reference_id — if exists update, else insert."""
+    def add(self, loan: Loan) -> Loan:
+        """Insert a new loan. Never updates an existing row."""
+        if loan.id is not None:
+            raise ValueError("add() takes a loan that has no id yet; use update()")
         ref_id_str = str(loan.reference_id)
-        existing = (
+        model = loan_entity_to_model(loan)
+        # A SAVEPOINT, so a lost race undoes this INSERT only and the
+        # rows already staged in the unit of work survive. On SQLite this
+        # is only safe because the engine begins its own transactions:
+        # see session.configure_sqlite_transactions.
+        #
+        # There is no lookup first: the unique reference_id decides, so a
+        # loan another writer committed between the caller's read and this
+        # INSERT is reported as a clash, never overwritten.
+        try:
+            with self._session.begin_nested():
+                self._session.add(model)
+                self._session.flush()
+        except IntegrityError as exc:
+            if not self._is_reference_id_clash(exc):
+                raise
+            raise DuplicateReferenceIdError(ref_id_str) from None
+        return loan_model_to_entity(model)
+
+    def update(self, loan: Loan) -> Loan:
+        """Update the loan whose database id is `loan.id`. The reference id
+        is the loan's name, not a field to change, so it is left as stored."""
+        model = None
+        if loan.id is not None:
+            model = (
+                self._session.query(LoanModel)
+                .filter(LoanModel.id == loan.id)
+                .first()
+            )
+        if model is None:
+            raise LoanNotFoundError(loan.id)
+        return self._write_fields(model, loan)
+
+    def replace(self, reference_id: str, loan: Loan) -> Loan:
+        """Overwrite the loan that holds `reference_id` (the import's
+        owner-approved overwrite)."""
+        model = (
             self._session.query(LoanModel)
-            .filter(LoanModel.reference_id == ref_id_str)
+            .filter(LoanModel.reference_id == reference_id)
             .first()
         )
+        if model is None or (loan.id is not None and loan.id != model.id):
+            raise LoanNotFoundError(reference_id)
+        return self._write_fields(model, loan)
 
-        if existing:
-            existing.borrower_name = loan.borrower_name
-            existing.borrower_group = loan.borrower_group
-            existing.depositor_name = loan.depositor_name
-            existing.depositor_group = loan.depositor_group
-            existing.amount = int(loan.amount)
-            existing.giving_date = loan.giving_date
-            existing.due_period = loan.due_period
-            existing.due_date = loan.due_date
-            existing.status = loan.status.value
-            existing.is_active = loan.is_active
-            existing.updated_at = loan.updated_at
-            self._session.flush()
-            return loan_model_to_entity(existing)
-        else:
-            model = loan_entity_to_model(loan)
-            # A SAVEPOINT, so a lost race undoes this INSERT only and the
-            # rows already staged in the unit of work survive. On SQLite this
-            # is only safe because the engine begins its own transactions:
-            # see session.configure_sqlite_transactions.
-            try:
-                with self._session.begin_nested():
-                    self._session.add(model)
-                    self._session.flush()
-            except IntegrityError as exc:
-                if not self._is_reference_id_clash(exc):
-                    raise
-                raise DuplicateReferenceIdError(ref_id_str) from None
-            return loan_model_to_entity(model)
+    def _write_fields(self, model: LoanModel, loan: Loan) -> Loan:
+        model.borrower_name = loan.borrower_name
+        model.borrower_group = loan.borrower_group
+        model.depositor_name = loan.depositor_name
+        model.depositor_group = loan.depositor_group
+        model.amount = int(loan.amount)
+        model.giving_date = loan.giving_date
+        model.due_period = loan.due_period
+        model.due_date = loan.due_date
+        model.status = loan.status.value
+        model.is_active = loan.is_active
+        model.updated_at = loan.updated_at
+        self._session.flush()
+        return loan_model_to_entity(model)
 
     @staticmethod
     def _is_reference_id_clash(exc: IntegrityError) -> bool:
