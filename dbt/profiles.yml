@@ -1,0 +1,21 @@
+# Connection details come from the environment. No value here is a secret and
+# none is a default for a real database. Point these at a DISPOSABLE database
+# (CI's finhive_test service, or a scratch one); `assert_disposable_database`
+# refuses any database whose name does not end in _test, _scratch or _ci.
+#
+#   DBT_PG_HOST, DBT_PG_PORT (5432), DBT_PG_USER, DBT_PG_DB
+#   DBT_ENV_SECRET_PG_PASSWORD   (the DBT_ENV_SECRET_ prefix keeps it out of dbt's logs)
+#   DBT_SCHEMA                   (where dbt writes its models; default dbt_finhive)
+#   FINHIVE_SOURCE_SCHEMA        (where the migrations were applied; default public)
+finhive_contracts:
+  target: ci
+  outputs:
+    ci:
+      type: postgres
+      host: "{{ env_var('DBT_PG_HOST') }}"
+      port: "{{ env_var('DBT_PG_PORT', '5432') | as_number }}"
+      user: "{{ env_var('DBT_PG_USER') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_PG_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_PG_DB') }}"
+      schema: "{{ env_var('DBT_SCHEMA', 'dbt_finhive') }}"
+      threads: 4
