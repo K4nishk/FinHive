@@ -9,6 +9,9 @@ from typing import TYPE_CHECKING
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import (
+    SqlAlchemySpendMeter,
+)
 from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
@@ -83,18 +86,23 @@ class Container:
         return self._key_ring
 
     def get_run_agent_turn(self, llm: LLMPort | None = None) -> RunAgentTurn:
-        """The Ask FinHive turn loop. `llm` is injectable (tests pass a
-        `RecordedFakeLLM`); by default it is the OpenRouter client built from
-        `data/settings.json`. Construction opens no connection -- the first
-        `complete()` call does -- but a missing API key raises
-        `LLMConfigError` here, at construction."""
+        """The Ask FinHive turn graph. `llm` is injectable (tests pass a
+        `RecordedFakeLLM`, or a router); by default it is the model router
+        built from `data/settings.json`: GPT-6 Luna first, GPT-6.1 Sol as the
+        step-up, a disabled home-box route, the masking gate before every
+        route and the monthly spending cap (ARB D-18). Construction opens no
+        connection -- the first `complete()` call does -- but a missing API
+        key raises `LLMConfigError` here, at construction."""
         if llm is None:
-            from loan_manager.infrastructure.llm.openai_compat_client import (
-                OpenAICompatClient,
+            from loan_manager.infrastructure.llm.router_factory import build_router
+            from loan_manager.infrastructure.llm.settings import (
+                load_llm_settings,
+                load_router_settings,
             )
-            from loan_manager.infrastructure.llm.settings import load_llm_settings
 
-            llm = OpenAICompatClient(load_llm_settings())
+            llm = build_router(
+                load_router_settings(), load_llm_settings(), self.get_spend_meter()
+            )
         uow_factory = self.get_uow
 
         def propose_registry_for(*, user_request: str, turn_id: str):
@@ -121,3 +129,48 @@ class Container:
             GetProtectedNames(get_autocomplete, GetPendingReports(uow_factory)),
             new_id=lambda: uuid.uuid4().hex,
         )
+
+    # --- identity (lane E, ARB D-19 item 7) ---------------------------------
+
+    def identity_provider(self):
+        """The sign-in provider `auth.provider` in settings.json selects (default
+        "local"). Built once per Container."""
+        provider = getattr(self, "_identity_provider_instance", None)
+        if provider is None:
+            from loan_manager import config
+            from loan_manager.infrastructure.auth.settings import (
+                build_identity_provider,
+                load_auth_settings,
+            )
+
+            settings = load_auth_settings(config.SETTINGS_FILE)
+            sessions = None
+            if settings.provider == "local":
+                # The local provider keeps refresh tokens in the ledger.
+                from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+                upgrade_to_head(DatabaseSession.get_engine())
+                sessions = DatabaseSession.get_session
+            provider = build_identity_provider(
+                settings, config.DATA_DIR, session_factory=sessions
+            )
+            self._identity_provider_instance = provider
+        return provider
+
+    def memberships(self):
+        """The `memberships` repository. Makes sure the Alembic migration has run."""
+        repo = getattr(self, "_memberships_instance", None)
+        if repo is None:
+            from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+            from loan_manager.infrastructure.auth.membership_repo import (
+                SqlAlchemyMembershipRepository,
+            )
+
+            upgrade_to_head(DatabaseSession.get_engine())
+            repo = SqlAlchemyMembershipRepository(DatabaseSession.get_session)
+            self._memberships_instance = repo
+        return repo
+
+    def get_spend_meter(self) -> SqlAlchemySpendMeter:
+        """Month-to-date cloud spend, from the recorded turns."""
+        return SqlAlchemySpendMeter(DatabaseSession.get_session)

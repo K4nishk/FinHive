@@ -6,6 +6,7 @@ and its replay path runs the real turn against a recorded cassette.
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -280,15 +281,25 @@ def test_live_case_runner_works_end_to_end_against_a_recorded_cassette():
     assert ds.score_case(case, record).passed
 
 
-def test_viewer_runs_are_offered_read_tools_only():
+@pytest.mark.parametrize(
+    "role, offered",
+    [("viewer", ALL_TOOLS - ds.PROPOSE_TOOLS), ("bookkeeper", ALL_TOOLS)],
+)
+def test_the_graph_offers_tools_by_the_cases_role(role, offered):
+    """The runner passes the case's role as a Principal, and the graph (not a
+    stand-in) decides which tools the model is offered. Each case asks for a
+    change, so only the role decides whether PROPOSE tools are offered."""
+    from loan_manager.application.agent.tool_registry import ToolMode
+    from loan_manager.application.agent.turn_mode import turn_mode
+
     seen = {}
 
     class Spy:
         def complete(self, messages, tools=None):
-            seen["names"] = {t["function"]["name"] for t in tools}
+            seen["names"] = {t["function"]["name"] for t in tools or []}
             raise RuntimeError("stop")
 
-    tools = [{"function": {"name": n}} for n in sorted(ALL_TOOLS)]
-    with pytest.raises(RuntimeError):
-        ds.ReadOnlyLLM(Spy()).complete([], tools)
-    assert seen["names"] == ALL_TOOLS - ds.PROPOSE_TOOLS
+    case = next(c for c in CASES if c.role == role and turn_mode(c.question) is ToolMode.PROPOSE)
+    with contextlib.suppress(RuntimeError):  # the spy stops the turn after one call
+        ds.run_live_case(case, Spy())
+    assert seen["names"] == offered

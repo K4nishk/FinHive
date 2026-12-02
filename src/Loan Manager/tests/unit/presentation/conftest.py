@@ -122,9 +122,11 @@ class FakeRunTurn:
     raises: Exception | None = None
     calls: int = 0
     threads: list[int] = field(default_factory=list)
+    principals: list = field(default_factory=list)
 
-    def execute(self, conversation, user_text, emit=lambda e: None) -> TurnResult:
+    def execute(self, conversation, user_text, principal, emit=lambda e: None) -> TurnResult:
         self.calls += 1
+        self.principals.append(principal)
         self.threads.append(threading.get_ident())
         if self.gate is not None:
             assert self.gate.wait(10), "gate never released"

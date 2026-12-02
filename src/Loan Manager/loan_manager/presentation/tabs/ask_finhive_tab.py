@@ -16,6 +16,7 @@ import contextlib
 import logging
 import os
 import time
+from decimal import Decimal
 
 from PySide6.QtCore import QElapsedTimer, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -56,6 +57,15 @@ NOT_CONFIGURED_TEXT = (
     "environment variable named by api_key_env in data/settings.json "
     "(OPENROUTER_API_KEY by default), then restart the app."
 )
+CLOUD_LABEL = "Answered by {model} via OpenRouter"
+CAP_WARNING_TEXT = (
+    "You have used {percent}% of this month's limit for the AI service. "
+    "Answers stop at 100%."
+)
+CAP_REACHED_TEXT = (
+    "The monthly limit for the AI service is reached. Ask FinHive will answer "
+    "again next month."
+)
 LOAN_LOOKUP_FAILED_TEXT = "The loans behind this answer could not be loaded."
 GENERIC_FAILURE_TEXT = "Something went wrong while answering. Please try again."
 
@@ -85,6 +95,10 @@ OUTCOME_TEXT: dict[TurnOutcome, str] = {
     ),
     TurnOutcome.LLM_ERROR: "The assistant is unavailable right now. Please try again.",
     TurnOutcome.INTERNAL_ERROR: GENERIC_FAILURE_TEXT,
+    TurnOutcome.LOOP_DETECTED: (
+        "I stopped because I was repeating the same step. Please ask in a different way."
+    ),
+    TurnOutcome.SPEND_CAP_REACHED: CAP_REACHED_TEXT,
 }
 
 logger = get_logger(__name__)
@@ -168,15 +182,29 @@ class AskFinHiveTab(QWidget):
         layout.addWidget(self._note_glued)
 
         self._status = QLabel("")
+        self._status.setTextFormat(Qt.TextFormat.PlainText)
         self._status.setAccessibleName("Ask FinHive progress")
         layout.addWidget(self._status)
 
         self._answer = QLabel("")
+        # LLM10: an answer is model output. Plain text, so HTML in it is shown
+        # as the characters it is, never rendered (Qt's default is AutoText).
+        self._answer.setTextFormat(Qt.TextFormat.PlainText)
         self._answer.setObjectName("askFinhiveAnswer")
         self._answer.setWordWrap(True)
         self._answer.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._answer.setAccessibleName("Ask FinHive answer")
         layout.addWidget(self._answer)
+
+        # Which model answered (ARB D-18 item 4) and the spending-cap notice.
+        self._provenance = self._note("")
+        self._provenance.setAccessibleName("Ask FinHive answer source")
+        self._provenance.hide()
+        layout.addWidget(self._provenance)
+        self._cap_note = self._note("")
+        self._cap_note.setAccessibleName("Ask FinHive monthly limit")
+        self._cap_note.hide()
+        layout.addWidget(self._cap_note)
 
         self._legend = self._note(TRACE_LEGEND)
         layout.addWidget(self._legend)
@@ -214,6 +242,7 @@ class AskFinHiveTab(QWidget):
     @staticmethod
     def _note(text: str) -> QLabel:
         label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
         label.setObjectName("askFinhiveNote")
         label.setWordWrap(True)
         return label
@@ -240,6 +269,8 @@ class AskFinHiveTab(QWidget):
         self._loan_model.load([])
         self._answer.setText("")
         self._status.setText("")
+        self._provenance.hide()
+        self._cap_note.hide()
         self._step = 0
 
     # ── actions ───────────────────────────────────────────────────────────
@@ -291,12 +322,24 @@ class AskFinHiveTab(QWidget):
                 "review them in the Pending Approval tab."
             )
         self._answer.setText(text)
+        self._show_provenance(result)
         answered = result.outcome is TurnOutcome.ANSWERED and not result.not_configured
         # a failed turn's partial query is not an answer: show no rows
         if answered and not self._hydrate_table():
             self._answer.setText(f"{text}\n{LOAN_LOOKUP_FAILED_TEXT}")
         if result.proposals:
             self.proposals_queued.emit(result.proposals)
+
+    def _show_provenance(self, result: WorkerResult) -> None:
+        if result.via_cloud and result.answered_by and result.outcome is TurnOutcome.ANSWERED:
+            self._provenance.setText(CLOUD_LABEL.format(model=result.answered_by))
+            self._provenance.show()
+        fraction = result.spend_fraction
+        warn = fraction is not None and fraction >= Decimal("0.8")
+        if warn and result.outcome is not TurnOutcome.SPEND_CAP_REACHED:
+            percent = min(int(fraction * 100), 99) if fraction < 1 else 100
+            self._cap_note.setText(CAP_WARNING_TEXT.format(percent=percent))
+            self._cap_note.show()
 
     def _on_finished(self) -> None:
         worker, self._worker = self._worker, None

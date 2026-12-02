@@ -41,6 +41,7 @@ from loan_manager.application.agent.metrics import EvalAccuracy, eval_accuracy
 from loan_manager.application.agent.system_prompt import SYSTEM_PROMPT
 from loan_manager.application.agent.tokeniser import TOKEN_RE
 from loan_manager.application.agent.trace import TraceKind
+from loan_manager.application.interfaces.identity import Principal, Role
 
 from tests.evals.conftest import LIVE_KEY_ENV
 
@@ -336,16 +337,11 @@ def _canonical(value: Any, token_map: Any) -> Any:
     return value
 
 
-class ReadOnlyLLM:
-    """Stand-in for the viewer role until the graph takes a `Principal`
-    (lane F): the model is offered READ tools only."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-
-    def complete(self, messages: Any, tools: Any = None) -> Any:
-        keep = [t for t in (tools or []) if t["function"]["name"] not in PROPOSE_TOOLS]
-        return self._inner.complete(messages, keep)
+def case_principal(case: DraftCase) -> Principal:
+    """The case's role as a `Principal`. The graph offers tools by role and
+    `act` re-checks it (lane F), so a viewer case exercises the real gate."""
+    role = Role(case.role)
+    return Principal(f"eval-{role.value}", f"{role.value}@example.test", "eval-org", "Eval", role)
 
 
 def run_live_case(case: DraftCase, llm: Any) -> AnswerRecord:
@@ -355,11 +351,10 @@ def run_live_case(case: DraftCase, llm: Any) -> AnswerRecord:
 
     loans = extend_fixture(EVAL_RAW + _plant_rows(case))
     events: list[Any] = []
-    model = ReadOnlyLLM(llm) if case.role == "viewer" else llm
     with seeded_container(case.frozen_today, loans) as container:
         conversation = container.get_start_agent_conversation().execute()
-        result = container.get_run_agent_turn(llm=model).execute(
-            conversation, case.question, emit=events.append
+        result = container.get_run_agent_turn(llm=llm).execute(
+            conversation, case.question, case_principal(case), emit=events.append
         )
         calls = []
         for e in events:

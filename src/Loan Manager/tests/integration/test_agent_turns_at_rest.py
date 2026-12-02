@@ -30,7 +30,7 @@ from tests.integration.test_encryption_at_rest import (
     _string_needles,
     needs_crypto,
 )
-from tests.unit.application.agent.test_run_agent_turn import _no_propose, _rec, make_rig
+from tests.unit.application.agent.test_run_agent_turn import OWNER, _no_propose, _rec, make_rig
 
 pytestmark = needs_crypto
 
@@ -127,7 +127,7 @@ def test_a_full_agent_turn_leaves_no_plaintext_on_disk(wal_db) -> None:
     uc = RunAgentTurn(rig.llm, rig.uc._read_registry, _no_propose, recorder=recorder,
                       new_id=lambda: "turn-e2e")
 
-    result = uc.execute(rig.conv, USER_TEXT)
+    result = uc.execute(rig.conv, USER_TEXT, OWNER)
 
     assert result.outcome is TurnOutcome.ANSWERED
     assert result.text == "Anil Kumar's loan of ₹1,50,000.00 is overdue"  # rehydrated
