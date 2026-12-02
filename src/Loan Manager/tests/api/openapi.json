@@ -41,6 +41,16 @@
               }
             }
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -60,16 +70,6 @@
               }
             },
             "description": "Forbidden"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         }
       }
@@ -92,6 +92,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -99,18 +109,34 @@
   },
   "components": {
     "schemas": {
-      "HTTPValidationError": {
+      "FieldProblem": {
         "properties": {
-          "detail": {
+          "loc": {
             "items": {
-              "$ref": "#/components/schemas/ValidationError"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
             },
             "type": "array",
-            "title": "Detail"
+            "title": "Loc"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "required": [
+          "loc",
+          "code"
+        ],
+        "title": "FieldProblem",
+        "description": "One rejected field in a 422 body. `loc` says where (`[\"query\", \"amount\"]`), `code` says\nwhy, in pydantic's stable error-type words (`int_parsing`, `missing`). Neither ever holds\nthe rejected value."
       },
       "HealthResponse": {
         "properties": {
@@ -198,6 +224,20 @@
               }
             ],
             "title": "Detail"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldProblem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
           }
         },
         "type": "object",
@@ -207,7 +247,7 @@
           "code"
         ],
         "title": "Problem",
-        "description": "Every error body (RFC 9457, application/problem+json). `code` is stable and\nis what clients branch on. `detail` never holds a name, a group or an amount."
+        "description": "Every error body (RFC 9457, application/problem+json). `code` is stable and\nis what clients branch on. `detail` never holds a name, a group or an amount.\n`errors` is an RFC 9457 extension member, present on a 422 only (an empty one is left out\nof the body, so older bodies keep their shape)."
       },
       "Role": {
         "type": "string",
@@ -217,46 +257,6 @@
           "owner"
         ],
         "title": "Role"
-      },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "type": "array",
-            "title": "Location"
-          },
-          "msg": {
-            "type": "string",
-            "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
-          }
-        },
-        "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError"
       }
     }
   }

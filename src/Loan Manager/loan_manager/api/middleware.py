@@ -1,0 +1,138 @@
+"""One pure-ASGI middleware around every HTTP request (wave 2, lane P).
+
+It does three jobs, in one place so no response can skip any of them:
+
+1. Headers on EVERY response (also errors and the docs): `X-Content-Type-Options: nosniff`
+   and `Cache-Control: no-store` (identity and loan data must not sit in a cache).
+2. An unhandled error becomes a 500 problem body with the exception TYPE name only. It is
+   answered here, not by Starlette's outer handler, so the headers are on it. The log line
+   names the type, the route template and the code locations, never `str(exc)`.
+3. One metric per request, through the metrics sink on `app.state.metrics` (lane I's store).
+   The key is the route TEMPLATE (`GET /api/loans/{ref}`), never the raw path, so a name or a
+   reference id in a URL cannot reach a metric. Outcome: 2xx and 3xx `ok`, 4xx `refused`
+   (counted apart from failures), 5xx and unhandled `error`.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+import traceback
+from collections.abc import Awaitable, Callable, MutableMapping
+from typing import Any
+
+from loan_manager.api.errors import unhandled_problem
+from loan_manager.application.interfaces.metrics import (
+    OUTCOME_ERROR,
+    OUTCOME_OK,
+    OUTCOME_REFUSED,
+)
+
+logger = logging.getLogger(__name__)
+
+# The ASGI shapes, spelled out here so the API does not import starlette.types directly
+# (starlette is FastAPI's own dependency, not a requirement of this project).
+Scope = MutableMapping[str, Any]
+Message = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+}
+
+KNOWN_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+UNMATCHED = "<unmatched>"  # a request no route matched: its path is attacker text, so unkeyed
+OTHER_METHOD = "OTHER"
+
+
+def endpoint_key(scope: Scope) -> str:
+    """`GET /api/loans/{ref}` for a matched route, `<unmatched>` for a 404. The method of a
+    matched route is bounded to the standard verbs so a made-up verb cannot mint new keys."""
+    route = scope.get("route")
+    template = getattr(route, "path_format", None) or getattr(route, "path", None)
+    if not template:
+        return UNMATCHED
+    method = scope.get("method", "")
+    return f"{method if method in KNOWN_METHODS else OTHER_METHOD} {template}"
+
+
+def outcome_for(status: int | None) -> str:
+    if status is None or status >= 500:
+        return OUTCOME_ERROR
+    return OUTCOME_REFUSED if status >= 400 else OUTCOME_OK
+
+
+def _with_security_headers(raw: Any) -> list[tuple[bytes, bytes]]:
+    """The response's raw ASGI headers with ours set (ours replace any the route set)."""
+    ours = {
+        name.lower().encode("latin-1"): value.encode("latin-1")
+        for name, value in SECURITY_HEADERS.items()
+    }
+    kept = [(k, v) for k, v in raw if k.lower() not in ours]
+    return kept + list(ours.items())
+
+
+def _frames(exc: BaseException, limit: int = 4) -> str:
+    """`file.py:12 in func` for the last frames of our own code: where it broke, with no
+    message and no source text (a source line can hold a value)."""
+    own = [f for f in traceback.extract_tb(exc.__traceback__) if "site-packages" not in f.filename]
+    frames = own[-limit:]
+    return "; ".join(f"{os.path.basename(f.filename)}:{f.lineno} in {f.name}" for f in frames)
+
+
+class ApiPlatformMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started_at = time.perf_counter()
+        status: int | None = None
+        error_type: str | None = None
+        response_started = False
+
+        async def send_with_headers(message: Message) -> None:
+            nonlocal status, response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                status = message["status"]
+                message["headers"] = _with_security_headers(message.get("headers", ()))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception as exc:  # noqa: BLE001 - answered below, never shown to the client
+            error_type = type(exc).__name__
+            logger.error("unhandled %s in %s (%s)", error_type, endpoint_key(scope), _frames(exc))
+            if response_started:
+                self._record(scope, status, error_type, started_at)
+                raise
+            await unhandled_problem(exc)(scope, receive, send_with_headers)
+        self._record(scope, status, error_type, started_at)
+
+    @staticmethod
+    def _record(
+        scope: Scope, status: int | None, error_type: str | None, started_at: float
+    ) -> None:
+        """Never raises: a metrics fault must not change a response."""
+        try:
+            app: Any = scope.get("app")
+            sink = getattr(getattr(app, "state", None), "metrics", None)
+            if sink is None:
+                return
+            outcome = OUTCOME_ERROR if error_type else outcome_for(status)
+            sink.record_use_case(
+                endpoint_key(scope),
+                round((time.perf_counter() - started_at) * 1000),
+                outcome,
+                error_type,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("request metric not recorded: %s", type(exc).__name__)

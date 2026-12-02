@@ -1,0 +1,76 @@
+"""Dependencies routes share: the Container, the signed-in principal, role checks, cursors.
+
+The role always comes from the `memberships` table (rule 8), never from a token claim.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated, Any
+
+from fastapi import Depends, Header, Request
+
+from loan_manager.api.paging import CursorCodec
+from loan_manager.application.interfaces.identity import (
+    InvalidTokenError,
+    NoMembershipError,
+    Principal,
+    Role,
+    require,
+)
+
+
+def get_container(request: Request) -> Any:
+    """The desktop's DI Container, put on app.state by create_app (or its lifespan)."""
+    container = getattr(request.app.state, "container", None)
+    if container is None:
+        # Only a request that arrives before the lifespan has run (a test that skipped it).
+        raise RuntimeError("the API container is not built yet")
+    return container
+
+
+ContainerDep = Annotated[Any, Depends(get_container)]
+
+
+def get_cursor_codec(request: Request) -> CursorCodec:
+    return request.app.state.cursor_codec
+
+
+CursorCodecDep = Annotated[CursorCodec, Depends(get_cursor_codec)]
+
+
+def get_principal(
+    container: ContainerDep,
+    authorization: Annotated[str | None, Header()] = None,
+) -> Principal:
+    """Bearer token -> IdentityProvider.verify -> MembershipRepository.for_user -> Principal."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise InvalidTokenError("missing bearer token")
+    identity = container.identity_provider().verify(authorization[7:].strip())
+    membership = container.memberships().for_user(identity.user_id)
+    if membership is None or not membership.active:
+        raise NoMembershipError(identity.user_id)
+    return Principal(
+        user_id=identity.user_id,
+        email=identity.email,
+        org_id=membership.org_id,
+        org_name=membership.org_name,
+        role=membership.role,
+    )
+
+
+PrincipalDep = Annotated[Principal, Depends(get_principal)]
+
+
+def require_role(minimum: Role) -> Callable[..., Principal]:
+    """Route dependency, used as `Annotated[Principal, Depends(require_role(Role.OWNER))]`."""
+
+    def dependency(principal: PrincipalDep) -> Principal:
+        require(principal, minimum)
+        return principal
+
+    return dependency
+
+
+OwnerDep = Annotated[Principal, Depends(require_role(Role.OWNER))]
+BookkeeperDep = Annotated[Principal, Depends(require_role(Role.BOOKKEEPER))]

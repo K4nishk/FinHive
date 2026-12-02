@@ -25,7 +25,7 @@ def test_every_named_test_really_ran_and_passed_and_every_gap_is_an_xfail():
     ct.find_problems(DOC_TEXT)  # fills the result cache
     named = [i for r in rows for i in r.test_ids]
     gaps = [i for r in rows for i in r.gap_ids]
-    assert len(named) > 60 and len(gaps) == 5
+    assert len(named) > 60 and gaps == []  # lane P closed lane K's five gaps (wave 2)
     assert all(set(ct._RESULTS[i]) == {"passed"} for i in named)
     assert all(set(ct._RESULTS[i]) == {"xfail"} for i in gaps)
 
@@ -101,7 +101,7 @@ def test_a_skipped_test_does_not_count():
 
 
 def test_an_xfail_counts_only_as_a_labelled_open_gap():
-    gap = "tests/security/test_api_owasp.py::test_gap_every_route_lives_under_api"
+    gap = "tests/security/test_gap_fixture.py::test_gap_fixture_that_stays_open"
     plain = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", f"`{gap}`"))
     assert any("is a gap test; list it after 'Open gaps:'" in p for p in plain)
     assert any("must pass; it ran as ['xfail']" in p for p in plain)

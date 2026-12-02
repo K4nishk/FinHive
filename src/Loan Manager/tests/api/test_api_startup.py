@@ -1,0 +1,297 @@
+"""Wave 2, lane P (KCH-102): the API starts as a service (scope items 1 and 2).
+
+`uvicorn loan_manager.api.app:app` must start against a throwaway ledger and answer
+/api/admin/health; a failed ledger upgrade must stop start-up so that nothing serves.
+The server is the real uvicorn on a free loopback port, run in a thread of this process
+(conftest has already pointed every data path at tmp_path).
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import loan_manager.api.lifecycle as lifecycle
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from loan_manager import config
+from loan_manager.api.app import create_app
+from loan_manager.api.lifecycle import StartupError
+from loan_manager.container import Container
+from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import SqlAlchemyMetricsStore
+from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
+from sqlalchemy import inspect
+
+SRC_DIR = Path(__file__).resolve().parents[2]
+TARGET = "loan_manager.api.app:app"
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _listening(port: int) -> bool:
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+    except OSError:
+        return False
+    return True
+
+
+class _Running:
+    """The real uvicorn server, started the way the launchers start it."""
+
+    def __init__(self) -> None:
+        self.port = _free_port()
+        self.server = uvicorn.Server(
+            uvicorn.Config(
+                TARGET, host="127.0.0.1", port=self.port, log_level="warning", access_log=False
+            )
+        )
+        self.exit_code: int | str | None = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        try:
+            self.server.run()
+        except SystemExit as exit_:  # uvicorn exits 3 (STARTUP_FAILURE) when the lifespan fails
+            self.exit_code = exit_.code
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def wait_started(self, seconds: float = 20) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and self.thread.is_alive():
+            if self.server.started:
+                return True
+            time.sleep(0.05)
+        return self.server.started
+
+    def stop(self) -> None:
+        self.server.should_exit = True
+        self.thread.join(timeout=20)
+        assert not self.thread.is_alive(), "the server did not stop"
+
+
+@pytest.fixture
+def server():
+    running = _Running()
+    yield running
+    if running.thread.is_alive():
+        running.stop()
+
+
+# ---- importing the module is free ------------------------------------------------------------
+
+
+def test_importing_the_app_module_opens_no_ledger_reads_no_key_and_touches_no_disk(tmp_path):
+    data = tmp_path / "fresh-data"
+    code = (
+        "import loan_manager.api.app as a\n"
+        "from loan_manager.infrastructure.database.session import DatabaseSession\n"
+        "from loan_manager.infrastructure.security import key_provider\n"
+        "assert a.app is not None\n"
+        "assert DatabaseSession._engine is None, 'the ledger was opened at import'\n"
+        "assert a.app.state.container is None, 'a Container was built at import'\n"
+        "print('IMPORT-OK')\n"
+    )
+    env = {**os.environ, "FINHIVE_DATA_DIR": str(data), "PYTHONPATH": str(SRC_DIR)}
+    env.pop("FINHIVE_DB_PATH", None)
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert "IMPORT-OK" in done.stdout, done.stdout + done.stderr
+    assert not data.exists(), f"import created {sorted(p.name for p in data.rglob('*'))}"
+
+
+def test_app_is_a_module_level_object_the_documented_uvicorn_target_can_import():
+    import loan_manager.api.app as module
+    from uvicorn.importer import import_from_string
+
+    assert hasattr(module, "app"), "loan_manager.api.app has no `app` for uvicorn to serve"
+    assert import_from_string(TARGET) is module.app
+    assert module.app.title == "FinHive Loan Manager API"
+    assert module.app.state.container is None
+
+
+# ---- the real server -------------------------------------------------------------------------
+
+
+def test_uvicorn_starts_the_app_on_a_loopback_port_and_health_answers(
+    server, tmp_path, monkeypatch
+):
+    seen: dict = {}
+    real_upgrade = Container.upgrade_ledger
+
+    def spy(self):
+        seen["started_when_upgrade_ran"] = server.server.started
+        seen["upgrades"] = seen.get("upgrades", 0) + 1
+        real_upgrade(self)
+
+    monkeypatch.setattr(Container, "upgrade_ledger", spy)
+    server.start()
+    assert server.wait_started(), "the server did not start"
+
+    response = httpx.get(f"http://127.0.0.1:{server.port}/api/admin/health", timeout=10)
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.headers.get("x-content-type-options") == "nosniff"
+    assert response.headers.get("cache-control") == "no-store"
+
+    # the ledger upgrade ran once, BEFORE the server accepted a connection
+    assert seen == {"started_when_upgrade_ran": False, "upgrades": 1}
+    # ... on the tmp_path ledger, and it is at the latest revision
+    assert config.DB_PATH.is_relative_to(tmp_path) and config.DB_PATH.exists()
+    assert "metrics_events" in inspect(DatabaseSession.get_engine()).get_table_names()
+    # an unknown path is a problem body even through the real stack
+    nope = httpx.get(f"http://127.0.0.1:{server.port}/api/nope", timeout=10)
+    assert nope.status_code == 404 and nope.headers["content-type"] == "application/problem+json"
+    server.stop()
+    assert not _listening(server.port)
+
+
+def test_the_request_metrics_reach_the_ledger_of_the_running_server(server):
+    server.start()
+    assert server.wait_started()
+    for _ in range(3):
+        httpx.get(f"http://127.0.0.1:{server.port}/api/admin/health", timeout=10)
+    httpx.get(f"http://127.0.0.1:{server.port}/api/secret-name/100000", timeout=10)
+    server.stop()  # the lifespan flushes the writer on the way out
+    DatabaseSession.initialize(config.DB_PATH)
+    events = SqlAlchemyMetricsStore(DatabaseSession.get_session).events_since(datetime(2000, 1, 1))
+    counted = {}
+    for event in events:
+        counted[event.name] = counted.get(event.name, 0) + 1
+    assert counted == {"GET /api/admin/health": 3, "<unmatched>": 1}
+
+
+def test_a_failed_ledger_upgrade_stops_start_up_and_nothing_serves(server, monkeypatch, caplog):
+    def fail(self):
+        raise RuntimeError("database is locked for Ravi Sharma 100000")
+
+    monkeypatch.setattr(Container, "upgrade_ledger", fail)
+    server.start()
+    answered = False
+    deadline = time.monotonic() + 15
+    while server.thread.is_alive() and time.monotonic() < deadline:
+        answered = answered or _listening(server.port)
+        time.sleep(0.02)
+    assert server.server.started is False, "the server started although the upgrade failed"
+    assert answered is False, "something answered while start-up was failing"
+    assert not server.thread.is_alive(), "uvicorn kept running after a failed start-up"
+    assert server.exit_code == 3  # uvicorn's STARTUP_FAILURE
+    assert not _listening(server.port)
+    # the failure is reported by type, and the lifespan state is clean for the next start
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "RuntimeError" in text
+    assert "Ravi" not in text and "100000" not in text
+
+
+# ---- the lifespan, without a socket ----------------------------------------------------------
+
+
+def _start(app):
+    with TestClient(app):
+        pass
+
+
+def test_the_lifespan_builds_the_container_upgrades_first_and_clears_it_on_exit():
+    import loan_manager.api.app as module
+
+    order: list[str] = []
+    real_upgrade = Container.upgrade_ledger
+
+    def upgrade(self):
+        order.append("upgrade")
+        real_upgrade(self)
+
+    Container.upgrade_ledger = upgrade  # restored below
+    try:
+        with TestClient(module.app) as client:
+            order.append("serving")
+            assert module.app.state.container is not None
+            assert client.get("/api/admin/health").status_code == 200
+    finally:
+        Container.upgrade_ledger = real_upgrade
+    assert order == ["upgrade", "serving"]
+    assert module.app.state.container is None  # a second start builds a fresh one
+
+
+def test_a_container_handed_to_create_app_is_used_as_it_is(monkeypatch):
+    def refuse(app):
+        raise AssertionError("the lifespan built its own Container")
+
+    monkeypatch.setattr("loan_manager.api.app.start_runtime", refuse)
+    container = SimpleNamespace()
+    app = create_app(container)
+    with TestClient(app) as client:
+        assert app.state.container is container
+        assert client.get("/api/admin/health").status_code == 200
+    assert app.state.container is container
+
+
+def test_an_unusable_key_stops_start_up_and_names_only_the_error_type(monkeypatch):
+    def bad_key(self, also_protect=()):
+        raise KeyConfigurationError("the key file /Users/x/master_key.key is corrupt")
+
+    monkeypatch.setattr(Container, "get_key_ring", bad_key)
+    with pytest.raises(StartupError) as caught:
+        _start(create_app())
+    assert str(caught.value) == "the encryption key is not usable (KeyConfigurationError)"
+    assert caught.value.__suppress_context__ is True
+
+
+def test_a_failed_upgrade_raises_a_startup_error_with_the_type_name_only(monkeypatch):
+    monkeypatch.setattr(
+        Container, "upgrade_ledger", lambda self: (_ for _ in ()).throw(OSError("disk full: Ravi"))
+    )
+    with pytest.raises(StartupError) as caught:
+        _start(create_app())
+    assert str(caught.value) == "the ledger could not be upgraded (OSError)"
+    assert "Ravi" not in str(caught.value) and caught.value.__suppress_context__ is True
+
+
+def test_a_ledger_that_predates_encryption_is_refused_not_migrated(monkeypatch):
+    monkeypatch.setattr(
+        "loan_manager.infrastructure.migrations.encrypt_existing_rows.needs_migration",
+        lambda path: True,
+    )
+    migrated = []
+    monkeypatch.setattr(Container, "upgrade_ledger", lambda self: migrated.append(1))
+    with pytest.raises(StartupError, match="predates encryption"):
+        _start(create_app())
+    assert migrated == []
+
+
+def test_a_ledger_that_predates_report_proposals_is_refused_not_migrated(monkeypatch):
+    monkeypatch.setattr(
+        "loan_manager.infrastructure.migrations.add_report_proposal_columns.needs_migration",
+        lambda path: True,
+    )
+    migrated = []
+    monkeypatch.setattr(Container, "upgrade_ledger", lambda self: migrated.append(1))
+    with pytest.raises(StartupError, match="predates report proposals"):
+        _start(create_app())
+    assert migrated == []
+
+
+def test_the_module_names_one_lifecycle_entry_point():
+    assert callable(lifecycle.start_runtime) and callable(lifecycle.stop_runtime)
