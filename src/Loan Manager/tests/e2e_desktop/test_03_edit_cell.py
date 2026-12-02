@@ -47,14 +47,6 @@ def test_double_clicking_a_date_cell_opens_the_picker_and_saves_the_new_date(qtb
     assert window.statusBar().currentMessage() == f"Loan {REF_B1} updated."
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Text cells look editable (flags say ItemIsEditable) but LoanTableModel has no "
-        "setData, so a typed edit is thrown away. Fixed by #82 (lane H), which removes "
-        "this marker."
-    ),
-)
 def test_typing_into_a_text_cell_saves_the_new_value(qtbot, window):
     view = open_tab(qtbot, window, "View")
     table = view._table
@@ -71,4 +63,8 @@ def test_typing_into_a_text_cell_saves_the_new_value(qtbot, window):
     qtbot.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
     qtbot.keyClicks(editor, "renamed")
     qtbot.keyClick(editor, Qt.Key.Key_Return)
-    assert cell_text(table, row_of(table, REF_B1), "B Name") == "renamed"
+    # The tab saves through UpdateLoan, then refreshes the table on a 0 ms timer.
+    qtbot.waitUntil(
+        lambda: cell_text(table, row_of(table, REF_B1), "B Name") == "renamed", timeout=2000
+    )
+    assert window.statusBar().currentMessage() == f"Loan {REF_B1} updated."

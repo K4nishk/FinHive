@@ -14,19 +14,12 @@ Playwright is for the web app only. Desktop journeys stay here.
 
 1. Import a file, read the preview, import, read the result box, see the loans.
 2. Add a loan on the Entry tab.
-3. Edit a cell in the View tab (date cells; see the xfail below).
+3. Edit a cell in the View tab: a date cell, and a typed name.
 4. Filter a column (bg3 gives 2, dg3 gives 4, bg1 stays exact).
 5. Extend a loan.
 6. Mark a loan paid off and see the pending report.
 7. Calculate, generate the report, approve it.
 8. Export to CSV.
-
-## Known gap (xfail)
-
-Text cells in the View tab look editable, but `LoanTableModel` has no
-`setData`, so a typed edit is dropped. The xfail is strict: it flips to a
-failure the day the app is fixed, which is the cue to remove the marker.
-#82 (lane H) fixes it and removes the marker.
 
 ## Journeys still to come
 
