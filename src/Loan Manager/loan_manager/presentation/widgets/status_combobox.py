@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QComboBox, QStyledItemDelegate
-from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtCore import QModelIndex
 from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.presentation.widgets.loan_table_model import STATUS_EDIT_ROLE
 
 
 class StatusDelegate(QStyledItemDelegate):
@@ -23,4 +24,4 @@ class StatusDelegate(QStyledItemDelegate):
             editor.setCurrentIndex(idx)
 
     def setModelData(self, editor, model, index):
-        model.setData(index, editor.currentText(), role=Qt.ItemDataRole.UserRole + 1)
+        model.setData(index, editor.currentText(), role=STATUS_EDIT_ROLE)
