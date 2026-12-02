@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -19,8 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from loan_manager.application.use_cases.data.export_loans import ExportLoans
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.config import DATA_DIR, SETTINGS_FILE
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+from loan_manager.config import DATA_DIR, EXPORT_DIR, SETTINGS_FILE
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.presentation.dialogs.import_preview_dialog import ImportPreviewDialog
@@ -123,7 +124,7 @@ class SettingsTab(QWidget):
             self._custom_colours_loaded = True
             return
         try:
-            data = json.loads(SETTINGS_FILE.read_text())
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             # ValueError also catches UnicodeDecodeError (invalid UTF-8) and
             # json.JSONDecodeError, not just the latter -- either way this
@@ -169,7 +170,7 @@ class SettingsTab(QWidget):
         current: dict = {}
         if SETTINGS_FILE.exists():
             try:
-                current = json.loads(SETTINGS_FILE.read_text())
+                current = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 logger.error(
                     "refusing to save settings: could not re-read %s: %s",
@@ -206,7 +207,7 @@ class SettingsTab(QWidget):
         self._settings = current
 
         SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(current, indent=2))
+        SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
         return True
 
     def _on_apply_theme(self) -> None:
@@ -256,27 +257,42 @@ class SettingsTab(QWidget):
 
     def _on_import(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Select CSV File", "", "CSV Files (*.csv);;All Files (*)"
+            self, "Select a CSV or Excel file", "",
+            "Spreadsheets (*.csv *.xlsx);;CSV Files (*.csv);;Excel Files (*.xlsx);;All Files (*)",
         )
         if not file_path:
             return
 
         try:
-            import_uc = ImportLoans(self._container.get_uow)
-            preview = import_uc.preview(file_path)
+            # Read once: commit then needs the bytes, not the file on disk.
+            path = Path(file_path)
+            source = SpreadsheetSource(path.name, path.read_bytes())
+            import_uc = self._container.get_import_loans()
+            preview = import_uc.preview(source)
 
             dlg = ImportPreviewDialog(preview, self)
             if dlg.exec() == ImportPreviewDialog.DialogCode.Accepted and dlg.should_proceed():
-                result = import_uc.commit(file_path, overwrite_existing=True)
+                result = import_uc.commit(source, overwrite_existing=True)
                 msg = (
                     f"Import complete.\n"
                     f"Inserted: {result.inserted}\n"
                     f"Updated: {result.updated}\n"
                     f"Skipped: {result.skipped}"
                 )
+                box = QMessageBox(QMessageBox.Icon.Information, "Import Result", msg, parent=self)
                 if result.errors:
-                    msg += f"\nErrors: {len(result.errors)}"
-                QMessageBox.information(self, "Import Result", msg)
+                    # The reasons, not just a count: "Line 4: amount '12.5' has paise ..."
+                    if result.rolled_back:
+                        box.setText("Nothing was imported.")
+                        box.setInformativeText("Show Details gives the reason.")
+                    else:
+                        n = len(result.errors)
+                        box.setInformativeText(
+                            f"{n} {'row was' if n == 1 else 'rows were'} not imported. "
+                            "Show Details lists each one and why."
+                        )
+                    box.setDetailedText("\n".join(result.errors))
+                box.exec()
 
                 if self._main_window and hasattr(self._main_window, '_view_tab'):
                     self._main_window._view_tab.refresh()
@@ -286,7 +302,10 @@ class SettingsTab(QWidget):
     def _on_export(self, fmt: str) -> None:
         try:
             export_uc = ExportLoans(self._container.get_uow)
-            output_path = export_uc.execute(format=fmt)
+            exported = export_uc.execute(format=fmt)
+            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+            output_path = EXPORT_DIR / exported.file_name
+            output_path.write_bytes(exported.data)
             if self._main_window:
                 self._main_window.show_status(f"Exported to {output_path}")
             QMessageBox.information(

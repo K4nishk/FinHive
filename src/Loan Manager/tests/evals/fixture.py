@@ -20,7 +20,10 @@ from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.turn_recorder import NullTurnRecorder
 from loan_manager.container import Container
 from loan_manager.infrastructure.database.models import Base
-from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.database.session import (
+    DatabaseSession,
+    configure_sqlite_transactions,
+)
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 from loan_manager.infrastructure.seed import demo_seed
 from loan_manager.infrastructure.seed.demo_fixture import FixtureLoan, extend_fixture
@@ -64,6 +67,7 @@ def seeded_container(
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    configure_sqlite_transactions(engine)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     demo_seed.seed(lambda: factory(), today=today, loans=loans)

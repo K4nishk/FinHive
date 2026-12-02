@@ -1,0 +1,112 @@
+"""Wave 0 contract (built by lane D): use-case changes an HTTP adapter needs (API-S1, S2, S4, S5).
+
+Target path: src/Loan Manager/loan_manager/application/interfaces/spreadsheet.py
+Built by: lane D. Used by: the import and export endpoints (wave 3), the desktop.
+
+API-S1: the import takes the file's bytes, not a path, through a reader port.
+  ImportLoans(uow_factory, reader: SpreadsheetReader, clock=None)
+  ImportLoans.preview(source: SpreadsheetSource) -> ImportPreviewDTO
+  ImportLoans.commit(source: SpreadsheetSource, overwrite_existing: bool = True) -> ImportResultDTO
+  The desktop builds a SpreadsheetSource from the picked file. CsvImportService
+  becomes the infrastructure implementation of SpreadsheetReader. This removes
+  the application-to-infrastructure import (DEBT at import_loans.py:15).
+
+API-S2: the export returns bytes.
+  ExportLoans.execute(format: str = "csv") -> ExportFile
+  The desktop writes ExportFile.data to the path the person picks.
+
+API-S4: each import message carries a code (see ImportMessageCode). The DTOs
+  keep their strings for the desktop, and gain parallel structured lists.
+
+API-S5: two writers can never get the same reference id.
+  ILoanRepository.save raises DuplicateReferenceIdError when an INSERT hits the
+  unique reference_id. CreateLoan and ImportLoans catch it, mint the next free
+  id and try again, at most MAX_MINT_ATTEMPTS times.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Optional, Protocol
+
+# Defined in the domain so ILoanRepository.save can name it; re-exported here.
+from loan_manager.domain.repositories.loan_repository import (  # noqa: F401
+    DuplicateReferenceIdError,
+)
+
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_MINT_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class SpreadsheetSource:
+    file_name: str  # the suffix (.csv or .xlsx) picks the parser
+    data: bytes
+
+
+class SpreadsheetReader(Protocol):
+    def read(self, source: SpreadsheetSource) -> ParsedFile: ...
+
+
+@dataclass(frozen=True)
+class ExportFile:
+    file_name: str
+    content_type: str  # text/csv or application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    data: bytes
+
+
+class ImportMessageCode(str, Enum):
+    # whole-file
+    FILE_ENCODING = "file_encoding"
+    FILE_EMPTY = "file_empty"
+    HEADER_LOOKS_LIKE_DATA = "header_looks_like_data"
+    HEADER_UNRECOGNISED = "header_unrecognised"
+    HEADER_DUPLICATE = "header_duplicate"
+    HEADER_MISSING_REQUIRED = "header_missing_required"
+    DATES_MIXED_ORDER = "dates_mixed_order"
+    # the whole import was undone because one row could not be saved
+    ROW_SAVE_FAILED = "row_save_failed"
+    # per row
+    ROW_EXTRA_CELLS = "row_extra_cells"
+    REQUIRED_BLANK = "required_blank"
+    AMOUNT_NOT_NUMBER = "amount_not_number"
+    AMOUNT_NEGATIVE = "amount_negative"
+    AMOUNT_HAS_PAISE = "amount_has_paise"
+    DATE_UNREADABLE = "date_unreadable"
+    REFERENCE_ID_REPEATED = "reference_id_repeated"
+    # notes and warnings
+    GIVING_DATE_BLANK = "giving_date_blank"
+    LEGACY_REFERENCE_ID = "legacy_reference_id"
+    DATES_READ_MONTH_FIRST = "dates_read_month_first"
+    DATES_AMBIGUOUS_DAY_FIRST = "dates_ambiguous_day_first"
+
+
+@dataclass(frozen=True)
+class ImportMessage:
+    code: ImportMessageCode
+    message: str  # the same text the desktop shows today
+    line: Optional[int] = None
+    field: Optional[str] = None
+
+
+@dataclass
+class ParsedRow:
+    line: int  # line in the file (the header is line 1), so the user can find it
+    values: dict
+    errors: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    # Parallel to errors and notes: the same text, with its code and field.
+    error_items: tuple[ImportMessage, ...] = ()
+    note_items: tuple[ImportMessage, ...] = ()
+
+
+@dataclass
+class ParsedFile:
+    rows: list[ParsedRow] = field(default_factory=list)
+    column_map: dict[str, str] = field(default_factory=dict)  # file header -> field
+    ignored_columns: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    file_error: Optional[str] = None
+    # Parallel to warnings and file_error.
+    warning_items: list[ImportMessage] = field(default_factory=list)
+    file_error_code: Optional[ImportMessageCode] = None
