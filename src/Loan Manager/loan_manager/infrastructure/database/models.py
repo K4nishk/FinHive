@@ -130,6 +130,12 @@ class ReportModel(Base):
     # may drop a row; and `create_all` cannot ALTER an existing table to add
     # one. No index until KCH-253 queries by it.
     turn_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    # ARB D-19 item 21 (lane I): did the owner change any line of an
+    # agent-proposed report before deciding on it? False when proposed, True
+    # once an edit changed a value. NULL = not tracked: every FORM report, and
+    # every AGENT report written before this column existed (unknown, never
+    # False). A flag only, no values.
+    owner_edited: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
@@ -237,6 +243,54 @@ class AgentTurnModel(Base):
     __table_args__ = (
         CheckConstraint("feedback IN ('up','down')", name="agent_turns_feedback_ck"),
     )
+
+
+class MetricsEventModel(Base):
+    """One operational event (ARB D-19 items 19-20, lane I): a use-case call, an
+    agent turn, or one model call inside a turn. Kept 90 days, then folded into
+    `metrics_daily`.
+
+    NPI rule: names of use cases and models, durations, outcome and exception
+    TYPE names, and counts only. Never a borrower name, group, amount, a message
+    or any free text, so there is deliberately no encrypted column here.
+    `cost_usd` is the LLM bill (a canonical Decimal string), not a loan amount.
+    """
+
+    __tablename__ = "metrics_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # UTC, naive
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # use_case | agent_turn | model_call
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_type: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    steps: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    model_calls: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    unpriced_calls: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class MetricsDailyModel(Base):
+    """Daily totals per (day, kind, name, outcome), kept indefinitely. Written
+    by retention when it folds raw events older than 90 days. Same NPI rule as
+    `metrics_events`."""
+
+    __tablename__ = "metrics_daily"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(32), primary_key=True)
+    calls: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[str] = mapped_column(String(24), nullable=False, default="0")
 
 
 # Registers the before_insert/before_update mapper events that keep every

@@ -12,7 +12,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.domain.services.interest_calculator import InterestCalculator
-from loan_manager.domain.value_objects.status import ExtensionPeriodUnit
+from loan_manager.domain.value_objects.status import ExtensionPeriodUnit, ReportStatus
 
 
 def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
@@ -107,6 +107,14 @@ class UpdateReportRecord:
             if record_model.report_id != report_id:
                 raise ValueError(f"Record {record_id} does not belong to report {report_id}")
 
+            before = (
+                record_model.extension_period,
+                record_model.extension_period_unit,
+                record_model.interest_rate,
+                record_model.commission_rate,
+                record_model.tds_flag,
+            )
+
             # Apply updates
             if dto.extension_period is not None:
                 record_model.extension_period = dto.extension_period
@@ -159,12 +167,33 @@ class UpdateReportRecord:
 
             uow.session.flush()
 
+            after = (
+                record_model.extension_period,
+                record_model.extension_period_unit,
+                record_model.interest_rate,
+                record_model.commission_rate,
+                record_model.tds_flag,
+            )
+
             # Update report.updated_at
             from datetime import datetime
             from loan_manager.infrastructure.database.models import ReportModel
             uow.session.query(ReportModel).filter(
                 ReportModel.report_id == report_id
             ).update({"updated_at": datetime.now()}, synchronize_session="fetch")
+
+            # D-19 item 21: a value of an AGENT proposal changed, so the owner
+            # edited it. A flag only (no values); an edit that changes nothing
+            # does not count. Same transaction as the edit itself.
+            if after != before:
+                uow.session.query(ReportModel).filter(
+                    ReportModel.report_id == report_id,
+                    ReportModel.actor == "AGENT",
+                    # tracked reports only (NULL stays unknown), and only
+                    # while the owner has not decided yet
+                    ReportModel.owner_edited.is_not(None),
+                    ReportModel.status == ReportStatus.PENDING.value,
+                ).update({"owner_edited": True}, synchronize_session="fetch")
 
             uow.commit()
 

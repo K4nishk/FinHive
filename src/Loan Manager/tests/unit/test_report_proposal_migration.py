@@ -288,6 +288,13 @@ class TestMigratedSchemaMatchesCreateAll:
         ring = _ring()
         _pre_kch242_db(legacy, ring)
         migrate(legacy, ring)
+        # main.py Step 3d runs Alembic after this migration (lane I: it adds
+        # reports.owner_edited); compare the schema the app actually ends with.
+        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+        legacy_engine = create_engine(f"sqlite:///{legacy}")
+        upgrade_to_head(legacy_engine)
+        legacy_engine.dispose()
 
         fresh = tmp_path / "fresh.db"
         Base.metadata.create_all(create_engine(f"sqlite:///{fresh}"))
