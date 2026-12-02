@@ -12,6 +12,8 @@ openai>=1.40,<3              # OpenAI-compatible client for OpenRouter (ARB D-4a
 fastapi>=0.115,<1           # the HTTP API (ARB D-19); only loan_manager/api imports it
 uvicorn>=0.32,<1            # serves the API on 127.0.0.1 in the local phase
 httpx>=0.28,<1              # FastAPI TestClient in tests
+PyJWT[crypto]>=2.8,<3       # sign-in tokens (#73): local HS256, Supabase RS256/ES256
+argon2-cffi>=23.1,<26       # local password hashes, argon2id (#73)
 langgraph>=1.2,<1.3         # the Ask FinHive turn graph (ARB D-19); pinned, LLM04/ASI04
 
 # NOTE: the `finhive` package (finhive.db.encryption / .keys) is NOT listed here.
