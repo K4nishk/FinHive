@@ -6,15 +6,21 @@ from datetime import date, datetime
 
 from loan_manager.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
 from loan_manager.application.interfaces.clock import Clock, SystemClock
+from loan_manager.application.interfaces.spreadsheet import (
+    MAX_MINT_ATTEMPTS,
+    DuplicateReferenceIdError,
+    ImportMessage,
+    ImportMessageCode,
+    ParsedFile,
+    ParsedRow,
+    SpreadsheetReader,
+    SpreadsheetSource,
+)
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import REFERENCE_ID_PATTERN, ReferenceId
-
-# DEBT (pre-existing): an application -> infrastructure import; the parser
-# should reach this use case through a port injected by Container.
-from loan_manager.infrastructure.csv.import_service import CsvImportService, ParsedFile, ParsedRow
 
 
 @dataclass
@@ -24,27 +30,48 @@ class _Plan:
     reference_id: str | None  # an explicit, well-formed id; None -> one is minted
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    problem_items: list[ImportMessage] = field(default_factory=list)
+    note_items: list[ImportMessage] = field(default_factory=list)
 
     def message(self) -> str:
         return f"Line {self.row.line}: {'; '.join(self.problems)}"
+
+    def add_problem(self, code: ImportMessageCode, text: str, field_name: str | None,
+                    first: bool = False) -> None:
+        item = ImportMessage(code, f"Line {self.row.line}: {text}", self.row.line, field_name)
+        if first:
+            self.problems.insert(0, text)
+            self.problem_items.insert(0, item)
+        else:
+            self.problems.append(text)
+            self.problem_items.append(item)
+
+    def add_note(self, code: ImportMessageCode, text: str, field_name: str | None) -> None:
+        self.notes.append(text)
+        self.note_items.append(
+            ImportMessage(code, f"Line {self.row.line}: {text}", self.row.line, field_name)
+        )
 
 
 class ImportLoans:
     """Preview and commit share one check (`_plan`), so the preview's
     "ready / will be skipped" counts are exactly what commit does."""
 
-    def __init__(self, uow_factory: Callable, clock: Clock | None = None) -> None:
+    def __init__(
+        self, uow_factory: Callable, reader: SpreadsheetReader, clock: Clock | None = None
+    ) -> None:
         self._uow_factory = uow_factory
-        self._csv_service = CsvImportService()
+        self._reader = reader
         self._ref_id_service = ReferenceIdService()
         self._clock = clock or SystemClock()
 
-    def preview(self, file_path: str) -> ImportPreviewDTO:
-        parsed = self._csv_service.read(file_path)
+    def preview(self, source: SpreadsheetSource) -> ImportPreviewDTO:
+        parsed = self._reader.read(source)
         if parsed.file_error:
             return ImportPreviewDTO(
                 total_new=0, total_overwrite=0, sample_overwrite_ids=[],
-                file_path=file_path, file_error=parsed.file_error,
+                file_path=source.file_name, file_error=parsed.file_error,
+                error_items=_file_error_items(parsed),
             )
 
         plans = self._plan(parsed)
@@ -66,26 +93,32 @@ class ImportLoans:
             total_new=new_count,
             total_overwrite=overwrite_count,
             sample_overwrite_ids=overwrite_ids,
-            file_path=file_path,
+            file_path=source.file_name,
             total_invalid=len(invalid),
             problems=[plan.message() for plan in invalid],
             notes=parsed.warnings + _summarise_notes(plans),
             column_map=parsed.column_map,
             ignored_columns=parsed.ignored_columns,
+            problem_items=[item for plan in invalid for item in plan.problem_items],
+            note_items=list(parsed.warning_items) + _summarise_note_items(plans),
         )
 
-    def commit(self, file_path: str, overwrite_existing: bool = True) -> ImportResultDTO:
+    def commit(self, source: SpreadsheetSource, overwrite_existing: bool = True) -> ImportResultDTO:
         """Insert or upsert every row that passed the checks; skip the rest
         with their reasons. A storage failure rolls back the whole import."""
-        parsed = self._csv_service.read(file_path)
+        parsed = self._reader.read(source)
         if parsed.file_error:
-            return ImportResultDTO(inserted=0, updated=0, skipped=0, errors=[parsed.file_error])
+            return ImportResultDTO(
+                inserted=0, updated=0, skipped=0, errors=[parsed.file_error],
+                error_items=_file_error_items(parsed),
+            )
 
         plans = self._plan(parsed)
         today = self._clock.today()
         now = datetime.now()
         inserted = updated = skipped = 0
         errors = [plan.message() for plan in plans if plan.problems]
+        error_items = [item for plan in plans if plan.problems for item in plan.problem_items]
         skipped += len(errors)
 
         # Rows carrying their own reference_id go first, so an id minted for
@@ -101,21 +134,22 @@ class ImportLoans:
                     continue
                 if plan.reference_id:
                     self._advance_counter(uow, plan.reference_id)
-                    ref_id = plan.reference_id
-                else:
-                    ref_id = self._mint_reference_id(uow, today)
 
                 try:
-                    uow.loans.save(self._loan(plan.row.values, ref_id, existing, today, now))
+                    self._save(uow, plan, existing, today, now)
                 except Exception as exc:  # noqa: BLE001 -- reported, then the whole import is undone
                     uow.rollback()
                     # Type name only: str(exc) can carry names or amounts.
+                    message = (
+                        f"Nothing was imported: line {plan.row.line} could not be saved "
+                        f"({type(exc).__name__})."
+                    )
                     return ImportResultDTO(
-                        inserted=0, updated=0, skipped=len(plans), rolled_back=True,
-                        errors=[
-                            f"Nothing was imported: line {plan.row.line} could not be saved "
-                            f"({type(exc).__name__})."
-                        ],
+                        inserted=0, updated=0, skipped=len(plans), errors=[message],
+                        error_items=[ImportMessage(
+                            ImportMessageCode.ROW_SAVE_FAILED, message, plan.row.line, None,
+                        )],
+                        rolled_back=True,
                     )
                 if existing:
                     updated += 1
@@ -123,7 +157,10 @@ class ImportLoans:
                     inserted += 1
             uow.commit()
 
-        return ImportResultDTO(inserted=inserted, updated=updated, skipped=skipped, errors=errors)
+        return ImportResultDTO(
+            inserted=inserted, updated=updated, skipped=skipped,
+            errors=errors, error_items=error_items,
+        )
 
     # --- helpers ------------------------------------------------------------
 
@@ -132,27 +169,52 @@ class ImportLoans:
         first_line_of: dict[str, int] = {}
         plans: list[_Plan] = []
         for row in parsed.rows:
-            plan = _Plan(row=row, reference_id=row.values["reference_id"],
-                         problems=list(row.errors), notes=list(row.notes))
+            plan = _Plan(
+                row=row, reference_id=row.values["reference_id"],
+                problems=list(row.errors), notes=list(row.notes),
+                problem_items=list(row.error_items), note_items=list(row.note_items),
+            )
             if not row.values["borrower_name"]:
-                plan.problems.insert(0, "borrower_name is blank")
+                plan.add_problem(
+                    ImportMessageCode.REQUIRED_BLANK, "borrower_name is blank",
+                    "borrower_name", first=True,
+                )
             ref_id = plan.reference_id
             if ref_id and not REFERENCE_ID_PATTERN.match(ref_id):
                 # Legacy/free-text ids are replaced, not rejected (REQUIREMENTS:
                 # import of reference_ids in a different format).
-                plan.notes.append(
+                plan.add_note(
+                    ImportMessageCode.LEGACY_REFERENCE_ID,
                     f"reference_id '{ref_id}' is not in YYYY_MM_NNN form; "
-                    "a new one will be assigned"
+                    "a new one will be assigned",
+                    "reference_id",
                 )
                 plan.reference_id = None
             elif ref_id in first_line_of:
-                plan.problems.append(
-                    f"reference_id {ref_id} is also on line {first_line_of[ref_id]}"
+                plan.add_problem(
+                    ImportMessageCode.REFERENCE_ID_REPEATED,
+                    f"reference_id {ref_id} is also on line {first_line_of[ref_id]}",
+                    "reference_id",
                 )
             elif ref_id:
                 first_line_of[ref_id] = row.line
             plans.append(plan)
         return plans
+
+    def _save(self, uow, plan: _Plan, existing, today: date, now: datetime) -> None:
+        """Save one row. A row without its own id is minted one; if another
+        writer takes that id first, mint the next free one and try again."""
+        if plan.reference_id:
+            uow.loans.save(self._loan(plan.row.values, plan.reference_id, existing, today, now))
+            return
+        for attempt in range(MAX_MINT_ATTEMPTS):
+            ref_id = self._mint_reference_id(uow, today)
+            try:
+                uow.loans.save(self._loan(plan.row.values, ref_id, existing, today, now))
+                return
+            except DuplicateReferenceIdError:
+                if attempt == MAX_MINT_ATTEMPTS - 1:
+                    raise
 
     def _mint_reference_id(self, uow, today: date) -> str:
         # Same skip-ahead as CreateLoan.stage: never mint an id a loan holds.
@@ -194,6 +256,31 @@ class ImportLoans:
             created_at=existing.created_at if existing else now,
             updated_at=now,
         )
+
+
+def _file_error_items(parsed: ParsedFile) -> list[ImportMessage]:
+    if not parsed.file_error_code:
+        return []
+    return [ImportMessage(parsed.file_error_code, parsed.file_error)]
+
+
+def _summarise_note_items(plans: list[_Plan]) -> list[ImportMessage]:
+    """Same grouping as `_summarise_notes`: one item per distinct note."""
+    grouped: dict[str, list[ImportMessage]] = {}
+    for plan in plans:
+        if plan.problems:
+            continue
+        for text, item in zip(plan.notes, plan.note_items, strict=True):
+            grouped.setdefault(text, []).append(item)
+    out = []
+    for text, items in grouped.items():
+        if len(items) == 1:
+            out.append(items[0])
+        else:
+            out.append(ImportMessage(
+                items[0].code, f"{text} ({len(items)} rows)", None, items[0].field,
+            ))
+    return out
 
 
 def _summarise_notes(plans: list[_Plan]) -> list[str]:

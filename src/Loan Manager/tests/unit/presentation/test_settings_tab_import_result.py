@@ -16,12 +16,12 @@ class _FakeImport:
     def __init__(self, _uow) -> None:
         pass
 
-    def preview(self, path):
+    def preview(self, source):
         return ImportPreviewDTO(
-            total_new=1, total_overwrite=0, sample_overwrite_ids=[], file_path=path
+            total_new=1, total_overwrite=0, sample_overwrite_ids=[], file_path=source.file_name
         )
 
-    def commit(self, path, overwrite_existing=True):
+    def commit(self, source, overwrite_existing=True):
         return type(self).result
 
 
@@ -40,12 +40,13 @@ class _AcceptingDialog:
 
 
 @pytest.fixture
-def run_import(qapp, monkeypatch):
+def run_import(qapp, monkeypatch, tmp_path):
     boxes: list[SimpleNamespace] = []
+    picked = tmp_path / "in.csv"
+    picked.write_text("borrower_name,amount\nalice,100\n", encoding="utf-8")
     monkeypatch.setattr(
-        settings_tab_module.QFileDialog, "getOpenFileName", lambda *a, **k: ("/x/in.csv", "")
+        settings_tab_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(picked), "")
     )
-    monkeypatch.setattr(settings_tab_module, "ImportLoans", _FakeImport)
     monkeypatch.setattr(settings_tab_module, "ImportPreviewDialog", _AcceptingDialog)
 
     def fake_exec(self):
@@ -64,7 +65,8 @@ def run_import(qapp, monkeypatch):
         # attributes and a widget to parent the message box to.
         tab = QWidget()
         tab._main_window = None
-        tab._container = SimpleNamespace(get_uow=None)
+        # The tab asks the Container for its importer (seam API-S1).
+        tab._container = SimpleNamespace(get_import_loans=lambda: _FakeImport(None))
         SettingsTab._on_import(tab)
         assert len(boxes) == 1
         return boxes[0]

@@ -1,6 +1,5 @@
 from pathlib import Path
 
-import loan_manager.application.use_cases.data.export_loans as _export_loans_module
 import loan_manager.config as _config
 import loan_manager.infrastructure.database.session as _db_session_module
 import loan_manager.infrastructure.logging.logger as _logger_module
@@ -10,6 +9,7 @@ import loan_manager.infrastructure.recovery.recovery_service as _recovery_servic
 import loan_manager.presentation.tabs.settings_tab as _settings_tab_module
 import pytest
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -151,7 +151,6 @@ def _redirect_data_paths(tmp_path, monkeypatch):
         (_backup_service_module, {"BACKUP_DIR": fake_backup_dir, "DB_PATH": fake_db_path}),
         (_recovery_service_module, {"RECOVERY_FILE": fake_recovery_file}),
         (_logger_module, {"LOG_DIR": fake_log_dir, "LOG_FILE": fake_log_file}),
-        (_export_loans_module, {"EXPORT_DIR": fake_export_dir}),
         # `settings_tab.py` does `from loan_manager.config import
         # SETTINGS_FILE, DATA_DIR` at its OWN module load (a by-value import,
         # same trap as everything else in this fixture's docstring), so
@@ -161,7 +160,11 @@ def _redirect_data_paths(tmp_path, monkeypatch):
         # `_load_custom_colours` re-import `SETTINGS_FILE` from `config`
         # fresh on every call, so patching `config` alone already covers
         # them).
-        (_settings_tab_module, {"SETTINGS_FILE": fake_settings_file, "DATA_DIR": fake_data_dir}),
+        (
+            _settings_tab_module,
+            {"SETTINGS_FILE": fake_settings_file, "DATA_DIR": fake_data_dir,
+             "EXPORT_DIR": fake_export_dir},
+        ),
         # `csv_to_sqlite.py` does `from loan_manager.config import DATA_DIR`
         # at its own module load too -- same reasoning.
         (_csv_to_sqlite_module, {"DATA_DIR": fake_data_dir}),
@@ -175,7 +178,9 @@ def _redirect_data_paths(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="function")
 def in_memory_engine():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = configure_sqlite_transactions(
+        create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    )
     Base.metadata.create_all(engine)
     yield engine
     Base.metadata.drop_all(engine)

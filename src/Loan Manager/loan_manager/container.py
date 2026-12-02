@@ -6,6 +6,9 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetReader
+from loan_manager.application.use_cases.data.import_loans import ImportLoans
+from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
@@ -53,6 +56,12 @@ class Container:
         self.clock: Clock = SystemClock()
         self.turn_recorder: TurnRecorder = SqlAlchemyTurnRecorder(DatabaseSession.get_session)
         self._key_ring: KeyRing | None = None
+
+    def get_spreadsheet_reader(self) -> SpreadsheetReader:
+        return CsvImportService()
+
+    def get_import_loans(self) -> ImportLoans:
+        return ImportLoans(self.get_uow, self.get_spreadsheet_reader(), self.clock)
 
     def get_uow(self) -> SqlAlchemyUnitOfWork:
         session = DatabaseSession.get_session()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
 from loan_manager.infrastructure.csv.import_service import CsvImportService
 
 HEADER = (
@@ -18,9 +19,7 @@ HEADER = (
 
 
 def _read(tmp_path, text, name="in.csv", encoding="utf-8"):
-    path = tmp_path / name
-    path.write_bytes(text.encode(encoding))
-    return CsvImportService().read(str(path))
+    return CsvImportService().read(SpreadsheetSource(name, text.encode(encoding)))
 
 
 # --- file-level problems ------------------------------------------------------
@@ -207,7 +206,7 @@ def test_xlsx_datetime_cells_become_dates_and_numeric_ref_ids_are_text(tmp_path)
     path = tmp_path / "in.xlsx"
     wb.save(path)
 
-    parsed = CsvImportService().read(str(path))
+    parsed = CsvImportService().read(SpreadsheetSource(path.name, path.read_bytes()))
     row = parsed.rows[0]
     assert type(row.values["giving_date"]) is date  # not a datetime: StatusEngine compares to date
     assert row.values["reference_id"] == "12345"

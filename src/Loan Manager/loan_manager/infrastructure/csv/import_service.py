@@ -15,11 +15,19 @@ from __future__ import annotations
 import csv
 import io
 import re
-from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional
+
+from loan_manager.application.interfaces.spreadsheet import (
+    ImportMessage,
+    ParsedFile,
+    ParsedRow,
+    SpreadsheetSource,
+)
+from loan_manager.application.interfaces.spreadsheet import (
+    ImportMessageCode as Code,
+)
 
 FIELDS = (
     "borrower_name", "borrower_group", "amount", "giving_date",
@@ -60,32 +68,15 @@ _CURRENCY_SUFFIX = re.compile(r"\s*(?:₹|rs\.?|inr)$")
 _PLAIN_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
-@dataclass
-class ParsedRow:
-    line: int  # line in the file (the header is line 1), so the user can find it
-    values: dict
-    errors: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
-
-
-@dataclass
-class ParsedFile:
-    rows: list[ParsedRow] = field(default_factory=list)
-    column_map: dict[str, str] = field(default_factory=dict)  # file header -> field
-    ignored_columns: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-    file_error: Optional[str] = None
-
-
 class CsvImportService:
-    def read(self, file_path: str) -> ParsedFile:
-        path = Path(file_path)
-        if path.suffix.lower() == ".xlsx":
-            table = self._xlsx_table(path)
+    def read(self, source: SpreadsheetSource) -> ParsedFile:
+        """The SpreadsheetReader port: parse the bytes of one CSV or XLSX file."""
+        if Path(source.file_name).suffix.lower() == ".xlsx":
+            table = self._xlsx_table(source.data)
         else:
-            text = _decode(path.read_bytes())
+            text = _decode(source.data)
             if text is None:
-                return ParsedFile(file_error=(
+                return _file_error(Code.FILE_ENCODING, (
                     "The file is not UTF-8 or Windows text. In Excel, use "
                     "File > Save As > \"CSV UTF-8 (Comma delimited)\" and import that."
                 ))
@@ -93,12 +84,12 @@ class CsvImportService:
 
         table = [(line, cells) for line, cells in table if any(_text(c) for c in cells)]
         if not table:
-            return ParsedFile(file_error="The file is empty.")
+            return _file_error(Code.FILE_EMPTY, "The file is empty.")
 
         header = table[0][1]
         positions, column_map, ignored, error = _map_header(header)
         if error:
-            return ParsedFile(file_error=error)
+            return _file_error(*error)
 
         date_cells = [
             (line, _text(cells[positions[f]]))
@@ -106,35 +97,37 @@ class CsvImportService:
             for f in DATE_FIELDS
             if f in positions and positions[f] < len(cells)
         ]
-        day_first, warnings, error = _date_order(date_cells)
+        day_first, warning_items, error = _date_order(date_cells)
         if error:
-            return ParsedFile(file_error=error)
+            return _file_error(*error)
 
         rows = [
             _parse_row(line, cells, len(header), positions, day_first)
             for line, cells in table[1:]
         ]
         return ParsedFile(
-            rows=rows, column_map=column_map, ignored_columns=ignored, warnings=warnings
+            rows=rows, column_map=column_map, ignored_columns=ignored,
+            warnings=[w.message for w in warning_items], warning_items=warning_items,
         )
 
     def parse(self, file_path: str) -> list[dict]:
         """Legacy contract (csv_to_sqlite): one dict per row; an unreadable
         value is None. Raises ValueError on a file-level problem."""
-        parsed = self.read(file_path)
+        path = Path(file_path)
+        parsed = self.read(SpreadsheetSource(path.name, path.read_bytes()))
         if parsed.file_error:
             raise ValueError(parsed.file_error)
         return [dict(row.values) for row in parsed.rows]
 
     @staticmethod
-    def _xlsx_table(path: Path) -> list[tuple[int, list]]:
+    def _xlsx_table(data: bytes) -> list[tuple[int, list]]:
         try:
             from openpyxl import load_workbook
         except ImportError as exc:
             raise ImportError("openpyxl is required for XLSX import") from exc
 
         # data_only: a formula cell yields its last computed value, not "=B2*12".
-        wb = load_workbook(path, read_only=True, data_only=True)
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
             return [
                 (line, list(row))
@@ -145,6 +138,10 @@ class CsvImportService:
 
 
 # --- file shape ---------------------------------------------------------------
+
+
+def _file_error(code: Code, message: str) -> ParsedFile:
+    return ParsedFile(file_error=message, file_error_code=code)
 
 
 def _decode(raw: bytes) -> str | None:
@@ -171,7 +168,9 @@ def _csv_table(text: str) -> list[tuple[int, list]]:
     return table
 
 
-def _map_header(header: list) -> tuple[dict[str, int], dict[str, str], list[str], str | None]:
+def _map_header(
+    header: list,
+) -> tuple[dict[str, int], dict[str, str], list[str], tuple[Code, str] | None]:
     positions: dict[str, int] = {}
     column_map: dict[str, str] = {}
     ignored: list[str] = []
@@ -185,33 +184,33 @@ def _map_header(header: list) -> tuple[dict[str, int], dict[str, str], list[str]
             continue
         if name in positions:
             first = labels[positions[name]]
-            return {}, {}, [], (
+            return {}, {}, [], (Code.HEADER_DUPLICATE, (
                 f"Two columns both look like {name}: '{first}' and '{label}'. "
                 "Remove or rename one and import again."
-            )
+            ))
         positions[name] = index
         column_map[label] = name
 
     if not positions:
         shown = ", ".join(label for label in labels if label)
         if any(_looks_like_a_value(cell) for cell in header):
-            return {}, {}, [], (
+            return {}, {}, [], (Code.HEADER_LOOKS_LIKE_DATA, (
                 f"The first line looks like data, not column names: \"{shown}\".\n\n"
                 "Add a line of column names at the top of the file, in the same order "
                 "as your columns. The names the app understands are:\n"
                 f"{TEMPLATE_HEADER}"
-            )
-        return {}, {}, [], (
+            ))
+        return {}, {}, [], (Code.HEADER_UNRECOGNISED, (
             f"None of the column names were recognised ({shown}). "
             f"The names the app understands are:\n{TEMPLATE_HEADER}"
-        )
+        ))
 
     missing = [name for name in REQUIRED_COLUMNS if name not in positions]
     if missing:
         found = ", ".join(label for label in labels if label)
-        return {}, {}, [], (
+        return {}, {}, [], (Code.HEADER_MISSING_REQUIRED, (
             f"Missing required column(s): {', '.join(missing)}. Columns found: {found}."
-        )
+        ))
     return positions, column_map, ignored, None
 
 
@@ -222,7 +221,9 @@ def _looks_like_a_value(cell: object) -> bool:
     return bool(text) and (_amount(text)[1] is None or _date(text, True)[1] is None)
 
 
-def _date_order(cells: list[tuple[int, str]]) -> tuple[bool, list[str], str | None]:
+def _date_order(
+    cells: list[tuple[int, str]],
+) -> tuple[bool, list[ImportMessage], tuple[Code, str] | None]:
     """Day-first (the app's default) unless the file proves month-first.
 
     A numeric date like 04/05/2026 reads either way, so one file must not be
@@ -244,18 +245,22 @@ def _date_order(cells: list[tuple[int, str]]) -> tuple[bool, list[str], str | No
             ambiguous = ambiguous or (line, text)
 
     if day_proof and month_proof:
-        return True, [], (
+        return True, [], (Code.DATES_MIXED_ORDER, (
             f"Dates mix day/month order: '{day_proof[1]}' (line {day_proof[0]}) is day first "
             f"but '{month_proof[1]}' (line {month_proof[0]}) is month first. "
             "Make them consistent and import again."
-        )
+        ))
     if month_proof:
-        return False, [f"Dates were read as month/day/year (from '{month_proof[1]}')."], None
+        return False, [ImportMessage(
+            Code.DATES_READ_MONTH_FIRST,
+            f"Dates were read as month/day/year (from '{month_proof[1]}').",
+        )], None
     if ambiguous and not day_proof:
-        return True, [
+        return True, [ImportMessage(
+            Code.DATES_AMBIGUOUS_DAY_FIRST,
             f"Dates like '{ambiguous[1]}' were read as day/month/year. "
-            "If your file uses month/day/year, those dates will be wrong."
-        ], None
+            "If your file uses month/day/year, those dates will be wrong.",
+        )], None
     return True, [], None
 
 
@@ -269,13 +274,14 @@ def _parse_row(
         index = positions.get(name)
         return cells[index] if index is not None and index < len(cells) else None
 
-    errors: list[str] = []
-    notes: list[str] = []
+    errors: list[tuple[Code, str | None, str]] = []  # (code, field, text)
+    notes: list[tuple[Code, str | None, str]] = []
     if any(_text(c) for c in cells[header_width:]):
-        errors.append(
+        errors.append((
+            Code.ROW_EXTRA_CELLS, None,
             f"has {len(cells)} values but the header has {header_width} columns; "
-            "a value containing a comma (like 1,00,000) must be in quotes"
-        )
+            "a value containing a comma (like 1,00,000) must be in quotes",
+        ))
 
     values: dict = {name: _clean_name(cell(name)) for name in
                     ("borrower_name", "borrower_group", "depositor_name", "depositor_group")}
@@ -283,18 +289,26 @@ def _parse_row(
     amount, problem = _amount(cell("amount"))
     values["amount"] = amount
     if problem:
-        errors.append(problem)
+        errors.append((problem[0], "amount", problem[1]))
 
     for name in DATE_FIELDS:
         value, problem = _date(cell(name), day_first)
         values[name] = value
         if problem:
-            errors.append(f"{name} {problem}")
-    if values["giving_date"] is None and not any(e.startswith("giving_date") for e in errors):
-        notes.append("giving_date is blank; today's date will be used")
+            errors.append((problem[0], name, f"{name} {problem[1]}"))
+    if values["giving_date"] is None and not any(e[1] == "giving_date" for e in errors):
+        notes.append((
+            Code.GIVING_DATE_BLANK, "giving_date",
+            "giving_date is blank; today's date will be used",
+        ))
 
     values["reference_id"] = _text(cell("reference_id")) or None
-    return ParsedRow(line=line, values=values, errors=tuple(errors), notes=tuple(notes))
+    return ParsedRow(
+        line=line, values=values,
+        errors=tuple(e[2] for e in errors), notes=tuple(n[2] for n in notes),
+        error_items=tuple(ImportMessage(c, f"Line {line}: {t}", line, f) for c, f, t in errors),
+        note_items=tuple(ImportMessage(c, f"Line {line}: {t}", line, f) for c, f, t in notes),
+    )
 
 
 def _text(value: object) -> str:
@@ -314,29 +328,31 @@ def _clean_name(value: object) -> str | None:
     return text.lower() if text else None
 
 
-def _amount(value: object) -> tuple[int | None, str | None]:
+def _amount(value: object) -> tuple[int | None, tuple[Code, str] | None]:
     """Whole rupees from '1,00,000', '₹ 2,500', 'Rs. 300', '50000.00'.
     Paise are an error, never truncated: amounts are whole rupees."""
     if isinstance(value, bool):
-        return None, f"amount '{value}' is not a number"
+        return None, (Code.AMOUNT_NOT_NUMBER, f"amount '{value}' is not a number")
     if isinstance(value, int):
-        return (value, None) if value >= 0 else (None, f"amount '{value}' is negative")
+        return (value, None) if value >= 0 else (
+            None, (Code.AMOUNT_NEGATIVE, f"amount '{value}' is negative")
+        )
     text = _text(value)
     if not text:
-        return None, "amount is blank"
+        return None, (Code.REQUIRED_BLANK, "amount is blank")
     cleaned = _CURRENCY_SUFFIX.sub("", _CURRENCY_PREFIX.sub("", text.lower()))
     cleaned = cleaned.replace(",", "").replace(" ", "")
     if cleaned.startswith("-"):
-        return None, f"amount '{text}' is negative"
+        return None, (Code.AMOUNT_NEGATIVE, f"amount '{text}' is negative")
     if not _PLAIN_NUMBER.fullmatch(cleaned):
-        return None, f"amount '{text}' is not a number"
+        return None, (Code.AMOUNT_NOT_NUMBER, f"amount '{text}' is not a number")
     number = Decimal(cleaned)
     if number != number.to_integral_value():
-        return None, f"amount '{text}' has paise; amounts are whole rupees"
+        return None, (Code.AMOUNT_HAS_PAISE, f"amount '{text}' has paise; amounts are whole rupees")
     return int(number), None
 
 
-def _date(value: object, day_first: bool) -> tuple[date | None, str | None]:
+def _date(value: object, day_first: bool) -> tuple[date | None, tuple[Code, str] | None]:
     """(date, None), (None, None) when blank, or (None, problem)."""
     if isinstance(value, datetime):
         return value.date(), None
@@ -359,7 +375,10 @@ def _date(value: object, day_first: bool) -> tuple[date | None, str | None]:
             raise ValueError
         return date(year, month, day), None
     except ValueError:
-        return None, f"'{text}' is not a date (use YYYY-MM-DD or DD/MM/YYYY)"
+        return None, (
+            Code.DATE_UNREADABLE,
+            f"'{text}' is not a date (use YYYY-MM-DD or DD/MM/YYYY)",
+        )
 
 
 def _month(name: str) -> int:
