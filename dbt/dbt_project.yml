@@ -1,0 +1,28 @@
+name: finhive_contracts
+version: "1.0.0"
+config-version: 2
+profile: finhive_contracts
+
+# The dbt project is the migrations' CONTRACT (ARB D-19 item 22). It reads the
+# tables the SQL migrations build; it never creates or alters them.
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages", "logs"]
+
+# Refuse to run against anything that is not a disposable database.
+on-run-start:
+  - "{{ assert_disposable_database() }}"
+
+models:
+  finhive_contracts:
+    # Tables, not views: a view's NOT NULL / PRIMARY KEY / UNIQUE constraints are
+    # not enforced by Postgres, so a view would weaken the contract.
+    +materialized: table
+    staging:
+      +contract:
+        enforced: true
+    marts:
+      +contract:
+        enforced: true
