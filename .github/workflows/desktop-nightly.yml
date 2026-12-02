@@ -46,6 +46,12 @@ jobs:
       - name: Desktop test suite (offscreen)
         env:
           QT_QPA_PLATFORM: offscreen
+          # Tests read source and fixture files with Path.read_text(); Windows'
+          # default encoding is cp1252, which cannot decode UTF-8 sources. UTF-8
+          # mode fixes the tests only: app code never relies on the default
+          # encoding, which tests/unit/test_text_io_encoding.py enforces on
+          # every platform.
+          PYTHONUTF8: "1"
         run: .venv\Scripts\python.exe -m pytest tests/ -q -p no:cacheprovider
 
       - name: Upload launcher log

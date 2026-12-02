@@ -262,7 +262,7 @@ def _load_saved_theme() -> str:
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
-            return json.loads(SETTINGS_FILE.read_text()).get("theme", "dark")
+            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("theme", "dark")
         except Exception:
             pass
     return "dark"
@@ -273,7 +273,7 @@ def _load_custom_colours() -> dict:
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
-            return json.loads(SETTINGS_FILE.read_text()).get("custom_colours", {})
+            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("custom_colours", {})
         except Exception:
             pass
     return {}
