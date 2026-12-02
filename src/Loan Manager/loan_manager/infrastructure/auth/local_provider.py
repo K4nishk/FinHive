@@ -94,7 +94,7 @@ class LocalIdentityProvider:
 
     def _load(self, path: Path, default):
         try:
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return default
 
@@ -118,7 +118,7 @@ class LocalIdentityProvider:
                             pass
                         finally:
                             Path(tmp).unlink(missing_ok=True)
-                    key = bytes.fromhex(self._key_file.read_text().strip())
+                    key = bytes.fromhex(self._key_file.read_text(encoding="utf-8").strip())
                 except (OSError, ValueError):
                     raise InvalidTokenError("signing key unavailable") from None
                 if len(key) < 32:

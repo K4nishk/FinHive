@@ -1,0 +1,818 @@
+version: 2
+
+# Sources: the tables migrations 0001-0005 create, with CATALOG tests that read
+# Postgres's own metadata (see macros/catalog_tests.sql). Generated once from the
+# migrations and then maintained by hand; tests/unit/test_dbt_contracts_guard.py
+# fails when a migrated table or column is missing here.
+
+sources:
+  - name: finhive
+    schema: "{{ env_var('FINHIVE_SOURCE_SCHEMA', 'public') }}"
+    tables:
+      - name: orgs
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: name
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+
+      - name: users
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+          - catalog_check_in:
+              arguments:
+                column: role
+                values: ['owner', 'bookkeeper', 'viewer']
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: role
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+
+      - name: loans
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_unique_key:
+              arguments:
+                columns: [org_id, reference_id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bigint
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: reference_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: giving_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_not_null
+          - name: due_period
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_nullable
+          - name: due_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: status
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: is_active
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: boolean
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+          - name: updated_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+          - name: borrower_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: borrower_group_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: key_version
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: smallint
+              - catalog_not_null
+          - name: borrower_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: borrower_group_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+
+      - name: loan_meta
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [org_id, year_month]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+        columns:
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: year_month
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: last_order
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+
+      - name: loan_history
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bigint
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: reference_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: giving_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_not_null
+          - name: due_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: paidoff_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: archived_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+          - name: borrower_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: borrower_group_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: key_version
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: smallint
+              - catalog_not_null
+          - name: borrower_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: borrower_group_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+
+      - name: reports
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_unique_key:
+              arguments:
+                columns: [org_id, report_id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bigint
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: report_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: report_mode
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: status
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+          - name: updated_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+
+      - name: report_records
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id, report_id]
+                to_table: reports
+                to_columns: [org_id, report_id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bigint
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: report_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: reference_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: giving_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_not_null
+          - name: due_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: extension_period
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+          - name: extension_period_unit
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: interest_rate
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: numeric(5,2)
+              - catalog_not_null
+          - name: commission_rate
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: numeric(5,2)
+              - catalog_not_null
+          - name: tds_flag
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: boolean
+              - catalog_not_null
+          - name: post_extension_giving_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: post_extension_due_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: paidoff_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: date
+              - catalog_nullable
+          - name: borrower_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: interest_amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: commission_amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: tds_amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: chq_amount_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+          - name: key_version
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: smallint
+              - catalog_not_null
+          - name: borrower_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_name_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: depositor_group_bidx
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_nullable
+
+      - name: report_meta
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [org_id, report_date]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+        columns:
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: report_date
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: last_order
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+
+      - name: proposed_mutations
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [loan_id]
+                to_table: loans
+                to_columns: [id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [created_by]
+                to_table: users
+                to_columns: [id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [reviewed_by]
+                to_table: users
+                to_columns: [id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: loan_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bigint
+              - catalog_not_null
+          - name: mutation_type
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: before_state_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: after_state_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: status
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: created_by
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: reviewed_by
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_nullable
+          - name: reviewed_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_nullable
+          - name: key_version
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: smallint
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
+
+      - name: agent_turns
+        data_tests:
+          - catalog_unique_key:
+              arguments:
+                columns: [id]
+                primary: true
+          - catalog_foreign_key:
+              arguments:
+                columns: [org_id]
+                to_table: orgs
+                to_columns: [id]
+          - catalog_foreign_key:
+              arguments:
+                columns: [user_id]
+                to_table: users
+                to_columns: [id]
+        columns:
+          - name: id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: org_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: user_id
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: uuid
+              - catalog_not_null
+          - name: user_message
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: react_trace_ct
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: bytea
+              - catalog_not_null
+          - name: prompt_tokens
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+          - name: completion_tokens
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+          - name: cost_usd
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: numeric(10,6)
+              - catalog_not_null
+          - name: latency_ms
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: integer
+              - catalog_not_null
+          - name: model
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_not_null
+          - name: feedback
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: text
+              - catalog_nullable
+          - name: key_version
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: smallint
+              - catalog_not_null
+          - name: created_at
+            data_tests:
+              - catalog_data_type:
+                  arguments:
+                    data_type: timestamp with time zone
+              - catalog_not_null
