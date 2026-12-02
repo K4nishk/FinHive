@@ -18,6 +18,7 @@ import json
 import os
 import re
 import socket
+import threading
 from pathlib import Path
 from typing import Annotated
 
@@ -718,11 +719,56 @@ def test_the_api_package_makes_no_outbound_call():
     ]
 
 
-def test_a_url_in_a_request_triggers_no_connection(stack, monkeypatch):
+def _spy_on_connections(monkeypatch) -> list:
+    """Record the address of every socket connect, except the one inside socketpair().
+
+    Windows has no native socketpair(): Python builds one from a 127.0.0.1 listener and
+    a connect(). Every asyncio event loop makes a socketpair for its self-pipe, so the
+    TestClient's own loop showed up as two loopback connects on the Windows runner
+    (292a10a). Only the connect that socketpair() makes for itself is skipped. Any other
+    connect, a loopback one included, is still recorded.
+    """
     seen: list = []
+    inside = threading.local()
     real_connect = socket.socket.connect
-    monkeypatch.setattr(socket.socket, "connect", lambda s, a: seen.append(a) or real_connect(s, a))
+    real_socketpair = socket.socketpair
+
+    def socketpair(*args, **kwargs):
+        inside.active = True
+        try:
+            return real_socketpair(*args, **kwargs)
+        finally:
+            inside.active = False
+
+    def connect(sock, address):
+        if not getattr(inside, "active", False):
+            seen.append(address)
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket, "socketpair", socketpair)
+    monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", lambda s, a: seen.append(a) or 1)
+    return seen
+
+
+def test_the_connection_spy_skips_only_the_connect_inside_socketpair(monkeypatch):
+    fallback = getattr(socket, "_fallback_socketpair", None)  # Python 3.12 and later
+    if fallback is None:
+        pytest.skip("this Python has no pure-Python socketpair to stand in for Windows")
+    monkeypatch.setattr(socket, "socketpair", fallback)  # how Windows builds socketpair
+    seen = _spy_on_connections(monkeypatch)
+    left, right = socket.socketpair()
+    left.close()
+    right.close()
+    assert seen == []
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        socket.create_connection(("127.0.0.1", port)).close()
+    assert seen == [("127.0.0.1", port)]
+
+
+def test_a_url_in_a_request_triggers_no_connection(stack, monkeypatch):
+    seen = _spy_on_connections(monkeypatch)
     client = stack.client()
     attack = {
         "url": "http://169.254.169.254/latest/meta-data",
