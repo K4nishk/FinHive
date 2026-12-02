@@ -20,6 +20,7 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
 from loan_manager.application.agent.tool_registry import TOOL_SPECS, tool_schemas
 from loan_manager.infrastructure.llm.settings import default_routes
 
@@ -52,6 +53,20 @@ def runtime_requirements(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def all_pyproject_requirements(text: str) -> list[tuple[str, str]]:
+    """Dependencies and every extra of the repo-root pyproject.toml, except the `dev` extra
+    (test and lint tools that never ship)."""
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11+, which CI runs
+    if not text.strip():
+        return []
+    project = tomllib.loads(text)["project"]
+    lines = list(project.get("dependencies", []))
+    for extra, items in project.get("optional-dependencies", {}).items():
+        if extra != "dev":
+            lines += items
+    return runtime_requirements("\n".join(lines))
+
+
 def unpinned(requirements: list[tuple[str, str]]) -> list[str]:
     bad = []
     for name, spec in requirements:
@@ -69,6 +84,25 @@ def test_every_runtime_dependency_is_pinned_or_bounded_above():
     assert len(requirements) >= 10  # the parser really read the file
     assert unpinned(requirements) == []
     assert "fastapi" in {n for n, _ in requirements}
+
+
+def test_the_root_pyproject_dependencies_and_extras_are_pinned_or_bounded_above():
+    text = (SRC_DIR.parents[1] / "pyproject.toml").read_text()
+    parsed = all_pyproject_requirements(text)
+    assert {n for n, _ in parsed} >= {"pydantic", "cryptography", "fastapi", "asyncpg"}
+    assert unpinned(parsed) == []
+
+
+def test_the_pyproject_check_reads_extras_and_skips_only_dev():
+    text = (
+        '[project]\nname="x"\ndependencies=["a>=1,<2", "b>=1"]\n'
+        '[project.optional-dependencies]\nserver=["fastapi>=0.115", "asyncpg>=0.29,<1"]\n'
+        'dev=["pytest>=8", "ruff>=0.6"]\n'
+    )
+    assert unpinned(all_pyproject_requirements(text)) == [
+        "b>=1 has no == and no upper bound",
+        "fastapi>=0.115 has no == and no upper bound",
+    ]
 
 
 def test_the_pin_check_rejects_open_and_lower_bounded_requirements():
@@ -211,45 +245,291 @@ def test_no_code_loads_tools_from_a_plugin_an_mcp_server_or_the_network():
 
 
 # --- nothing installs or runs code at runtime ----------------------------------------
+#
+# One AST walk over all of loan_manager/. It maps every import alias back to the real
+# dotted name (`from os import system as s` -> os.system; `import builtins as b` ->
+# builtins), then flags any REFERENCE (a call, a getattr string, a bare assignment) to a
+# banned name, so renaming or aliasing does not hide it.
 
-_BANNED_MODULES = {"subprocess", "pip", "ensurepip", "runpy", "pty", "code", "codeop"}
-_BANNED_CALLS = {
+_BANNED_EXACT = {
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "builtins.eval",
+    "builtins.exec",
+    "builtins.compile",
+    "builtins.__import__",
+    "os.system",
+    "os.popen",
+    "os.startfile",
+    "os.fork",
+    "os.forkpty",
+    "os.posix_spawn",
+    "os.posix_spawnp",
+    "pickle.load",
+    "pickle.loads",
+    "pickle.Unpickler",
+    "marshal.load",
+    "marshal.loads",
+    "shelve.open",
+    "code.interact",
+    "code.InteractiveConsole",
+    "dill.load",
+    "dill.loads",
+    "cloudpickle.load",
+    "cloudpickle.loads",
+    "ctypes.CDLL",
+    "ctypes.cdll",
+    "ctypes.windll",
+}
+# Whole families, by prefix: os.exec*, os.spawn*, subprocess.*, asyncio.create_subprocess_*,
+# asyncio.subprocess.*, importlib.* (import_module, util.spec_from_file_location, ...),
+# runpy.*, pty.*, pip.*, ensurepip.*
+_BANNED_PREFIX = (
+    "os.exec",
+    "os.spawn",
+    "subprocess.",
+    "asyncio.create_subprocess",
+    "asyncio.subprocess",
+    "importlib.",
+    "runpy.",
+    "pty.",
+    "pip.",
+    "ensurepip.",
+    "pkg_resources.",
+)
+_BANNED_IMPORTS = {"subprocess", "pip", "ensurepip", "runpy", "pty", "code", "codeop", "importlib"}
+_BANNED_SUFFIX = (".QProcess",)  # PySide6 QProcess, however it was imported
+_BANNED_ATTR_STRINGS = {
     "system",
     "popen",
+    "eval",
+    "exec",
     "execv",
-    "execve",
-    "execl",
-    "execlp",
-    "execvp",
-    "spawnl",
-    "spawnv",
-    "startfile",
-    "posix_spawn",
+    "spawn",
+    "import_module",
+    "loads",
+    "QProcess",
+    "Popen",
 }
+
+# Today's legitimate uses, keyed by (path under loan_manager/, the violation text, e.g.
+# 'imports importlib'), each with a reason. Empty is the goal and is the state today.
+RUNTIME_CODE_ALLOWLIST: dict[tuple[str, str], str] = {}
+
+
+def _alias_map(tree: ast.AST) -> tuple[dict[str, str], set[str]]:
+    """local name -> dotted real name, and the names bound to a plain module import."""
+    names: dict[str, str] = {}
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                local = a.asname or a.name.split(".")[0]
+                names[local] = a.name if a.asname else a.name.split(".")[0]
+                modules.add(local)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            for a in node.names:
+                names[a.asname or a.name] = f"{node.module}.{a.name}"
+    return names, modules
+
+
+def _dotted(node: ast.AST, names: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return names.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value, names)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _is_banned(dotted: str) -> bool:
+    return (
+        dotted in _BANNED_EXACT
+        or dotted.startswith(_BANNED_PREFIX)
+        or dotted.endswith(_BANNED_SUFFIX)
+        or dotted == "QProcess"
+    )
 
 
 def runtime_code_violations(source: str) -> list[str]:
-    found = []
+    found: list[str] = []
     tree = ast.parse(source)
-    for module in g.imported_modules(source):
-        if module.split(".")[0] in _BANNED_MODULES:
-            found.append(f"imports {module}")
+    names, modules = _alias_map(tree)
+    imported = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id in {"eval", "exec", "compile", "__import__"}:
-                found.append(f"line {node.lineno}: {func.id}()")
-            if isinstance(func, ast.Attribute) and func.attr in _BANNED_CALLS:
-                found.append(f"line {node.lineno}: .{func.attr}()")
-    return found
+        if isinstance(node, ast.Import):
+            imported |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            imported.add(node.module.split(".")[0])
+    for module in sorted(imported & _BANNED_IMPORTS):
+        found.append(f"imports {module}")
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            dotted = _dotted(node, names)
+            # a bare builtin Name counts only when not rebound by an import
+            if dotted and _is_banned(dotted):
+                found.append(f"line {node.lineno}: {dotted}")
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            for a in node.names:
+                if _is_banned(f"{node.module}.{a.name}"):
+                    found.append(f"line {node.lineno}: imports {node.module}.{a.name}")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"getattr", "setattr", "vars", "globals", "locals", "__import__"}
+        ):
+            first = node.args[0] if node.args else None
+            on_module = isinstance(first, ast.Name) and first.id in modules
+            attr = node.args[1] if len(node.args) > 1 else None
+            risky = isinstance(attr, ast.Constant) and attr.value in _BANNED_ATTR_STRINGS
+            if node.func.id in {"globals", "locals", "vars", "__import__"} or on_module or risky:
+                found.append(f"line {node.lineno}: {node.func.id}() can reach a banned name")
+        if isinstance(node, ast.Name) and node.id == "__builtins__":
+            found.append(f"line {node.lineno}: __builtins__")
+    return sorted(set(found))
 
 
 def test_no_code_installs_packages_or_runs_a_shell_or_eval_at_runtime():
     for path, _tree, source in _production_sources():
-        assert runtime_code_violations(source) == [], path.relative_to(PACKAGE)
-    bad = "import subprocess\nsubprocess.run(['pip','install','x'])\neval('1')\nos.system('ls')"
-    assert len(runtime_code_violations(bad)) == 3
-    assert runtime_code_violations("dlg.exec()\nre.compile('x')\nprint(1)") == []
+        relative = str(path.relative_to(PACKAGE))
+        left = [
+            v
+            for v in runtime_code_violations(source)
+            if (relative, v) not in RUNTIME_CODE_ALLOWLIST
+        ]
+        assert left == [], f"{relative}: {left}"
+    assert all(reason.strip() for reason in RUNTIME_CODE_ALLOWLIST.values())
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import subprocess\nsubprocess.run(['pip', 'install', 'x'])",
+        "import os\nos.system('ls')",
+        "from os import system\nsystem('ls')",
+        "from os import system as run\nrun('ls')",
+        "from os import system as run\nx = run\nx('ls')",
+        "import os\ngetattr(os, 'system')('ls')",
+        "import os as o\nname = 'sys' + 'tem'\ngetattr(o, name)('ls')",
+        "import os\nos.popen('ls')",
+        "import importlib\nimportlib.import_module('x')",
+        "from importlib import import_module as im\nim('x')",
+        "import importlib.util\nimportlib.util.spec_from_file_location('a', 'b')",
+        "import asyncio\nasyncio.create_subprocess_shell('ls')",
+        "import asyncio\nasyncio.create_subprocess_exec('ls')",
+        "from PySide6.QtCore import QProcess\nQProcess()",
+        "from PySide6.QtCore import QProcess as P\nP.startDetached('ls')",
+        "import PySide6.QtCore as qc\nqc.QProcess()",
+        "import builtins\nbuiltins.eval('1')",
+        "import builtins as b\nb.exec('x')",
+        "eval('1')",
+        "exec('x')",
+        "compile('x', 'f', 'exec')",
+        "import os\nos.execvpe('a', ['a'], {})",
+        "import os\nos.spawnvp(os.P_WAIT, 'a', ['a'])",
+        "from os import execv\nexecv('a', ['a'])",
+        "import pickle\npickle.loads(b'')",
+        "from pickle import loads as unpack\nunpack(b'')",
+        "import marshal\nmarshal.loads(b'')",
+        "import ctypes\nctypes.CDLL('libc.so.6')",
+        "x = __builtins__\n",
+        "def f():\n    return globals()['ev' + 'al']('1')",
+        "import runpy\nrunpy.run_path('x')",
+        "import ensurepip\nensurepip.bootstrap()",
+    ],
+)
+def test_the_runtime_code_scan_catches_every_evasion(source):
+    assert runtime_code_violations(source), source
+
+
+def test_the_runtime_code_scan_leaves_ordinary_code_alone():
+    ok = (
+        "import re\nimport os\nfrom os import path\nre.compile('x')\n"
+        "dlg.exec()\napp.exec()\nQApplication.exec()\nmenu.exec(pos)\n"
+        "getattr(obj, 'name', None)\nos.path.join('a', 'b')\nos.environ.get('A')\n"
+    )
+    assert runtime_code_violations(ok) == []
+
+
+# --- every import is a declared requirement ------------------------------------------
+
+# Imported lazily inside try/except while unwired; deliberately not listed (see the
+# Laya note in requirements.txt and docs/SECURITY_AND_LEARNINGS.md ASI08).
+UNDECLARED_IMPORT_ALLOWLIST = {"laya": "optional, unwired judge backend; pinned when wired"}
+ROOT_PYPROJECT = SRC_DIR.parents[1] / "pyproject.toml"
+
+
+def _norm_dist(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def declared_distributions(requirements_text: str, pyproject_text: str | None) -> set[str]:
+    declared = {
+        _norm_dist(n) for n, spec in runtime_requirements(requirements_text) if spec != "OPTION"
+    }
+    declared |= {_norm_dist(n) for n, _ in all_pyproject_requirements(pyproject_text or "")}
+    if pyproject_text:
+        declared.add("finhive")  # the repo-root package, installed with `-e`
+    return declared
+
+
+def undeclared_imports(declared: set[str], dist_map: dict[str, list[str]]) -> dict[str, list[str]]:
+    """{top-level module: files} for third-party imports that no declared requirement provides."""
+    stdlib = set(sys.stdlib_module_names)
+    imports: dict[str, set[str]] = {}
+    for path, tree, _source in _production_sources():
+        for node in ast.walk(tree):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module]
+            for mod in mods:
+                top = mod.split(".")[0]
+                if top not in stdlib and top != "loan_manager":
+                    imports.setdefault(top, set()).add(str(path.relative_to(PACKAGE)))
+    missing = {}
+    for top, files in sorted(imports.items()):
+        if top in UNDECLARED_IMPORT_ALLOWLIST:
+            continue
+        if top == "finhive" and "finhive" in declared:
+            continue
+        dists = {_norm_dist(d) for d in dist_map.get(top, [])}
+        # PySide6 is a meta-package: its modules ship in PySide6_Essentials / PySide6_Addons.
+        pyside = top == "PySide6" and "pyside6" in declared
+        if not (dists & declared) and not pyside:
+            missing[top] = sorted(files)
+    return missing
+
+
+def test_every_third_party_import_maps_to_a_declared_requirement():
+    from importlib.metadata import packages_distributions
+
+    declared = declared_distributions(
+        REQUIREMENTS.read_text(), ROOT_PYPROJECT.read_text() if ROOT_PYPROJECT.exists() else None
+    )
+    assert {"pyside6", "jwt".replace("jwt", "pyjwt"), "argon2-cffi", "langgraph"} <= declared
+    assert undeclared_imports(declared, packages_distributions()) == {}
+
+
+def test_the_import_check_fails_when_a_requirement_line_is_deleted():
+    from importlib.metadata import packages_distributions
+
+    text = REQUIREMENTS.read_text()
+    pyproject = ROOT_PYPROJECT.read_text() if ROOT_PYPROJECT.exists() else None
+    for gone, module in (
+        ("PyJWT", "jwt"),
+        ("argon2-cffi", "argon2"),
+        ("langchain-core", "langchain_core"),
+    ):
+        kept = "\n".join(ln for ln in text.splitlines() if not ln.startswith(gone))
+        assert kept != text, gone
+        missing = undeclared_imports(
+            declared_distributions(kept, pyproject), packages_distributions()
+        )
+        assert module in missing, f"deleting {gone} should leave '{module}' undeclared"
 
 
 if __name__ == "__main__" and "--write" in sys.argv:  # pragma: no cover

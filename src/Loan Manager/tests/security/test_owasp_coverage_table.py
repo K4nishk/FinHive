@@ -1,9 +1,10 @@
 """The OWASP coverage table in docs/SECURITY_AND_LEARNINGS.md is checked here (ARB D-19 item 23).
 
 Fails if any of the 30 items is missing, if a row has neither test ids nor a written
-Reason, or if a named test id does not exist. "Exists" means pytest's own collection
-finds it, never a text search. Run on the real doc, then on mutated copies of it to
-show each failure mode is caught.
+Reason (naming a wave or a ticket), or if a named test does not PASS when pytest runs it:
+a skip, a runtime skip, an xfail, a failure, a file pytest never collects and an id that
+does not exist all fail. Strict `test_gap_*` xfails may only sit after "Open gaps:".
+Run on the real doc, then on mutated copies of it to show each failure mode is caught.
 """
 
 from __future__ import annotations
@@ -17,6 +18,16 @@ DOC_TEXT = ct.DOC.read_text()
 
 def test_every_owasp_item_has_a_real_test_or_a_written_reason():
     assert ct.find_problems(DOC_TEXT) == []
+
+
+def test_every_named_test_really_ran_and_passed_and_every_gap_is_an_xfail():
+    rows = ct.parse_rows(DOC_TEXT)
+    ct.find_problems(DOC_TEXT)  # fills the result cache
+    named = [i for r in rows for i in r.test_ids]
+    gaps = [i for r in rows for i in r.gap_ids]
+    assert len(named) > 60 and len(gaps) == 5
+    assert all(set(ct._RESULTS[i]) == {"passed"} for i in named)
+    assert all(set(ct._RESULTS[i]) == {"xfail"} for i in gaps)
 
 
 def test_the_table_lists_all_thirty_items_once_each():
@@ -62,7 +73,7 @@ def test_a_row_with_neither_tests_nor_a_reason_fails():
     for new in ("", "wave 5", "Reason: later", "see the report"):
         problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "ASI07", new), check_ids=False)
         assert len(problems) == 1 and problems[0].startswith(
-            "ASI07: 'Checked by' names no test id"
+            "ASI07: 'Checked by' names no passing test id"
         ), new
 
 
@@ -77,18 +88,78 @@ def test_a_named_test_that_does_not_exist_fails():
 
 def test_a_named_test_in_a_file_that_does_not_exist_fails():
     problems = ct.find_problems(
-        _replace_checked_by(DOC_TEXT, "API7", "`tests/security/nope.py::test_x`")
+        _replace_checked_by(DOC_TEXT, "API7", "`tests/security/test_nope.py::test_x`")
     )
-    assert problems == ["API7: test file for 'tests/security/nope.py::test_x' does not exist"]
+    assert problems == ["API7: test file for 'tests/security/test_nope.py::test_x' does not exist"]
+
+
+def test_a_skipped_test_does_not_count():
+    live = "tests/unit/infrastructure/llm/test_openrouter_live.py"
+    node = f"`{live}::test_live_call_returns_completion_through_same_port`"
+    problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", node))
+    assert len(problems) == 1 and "must pass; it ran as ['skipped']" in problems[0]
+
+
+def test_an_xfail_counts_only_as_a_labelled_open_gap():
+    gap = "tests/security/test_api_owasp.py::test_gap_every_route_lives_under_api"
+    plain = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", f"`{gap}`"))
+    assert any("is a gap test; list it after 'Open gaps:'" in p for p in plain)
+    assert any("must pass; it ran as ['xfail']" in p for p in plain)
+    only_gap = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", f"Open gaps: `{gap}`"))
+    assert only_gap == [  # a gap is not coverage: the row still has no passing test
+        "API7: 'Checked by' names no passing test id and gives no written Reason "
+        "(at least 25 characters naming 'wave N', a KCH- or a # ticket)"
+    ]
+
+
+def test_a_gap_that_now_passes_must_leave_the_open_gaps_list():
+    ok = "tests/security/test_api_owasp.py::test_cors_is_off"
+    covered = "tests/security/test_api_owasp.py::test_debug_is_off_and_docs_sit_under_api"
+    cell = f"`{covered}` Open gaps: `{ok}`"
+    problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", cell))
+    assert any("is under 'Open gaps:' but is not a test_gap_*" in p for p in problems)
+    assert any("gap '" in p and "must be a strict xfail" in p for p in problems)
+
+
+def test_a_file_pytest_never_collects_does_not_count():
+    for bad in (
+        "tests/security/api_guards.py::test_x",
+        "tests/security/probe_never_run.py::test_x",
+        "docs/test_thing.py::test_x",
+    ):
+        problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", f"`{bad}`"))
+        assert any("pytest never runs it" in p for p in problems), bad
+
+
+def test_the_checker_cannot_name_itself():
+    node = "`tests/security/test_owasp_coverage_table.py::test_a_deleted_row_fails`"
+    problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", node), check_ids=False)
+    assert any("is the checker itself" in p for p in problems)
+
+
+def test_a_reason_must_name_a_wave_or_a_ticket():
+    for new in (
+        "Reason: it is not really needed for this project at all",
+        "Reason: the owner said it is fine and we will look at it much later",
+    ):
+        problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "ASI07", new), check_ids=False)
+        assert len(problems) == 1 and "naming 'wave N'" in problems[0], new
+    for good in (
+        "Reason: not applicable until wave 5, the web app",
+        "Reason: deferred, see KCH-159 for it",
+        "Reason: tracked in #74 and not built here",
+    ):
+        assert ct.find_problems(_replace_checked_by(DOC_TEXT, "ASI07", good), check_ids=False) == []
 
 
 def test_a_text_match_is_not_enough():
-    """A name that appears in the file as a comment or string, but is not a collected
-    test, must fail: the check uses collection, not grep."""
-    own_name = "test_a_text_match_is_not_enough_helper"  # appears in this file as text only
-    node = f"`tests/security/test_owasp_coverage_table.py::{own_name}`"
+    """A function that exists in a test file but is not a collected test (a helper) must
+    fail: the check runs pytest, it does not grep."""
+    node = "`tests/security/test_api_owasp.py::_real_app`"
     problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "API7", node))
-    assert len(problems) == 1 and "does not collect" in problems[0]
+    assert problems == [
+        "API7: pytest does not collect 'tests/security/test_api_owasp.py::_real_app'"
+    ]
 
 
 def test_a_duplicate_or_unknown_row_fails():

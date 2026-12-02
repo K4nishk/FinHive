@@ -27,37 +27,89 @@ PUBLIC_ROUTES = {("GET", "/api/admin/health")}
 # test_gap_every_route_lives_under_api).
 FRAMEWORK_PATHS = {"/api/openapi.json", "/api/docs", "/docs/oauth2-redirect"}
 
-# A request field with one of these names is a second way to say who the caller is.
-IDENTITY_FIELDS = {
-    "org",
-    "org_id",
-    "organisation_id",
-    "organization_id",
-    "tenant_id",
-    "user_id",
-    "owner_id",
-    "member_id",
-    "account_id",
-    "principal",
-    "role",
-    "roles",
-    "created_by",
-    "email",
-}
+
+def norm(name: str) -> str:
+    """lower snake_case without a leading x_: `X-Acting-Org`, `actingOrg`, `ORG_ID` all
+    become acting_org / org_id style names, so one word list covers every spelling."""
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    return re.sub(r"[-\s.]+", "_", snake).lower().removeprefix("x_")
+
+
+# A request field that names an org, user, tenant or role is a second way to say who the
+# caller is. Matches org, org_id, orgId, organisation, tenant_id, x-acting-org, user_id,
+# impersonate_user, owner_id, account_id, member, principal, role(s), created_by, email.
+IDENTITY_FIELD = re.compile(
+    r"(^|_)(org|orgs|organi[sz]ation|tenant|workspace|acting|impersonat\w*|user|users|owner|"
+    r"member|account|principal|role|roles|created_by|email|sub)(_id|_ids|_name)?($|_)"
+)
+IDENTITY_FIELDS = {"org_id", "user_id", "role", "email", "tenant_id"}  # kept for mass assignment
 URL_FIELD = re.compile(
     r"(^|_)(url|uri|link|href|callback|webhook|endpoint|host|address)s?($|_)", re.I
 )
-PAGE_FIELDS = {"limit", "page_size", "size", "per_page", "top", "count", "n", "take"}
-MASS_ASSIGNMENT_FIELDS = IDENTITY_FIELDS | {"is_admin", "admin", "active", "permissions", "scopes"}
+PAGE_FIELDS = {
+    "limit",
+    "page_size",
+    "size",
+    "per_page",
+    "top",
+    "count",
+    "n",
+    "take",
+    "max_results",
+    "max_items",
+    "max",
+    "rows",
+    "num_results",
+    "results",
+    "page_limit",
+    "length",
+}
+MASS_ASSIGNMENT_FIELDS = {"is_admin", "admin", "active", "permissions", "scopes"}
 SECRET_FIELD = re.compile(
-    r"(password|passwd|hash|secret|salt|api_key|apikey|private|signing|_bidx|_ct$|rowid|^pk$|internal)",
+    r"(password|passwd|hash|secret|salt|private|signing|credential|cookie|bearer|_bidx|_ct$|"
+    r"rowid|^pk$|internal|(^|_)(token|tokens|key|keys|apikey|api_key|otp|pin)($|_))"
+)
+# A sign-in route legitimately returns tokens. It adds ("ModelName", "field") here, in the
+# same PR, with a reason; today nothing is allowed.
+ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = set()
+# Verbs that finish, undo or accept a change: owner-only, whatever the method.
+APPROVAL_PATH = re.compile(
+    r"approv|reject|revert|undo|rollback|roll-back|roll_back|accept|decline|override|restore",
     re.I,
 )
-APPROVAL_PATH = re.compile(r"approv|reject|revert", re.I)
+
+
+def _walk(routes) -> list:
+    """Every concrete route. FastAPI 0.165 wraps each included router in a lazy
+    `_IncludedRouter`, so `app.routes` alone holds none of them: walk those and yield
+    their effective route contexts, which carry the same attributes as an APIRoute
+    (path_format, methods, dependant, response_model, include_in_schema, body_field)."""
+    found = []
+    for route in routes:
+        if isinstance(route, APIRoute):
+            found.append(route)
+        elif hasattr(route, "effective_candidates"):
+            for candidate in route.effective_candidates():
+                if hasattr(candidate, "effective_candidates"):
+                    found.extend(_walk([candidate]))
+                elif isinstance(getattr(candidate, "original_route", None), APIRoute):
+                    found.append(candidate)
+    return found
 
 
 def api_routes(app: FastAPI) -> list[APIRoute]:
-    return [r for r in app.routes if isinstance(r, APIRoute)]
+    return _walk(app.routes)
+
+
+def other_route_paths(app: FastAPI) -> set[str]:
+    """Paths of routes that are not API routes (docs, openapi, mounts)."""
+    return {
+        r.path
+        for r in app.routes
+        if not isinstance(r, APIRoute)
+        and not hasattr(r, "effective_candidates")
+        and hasattr(r, "path")
+    }
 
 
 def methods_of(route: APIRoute) -> list[str]:
@@ -111,13 +163,63 @@ def operations(app: FastAPI):
             yield method.upper(), path, op, components
 
 
+def _iter_props(schema, components: dict, seen: frozenset = frozenset()):
+    """Every (name, subschema) at any depth: nested models, arrays, anyOf and allOf."""
+    if not isinstance(schema, dict):
+        return
+    ref = schema.get("$ref")
+    if ref:
+        name = ref.rsplit("/", 1)[-1]
+        if name in seen:
+            return
+        yield from _iter_props(components.get(name, {}), components, seen | {name})
+        return
+    for key in ("allOf", "anyOf", "oneOf"):
+        for part in schema.get(key, []):
+            yield from _iter_props(part, components, seen)
+    for name, sub in schema.get("properties", {}).items():
+        yield name, sub
+        yield from _iter_props(sub, components, seen)
+    yield from _iter_props(schema.get("items"), components, seen)
+    extra = schema.get("additionalProperties")
+    if isinstance(extra, dict):
+        yield from _iter_props(extra, components, seen)
+
+
+def _freeform(schema, components: dict, seen: frozenset = frozenset()) -> bool:
+    """A body (or nested part) whose keys the client chooses: a dict, or any object with
+    additionalProperties other than false. Such a body can carry an org_id, a role."""
+    if not isinstance(schema, dict):
+        return False
+    ref = schema.get("$ref")
+    if ref:
+        name = ref.rsplit("/", 1)[-1]
+        return name not in seen and _freeform(components.get(name, {}), components, seen | {name})
+    extra = schema.get("additionalProperties")
+    if (extra is not None and extra is not False) or (
+        schema.get("type") == "object" and "properties" not in schema and "$ref" not in schema
+    ):
+        return True
+    parts = [schema.get("items"), *schema.get("anyOf", []), *schema.get("allOf", [])]
+    parts += [schema.get("oneOf", [None])[0]] if schema.get("oneOf") else []
+    parts += list(schema.get("properties", {}).values())
+    return any(_freeform(p, components, seen) for p in parts if p)
+
+
+def body_schemas(op: dict) -> list[dict]:
+    return [m.get("schema", {}) for m in op.get("requestBody", {}).get("content", {}).values()]
+
+
 def body_fields(op: dict, components: dict) -> dict[str, dict]:
-    content = op.get("requestBody", {}).get("content", {})
+    """Every property name in the request body, at any depth."""
     fields: dict[str, dict] = {}
-    for media in content.values():
-        schema = _resolve(media.get("schema", {}), components)
-        fields.update(schema.get("properties", {}))
+    for schema in body_schemas(op):
+        fields.update(dict(_iter_props(schema, components)))
     return fields
+
+
+def freeform_body(op: dict, components: dict) -> bool:
+    return any(_freeform(s, components) for s in body_schemas(op))
 
 
 def request_names(op: dict, components: dict) -> list[tuple[str, str]]:
@@ -133,7 +235,7 @@ def identity_override_violations(app: FastAPI) -> list[str]:
     by_key = {(m, r.path_format): r for r in api_routes(app) for m in methods_of(r)}
     for method, path, op, components in operations(app):
         for where, name in request_names(op, components):
-            if name.lower().replace("-", "_").removeprefix("x_") not in IDENTITY_FIELDS:
+            if not IDENTITY_FIELD.search(norm(name)):
                 continue
             route = by_key.get((method, path))
             if where != "path":
@@ -142,6 +244,11 @@ def identity_override_violations(app: FastAPI) -> list[str]:
                 )
             elif route is None or not has_principal(route):
                 problems.append(f"{method} {path}: path id '{name}' but no principal dependency")
+        if freeform_body(op, components):
+            problems.append(
+                f"{method} {path}: the body is a free-form object (dict or additionalProperties); "
+                "client-chosen keys can carry an org_id or a role"
+            )
     return problems
 
 
@@ -180,7 +287,7 @@ def unbounded_page_params(app: FastAPI) -> list[str]:
             numeric = schema.get("type") == "integer" or any(
                 s.get("type") == "integer" for s in schema.get("anyOf", [])
             )
-            if p["name"].lower() in PAGE_FIELDS and numeric:
+            if norm(p["name"]) in PAGE_FIELDS and numeric:
                 bounded = any(
                     k in schema or any(k in s for s in schema.get("anyOf", []))
                     for k in ("maximum", "exclusiveMaximum")
@@ -206,13 +313,13 @@ def secret_field_violations(app: FastAPI) -> list[str]:
     components = app.openapi().get("components", {}).get("schemas", {})
     for model, schema in components.items():
         for name, prop in schema.get("properties", {}).items():
-            if SECRET_FIELD.search(name):
+            if SECRET_FIELD.search(norm(name)) and (model, name) not in ALLOWED_SECRET_FIELDS:
                 problems.append(f"{model}.{name}: looks like a secret or internal field")
             if name == "id" and prop.get("type") == "integer":
                 problems.append(f"{model}.id: an internal integer id")
         if model.endswith("Request"):
             for name in schema.get("properties", {}):
-                if name.lower() in MASS_ASSIGNMENT_FIELDS:
+                if norm(name) in MASS_ASSIGNMENT_FIELDS or IDENTITY_FIELD.search(norm(name)):
                     problems.append(f"{model}.{name}: a client may not set this")
     for method, path, op, components in operations(app):
         if method == "PATCH" and "reference_id" in body_fields(op, components):

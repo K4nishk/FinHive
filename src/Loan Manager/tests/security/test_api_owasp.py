@@ -25,7 +25,7 @@ import httpx
 import jwt
 import loan_manager.api.app as api_app
 import pytest
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from loan_manager.application.interfaces.identity import (
     IdentityError,
     Principal,
@@ -105,20 +105,73 @@ def test_the_guard_flags_a_route_with_an_org_id_and_no_principal(stack):
     assert "/orgs/{org_id}/safe" not in text  # a path id behind the principal is allowed
 
 
+SPOOF_HEADERS = {
+    "X-Org-Id": "org-b",
+    "X-Org": "org-b",
+    "X-Organisation": "org-b",
+    "X-Organization-Id": "org-b",
+    "X-Tenant": "org-b",
+    "X-Tenant-Id": "org-b",
+    "X-Acting-Org": "org-b",
+    "X-Acting-User": "{other}",
+    "X-Impersonate": "{other}",
+    "X-User-Id": "{other}",
+    "X-Role": "owner",
+    "X-User-Role": "owner",
+    "X-Forwarded-User": "{other}",
+    "X-Forwarded-Email": "outsider@finhive.local",
+    "Remote-User": "{other}",
+    "X-Auth-Request-User": "{other}",
+}
+SPOOF_PARAMS = {
+    "org_id": "org-b",
+    "orgId": "org-b",
+    "organisation": "org-b",
+    "tenant_id": "org-b",
+    "tenantId": "org-b",
+    "user_id": "{other}",
+    "userId": "{other}",
+    "role": "owner",
+    "acting_org": "org-b",
+    "as_user": "{other}",
+    "owner_id": "{other}",
+}
+
+
+def _identity_neutral_violations(stack, *routers) -> list[str]:
+    """Every protected GET route answers the same with or without org, user and role
+    spoofed in headers and query parameters (any spelling). A route that reads
+    `request.headers['x-tenant-id']` or an undeclared query field is caught here even
+    though the OpenAPI document does not list it."""
+    client = stack.client(*routers)
+    other = stack.ids["outsider"]
+    headers = {k: v.format(other=other) for k, v in SPOOF_HEADERS.items()}
+    params = {k: v.format(other=other) for k, v in SPOOF_PARAMS.items()}
+    problems = []
+    for route in g.api_routes(client.app):
+        if (
+            "GET" not in g.methods_of(route)
+            or "{" in route.path_format
+            or not g.has_principal(route)
+        ):
+            continue
+        base = client.get(route.path_format, headers=stack.auth(Role.VIEWER))
+        spoofed = client.get(
+            route.path_format, params=params, headers={**stack.auth(Role.VIEWER), **headers}
+        )
+        if (base.status_code, base.json()) != (spoofed.status_code, spoofed.json()):
+            problems.append(f"GET {route.path_format}: the answer changes with spoofed identity")
+    return problems
+
+
 def test_org_user_and_role_in_the_request_never_change_who_the_caller_is(stack):
     """A viewer in org A asks as the owner of org B in every channel a request has."""
-    other = stack.ids["outsider"]
-    headers = {
-        **stack.auth(Role.VIEWER),
-        "X-Org-Id": "org-b",
-        "X-User-Id": other,
-        "X-Role": "owner",
-        "X-Tenant-Id": "org-b",
-    }
+    assert _identity_neutral_violations(stack, *g.extra_routers_from_package()) == []
     response = stack.client().get(
-        "/api/me", params={"org_id": "org-b", "user_id": other, "role": "owner"}, headers=headers
+        "/api/me",
+        params={"org_id": "org-b", "role": "owner"},
+        headers={**stack.auth(Role.VIEWER), "X-Tenant-Id": "org-b", "X-Acting-Org": "org-b"},
     )
-    assert response.status_code == 200
     body = response.json()
     assert (body["org_id"], body["user_id"], body["role"]) == (
         "org-a",
@@ -128,26 +181,148 @@ def test_org_user_and_role_in_the_request_never_change_who_the_caller_is(stack):
     assert "Org B" not in response.text
 
 
-def test_a_route_with_an_org_or_user_id_refuses_another_orgs_id(stack):
-    """Behavioural half of the guard: routes that take an `{org_id}` or `{user_id}`
-    must not answer 200 when org B's owner asks for org A's id. Vacuous today (no
-    such route); it bites the day a wave 2-3 router adds one."""
-    app = _real_app(stack)
-    client = stack.client(*g.extra_routers_from_package())
+def test_nested_and_free_form_bodies_cannot_smuggle_an_identity(stack):
+    class Inner(BaseModel):
+        org_id: str
+
+    class Outer(BaseModel):
+        title: str
+        meta: list[Inner]
+
+    class Tenanted(BaseModel):
+        acting_Org: str  # noqa: N815
+
+    def build(router: APIRouter):
+        @router.post("/nested")
+        def nested(body: Outer, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.post("/dict")
+        def free(body: dict, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.post("/typed-dict")
+        def typed(body: dict[str, int], p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.post("/camel")
+        def camel(body: Tenanted, p: _principal(Role.VIEWER)) -> dict:
+            return {}
+
+        @router.get("/hdr")
+        def hdr(p: _principal(Role.VIEWER), x_tenant: str = Header("")) -> dict:
+            return {}
+
+        @router.get("/hdr2")
+        def hdr2(p: _principal(Role.VIEWER), x_acting_org: str = Header("")) -> dict:
+            return {}
+
+        @router.get("/q")
+        def q(p: _principal(Role.VIEWER), orgId: str = "") -> dict:  # noqa: N803
+            return {}
+
+    found = "\n".join(g.identity_override_violations(stack.client(_probe(build)).app))
+    assert "POST /api/_probe/nested: body field 'org_id'" in found
+    assert "POST /api/_probe/dict: the body is a free-form object" in found
+    assert "POST /api/_probe/typed-dict: the body is a free-form object" in found
+    assert "POST /api/_probe/camel: body field 'acting_Org'" in found
+    assert "GET /api/_probe/hdr: header field 'x-tenant'" in found
+    assert "GET /api/_probe/hdr2: header field 'x-acting-org'" in found
+    assert "GET /api/_probe/q: query field 'orgId'" in found
+
+
+def test_the_api_package_names_no_identity_header(stack):
+    """A route can read `request.headers` without declaring the header, so the OpenAPI
+    document would not list it; any header-like string constant that names an org, a
+    tenant or a user must be reviewed here."""
+    import ast
+
+    header_like = re.compile(r"^(x-|remote-|forwarded)[\w-]+$", re.I)
+    found = []
+    for path in g.python_files(g.API_DIR):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value
+                if header_like.match(value) and g.IDENTITY_FIELD.search(g.norm(value)):
+                    found.append(f"{path.name}:{node.lineno}: {value}")
+    assert found == []
+    assert header_like.match("X-Acting-Org") and g.IDENTITY_FIELD.search(g.norm("X-Acting-Org"))
+
+
+def test_the_identity_neutral_guard_flags_a_route_that_reads_a_spoofed_header(stack):
+    from fastapi import Request
+
+    def build(router: APIRouter):
+        @router.get("/whoami")
+        def whoami(request: Request, p: _principal(Role.VIEWER)) -> dict:
+            return {"org": request.headers.get("x-acting-org", p.org_id)}
+
+        @router.get("/by-query")
+        def by_query(request: Request, p: _principal(Role.VIEWER)) -> dict:
+            return {"org": request.query_params.get("tenantId", p.org_id)}
+
+    found = "\n".join(_identity_neutral_violations(stack, _probe(build)))
+    assert "GET /api/_probe/whoami" in found and "GET /api/_probe/by-query" in found
+
+
+def _path_id_violations(stack, *routers) -> list[str]:
+    """Behavioural half of API1. A route whose path holds an org or user id (any spelling)
+    must not answer 200 when org B's owner asks for org A's id, even though the route
+    sits behind the principal: the guard that checks the dependency alone passes a route
+    that trusts the path."""
+    client = stack.client(*routers)
     headers = stack.auth("outsider")
-    for route in g.api_routes(app):
-        names = re.findall(r"\{(org_id|user_id)\}", route.path_format)
-        for name in names:
-            value = "org-a" if name == "org_id" else stack.ids[Role.OWNER]
-            path = route.path_format.replace("{" + name + "}", value)
-            path = g.fill_path(path)
+    problems = []
+    for route in g.api_routes(client.app):
+        for name in re.findall(r"\{([^}:]+)(?::[^}]*)?\}", route.path_format):
+            n = g.norm(name)
+            if not g.IDENTITY_FIELD.search(n):
+                continue
+            who = any(w in n for w in ("user", "owner", "member", "account", "principal"))
+            value = stack.ids[Role.OWNER] if who else "org-a"
+            path = g.fill_path(
+                re.sub(r"\{" + re.escape(name) + r"(:[^}]*)?\}", value, route.path_format)
+            )
             for method in g.methods_of(route):
                 got = client.request(
                     method, path, headers=headers, json={} if method != "GET" else None
                 )
-                assert got.status_code in {401, 403, 404}, (
-                    f"{method} {route.path_format} -> {got.status_code}"
-                )
+                if got.status_code not in {401, 403, 404}:
+                    problems.append(
+                        f"{method} {route.path_format}: org B's owner got {got.status_code} "
+                        f"for {name}={value}"
+                    )
+    return problems
+
+
+def test_a_route_with_an_org_or_user_id_refuses_another_orgs_id(stack):
+    """Vacuous today (no route has an id in its path); it bites the day a wave 2-3 router
+    adds one. The probe test below proves it does catch a route that trusts the path."""
+    assert _path_id_violations(stack, *g.extra_routers_from_package()) == []
+
+
+def test_the_path_id_guard_flags_a_route_that_trusts_the_path_org(stack):
+    from fastapi import HTTPException
+
+    def build(router: APIRouter):
+        @router.get("/orgs/{org_id}/loans")
+        def trusting(org_id: str, p: _principal(Role.VIEWER)) -> dict:
+            return {"org": org_id, "loans": []}  # behind the principal, but uses the path org
+
+        @router.get("/tenants/{tenantId}/loans")
+        def trusting_camel(tenantId: str, p: _principal(Role.VIEWER)) -> dict:  # noqa: N803
+            return {"org": tenantId}
+
+        @router.get("/safe/orgs/{org_id}/loans")
+        def safe(org_id: str, p: _principal(Role.VIEWER)) -> dict:
+            if org_id != p.org_id:
+                raise HTTPException(status_code=404)
+            return {"org": p.org_id}
+
+    found = "\n".join(_path_id_violations(stack, _probe(build)))
+    assert "/orgs/{org_id}/loans: org B's owner got 200" in found
+    assert "/tenants/{tenantId}/loans: org B's owner got 200" in found
+    assert "/safe/" not in found
 
 
 # =========================================================================== API2
@@ -287,7 +462,21 @@ def test_no_response_or_request_model_has_a_secret_or_internal_field(stack):
         def evil(body: EvilRequest, p: _principal(Role.VIEWER)) -> dict:
             return {}
 
+    class Sneaky(BaseModel):
+        refresh_token: str
+        encryption_key: str
+        apiKey: str  # noqa: N815
+        db_credential: str
+
+    def build_sneaky(router: APIRouter):
+        @router.get("/sneaky", response_model=Sneaky)
+        def sneaky(p: _principal(Role.VIEWER)) -> Sneaky:
+            return Sneaky(refresh_token="r", encryption_key="e", apiKey="a", db_credential="c")  # noqa: S106
+
     found = "\n".join(g.secret_field_violations(stack.client(_probe(build)).app))
+    sneaky = "\n".join(g.secret_field_violations(stack.client(_probe(build_sneaky)).app))
+    for name in ("refresh_token", "encryption_key", "apiKey", "db_credential"):
+        assert f"Sneaky.{name}" in sneaky, name
     assert "Bad.password_hash" in found and "Bad.id" in found
     assert "EvilRequest.role" in found and "PATCH" in found and "reference_id" in found
 
@@ -324,25 +513,60 @@ def test_page_size_parameters_are_bounded(stack):
     assert [f for f in found if "/open" in f] and not [f for f in found if "/shut" in f]
 
 
-def _has_limit_controls() -> bool:
-    size = getattr(api_app, "MAX_BODY_BYTES", None)
-    rate = getattr(api_app, "RATE_LIMIT_PER_MINUTE", None)
-    middleware = any(
-        "limit" in m.cls.__name__.lower() for m in api_app.create_app(object()).user_middleware
-    )
-    return (isinstance(size, int) and size > 0 and isinstance(rate, int) and rate > 0) or middleware
+def test_page_parameters_are_found_under_any_spelling(stack):
+    def build(router: APIRouter):
+        @router.get("/camel")
+        def camel(p: _principal(Role.VIEWER), pageSize: int = 10) -> dict:  # noqa: N803
+            return {}
+
+        @router.get("/results")
+        def results(p: _principal(Role.VIEWER), max_results: int = 10) -> dict:
+            return {}
+
+        @router.get("/header-ish")
+        def maxcamel(p: _principal(Role.VIEWER), maxResults: int = 10) -> dict:  # noqa: N803
+            return {}
+
+    found = "\n".join(g.unbounded_page_params(stack.client(_probe(build)).app))
+    for name in ("pageSize", "max_results", "maxResults"):
+        assert f"'{name}' has no maximum" in found, name
+
+
+def limit_violations(stack, *routers) -> list[str]:
+    """Behavioural API4. For every route that takes a body or changes state: an oversized
+    body must get 413, and a burst of requests must meet a 429. Nothing to send today."""
+    client = stack.client(*routers)
+    problems = []
+    for route in g.api_routes(client.app):
+        for method in g.methods_of(route):
+            if method == "GET" and route.body_field is None:
+                continue
+            path = g.fill_path(route.path_format)
+            headers = {**stack.auth(Role.OWNER), "Content-Type": "application/json"}
+            big = client.request(
+                method, path, headers=headers, content=b"[" + b"0," * 8_000_000 + b"0]"
+            )
+            if big.status_code != 413:
+                problems.append(
+                    f"{method} {route.path_format}: an 8 MB body got {big.status_code}, not 413"
+                )
+            codes = {
+                client.request(method, path, headers=headers, content=b"{}").status_code
+                for _ in range(400)
+            }
+            if 429 not in codes:
+                problems.append(f"{method} {route.path_format}: 400 quick requests never met a 429")
+    return problems
 
 
 def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
-    """API4. Today the API has only two GET routes with no body, so there is nothing
-    to limit (docs/SECURITY_AND_LEARNINGS.md names the wave). The day a route takes a
-    body, an upload or changes state, this fails until `loan_manager/api/app.py`
-    defines MAX_BODY_BYTES and RATE_LIMIT_PER_MINUTE (or adds a *Limit* middleware)
-    and an oversized-request test exists."""
-    routes = g.body_routes(_real_app(stack))
-    assert routes == [] or _has_limit_controls(), (
-        f"{routes} take a body or change state, but no body-size or rate limit exists"
-    )
+    """API4. Today the API has only two GET routes with no body, so there is nothing to
+    send (docs/SECURITY_AND_LEARNINGS.md gives the reason and the wave). The day a route
+    takes a body, an upload or changes state this really sends an oversized body and a
+    burst, and fails until the app answers 413 and 429. Declaring two constants is not
+    a limit, so the check does not look for constants."""
+    assert g.body_routes(_real_app(stack)) == []  # nothing to send yet; the reason is in the doc
+    assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
 
 def test_the_limit_guard_flags_a_post_route_without_limits(stack):
@@ -352,7 +576,16 @@ def test_the_limit_guard_flags_a_post_route_without_limits(stack):
             return {}
 
     assert g.body_routes(stack.client(_probe(build)).app) == [f"POST {PROBE}/upload"]
-    assert not _has_limit_controls()  # so the guard above would fail for it
+    found = "\n".join(limit_violations(stack, _probe(build)))
+    assert "an 8 MB body got" in found and "never met a 429" in found
+
+    # constants that no code reads do not count as a control
+    api_app.MAX_BODY_BYTES = 1_000_000
+    api_app.RATE_LIMIT_PER_MINUTE = 60
+    try:
+        assert limit_violations(stack, _probe(build))
+    finally:
+        del api_app.MAX_BODY_BYTES, api_app.RATE_LIMIT_PER_MINUTE
 
 
 # =========================================================================== API5
@@ -413,6 +646,31 @@ def test_admin_and_approval_routes_refuse_lower_roles(stack):
 
     found = _lower_role_violations(stack, _probe(build))
     assert any("approve" in f and "bookkeeper got 200" in f for f in found)
+
+
+def test_undo_rollback_and_accept_routes_are_owner_only_too(stack):
+    """The app already has an undo-approved-report flow; its route will be named like these."""
+
+    def build(router: APIRouter):
+        @router.post("/reports/{rid}/undo")
+        def undo(rid: str, p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+        @router.post("/imports/{iid}/rollback")
+        def rollback(iid: str, p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+        @router.put("/proposals/{pid}/accept")
+        def accept(pid: str, p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+        @router.post("/reports/{rid}/restore")
+        def restore(rid: str, p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+    found = "\n".join(_lower_role_violations(stack, _probe(build)))
+    for verb in ("undo", "rollback", "accept", "restore"):
+        assert f"/{verb}: bookkeeper got 200" in found, verb
 
 
 def test_every_route_but_health_depends_on_the_principal(stack):
@@ -494,12 +752,7 @@ def test_debug_is_off_and_docs_sit_under_api(stack):
     assert app.debug is False
     assert app.docs_url == "/api/docs" and app.openapi_url == "/api/openapi.json"
     assert app.redoc_url is None
-    extra = (
-        {r.path for r in app.routes}
-        - {r.path_format for r in g.api_routes(app)}
-        - g.FRAMEWORK_PATHS
-    )
-    assert extra == set()
+    assert g.other_route_paths(app) - g.FRAMEWORK_PATHS == set()
 
     # an error never switches on a debugger page
     def build(router: APIRouter):
@@ -602,7 +855,9 @@ def test_gap_the_documented_uvicorn_target_exists():
     "snapshot; pass swagger_ui_oauth2_redirect_url=None to create_app",
 )
 def test_gap_every_route_lives_under_api(stack):
-    outside = [r.path for r in stack.client().app.routes if not r.path.startswith("/api/")]
+    app = stack.client().app
+    paths = g.other_route_paths(app) | {r.path_format for r in g.api_routes(app)}
+    outside = sorted(p for p in paths if not p.startswith("/api/"))
     assert outside == []
 
 
@@ -669,8 +924,20 @@ def test_every_route_is_in_the_snapshot_and_in_the_openapi_document(stack):
     real = {(m.lower(), r.path_format) for r in g.api_routes(app) for m in g.methods_of(r)}
     listed = {(m, p) for p, item in snapshot["paths"].items() for m in item}
     assert listed == real, "the snapshot lists a route the app does not have, or the reverse"
-    unknown = {r.path for r in app.routes if not isinstance(r, g.APIRoute)} - g.FRAMEWORK_PATHS
+    unknown = g.other_route_paths(app) - g.FRAMEWORK_PATHS
     assert unknown == set(), f"routes or mounts outside the OpenAPI inventory: {unknown}"
+
+
+def test_the_route_walker_sees_every_route_the_openapi_document_lists(stack):
+    """The guards read routes through `g.api_routes`. FastAPI 0.165 hides included routers
+    behind a lazy wrapper, which made a plain `app.routes` scan see no route at all and every
+    guard pass vacuously. This ties the walker to the OpenAPI document so a FastAPI change
+    that hides routes again fails here, loudly."""
+    app = stack.client().app
+    walked = {(m.lower(), r.path_format) for r in g.api_routes(app) for m in g.methods_of(r)}
+    listed = {(m, p) for p, item in app.openapi()["paths"].items() for m in item}
+    assert walked == listed and len(walked) >= 2
+    assert not [r for r in app.routes if isinstance(r, g.APIRoute)] or walked
 
 
 def test_the_inventory_check_sees_a_hidden_route(stack):
