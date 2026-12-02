@@ -51,7 +51,8 @@ def test_double_clicking_a_date_cell_opens_the_picker_and_saves_the_new_date(qtb
     strict=True,
     reason=(
         "Text cells look editable (flags say ItemIsEditable) but LoanTableModel has no "
-        "setData, so a typed edit is thrown away. Fixing it needs an app change."
+        "setData, so a typed edit is thrown away. Fixed by #82 (lane H), which removes "
+        "this marker."
     ),
 )
 def test_typing_into_a_text_cell_saves_the_new_value(qtbot, window):
@@ -60,10 +61,13 @@ def test_typing_into_a_text_cell_saves_the_new_value(qtbot, window):
     sort_by_ref_id(qtbot, table)
     row = row_of(table, REF_B1)
     assert table.editTriggers() & QAbstractItemView.EditTrigger.DoubleClicked
-    qtbot.mouseDClick(
-        table.viewport(), Qt.MouseButton.LeftButton, pos=cell_centre(table, row, "B Name")
-    )
-    editor = table.viewport().focusWidget() or table
+    pos = cell_centre(table, row, "B Name")
+    # Click, then double-click, as in the date journey above: a bare synthetic
+    # double-click has no press on record, so the editor would never open.
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    qtbot.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    editor = table.viewport().focusWidget()
+    assert type(editor).__name__ == "QLineEdit", "the cell editor did not open"
     qtbot.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
     qtbot.keyClicks(editor, "renamed")
     qtbot.keyClick(editor, Qt.Key.Key_Return)

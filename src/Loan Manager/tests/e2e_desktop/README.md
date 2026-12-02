@@ -26,6 +26,7 @@ Playwright is for the web app only. Desktop journeys stay here.
 Text cells in the View tab look editable, but `LoanTableModel` has no
 `setData`, so a typed edit is dropped. The xfail is strict: it flips to a
 failure the day the app is fixed, which is the cue to remove the marker.
+#82 (lane H) fixes it and removes the marker.
 
 ## Journeys still to come
 
