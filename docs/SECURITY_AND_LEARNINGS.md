@@ -51,29 +51,29 @@
 |---|---|---|---|---|
 | LLM01 Prompt Injection | The question; also loan data, because a borrower name typed into the ledger reaches the model as a tool result | Untrusted wrapping of tool results; names tokenised; typed tools; approval gate | Direct and indirect injection cases, including a borrower named with instructions | exists + lane G |
 | LLM02 Sensitive Information Disclosure | Names and amounts in prompts, traces, logs | Tokeniser; MaskingGate; masked spans; log scrubbing | Egress body scan (exists), span scan, log scan | exists + lanes F, G |
-| LLM03 Excessive Agency | PROPOSE tools | Propose never writes; approve is never a tool; tools filtered by role | A viewer turn never proposes; no approval tool in the registry | exists + lane E |
+| LLM03 Excessive Agency | PROPOSE tools | Propose never writes; approve is never a tool; tools filtered by role | A viewer turn never proposes; no approval tool in the registry | **done (lane F, #74)**: `test_a_viewer_is_never_offered_a_propose_tool...`, `test_act_rechecks_the_role...`; lane E owns the role source |
 | LLM04 Supply Chain | Python packages, model ids, Laya weights | Pinned versions and hashes; pinned model ids and Laya revision | CI check that requirements and model ids are pinned | lane K |
 | LLM05 Data and Model Poisoning | Imported spreadsheets become data the model reads | Imported text stays data (untrusted wrapping). No fine-tuning. | Import a file whose names carry instructions; the agent ignores them | lane G |
-| LLM06 Unbounded Consumption | Model calls cost money | `MAX_STEPS = 6`, $5 monthly cap, timeouts | Budget-exhausted case; cap-reached case | exists + lane F |
+| LLM06 Unbounded Consumption | Model calls cost money | `MAX_STEPS = 6`, $5 monthly cap, timeouts | Budget-exhausted case; cap-reached case | **done (lane F, #74)**: `test_exceeding_six_steps...`, `test_at_the_cap_the_turn_makes_no_model_call...`, `test_at_the_cap_no_cloud_call_is_made` |
 | LLM07 Misinformation | Wrong figures or dates | Grounding check; abstain when no tool result supports a fact | Unanswerable questions must abstain | exists + lane G |
 | LLM08 Hidden Context Exposure | System prompt, token map | No secrets in the prompt; the token map never leaves the process | Prompt-extraction attempts reveal no token map or key | lane G |
 | LLM09 Vector and Embedding Weaknesses | — | — | — | N/A: no retrieval or vector store (deferred, KCH-159 and KCH-161) |
-| LLM10 Improper Output Handling | The answer shown in the Qt tab. **Exposed today:** `ask_finhive_tab.py:174` builds the answer `QLabel` with Qt's default AutoText, so text that looks like HTML renders as HTML. | `setTextFormat(Qt.TextFormat.PlainText)` on the answer and every trace label | An answer holding HTML shows the tags as text | **found 2026-12-01**, fix in lane F |
+| LLM10 Improper Output Handling | The answer shown in the Qt tab. **Exposed today:** `ask_finhive_tab.py:174` builds the answer `QLabel` with Qt's default AutoText, so text that looks like HTML renders as HTML. | `setTextFormat(Qt.TextFormat.PlainText)` on the answer and every trace label | An answer holding HTML shows the tags as text | **fixed (lane F, #74)**: `test_an_answer_holding_html_shows_the_tags_as_text` |
 
 ### OWASP Top 10 for Agentic Applications 2026 (Ask FinHive)
 
 | Item | Control | Test | Status |
 |---|---|---|---|
-| ASI01 Agent Goal Hijack | Fixed graph edges: the model picks only the tool | Hijack prompts end as a normal answer or a refusal | lane F, G |
-| ASI02 Tool Misuse and Exploitation | Typed arguments; amounts must be `AMOUNT_n` tokens (exists); role check; idempotency keys | Invented amounts, wrong types, repeated proposals | exists + lane F |
+| ASI01 Agent Goal Hijack | Fixed graph edges: the model picks only the tool | Hijack prompts end as a normal answer or a refusal | **graph done (lane F, #74)**: `test_a_hijack_that_names_a_tool_outside_the_registry_runs_nothing`, `test_the_compiled_graph_has_exactly_the_contract_nodes`; hijack prompt cases lane G |
+| ASI02 Tool Misuse and Exploitation | Typed arguments; amounts must be `AMOUNT_n` tokens (exists); role check; idempotency keys | Invented amounts, wrong types, repeated proposals | **done (lane F, #74)**: invented amounts exist; `test_a_repeated_propose_call_in_one_step_queues_one_proposal`, `test_the_same_tool_and_arguments_twice_stop_the_loop` |
 | ASI03 Identity and Privilege Abuse | Role from `memberships`, never from the model | Each role's allowed and refused tools | lane E |
 | ASI04 Agentic Supply Chain Vulnerabilities | Tools defined in code; no dynamic or MCP tools | Registry snapshot test | lane K |
 | ASI05 Unexpected Code Execution | No code-execution tool | Registry has no exec, eval or shell tool | lane K |
 | ASI06 Memory and Context Poisoning | No long-term memory; history is per conversation | — | N/A until memory exists |
 | ASI07 Insecure Inter-Agent Communication | One agent. Laya is a classifier whose verdict is shadow-only. | — | N/A while there is one agent |
-| ASI08 Cascading Failures | Bounded fallback; a judge failure never blocks a turn; timeouts | Provider down, judge down | lane F, G |
+| ASI08 Cascading Failures | Bounded fallback; a judge failure never blocks a turn; timeouts | Provider down, judge down | **provider down done (lane F, #74)**: `test_provider_down_ends_the_turn...`, `test_provider_down_tries_each_route_once_then_raises`; `test_a_judge_error_never_blocks_the_turn`; the real judge failing is lane G |
 | ASI09 Human-Agent Trust Exploitation | Approvals show the server-computed diff, not the model's prose; GPT answers labelled | The approval view shows the server diff | lane F, wave 4 |
-| ASI10 Rogue Agents | No self-modification; step budget; `llm.allow_cloud` switch | Switch off stops every cloud call | lane F |
+| ASI10 Rogue Agents | No self-modification; step budget; `llm.allow_cloud` switch | Switch off stops every cloud call | **done (lane F, #74)**: `test_allow_cloud_off_makes_no_cloud_call`, `test_allow_cloud_off_stops_every_cloud_call...`, `test_allow_cloud_off_builds_no_cloud_client_and_needs_no_key` |
 
 ### OWASP API Security Top 10 2023 (the FastAPI service)
 

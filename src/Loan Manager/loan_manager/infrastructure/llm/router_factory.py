@@ -1,0 +1,71 @@
+"""Builds the `LLMRouter` from `data/settings.json` (lane F, #74; ARB D-18).
+
+Route order is the settings order. A disabled route is never built. With
+`llm.allow_cloud` false no cloud client is built at all, so no key is needed and
+no cloud call is possible.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from loan_manager.application.agent.llm_port import LLMConfigError, LLMPort
+from loan_manager.application.agent.llm_router import (
+    ModelRoute,
+    RouteTier,
+    RoutingLLM,
+    SpendMeter,
+)
+from loan_manager.infrastructure.llm.settings import (
+    LLMSettings,
+    RouterSettings,
+    RouteSettings,
+)
+
+# A local route needs no key; the client still wants a name for one.
+_LOCAL_KEY = "local-no-key"
+
+
+def _port(
+    route: RouteSettings, base: LLMSettings, client_factory: Callable[..., LLMPort]
+) -> LLMPort:
+    settings = LLMSettings(
+        base_url=route.base_url,
+        model=route.model,
+        api_key_env=route.api_key_env or "UNUSED_LOCAL_ROUTE",
+        temperature=base.temperature,
+        max_steps=base.max_steps,
+        timeout_s=route.timeout_s or base.timeout_s,
+    )
+    if route.tier is RouteTier.LOCAL:
+        return client_factory(settings, api_key=_LOCAL_KEY)
+    if not route.api_key_env:
+        raise LLMConfigError(f"route {route.name!r} has no api_key_env")
+    return client_factory(settings)
+
+
+def build_router(
+    router: RouterSettings,
+    base: LLMSettings,
+    meter: SpendMeter | None = None,
+    *,
+    client_factory: Callable[..., Any] | None = None,
+) -> RoutingLLM:
+    if client_factory is None:
+        from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
+
+        client_factory = OpenAICompatClient
+    routes: list[ModelRoute] = []
+    for route in router.routes:
+        if not route.enabled:
+            continue
+        if route.tier is not RouteTier.LOCAL and not router.allow_cloud:
+            continue  # cloud is off: no client, no key, no call
+        port = _port(route, base, client_factory)
+        routes.append(ModelRoute(route.name, route.tier, route.model, port))
+    return RoutingLLM(
+        routes,
+        allow_cloud=router.allow_cloud,
+        cap_usd=router.monthly_cap_usd,
+        meter=meter,
+    )

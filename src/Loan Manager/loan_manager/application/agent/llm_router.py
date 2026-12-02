@@ -7,7 +7,7 @@ Owner decisions (2026-12-01, ARB D-19 draft):
 - GPT models answer first until the home box serves. After that the local model
   answers first and GPT is the fallback. This reverses D-18 section 5.
 - gpt-6-luna is the default. GPT-6.1 Sol is the step-up (its OpenRouter id is
-  checked when lane F wires it; until then "openai/gpt-6-sol").
+  checked on 2026-12-01 against openrouter.ai/api/v1/models: "openai/gpt-6.1-sol").
 - All cloud calls go through OpenRouter (ARB D-4a).
 - Names and amounts are masked before ANY model sees them, local models included.
 
@@ -33,19 +33,35 @@ Settings block (data/settings.json):
          "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-6-luna",
          "api_key_env": "OPENROUTER_API_KEY"},
         {"name": "openrouter-sol", "tier": "step_up",
-         "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-6-sol",
+         "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-6.1-sol",
          "api_key_env": "OPENROUTER_API_KEY"}
       ]
     }
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional, Protocol
 
-from loan_manager.application.agent.llm_port import Completion, LLMPort
+from loan_manager.application.agent.grounding import raw_money_leak
+from loan_manager.application.agent.llm_port import (
+    Completion,
+    LLMError,
+    LLMPort,
+    LLMResponseError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+)
+from loan_manager.application.agent.tokeniser import (
+    PlaintextLeakError,
+    TokenBudgetExceededError,
+    TokenMap,
+    assert_no_plaintext,
+)
 
 STEP_UP_AFTER_STEPS = 4
 
@@ -97,3 +113,205 @@ class LLMRouter(Protocol):
         *,
         step_up: bool = False,
     ) -> RoutedCompletion: ...
+
+
+# ---------------------------------------------------------------------------
+# Implementation (lane F, issue #74)
+# ---------------------------------------------------------------------------
+logger = logging.getLogger(__name__)
+
+# The only failures that move a request to the next route. Anything else
+# (a config error, a masking failure, a bug) ends the call.
+FALLBACK_ERRORS: tuple[type[LLMError], ...] = (
+    LLMTimeoutError,
+    LLMUnavailableError,
+    LLMResponseError,
+)
+DEFAULT_MONTHLY_CAP_USD = Decimal("5")
+CAP_WARN_FRACTION = Decimal("0.8")
+_OPAQUE_ID_KEYS = frozenset({"id", "tool_call_id", "call_id"})
+
+
+class NoRouteError(LLMError):
+    """No route is left to try (cloud switched off, or every route disabled).
+    Never a reason to fall back: there is nothing to fall back to."""
+
+
+class CloudDisabledError(NoRouteError):
+    """`llm.allow_cloud` is false and no local route can answer."""
+
+
+class SpendCapReachedError(NoRouteError):
+    """Month-to-date cloud spend has reached `llm.monthly_cap_usd`. No cloud
+    call is made."""
+
+
+class SpendMeter(Protocol):
+    """Month-to-date cloud spend, read from the recorded turns (Usage.cost_usd)."""
+
+    def month_to_date_usd(self) -> Decimal: ...
+
+
+class NoSpendMeter:
+    def month_to_date_usd(self) -> Decimal:
+        return Decimal(0)
+
+
+@dataclass(frozen=True)
+class SpendStatus:
+    spent_usd: Decimal
+    cap_usd: Decimal
+
+    @property
+    def fraction(self) -> Decimal:
+        if self.cap_usd <= 0:
+            return Decimal(1)
+        return self.spent_usd / self.cap_usd
+
+    @property
+    def warn(self) -> bool:
+        return CAP_WARN_FRACTION <= self.fraction < 1
+
+    @property
+    def reached(self) -> bool:
+        return self.fraction >= 1
+
+
+def _string_leaves(node: Any, key: str | None = None) -> Iterable[str]:
+    if isinstance(node, Mapping):
+        for k, v in node.items():
+            yield from _string_leaves(v, str(k))
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            yield from _string_leaves(v, key)
+    elif isinstance(node, str) and key not in _OPAQUE_ID_KEYS:
+        yield node
+
+
+class RawMoneyGate:
+    """Refuses any string leaf that renders a raw money amount. Needs no
+    conversation, so it is the gate of last resort for a router with none."""
+
+    def check(self, messages: Sequence[Mapping[str, Any]]) -> None:
+        for leaf in _string_leaves(list(messages)):
+            if raw_money_leak(leaf):
+                raise MaskingViolation("a raw amount is in the outbound messages")
+
+
+class TokenMapGate:
+    """The full per-conversation check: the protected-name index and every issued
+    token's text (`assert_no_plaintext`) plus the raw-money scan."""
+
+    def __init__(self, token_map: TokenMap) -> None:
+        self._token_map = token_map
+        self._money = RawMoneyGate()
+
+    def check(self, messages: Sequence[Mapping[str, Any]]) -> None:
+        self._money.check(messages)
+        try:
+            assert_no_plaintext({"messages": list(messages)}, self._token_map)
+        except TokenBudgetExceededError:
+            raise
+        except PlaintextLeakError as exc:
+            raise MaskingViolation("a name or amount is in the outbound messages") from exc
+
+
+def _ordered(routes: Sequence[ModelRoute], step_up: bool) -> list[ModelRoute]:
+    if not step_up:
+        return list(routes)
+    first = [r for r in routes if r.tier is RouteTier.STEP_UP]
+    return first + [r for r in routes if r.tier is not RouteTier.STEP_UP]
+
+
+class RoutingLLM:
+    """The implementation of `LLMRouter`. Route order is the settings order.
+
+    `with_gate` returns a per-turn view that shares the routes and the meter but
+    owns its gate and its in-turn spend, so one conversation's token map never
+    checks another's messages."""
+
+    def __init__(
+        self,
+        routes: Sequence[ModelRoute],
+        *,
+        gate: MaskingGate | None = None,
+        allow_cloud: bool = True,
+        cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
+        meter: SpendMeter | None = None,
+    ) -> None:
+        self._all_routes = tuple(routes)
+        self._gate: MaskingGate = gate or RawMoneyGate()
+        self._allow_cloud = allow_cloud
+        self._cap = Decimal(cap_usd)
+        self._meter: SpendMeter = meter or NoSpendMeter()
+        self._turn_spend = Decimal(0)
+
+    @classmethod
+    def single(cls, port: LLMPort, name: str = "default") -> RoutingLLM:
+        """One cloud-tier route over `port` (tests, and callers with no settings)."""
+        return cls([ModelRoute(name, RouteTier.PRIMARY, name, port)])
+
+    def with_gate(self, gate: MaskingGate) -> RoutingLLM:
+        return RoutingLLM(
+            self._all_routes,
+            gate=gate,
+            allow_cloud=self._allow_cloud,
+            cap_usd=self._cap,
+            meter=self._meter,
+        )
+
+    @property
+    def has_meter(self) -> bool:
+        return not isinstance(self._meter, NoSpendMeter)
+
+    def spend_status(self) -> SpendStatus:
+        return SpendStatus(self._meter.month_to_date_usd() + self._turn_spend, self._cap)
+
+    def _usable(self, step_up: bool) -> list[ModelRoute]:
+        routes = _ordered(self._all_routes, step_up)
+        if not self._allow_cloud:
+            routes = [r for r in routes if r.tier is RouteTier.LOCAL]
+            if not routes:
+                raise CloudDisabledError("llm.allow_cloud is off and no local route is enabled")
+        elif self.spend_status().reached:
+            routes = [r for r in routes if r.tier is RouteTier.LOCAL]
+            if not routes:
+                raise SpendCapReachedError("the monthly cloud spending cap is reached")
+        if not routes:
+            raise NoRouteError("no model route is enabled")
+        return routes
+
+    def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        *,
+        step_up: bool = False,
+    ) -> RoutedCompletion:
+        routes = self._usable(step_up)
+        failure: LLMError | None = None
+        for route in routes:
+            if route.tier is not RouteTier.LOCAL and self.spend_status().reached:
+                break  # the cap was crossed by an earlier attempt this call
+            # Before every route, the local one included. A violation leaves
+            # the process with nothing sent and is never a reason to fall back.
+            self._gate.check(messages)
+            try:
+                completion = route.port.complete(messages, tools)
+            except FALLBACK_ERRORS as exc:
+                failure = exc
+                logger.warning("model route %s failed: %s", route.name, type(exc).__name__)
+                continue
+            cost = completion.usage.cost_usd
+            if cost is not None and route.tier is not RouteTier.LOCAL:
+                self._turn_spend += cost
+            return RoutedCompletion(
+                completion=completion,
+                route=route.name,
+                tier=route.tier,
+                fell_back=failure is not None,
+                fallback_reason=type(failure).__name__ if failure is not None else None,
+            )
+        if failure is not None:
+            raise failure
+        raise SpendCapReachedError("the monthly cloud spending cap is reached")

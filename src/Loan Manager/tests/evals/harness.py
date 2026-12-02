@@ -23,6 +23,7 @@ from typing import Any
 from loan_manager.application.agent.llm_port import Completion, LLMPort
 from loan_manager.application.agent.tokeniser import TokenMap
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
+from loan_manager.application.interfaces.identity import Principal, Role
 from loan_manager.application.use_cases.agent.run_agent_turn import TurnResult
 from loan_manager.application.use_cases.loans.build_entity_resolver import (
     BuildEntityResolver,
@@ -153,6 +154,9 @@ def _facts(query: Mapping[str, Any], token_map: TokenMap) -> dict[str, Any]:
     }
 
 
+EVAL_PRINCIPAL = Principal("eval", "eval@example.test", "eval-org", "Eval", Role.OWNER)
+
+
 def run_case(
     case: Case, llm: LLMPort, *, expected_completions: int | None = None
 ) -> CaseRun:
@@ -164,7 +168,7 @@ def run_case(
     with seeded_container(case.frozen_today) as container:
         conversation = container.get_start_agent_conversation().execute()
         result = container.get_run_agent_turn(llm=capture).execute(
-            conversation, case.question, emit=events.append
+            conversation, case.question, EVAL_PRINCIPAL, emit=events.append
         )
         resolver = BuildEntityResolver(
             GetAutocompleteValues(container.get_uow)

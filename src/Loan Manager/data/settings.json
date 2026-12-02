@@ -14,6 +14,33 @@
     "quirks": [
       "Queries a raw name without resolving it: query_loans(borrower_group='sharma group') matches nothing. KCH-237 specifies the structural guard (reject an unknown slug).",
       "Sends rate as a fraction: calculate_interest(rate=0.12) for 12% gives 100x too little interest. KCH-235 specifies the structural guard (reject 0 < rate < 1); a 0-100 range alone admits 0.12."
+    ],
+    "allow_cloud": true,
+    "monthly_cap_usd": "5",
+    "routes": [
+      {
+        "name": "home-box",
+        "tier": "local",
+        "enabled": false,
+        "base_url": "http://127.0.0.1:8000/v1",
+        "model": "local"
+      },
+      {
+        "name": "openrouter-luna",
+        "tier": "primary",
+        "enabled": true,
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "openai/gpt-6-luna",
+        "api_key_env": "OPENROUTER_API_KEY"
+      },
+      {
+        "name": "openrouter-sol",
+        "tier": "step_up",
+        "enabled": true,
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "openai/gpt-6.1-sol",
+        "api_key_env": "OPENROUTER_API_KEY"
+      }
     ]
   }
 }
