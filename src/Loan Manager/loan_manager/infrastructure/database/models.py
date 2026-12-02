@@ -4,10 +4,38 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, ForeignKey, Integer,
-    Numeric, String, UniqueConstraint, Index
+    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary,
+    Numeric, SmallInteger, String, UniqueConstraint, Index
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from loan_manager.infrastructure.database.encrypted_types import (
+    EncryptedDecimal,
+    EncryptedJSON,
+    EncryptedRupees,
+    EncryptedString,
+)
+
+# NPI columns below (identity fields + every financial amount) are encrypted
+# at rest (KCH-227, ARB D-15) via the `TypeDecorator`s imported above --
+# `finhive/db/encryption.py` AES-256-GCM under the hood. Attribute names are
+# UNCHANGED from their plaintext originals (`borrower_name`, not
+# `borrower_name_ct`): only the mapped column's type changes, which is what
+# keeps every repository and mapping function working without modification.
+# `migrations/0003_encrypt_npi_columns.sql` (the Postgres path) uses `_ct`
+# suffixes instead; the names converge there, not here.
+#
+# Each identity column above is paired with a `<column>_bidx` column
+# (KCH-229, ADR-2.3/ADR-2.4) -- HMAC-SHA256(key_index, normalize(plaintext))
+# [:16], see `finhive/db/blind_index.py` -- which is what equality filters
+# run against instead of the `_ct` ciphertext (see
+# `sqlalchemy_loan_repo.py`). It is computed and kept in sync automatically
+# by the mapper events in `blind_index_sync.py`, imported at the bottom of
+# this module, never by a repository remembering to set it. Mirrors
+# `migrations/0004_add_identity_blind_index.sql` exactly, including which
+# columns get one: identity fields only, NEVER an amount -- loan amounts
+# cluster on round numbers, so a deterministic index over them would be
+# reversible by frequency analysis without the key (ADR-2.4).
 
 
 class Base(DeclarativeBase):
@@ -19,11 +47,25 @@ class LoanModel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     reference_id: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
-    borrower_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    borrower_group: Mapped[str] = mapped_column(String(255), nullable=False)
-    depositor_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    depositor_group: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    # borrower_name/depositor_name: index=True removed. A B-tree over
+    # AES-GCM ciphertext with a random IV can never serve a lookup -- the
+    # same plaintext encrypts to different bytes every time, so there is
+    # nothing stable to index. The working replacement is the `_bidx`
+    # HMAC blind index below, delivered in this same change (KCH-229 was
+    # folded into KCH-227 -- there is no commit where these columns are
+    # encrypted and exact-match filtering is broken).
+    borrower_name: Mapped[str] = mapped_column("borrower_name_ct", EncryptedString(), nullable=False)
+    borrower_group: Mapped[str] = mapped_column("borrower_group_ct", EncryptedString(), nullable=False)
+    depositor_name: Mapped[str] = mapped_column("depositor_name_ct", EncryptedString(), nullable=False)
+    depositor_group: Mapped[Optional[str]] = mapped_column("depositor_group_ct", EncryptedString(), nullable=True)
+    # Blind-index companions -- see the module-level comment above. Plain
+    # LargeBinary, not one of the encrypted TypeDecorators: an HMAC digest
+    # is not further encrypted, it IS the stored value.
+    borrower_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    borrower_group_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_group_bidx: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True, index=True)
+    amount: Mapped[int] = mapped_column("amount_ct", EncryptedRupees(), nullable=False)
     giving_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_period: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -31,6 +73,10 @@ class LoanModel(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # Which key_version's master this row's ciphertext is under (KCH-227,
+    # ARB D-15). Lets rotation migrate rows incrementally rather than in one
+    # big-bang re-encrypt -- see finhive/db/keys.py rotate_field.
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
 
 class LoanMetaModel(Base):
@@ -45,15 +91,20 @@ class LoanHistoryModel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     reference_id: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
-    borrower_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    borrower_group: Mapped[str] = mapped_column(String(255), nullable=False)
-    depositor_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    depositor_group: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    borrower_name: Mapped[str] = mapped_column("borrower_name_ct", EncryptedString(), nullable=False)
+    borrower_group: Mapped[str] = mapped_column("borrower_group_ct", EncryptedString(), nullable=False)
+    depositor_name: Mapped[str] = mapped_column("depositor_name_ct", EncryptedString(), nullable=False)
+    depositor_group: Mapped[Optional[str]] = mapped_column("depositor_group_ct", EncryptedString(), nullable=True)
+    borrower_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    borrower_group_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_group_bidx: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True, index=True)
+    amount: Mapped[int] = mapped_column("amount_ct", EncryptedRupees(), nullable=False)
     giving_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     paidoff_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     archived_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
 
 class ReportModel(Base):
@@ -63,6 +114,28 @@ class ReportModel(Base):
     report_id: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
     report_mode: Mapped[str] = mapped_column(String(10), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="Pending")
+    # KCH-242: who proposed the report -- "FORM" (a human, via the report
+    # form -- every report before this issue) or "AGENT" (Ask FinHive,
+    # KCH-243+). `server_default` too, not just `default`, so the migration's
+    # `ALTER TABLE ... ADD COLUMN actor ... DEFAULT 'FORM'` backfills every
+    # pre-existing row without a second UPDATE pass.
+    actor: Mapped[str] = mapped_column(String(5), nullable=False, default="FORM", server_default="FORM")
+    # The user's own words behind an AGENT-authored report -- NPI (it can
+    # name a borrower/amount), encrypted at rest like every other identity
+    # column. NULL for a FORM report, which has no such prompt.
+    user_request: Mapped[Optional[str]] = mapped_column("user_request_ct", EncryptedString(), nullable=True)
+    # Correlates an AGENT report back to the conversation turn that proposed
+    # it: joins `agent_turns.id`. Deliberately NO FK (KCH-240 decision): the
+    # report commits mid-turn, before the turn row exists, and the recorder
+    # may drop a row; and `create_all` cannot ALTER an existing table to add
+    # one. No index until KCH-253 queries by it.
+    turn_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    # ARB D-19 item 21 (lane I): did the owner change any line of an
+    # agent-proposed report before deciding on it? False when proposed, True
+    # once an edit changed a value. NULL = not tracked: every FORM report, and
+    # every AGENT report written before this column existed (unknown, never
+    # False). A flag only, no values.
+    owner_edited: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
@@ -76,25 +149,52 @@ class ReportRecordModel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     report_id: Mapped[str] = mapped_column(String(20), ForeignKey("reports.report_id", ondelete="CASCADE"), nullable=False, index=True)
-    reference_id: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
-    borrower_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    depositor_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    depositor_group: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)
-    giving_date: Mapped[date] = mapped_column(Date, nullable=False)
+    # Nullable since KCH-242: a CREATE-mode row proposes a borrower who has
+    # no loan yet, so there is no reference_id until ApproveReport mints one
+    # on approval (assign_reference_id). Every other mode still always has
+    # one -- enforced by the domain entity's __post_init__, not here.
+    reference_id: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, index=True)
+    # borrower_group (KCH-242): CREATE-mode only -- the group a NEW borrower
+    # would be filed under, since there is no existing loan row to read it
+    # from. Deliberately NO `_bidx` companion: this table has never had one
+    # for borrower_group (unlike `loans`/`loan_history`), and a CREATE
+    # proposal's group is not searched by exact match the way an existing
+    # loan's is.
+    borrower_group: Mapped[Optional[str]] = mapped_column("borrower_group_ct", EncryptedString(), nullable=True)
+    borrower_name: Mapped[str] = mapped_column("borrower_name_ct", EncryptedString(), nullable=False)
+    depositor_name: Mapped[str] = mapped_column("depositor_name_ct", EncryptedString(), nullable=False)
+    depositor_group: Mapped[Optional[str]] = mapped_column("depositor_group_ct", EncryptedString(), nullable=True)
+    # No borrower_group_bidx -- see the borrower_group comment above.
+    borrower_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_name_bidx: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, index=True)
+    depositor_group_bidx: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True, index=True)
+    amount: Mapped[int] = mapped_column("amount_ct", EncryptedRupees(), nullable=False)
+    # Nullable since KCH-242: a CREATE-mode row has no existing loan, so
+    # there is no current giving_date -- the proposed one lives in
+    # post_extension_giving_date below, per the CREATE row convention.
+    giving_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    # due_period (KCH-242): CREATE-mode only -- the new loan's due_period,
+    # carried alongside post_extension_due_date so ApproveReport's CREATE
+    # branch can build a LoanCreateDTO without re-deriving it. Plaintext:
+    # it is a term length, not a financial amount (derivation-check note in
+    # the KCH-242 plan: a term does not let anyone solve for the principal).
+    due_period: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     extension_period: Mapped[int] = mapped_column(Integer, nullable=False)
     extension_period_unit: Mapped[str] = mapped_column(String(10), nullable=False)
     interest_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     commission_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     tds_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    interest_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
-    commission_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
-    tds_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
-    chq_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
+    # interest_rate/commission_rate stay plaintext (percentages, not
+    # balances) -- only the derived amounts below are NPI.
+    interest_amount: Mapped[Optional[Decimal]] = mapped_column("interest_amount_ct", EncryptedDecimal(), nullable=True)
+    commission_amount: Mapped[Optional[Decimal]] = mapped_column("commission_amount_ct", EncryptedDecimal(), nullable=True)
+    tds_amount: Mapped[Optional[Decimal]] = mapped_column("tds_amount_ct", EncryptedDecimal(), nullable=True)
+    chq_amount: Mapped[Optional[Decimal]] = mapped_column("chq_amount_ct", EncryptedDecimal(), nullable=True)
     post_extension_giving_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     post_extension_due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     paidoff_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
     report: Mapped[ReportModel] = relationship("ReportModel", back_populates="records")
 
@@ -104,3 +204,98 @@ class ReportMetaModel(Base):
 
     report_date: Mapped[str] = mapped_column(String(8), primary_key=True)
     last_order: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AgentTurnModel(Base):
+    """One Ask FinHive turn (KCH-240). Written only by
+    `SqlAlchemyTurnRecorder`.
+
+    Names follow migrations/0005 `agent_turns` where the storage model
+    agrees, with these SQLite-path divergences (Postgres 0006 converges
+    later): `user_message` is the ENCRYPTED `user_message_ct` (the user's
+    typed words are NPI); no `org_id`/`user_id` (single-user app, D-16);
+    token/cost/model are nullable (a provider may report no usage). The
+    whole trace (events + completions) is ONE encrypted blob: it carries
+    ref_ids, dates and possibly model-echoed names. No `_bidx`, no FK.
+    `cost_usd` is a canonical Decimal string, never float money.
+    """
+
+    __tablename__ = "agent_turns"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    user_message: Mapped[str] = mapped_column("user_message_ct", EncryptedString(), nullable=False)
+    react_trace: Mapped[dict] = mapped_column("react_trace_ct", EncryptedJSON(), nullable=False)
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    feedback: Mapped[Optional[str]] = mapped_column(String(4), nullable=True)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    step_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    finish_reason: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    eval_scores: Mapped[Optional[dict]] = mapped_column("eval_scores_ct", EncryptedJSON(), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("feedback IN ('up','down')", name="agent_turns_feedback_ck"),
+    )
+
+
+class MetricsEventModel(Base):
+    """One operational event (ARB D-19 items 19-20, lane I): a use-case call, an
+    agent turn, or one model call inside a turn. Kept 90 days, then folded into
+    `metrics_daily`.
+
+    NPI rule: names of use cases and models, durations, outcome and exception
+    TYPE names, and counts only. Never a borrower name, group, amount, a message
+    or any free text, so there is deliberately no encrypted column here.
+    `cost_usd` is the LLM bill (a canonical Decimal string), not a loan amount.
+    """
+
+    __tablename__ = "metrics_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # UTC, naive
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # use_case | agent_turn | model_call
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_type: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    steps: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    model_calls: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    unpriced_calls: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class MetricsDailyModel(Base):
+    """Daily totals per (day, kind, name, outcome), kept indefinitely. Written
+    by retention when it folds raw events older than 90 days. Same NPI rule as
+    `metrics_events`."""
+
+    __tablename__ = "metrics_daily"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(32), primary_key=True)
+    calls: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[str] = mapped_column(String(24), nullable=False, default="0")
+
+
+# Registers the before_insert/before_update mapper events that keep every
+# `_bidx` column above in sync with its identity column automatically
+# (KCH-229). Imported here, after the classes it targets exist, so that the
+# mere act of importing `models` -- which every repository already does --
+# is what wires the hooks up; no repository or caller has to remember to.
+from loan_manager.infrastructure.database import blind_index_sync  # noqa: E402,F401

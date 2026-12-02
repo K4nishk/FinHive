@@ -15,7 +15,7 @@ import csv
 import tempfile
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import Path
+
 
 import pytest
 from sqlalchemy import create_engine
@@ -28,6 +28,7 @@ from loan_manager.domain.value_objects.status import (
     CalculationMode, ExtensionPeriodUnit, LoanStatus, ReportStatus
 )
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
@@ -49,6 +50,7 @@ from loan_manager.application.event_bus import EventBus
 @pytest.fixture()
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    configure_sqlite_transactions(eng)
     Base.metadata.create_all(eng)
     yield eng
     Base.metadata.drop_all(eng)
@@ -251,8 +253,16 @@ class TestCalculationFlow:
 
 class TestRecoveryService:
     def test_write_and_clear(self, tmp_path, monkeypatch):
-        import loan_manager.config as cfg
-        monkeypatch.setattr(cfg, "RECOVERY_FILE", tmp_path / "recovery.tmp")
+        # Patching `loan_manager.config.RECOVERY_FILE` here is a no-op:
+        # `recovery_service.py` imports `RECOVERY_FILE` BY VALUE at its own
+        # module load, so it never sees a later change to `config`'s
+        # attribute -- this test was, until KCH-231 review 1 (item 2), really
+        # writing/deleting the real `data/approval_recovery.tmp`. The
+        # conftest autouse fixture now redirects that real path for every
+        # test regardless; this patch targets the module that actually reads
+        # `RECOVERY_FILE`, as defense in depth for this test specifically.
+        import loan_manager.infrastructure.recovery.recovery_service as recovery_service_module
+        monkeypatch.setattr(recovery_service_module, "RECOVERY_FILE", tmp_path / "recovery.tmp")
 
         from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
         svc = RecoveryService()
@@ -303,11 +313,8 @@ class TestCsvImportRoundTrip:
             due_date=date(2026, 9, 1),
         ))
 
-        export_path = str(tmp_path / "export.csv")
         export = ExportLoans(uow_factory)
-        result_path = export.execute(format="csv", output_path=export_path)
+        result = export.execute(format="csv")
 
-        assert Path(result_path).exists()
-        with open(result_path, encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
+        rows = list(csv.DictReader(result.data.decode("utf-8").splitlines()))
         assert any(r.get("borrower_name") == "irene" for r in rows)

@@ -19,39 +19,67 @@ set ALLOW_PARTIAL=%ALLOW_PARTIAL_SETUP%
 if "%ALLOW_PARTIAL%"=="" set ALLOW_PARTIAL=0
 if "%~1"=="--allow-partial" set ALLOW_PARTIAL=1
 
-echo === FinHive -- Windows Local Setup ===
+REM Default: start the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive),
+REM which is what people test today. The paused MVP2 web flow below runs only
+REM with --web. Arguments pass through, so "run_local_windows.bat demo" works.
+set RUN_WEB=0
+for %%a in (%*) do if /i "%%~a"=="--web" set RUN_WEB=1
+if "!RUN_WEB!"=="0" (
+    echo Starting the Loan Manager desktop app ^(MVP1 / MVP1.1 Ask FinHive^).
+    echo For the paused MVP2 web app instead: run_local_windows.bat --web
+    echo.
+    call "%~dp0src\Loan Manager\run_windows.bat" %*
+    exit /b !errorlevel!
+)
+
+echo === FinHive -- Windows Local Setup ^(MVP2 web app, paused^) ===
+echo.
+echo NOTE: --web starts the FinHive WEB app, which is not runnable yet.
+echo       For the Loan Manager desktop app ^(MVP1 / MVP1.1 Ask FinHive^) run without --web, or:
+echo           src\Loan Manager\run_windows.bat
+echo       Guide: docs\AskFinHive_instructions.md
+echo.
 
 set ROOT_DIR=%~dp0
 cd /d "%ROOT_DIR%"
 
-:: --- Python version check (3.10 minimum, mirrors MVP1) ---
-set PYTHON_CMD=
-for %%p in (python3.14 python3.13 python3.12 python3.11 python3.10 python3 python) do (
-    where %%p >nul 2>&1
-    if !errorlevel! == 0 (
-        for /f "tokens=2 delims= " %%v in ('%%p --version 2^>^&1') do (
-            set VERSION=%%v
-        )
-        for /f "tokens=1,2 delims=." %%a in ("!VERSION!") do (
-            set MAJOR=%%a
-            set MINOR=%%b
-        )
-        if !MAJOR! GEQ 3 (
-            if !MINOR! GEQ 10 (
-                set PYTHON_CMD=%%p
-                goto :found_python
-            )
-        )
-    )
-)
+:: --- Python discovery: py -3.13, py -3.12, py -3, then python ---
+set "LOG_DIR=%ROOT_DIR%ops\logs"
+set "LOG_FILE=%LOG_DIR%\launcher.log"
+if not exist "%LOG_DIR%" mkdir "%LOG_DIR%" >nul 2>&1
+call :log "---- web launcher start"
+set "PYTHON_CMD="
+set "SAW_OLD=0"
+set "SAW_STUB=0"
+for %%c in ("py -3.13" "py -3.12" "py -3" "python") do call :try_python "%%~c"
+if defined PYTHON_CMD goto :found_python
 
-echo ERROR: Python 3.10 or higher is required but was not found.
-echo Please install Python 3.10+ from https://www.python.org/downloads/
+echo ERROR: Python 3.10 or higher is required, and no usable one was found.
+if "%SAW_OLD%"=="1" echo        An older Python is installed, but this needs 3.10 or newer.
+if "%SAW_STUB%"=="1" echo        "python" here is the Microsoft Store stub, which does not run Python.
+echo        Install Python 3.13 from https://www.python.org/downloads/ and tick
+echo        "Add python.exe to PATH" and "py launcher", then run this again.
+call :log "FAILED: no usable Python"
 pause
 exit /b 1
 
+:try_python
+if defined PYTHON_CMD exit /b 0
+set "CAND=%~1"
+%CAND% -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 3)" >nul 2>&1
+set "CAND_RC=%errorlevel%"
+if "%CAND_RC%"=="0" set "PYTHON_CMD=%CAND%"
+if "%CAND_RC%"=="3" set "SAW_OLD=1"
+if not "%CAND_RC%"=="0" if "%CAND%"=="python" where python 2>nul | findstr /i "\\WindowsApps\\" >nul 2>&1 && set "SAW_STUB=1"
+exit /b 0
+
+:log
+>>"%LOG_FILE%" echo %DATE% %TIME% %~1
+exit /b 0
+
 :found_python
 echo Using: !PYTHON_CMD!
+call :log "python found: !PYTHON_CMD!"
 
 :: --- Node version check (20 minimum, matches .github\workflows\ci.yml) ---
 where node >nul 2>&1
@@ -72,51 +100,50 @@ if !NODE_MAJOR! LSS 20 (
 echo Using: Node
 node --version
 
-:: --- Python virtual environment ---
+:: --- Python virtual environment (recreated if it does not run) ---
 set VENV_DIR=%ROOT_DIR%.venv
+if not exist "!VENV_DIR!\Scripts\python.exe" goto :make_venv
+"!VENV_DIR!\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>&1
+if !errorlevel! == 0 goto :venv_ok
+echo The existing .venv does not work. Recreating it.
+call :log "existing .venv unusable, recreating"
+rmdir /s /q "!VENV_DIR!" >nul 2>&1
 if exist "!VENV_DIR!" (
-    "!VENV_DIR!\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
-    if not !errorlevel! == 0 (
-        echo ERROR: .venv does not contain Python 3.10 or higher.
-        echo Remove .venv and run this script again.
-        pause
-        exit /b 1
-    )
-) else (
-    echo Creating virtual environment...
-    !PYTHON_CMD! -m venv "!VENV_DIR!"
-    if not !errorlevel! == 0 (
-        echo ERROR: failed to create the virtual environment at !VENV_DIR!.
-        pause
-        exit /b 1
-    )
+    echo ERROR: could not remove the broken .venv. Close anything using it and delete it by hand.
+    pause
+    exit /b 1
 )
+:make_venv
+echo Creating virtual environment...
+!PYTHON_CMD! -m venv "!VENV_DIR!"
+if not !errorlevel! == 0 (
+    echo ERROR: failed to create the virtual environment.
+    call :log "FAILED: creating .venv"
+    pause
+    exit /b 1
+)
+:venv_ok
 call "!VENV_DIR!\Scripts\activate.bat"
 
 echo Installing backend dependencies...
-python -m pip install --quiet --upgrade pip
+python -m pip install --disable-pip-version-check -q --upgrade pip
+if not !errorlevel! == 0 echo WARNING: could not upgrade pip; continuing.
+python -m pip install --disable-pip-version-check -q -e ".[dev]"
 if not !errorlevel! == 0 (
-    echo ERROR: "pip install --upgrade pip" failed.
+    echo ERROR: "pip install -e .[dev]" failed. The pip error is above.
+    call :log "FAILED: pip install -e .[dev]"
     pause
     exit /b 1
 )
-python -m pip install --quiet -e ".[dev]"
+python -c "import finhive, sqlalchemy, cryptography" >nul 2>&1
 if not !errorlevel! == 0 (
-    echo ERROR: "pip install -e .[dev]" failed.
+    echo ERROR: the .venv installed but finhive, sqlalchemy and cryptography do not import.
+    echo        Delete the .venv folder and run this again.
+    call :log "FAILED: import check"
     pause
     exit /b 1
 )
 
-echo Installing frontend dependencies...
-pushd "%ROOT_DIR%web"
-call npm install --silent
-if not !errorlevel! == 0 (
-    echo ERROR: "npm install" failed in web\.
-    popd
-    pause
-    exit /b 1
-)
-popd
 
 :: --- Detect which stages have landed (before touching the database) ---
 set MISSING_STAGES=
@@ -140,12 +167,28 @@ if not "!MISSING_STAGES!"=="" (
         echo This is a partial environment, not a working local app.
         echo Re-run once those land, or pass --allow-partial
         echo ^(or set ALLOW_PARTIAL_SETUP=1^) to launch SPA-only.
+        echo.
+        echo Testing the Loan Manager desktop app ^(MVP1 / MVP1.1^)? Run
+        echo     src\Loan Manager\run_windows.bat
         pause
         exit /b 1
     )
     echo WARNING: PARTIAL SETUP -- proceeding without:
     echo !MISSING_STAGES!
 )
+
+:: Frontend install runs only once the KCH-90 gate has passed (F-002): a
+:: refusal must not wait behind a slow npm install.
+echo Installing frontend dependencies...
+pushd "%ROOT_DIR%web"
+call npm install --silent
+if not !errorlevel! == 0 (
+    echo ERROR: "npm install" failed in web\.
+    popd
+    pause
+    exit /b 1
+)
+popd
 
 :: --- Database: only required when a DB-dependent stage will run ---
 set NEEDS_DB=0

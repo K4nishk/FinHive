@@ -5,8 +5,27 @@ This document restates that section as an operating contract and points to where
 enforced in code. If the two ever disagree, the ARD is the design record and this file
 is stale — fix this file.
 
-Applies to any agent — orchestrator-driven (`ops/orchestrator.sh`) or interactive —
+Applies to any agent — interactive (the unattended `ops/orchestrator.sh` loop was deleted on 2026-09-25) —
 implementing a `KCH-*` Linear issue in this repository.
+
+> ### ⚠ CodeRabbit has been REMOVED from this repository (2026-09-25)
+>
+> The CodeRabbit GitHub App was uninstalled from the repo and `.coderabbit.yaml`
+> deleted. The CLI gate had already stopped working when the free tier ended.
+> **A gate that did not run is a failure, never a pass.**
+>
+> The review gate is now the **`verify-change` skill** (self-review checklist plus
+> CI-parity gates) and the human. An **Opus reviewer** is added only for
+> security-critical changes, with **one** fix cycle before escalating to the owner —
+> see *Agent and model policy* in `CLAUDE.md` (owner decision 2026-10-01). Everything
+> else in this contract — branch, implement with tests, escalate rather than loop,
+> never merge — still stands; the two-cycle limit below applies to the historical
+> CodeRabbit loop only.
+>
+> The unattended orchestrator (`ops/orchestrator.sh`) and its CLI gate
+> (`ops/pr_gate.sh`), whose loop is described below, used CodeRabbit as the gate. Both
+> were **deleted on 2026-09-25**; the loop below is kept as the record of how agents
+> were driven. See `ops/README.md` for how to recover them from git history.
 
 ## The loop
 
@@ -107,8 +126,7 @@ retargeted mid-review.
 
 `main` must stay always-deployable, so nothing lands on it except a release PR that
 has cleared every gate and one human approval — no direct pushes, no admin bypass.
-This is a one-time repo-admin action (same category as `gh auth login` in
-`ops/README.md`), applied once via `gh api` and not re-run per PR:
+This is a one-time repo-admin action, applied once via `gh api` and not re-run per PR:
 
 ```bash
 # Resolve the GitHub Actions app's id instead of hardcoding it -- pinning a
@@ -123,7 +141,7 @@ gh api "repos/$OWNER/$REPO/branches/main/protection" -X PUT --input - <<JSON
     "checks": [
       { "context": "Fast gates", "app_id": $GH_ACTIONS_APP_ID },
       { "context": "MVP1 regression", "app_id": $GH_ACTIONS_APP_ID },
-      { "context": "coderabbit/cli-gate", "app_id": null }
+      { "context": "Postgres integration", "app_id": $GH_ACTIONS_APP_ID }
     ]
   },
   "enforce_admins": true,
@@ -140,48 +158,44 @@ The three contexts must match what CI actually publishes: `"Fast gates"` is the
 the `mvp1-regression` job's display name in the same file — it runs the full MVP1
 suite (150 unit/integration tests plus 22 smoke tests) against `src/Loan Manager` on
 every PR regardless of changed paths, so a deliberate break in MVP1 domain code blocks
-an unrelated MVP2 PR (KCH-88) — and `"coderabbit/cli-gate"` is `GATE_CONTEXT` in
-`ops/pr_gate.sh` — the status the CLI gate publishes per PR (see `ops/pr_gate.sh
---require-check`, which appends that context to an existing protection rule rather
-than creating one). If any name changes, this block must change with it;
-`tests/unit/test_branch_protection.py` pins all three names so a rename doesn't
-silently desync the documented command from what CI/the gate actually report.
+an unrelated MVP2 PR (KCH-88) — and `"Postgres integration"` is the
+`postgres-integration` job's display name, which applies migrations 0001–0005 to a
+real Postgres and runs `tests/integration` (KCH-230). If any name changes, this block
+must change with it; `tests/unit/test_branch_protection.py` pins all three names so a
+rename doesn't silently desync the documented command from what CI reports.
+
+`"coderabbit/cli-gate"` was removed from this list on 2026-09-25. Only
+`ops/pr_gate.sh` (since deleted) running the CodeRabbit CLI ever published it, so nothing reports it
+now, and a ruleset requiring it would block every merge indefinitely.
 
 `checks[].app_id` (not the legacy `contexts` list) is what actually binds a required
 context to its publisher, so an unrelated app can't satisfy the same context name.
-`"Fast gates"` and `"MVP1 regression"` both run as GitHub Actions jobs, so both are
-bound to the GitHub Actions app's id, resolved at apply time rather than hardcoded.
-`"coderabbit/cli-gate"` is
-deliberately left unbound (`app_id: null`, meaning "any app") because `ops/pr_gate.sh`
-currently publishes it via a human- or agent-authenticated `gh auth login` session
-(`ops/orchestrator.sh` checks `gh auth status`), not a distinct GitHub App — a PAT-created
-status has no app identity to bind to. The residual mitigation is that creating a commit
-status already requires push/write access to the repo, so this isn't open to arbitrary
-third parties, but the gap stays open until `pr_gate.sh`'s status-setting step runs under
-a machine identity (e.g. a GitHub Actions job authenticated with `GITHUB_TOKEN`) that has
-its own app id to bind to.
+All three run as GitHub Actions jobs, so all three are bound to the GitHub Actions
+app's id, resolved at apply time rather than hardcoded.
 
-`development` gets the lighter-weight `--require-check` treatment (§ "Where this is
-enforced" below) rather than this full ruleset, since it is the integration branch
-agents push feature branches into directly, not the always-deployable one.
+**What is actually applied** (verified through the GitHub API, 2026-09-25): a repo
+ruleset on both `development` and `main` requires a pull request, blocks force-pushes
+and deletion, and requires `Fast gates`, `MVP1 regression` and `Postgres integration`.
+It requires **0** approvals, not the 1 documented above: on a single-maintainer repo a
+required approval would block the maintainer's own PRs.
 
 ## Where this is enforced
 
-- `ops/orchestrator.sh` — the build loop: branch → implement → CLI gate → fix cycles
-  (`CR_MAX_ROUNDS`, default 2) → escalate-or-PR. Never merges.
-- `ops/pr_gate.sh` — publishes the CLI gate's round-by-round trail as a PR comment and
-  sets the `coderabbit/cli-gate` commit status, so the gate's result is visible on
-  GitHub and can be made a required check.
-- `.coderabbit.yaml` — the repo-root config the CodeRabbit GitHub App and CLI both read:
+- `ops/orchestrator.sh` — **deleted 2026-09-25** (see the banner). Was the build loop: branch →
+  implement → CLI gate → fix cycles (`CR_MAX_ROUNDS`, default 2) → escalate-or-PR.
+  Never merges.
+- `ops/pr_gate.sh` — **deleted 2026-09-25**. Published the CLI gate's round-by-round trail as a PR
+  comment and set the `coderabbit/cli-gate` commit status.
+- `.coderabbit.yaml` — **deleted 2026-09-25.** It was the repo-root config the CodeRabbit GitHub App and CLI both read:
   path filters, per-layer review instructions restating CLAUDE.md, and
   `reviews.request_changes_workflow: true`, which turns any actionable SaaS finding
   into a blocking GitHub review rather than an advisory comment — it has no severity
   threshold. Step 4's CLI gate is narrower: it only blocks on
   `CR_BLOCKING` (`critical|major|blocker|high`). A finding the CLI gate would treat
   as advisory can still block the SaaS review.
-- `ops/README.md` — operational rules for running the toolchain (locking, worktree
-  safety, review surfaces). This contract describes *what* the loop must do; that file
-  describes *how to operate it safely*.
+- `ops/README.md` — the standalone ops tools that remain. The loop's operating rules
+  (locking, worktree safety, review surfaces) were deleted with it; recover them with
+  `git show d9b6a44:ops/README.md`.
 
 Nothing in this loop merges a PR without a human. The agent's authority ends at
 "ready for review" or "escalated."

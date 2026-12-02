@@ -21,7 +21,29 @@ for arg in "$@"; do
     fi
 done
 
-echo "=== FinHive — macOS/Linux Local Setup ==="
+# Default: start the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive),
+# which is what people test today. The paused MVP2 web flow below runs only
+# with --web. Arguments pass through, so `./run_local_mac.sh demo` works.
+RUN_WEB=0
+for arg in "$@"; do
+    if [ "$arg" = "--web" ]; then
+        RUN_WEB=1
+    fi
+done
+if [ "$RUN_WEB" = "0" ]; then
+    echo "Starting the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive)."
+    echo "For the paused MVP2 web app instead: ./run_local_mac.sh --web"
+    echo
+    exec bash "$(cd "$(dirname "$0")" && pwd)/src/Loan Manager/run_mac.sh" "$@"
+fi
+
+echo "=== FinHive — macOS/Linux Local Setup (MVP2 web app, paused) ==="
+echo
+echo "NOTE: --web starts the FinHive WEB app, which is not runnable yet."
+echo "      For the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive) run without --web, or:"
+echo "          src/Loan Manager/run_mac.sh"
+echo "      Guide: docs/AskFinHive_instructions.md"
+echo
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
@@ -81,8 +103,6 @@ echo "Installing backend dependencies..."
 pip install --quiet --upgrade pip
 pip install --quiet -e ".[dev]"
 
-echo "Installing frontend dependencies..."
-(cd "$ROOT_DIR/web" && npm install --silent)
 
 # --- Detect which stages have landed (before touching the database) ---
 MISSING_STAGES=()
@@ -121,6 +141,9 @@ if [ "${#MISSING_STAGES[@]}" -gt 0 ]; then
         echo "This is a partial environment, not a working local app."
         echo "Re-run once those land, or pass --allow-partial (or"
         echo "ALLOW_PARTIAL_SETUP=1) to launch the SPA-only subset."
+        echo
+        echo "Testing the Loan Manager desktop app (MVP1 / MVP1.1)? Run"
+        echo "    src/Loan Manager/run_mac.sh"
         exit 1
     fi
     echo "WARNING: PARTIAL SETUP — proceeding without:"
@@ -128,6 +151,11 @@ if [ "${#MISSING_STAGES[@]}" -gt 0 ]; then
         echo "  - $stage"
     done
 fi
+
+# Frontend install runs only once the KCH-90 gate has passed (F-002): a
+# refusal must not wait behind a slow npm install.
+echo "Installing frontend dependencies..."
+(cd "$ROOT_DIR/web" && npm install --silent)
 
 # --- Database: only required when a DB-dependent stage will run ---
 NEEDS_DB=0

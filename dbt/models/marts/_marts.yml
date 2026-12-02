@@ -1,0 +1,88 @@
+version: 2
+
+# Marts: counts and statuses only (OQ-04). No amount column, no sum or average of
+# money, no *_ct or *_bidx column. tests/unit/test_dbt_contracts_guard.py fails if
+# one appears.
+
+models:
+  - name: mart_loans_by_status_per_org
+    description: "Loan count per org and status."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints: [{type: not_null}]
+        data_tests:
+          - relationships: {arguments: {to: "ref('stg_orgs')", field: id}}
+      - name: status
+        data_type: text
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values: {arguments: {values: ['Active', 'Overdue', 'Pending', 'Paidoff']}}
+      - name: loan_count
+        data_type: bigint
+        constraints: [{type: not_null}]
+    constraints:
+      - type: unique
+        columns: [org_id, status]
+
+  - name: mart_reports_by_status_per_org
+    description: "Report count per org, mode and status."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints: [{type: not_null}]
+      - name: report_mode
+        data_type: text
+        constraints: [{type: not_null}]
+      - name: status
+        data_type: text
+        constraints: [{type: not_null}]
+      - name: report_count
+        data_type: bigint
+        constraints: [{type: not_null}]
+
+  - name: mart_audit_events_per_day
+    description: "Audit events (proposed mutations and agent turns) per org per UTC day."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints: [{type: not_null}]
+      - name: event_date
+        data_type: date
+        constraints: [{type: not_null}]
+      - name: event_kind
+        data_type: text
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values: {arguments: {values: ['proposed_mutation', 'agent_turn']}}
+      - name: event_count
+        data_type: bigint
+        constraints: [{type: not_null}]
+
+  - name: mart_proposed_mutations_by_status
+    description: "Proposed-mutation count per org, type and status."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints: [{type: not_null}]
+      - name: mutation_type
+        data_type: text
+        constraints: [{type: not_null}]
+      - name: status
+        data_type: text
+        constraints: [{type: not_null}]
+      - name: mutation_count
+        data_type: bigint
+        constraints: [{type: not_null}]

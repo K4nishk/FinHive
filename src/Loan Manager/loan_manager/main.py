@@ -8,6 +8,7 @@ Startup sequence:
 """
 import logging
 import sys
+from pathlib import Path
 
 from loan_manager.infrastructure.logging.logger import setup_logging, get_logger
 from loan_manager.infrastructure.database.session import DatabaseSession
@@ -17,9 +18,62 @@ from loan_manager.container import Container
 logger = get_logger(__name__)
 
 
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def recovery_commands(db_path: Path, app_dir: Path, windows: bool | None = None) -> tuple[str, str]:
+    """The (backup, change-directory) commands the recovery text prints.
+
+    Windows gets cmd.exe wording, everything else gets shell wording. `windows`
+    is injectable so tests can check both on any machine.
+    """
+    if windows is None:
+        windows = _on_windows()
+    if windows:
+        return (
+            f'copy "{db_path}" "%USERPROFILE%\\Desktop\\loans-backup-before-encryption.db"',
+            f'cd /d "{app_dir}"',
+        )
+    return (
+        f'cp "{db_path}" ~/Desktop/loans-backup-before-encryption.db',
+        f'cd "{app_dir}"',
+    )
+
+
+def _run_event_loop(app) -> int:
+    """Run the Qt event loop. Under `loan_manager.selfcheck` (which sets
+    FINHIVE_SELFCHECK and a throwaway FINHIVE_DATA_DIR) the loop quits itself
+    shortly after the window shows, so a launcher smoke run can exit 0."""
+    import os
+
+    if os.environ.get("FINHIVE_SELFCHECK") == "1" and os.environ.get("FINHIVE_DATA_DIR"):
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(500, app.quit)
+    return app.exec()
+
+
+def warn_if_data_dir_overridden(env: dict[str, str] | None = None) -> bool:
+    """FINHIVE_DATA_DIR points the app at another data folder. Set by mistake,
+    the app opens an empty ledger and looks as if the data has gone, so say so
+    in the log every time (ARB D-19 review, decision 5). Returns True if set."""
+    import os
+
+    from loan_manager.config import DATA_DIR
+
+    value = (env if env is not None else os.environ).get("FINHIVE_DATA_DIR", "").strip()
+    if value:
+        logger.warning(
+            "FINHIVE_DATA_DIR is set, so the app is using another data folder: %s", DATA_DIR
+        )
+    return bool(value)
+
+
 def main() -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
+    warn_if_data_dir_overridden()
 
     # Step 1: Check for crash recovery file
     recovery = RecoveryService()
@@ -34,6 +88,9 @@ def main() -> None:
         )
 
     # Step 2: Initialize database
+    from loan_manager.config import DB_PATH, LOG_FILE
+
+    logger.info(f"Using database at {DB_PATH}")
     DatabaseSession.initialize()
     logger.info("Database initialized")
 
@@ -41,9 +98,180 @@ def main() -> None:
     container = Container()
     logger.info("Container initialized")
 
+    # Step 3a: Prove the master key is usable BEFORE anything can write.
+    # ARB D-15 makes encryption at rest mandatory. Deferring this to the first
+    # encrypting write is the failure mode key_provider exists to prevent: a
+    # half-configured key encrypts some rows with a key that is gone on the next
+    # launch, which is indistinguishable from data loss.
+    from loan_manager.infrastructure.security.key_provider import (
+        KeyConfigurationError,
+    )
+
+    try:
+        container.get_key_ring()
+    except KeyConfigurationError as exc:
+        logger.error("Encryption key unusable — refusing to start")
+        print(f"\nCannot start Loan Manager.\n\n{exc}\n", file=sys.stderr)
+        sys.exit(1)
+    logger.info("Encryption key ring loaded")
+
+    # Step 3b: Refuse to run against a pre-encryption database.
+    # create_all() above creates missing TABLES but never ALTERs an existing
+    # one, so a database written before KCH-227 still holds plaintext and
+    # lacks the _bidx/key_version columns. Without this check the next line
+    # (RecomputeAllStatuses) dies with
+    # "no such column: loans.borrower_name_bidx" before any UI exists -- a
+    # traceback on a black screen, with the real cause three layers down.
+    # The migration is NOT run automatically: encryption is one-way, and
+    # doing it to someone's only copy of their loan book without them asking
+    # is not a decision this code gets to make.
+    from loan_manager.config import DB_PATH, KEY_FILE
+    from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
+        needs_migration,
+    )
+
+    if needs_migration(DB_PATH):
+        logger.error("Database predates encryption at rest — refusing to start")
+        app_dir = Path(__file__).resolve().parent.parent
+        backup_cmd, cd_cmd = recovery_commands(DB_PATH, app_dir)
+        print(
+            f"""
+Cannot start Loan Manager.
+
+{DB_PATH}
+was created before encryption at rest became mandatory (ARB D-15), so it
+still holds unencrypted records. It must be encrypted once before the app
+will open it.
+
+This is NOT done automatically. Encryption is one-way: afterwards the data
+can only be read with the master key you have configured, and that is not a
+decision this program should make silently about your only copy of the loan
+book.
+
+
+STEP 1 — Take your own backup, somewhere outside the app folder.
+
+    {backup_cmd}
+
+  Keep it until you have confirmed the app opens and your records look
+  right. The migration also writes its own copy beside the database, as
+  loans.db.pre-encryption-backup, but a backup on the same disk in the same
+  folder is a convenience, not a backup. Yours is the one that matters.
+
+
+STEP 2 — Back up your master key, if you have not already.
+
+  Unless you set FINHIVE_KEY_VERSION / FINHIVE_MASTER_KEY_V1 yourself
+  (e.g. in ops/.env.local), it is the file
+      {KEY_FILE}
+  which the app created on its first launch. Store a copy somewhere separate
+  from the database backup -- a USB drive or password manager, not the same
+  folder. After Step 3 the two are useless apart: losing the key loses the
+  data, and there is no recovery path.
+
+
+STEP 3 — Run the migration.
+
+    {cd_cmd}
+    python -m loan_manager.infrastructure.migrations.encrypt_existing_rows
+
+  It encrypts every record in a single transaction, then decrypts each one
+  back and compares it to the original value before committing. If any row
+  does not survive that round trip, nothing is written at all. It finishes
+  by compacting the file, which is what actually removes the old plaintext
+  -- encrypting the rows alone leaves the previous values readable in the
+  file's free space.
+
+
+STEP 4 — Start Loan Manager again.
+
+  It will open normally. Check that your loans are present and correct,
+  then you can delete the backups from Step 1.
+""",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    # Step 3c: Refuse to run against a pre-KCH-242 database.
+    # Mirrors Step 3b exactly, for the same reason: `create_all()` only
+    # creates missing TABLES, so a database written before this issue lacks
+    # `reports.actor`/`report_records.borrower_group_ct` and every other
+    # column the CREATE-proposal flow (KCH-243+) needs. This migration
+    # ALWAYS rebuilds `report_records` (nullable reference_id/giving_date
+    # requires SQLite's 12-step rebuild, not a plain ALTER) on the
+    # operator's real ledger, so it is refuse-and-instruct here too, never
+    # auto-applied from startup -- same one-way-transform reasoning as Step
+    # 3b, and it must run strictly after that encryption migration (it
+    # ALTERs the same encrypted columns' table).
+    from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
+        needs_migration as needs_report_proposal_migration,
+    )
+
+    if needs_report_proposal_migration(DB_PATH):
+        logger.error("Database predates report proposals (KCH-242) — refusing to start")
+        app_dir = Path(__file__).resolve().parent.parent
+        _, cd_cmd = recovery_commands(DB_PATH, app_dir)
+        print(
+            f"""
+Cannot start Loan Manager.
+
+{DB_PATH}
+was created before report proposals (KCH-242) became part of the schema, so
+it is missing columns the app now expects on `reports` and `report_records`.
+
+This is NOT done automatically. It rebuilds `report_records` in place, which
+is a one-way schema change on your only copy of the loan book, and that is
+not a decision this program should make silently.
+
+A backup will be written alongside the database before anything is changed,
+the same way Step 3b's encryption migration writes one.
+
+Run the migration, then start Loan Manager again:
+
+    {cd_cmd}
+    python -m loan_manager.infrastructure.migrations.add_report_proposal_columns --db "{DB_PATH}"
+""",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    # Step 3d (ARB D-19, lane I): bring the ledger to the latest Alembic
+    # revision (reports.owner_edited, metrics tables). Every read of `reports`
+    # names owner_edited, so a failed upgrade (a locked file, a read-only
+    # disk) must stop start-up here, not be logged and ignored. After 3c so a
+    # pre-KCH-242 ledger is refused first.
+    try:
+        container.upgrade_ledger()
+    except Exception as exc:  # noqa: BLE001 - reported, then refuse to start
+        logger.error("Ledger upgrade failed: %s -- refusing to start", type(exc).__name__)
+        print(
+            f"""
+Cannot start Loan Manager.
+
+The database at
+{DB_PATH}
+could not be brought up to date ({type(exc).__name__}), so screens that read
+reports would fail. Nothing was changed that you need to undo.
+
+What to do:
+  1. Close every other Loan Manager window and any program that has the
+     database open (a backup tool, a sync folder, a database browser).
+  2. Make sure the folder is on a local disk and is not read-only.
+  3. Start Loan Manager again. If it fails the same way, send the log at
+     {LOG_FILE}
+     (it names the error type only, never your data).
+""",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    # Step 3e: fold raw metrics older than 90 days, start timing use cases.
+    # Never raises: a metrics fault must not stop the app.
+    container.start_metrics()
+
     # Step 4: Recompute statuses on launch
     from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-    recompute = RecomputeAllStatuses(container.get_uow)
+    recompute = RecomputeAllStatuses(container.get_uow, clock=container.clock)
     updated = recompute.execute()
     logger.info(f"Recomputed statuses for {updated} loans")
 
@@ -60,7 +288,7 @@ def main() -> None:
 
     window = MainWindow(container, ThemeManager)
     window.show()
-    sys.exit(app.exec())
+    sys.exit(_run_event_loop(app))
 
 
 def _load_saved_theme() -> str:
@@ -68,7 +296,7 @@ def _load_saved_theme() -> str:
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
-            return json.loads(SETTINGS_FILE.read_text()).get("theme", "dark")
+            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("theme", "dark")
         except Exception:
             pass
     return "dark"
@@ -79,7 +307,7 @@ def _load_custom_colours() -> dict:
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
-            return json.loads(SETTINGS_FILE.read_text()).get("custom_colours", {})
+            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("custom_colours", {})
         except Exception:
             pass
     return {}

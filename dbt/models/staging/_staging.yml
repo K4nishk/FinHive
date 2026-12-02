@@ -1,0 +1,594 @@
+version: 2
+
+# One staging model per migrated table, each with an ENFORCED contract.
+# *_ct (AES-256-GCM ciphertext) and *_bidx (HMAC blind index) columns are listed with
+# their type only: they are never decrypted here and never reach a mart.
+
+models:
+  - name: stg_orgs
+    description: "Contracted staging copy of orgs."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: uuid
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: name
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+
+  - name: stg_users
+    description: "Contracted staging copy of users."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: uuid
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: role
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['owner', 'bookkeeper', 'viewer']
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+
+  - name: stg_loans
+    description: "Contracted staging copy of loans."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    constraints:
+      - type: unique
+        columns: [org_id, reference_id]
+    columns:
+      - name: id
+        data_type: bigint
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: reference_id
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: giving_date
+        data_type: date
+        constraints:
+          - type: not_null
+      - name: due_period
+        data_type: integer
+      - name: due_date
+        data_type: date
+      - name: status
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Active', 'Overdue', 'Pending', 'Paidoff']
+      - name: is_active
+        data_type: boolean
+        constraints:
+          - type: not_null
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+      - name: updated_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+      - name: borrower_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: borrower_group_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_ct
+        data_type: bytea
+      - name: amount_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: key_version
+        data_type: smallint
+        constraints:
+          - type: not_null
+      - name: borrower_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: borrower_group_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_bidx
+        data_type: bytea
+
+  - name: stg_loan_meta
+    description: "Contracted staging copy of loan_meta."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [org_id, year_month]
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: year_month
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: last_order
+        data_type: integer
+        constraints:
+          - type: not_null
+
+  - name: stg_loan_history
+    description: "Contracted staging copy of loan_history."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: bigint
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: reference_id
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: giving_date
+        data_type: date
+        constraints:
+          - type: not_null
+      - name: due_date
+        data_type: date
+      - name: paidoff_date
+        data_type: date
+      - name: archived_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+      - name: borrower_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: borrower_group_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_ct
+        data_type: bytea
+      - name: amount_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: key_version
+        data_type: smallint
+        constraints:
+          - type: not_null
+      - name: borrower_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: borrower_group_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_bidx
+        data_type: bytea
+
+  - name: stg_reports
+    description: "Contracted staging copy of reports."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    constraints:
+      - type: unique
+        columns: [org_id, report_id]
+    columns:
+      - name: id
+        data_type: bigint
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: report_id
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: report_mode
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Monthly', 'Daily', 'Both', 'Paidoff', 'Create', 'Update']
+      - name: status
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Pending', 'Approved', 'Declined', 'Reverted']
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+      - name: updated_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+
+  - name: stg_report_records
+    description: "Contracted staging copy of report_records."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: bigint
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: report_id
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: reference_id
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: giving_date
+        data_type: date
+        constraints:
+          - type: not_null
+      - name: due_date
+        data_type: date
+      - name: extension_period
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: extension_period_unit
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['months', 'days']
+      - name: interest_rate
+        data_type: numeric(5,2)
+        constraints:
+          - type: not_null
+      - name: commission_rate
+        data_type: numeric(5,2)
+        constraints:
+          - type: not_null
+      - name: tds_flag
+        data_type: boolean
+        constraints:
+          - type: not_null
+      - name: post_extension_giving_date
+        data_type: date
+      - name: post_extension_due_date
+        data_type: date
+      - name: paidoff_date
+        data_type: date
+      - name: borrower_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_ct
+        data_type: bytea
+      - name: amount_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: interest_amount_ct
+        data_type: bytea
+      - name: commission_amount_ct
+        data_type: bytea
+      - name: tds_amount_ct
+        data_type: bytea
+      - name: chq_amount_ct
+        data_type: bytea
+      - name: key_version
+        data_type: smallint
+        constraints:
+          - type: not_null
+      - name: borrower_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_name_bidx
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: depositor_group_bidx
+        data_type: bytea
+    data_tests:
+      - composite_relationships:
+          arguments:
+            columns: [org_id, report_id]
+            to_model: stg_reports
+            to_columns: [org_id, report_id]
+
+  - name: stg_report_meta
+    description: "Contracted staging copy of report_meta."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [org_id, report_date]
+    columns:
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: report_date
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: last_order
+        data_type: integer
+        constraints:
+          - type: not_null
+
+  - name: stg_proposed_mutations
+    description: "Contracted staging copy of proposed_mutations."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: uuid
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: loan_id
+        data_type: bigint
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_loans')
+                field: id
+      - name: mutation_type
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: before_state_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: after_state_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: status
+        data_type: text
+        constraints:
+          - type: not_null
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pending', 'approved', 'rejected']
+              config:
+                severity: warn
+        description: 'Values beyond ''pending'' are PROVISIONAL: no migration, code or doc defines them yet. severity is warn until the agent features fix the set.'
+      - name: created_by
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_users')
+                field: id
+      - name: reviewed_by
+        data_type: uuid
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_users')
+                field: id
+      - name: reviewed_at
+        data_type: timestamp with time zone
+      - name: key_version
+        data_type: smallint
+        constraints:
+          - type: not_null
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null
+
+  - name: stg_agent_turns
+    description: "Contracted staging copy of agent_turns."
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: id
+        data_type: uuid
+        constraints:
+          - type: not_null
+          - type: primary_key
+      - name: org_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_orgs')
+                field: id
+      - name: user_id
+        data_type: uuid
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_users')
+                field: id
+      - name: user_message
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: react_trace_ct
+        data_type: bytea
+        constraints:
+          - type: not_null
+      - name: prompt_tokens
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: completion_tokens
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: cost_usd
+        data_type: numeric(10,6)
+        constraints:
+          - type: not_null
+      - name: latency_ms
+        data_type: integer
+        constraints:
+          - type: not_null
+      - name: model
+        data_type: text
+        constraints:
+          - type: not_null
+      - name: feedback
+        data_type: text
+      - name: key_version
+        data_type: smallint
+        constraints:
+          - type: not_null
+      - name: created_at
+        data_type: timestamp with time zone
+        constraints:
+          - type: not_null

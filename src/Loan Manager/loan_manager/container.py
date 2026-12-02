@@ -3,11 +3,52 @@ ApplicationServiceLocator -- wires dependencies together.
 """
 from __future__ import annotations
 
+import uuid
+from typing import TYPE_CHECKING
+
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetReader
+from loan_manager.application.use_cases.data.import_loans import ImportLoans
+from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import (
+    SqlAlchemySpendMeter,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
+    SqlAlchemyTurnRecorder,
+)
 from loan_manager.infrastructure.recovery.backup_service import BackupService
+from loan_manager.infrastructure.security.key_provider import (
+    load_or_create_keys,
+    set_active_key_ring,
+)
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.agent.llm_port import LLMPort
+from loan_manager.application.agent.tools.propose_tools import build_propose_registry
+from loan_manager.application.agent.tools.read_tools import build_read_registry
+from loan_manager.application.interfaces.clock import Clock, SystemClock
+from loan_manager.application.interfaces.turn_recorder import TurnRecorder
+from loan_manager.application.use_cases.agent.run_agent_turn import RunAgentTurn
+from loan_manager.application.use_cases.agent.start_agent_conversation import (
+    StartAgentConversation,
+)
+from loan_manager.application.use_cases.loans.build_entity_resolver import (
+    BuildEntityResolver,
+)
+from loan_manager.application.use_cases.loans.get_autocomplete import (
+    GetAutocompleteValues,
+)
+from loan_manager.application.use_cases.loans.get_protected_names import (
+    GetProtectedNames,
+)
+from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from finhive.db.keys import KeyRing
 
 
 class Container:
@@ -15,7 +56,202 @@ class Container:
         self.recovery_service = RecoveryService()
         self.backup_service = BackupService()
         self.event_bus = EventBus()
+        self.clock: Clock = SystemClock()
+        self.turn_recorder: TurnRecorder = SqlAlchemyTurnRecorder(DatabaseSession.get_session)
+        self._key_ring: KeyRing | None = None
+
+    def get_spreadsheet_reader(self) -> SpreadsheetReader:
+        return CsvImportService()
+
+    def get_import_loans(self) -> ImportLoans:
+        return ImportLoans(self.get_uow, self.get_spreadsheet_reader(), self.clock)
 
     def get_uow(self) -> SqlAlchemyUnitOfWork:
         session = DatabaseSession.get_session()
         return SqlAlchemyUnitOfWork(session)
+
+    def get_key_ring(self, also_protect: Sequence[Path] = ()) -> KeyRing:
+        """The master key ring, loaded once per process.
+
+        Lazy rather than loaded in `__init__` so constructing a Container in a
+        test that never touches encryption does not require a configured key.
+        Callers that write NPI must go through here -- repositories never read
+        the environment themselves.
+
+        With no key configured, a key file is created on first use (F-006)
+        unless `DB_PATH` -- or a database in `also_protect`, e.g. the demo
+        seeder's target -- already holds encrypted data.
+        """
+        if self._key_ring is None:
+            from loan_manager import config
+
+            self._key_ring = load_or_create_keys(
+                db_paths=[config.DB_PATH, *also_protect]
+            )
+            # Wires up the encrypted-column TypeDecorators (KCH-227) -- they
+            # cannot reach this Container, so this is the one call site that
+            # makes the just-loaded ring the active key they read.
+            set_active_key_ring(self._key_ring)
+        return self._key_ring
+
+    def get_run_agent_turn(self, llm: LLMPort | None = None) -> RunAgentTurn:
+        """The Ask FinHive turn graph. `llm` is injectable (tests pass a
+        `RecordedFakeLLM`, or a router); by default it is the model router
+        built from `data/settings.json`: GPT-6 Luna first, GPT-6.1 Sol as the
+        step-up, a disabled home-box route, the masking gate before every
+        route and the monthly spending cap (ARB D-18). Construction opens no
+        connection -- the first `complete()` call does -- but a missing API
+        key raises `LLMConfigError` here, at construction."""
+        if llm is None:
+            from loan_manager.infrastructure.llm.router_factory import build_router
+            from loan_manager.infrastructure.llm.settings import (
+                load_llm_settings,
+                load_router_settings,
+            )
+
+            llm = build_router(
+                load_router_settings(), load_llm_settings(), self.get_spend_meter()
+            )
+        uow_factory = self.get_uow
+
+        def propose_registry_for(*, user_request: str, turn_id: str):
+            return build_propose_registry(
+                uow_factory,
+                self.clock,
+                self.event_bus,
+                user_request=user_request,
+                turn_id=turn_id,
+            )
+
+        return RunAgentTurn(
+            llm,
+            build_read_registry(uow_factory, self.clock),
+            propose_registry_for,
+            recorder=self.turn_recorder,
+        )
+
+    def get_start_agent_conversation(self) -> StartAgentConversation:
+        uow_factory = self.get_uow
+        get_autocomplete = GetAutocompleteValues(uow_factory)
+        return StartAgentConversation(
+            BuildEntityResolver(get_autocomplete),
+            GetProtectedNames(get_autocomplete, GetPendingReports(uow_factory)),
+            new_id=lambda: uuid.uuid4().hex,
+        )
+
+    # --- identity (lane E, ARB D-19 item 7) ---------------------------------
+
+    def identity_provider(self):
+        """The sign-in provider `auth.provider` in settings.json selects (default
+        "local"). Built once per Container."""
+        provider = getattr(self, "_identity_provider_instance", None)
+        if provider is None:
+            from loan_manager import config
+            from loan_manager.infrastructure.auth.settings import (
+                build_identity_provider,
+                load_auth_settings,
+            )
+
+            settings = load_auth_settings(config.SETTINGS_FILE)
+            sessions = None
+            if settings.provider == "local":
+                # The local provider keeps refresh tokens in the ledger.
+                from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+                upgrade_to_head(DatabaseSession.get_engine())
+                sessions = DatabaseSession.get_session
+            provider = build_identity_provider(
+                settings, config.DATA_DIR, session_factory=sessions
+            )
+            self._identity_provider_instance = provider
+        return provider
+
+    def memberships(self):
+        """The `memberships` repository. Makes sure the Alembic migration has run."""
+        repo = getattr(self, "_memberships_instance", None)
+        if repo is None:
+            from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+            from loan_manager.infrastructure.auth.membership_repo import (
+                SqlAlchemyMembershipRepository,
+            )
+
+            upgrade_to_head(DatabaseSession.get_engine())
+            repo = SqlAlchemyMembershipRepository(DatabaseSession.get_session)
+            self._memberships_instance = repo
+        return repo
+
+    def get_spend_meter(self) -> SqlAlchemySpendMeter:
+        """Month-to-date cloud spend, from the recorded turns."""
+        return SqlAlchemySpendMeter(DatabaseSession.get_session)
+
+    # --- metrics and health (lane I, ARB D-19 items 19-21) ------------------
+
+    def metrics_store(self):
+        """The local metrics store (use-case and agent-turn events, 90-day
+        retention). Built once per Container."""
+        store = getattr(self, "_metrics_store_instance", None)
+        if store is None:
+            from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
+                SqlAlchemyMetricsStore,
+            )
+
+            store = SqlAlchemyMetricsStore(DatabaseSession.get_session, background=True)
+            self._metrics_store_instance = store
+        return store
+
+    def upgrade_ledger(self) -> None:
+        """Bring the ledger to the latest Alembic revision (`reports.owner_edited`,
+        the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
+        a refusal to start, because every read of `reports` names the new column.
+        Call after `DatabaseSession.initialize`."""
+        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+        upgrade_to_head(DatabaseSession.get_engine())
+
+    def start_metrics(self) -> None:
+        """Run once at app start, after `upgrade_ledger`: fold raw events older
+        than 90 days into the daily totals, time every use-case call, and record
+        each agent turn's metrics. Never raises: a metrics fault must not stop
+        the app. Metric writes go through a background writer, so a locked
+        ledger never slows a use-case call."""
+        import logging
+
+        from loan_manager.application.health_metrics import (
+            TurnMetricsRecorder,
+            instrument_use_cases,
+        )
+        from loan_manager.application.use_cases.health.timed_use_cases import (
+            TIMED_USE_CASES,
+        )
+
+        log = logging.getLogger(__name__)
+        try:
+            store = self.metrics_store()
+            store.prune()
+            instrument_use_cases(store, TIMED_USE_CASES)
+            if not isinstance(self.turn_recorder, TurnMetricsRecorder):
+                self.turn_recorder = TurnMetricsRecorder(self.turn_recorder, store)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("metrics not started: %s", type(exc).__name__)
+
+    def get_health_snapshot(self):
+        """The Health view's use case."""
+        from loan_manager.application.use_cases.health.get_health_snapshot import (
+            GetHealthSnapshot,
+        )
+
+        def cap():
+            from loan_manager.application.agent.llm_port import LLMConfigError
+            from loan_manager.infrastructure.llm.settings import (
+                DEFAULT_CAP_USD,
+                load_router_settings,
+            )
+
+            try:
+                return load_router_settings().monthly_cap_usd
+            except LLMConfigError:  # no settings file yet: the default cap applies
+                return DEFAULT_CAP_USD
+
+        return GetHealthSnapshot(
+            self.metrics_store(), self.get_spend_meter().month_to_date_usd, cap
+        )

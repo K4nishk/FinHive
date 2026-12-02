@@ -1,7 +1,85 @@
 # Local Setup — Windows
 
+## Desktop app (Loan Manager)
+
+This is what most people need. Run the launcher from `cmd.exe`, or double-click it:
+
+```bat
+run_local_windows.bat
+```
+
+or `src\Loan Manager\run_windows.bat`. Both start the same app. Add `demo` to use the
+synthetic demo ledger, or `demo-reset` to reseed it.
+
+What the launcher does, in order. Each step checks its result. On a failure it stops,
+names the step, and keeps the window open.
+
+1. Warns if the folder path is longer than 150 characters. Windows stops at 260, and
+   Python packages nest deeply. Keep the repository in a short path such as `C:\FinHive`.
+2. Finds Python 3.10 or newer. It tries `py -3.13`, `py -3.12`, `py -3`, then `python`.
+   It rejects the Microsoft Store `python` stub and any version below 3.10.
+3. Reads a `.env` file next to the launcher, if there is one (see below).
+4. Uses the existing `.venv`. If it does not run, the launcher deletes it and builds a new one.
+5. Installs `requirements.txt` and the `finhive` package. pip errors show in the window.
+6. Checks that `PySide6`, `sqlalchemy` and `cryptography` import. If they do not, it
+   rebuilds `.venv` once, then stops.
+7. Starts the app.
+
+Every step is written to `src\Loan Manager\data\logs\launcher.log`. The log holds no
+secrets. If the app does not start, send that file.
+
+### The `.env` file
+
+Put `KEY=VALUE` lines in `src\Loan Manager\.env`. Lines that start with `#` are skipped.
+Example:
+
+```
+OPENROUTER_API_KEY=your-key-here
+```
+
+- Git ignores `.env`. Never commit it.
+- A variable that is already set in your environment wins over the file.
+- The launcher never prints or logs the values. You do not need `setx`.
+
+### Check a new machine without opening the app
+
+```bat
+run_windows.bat --smoke
+```
+
+This builds `.venv`, installs the packages, then starts the app offscreen against a
+throwaway data folder. It exits 0 if the app starts. It never reads or writes your real
+`data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
+runs this on a clean Windows machine every night.
+
+### If the app says there is no key for a ledger
+
+You copied `loans.db` without its key file. Copy `data\encryption\master_key.key` from
+the old machine to the same place on this one. Do not delete it and let the app make a new
+one: a new key cannot read old data.
+
+### If the app says the ledger must be encrypted or migrated
+
+The app prints numbered steps. On Windows they use `copy` and `cd /d`. Follow them in
+`cmd.exe`.
+
+### Launcher problems
+
+- **No usable Python.** Install Python 3.13 from https://www.python.org/downloads/. Tick
+  "py launcher" and "Add python.exe to PATH". If `python` opens the Microsoft Store, turn off
+  its alias in Settings, Apps, Advanced app settings, App execution aliases.
+- **A pip install fails with a long path error.** Move the repository to a shorter path, or
+  turn on Windows long paths.
+- **The launcher stops at some step.** Open `data\logs\launcher.log`. The last line names it.
+
+The rest of this page covers the paused MVP2 web app only.
+
+## MVP2 web app (paused)
+
 One command brings up the FinHive web app locally: backend, frontend, and a
 local database.
+
+> **Without `--web` this script starts the Loan Manager desktop app** (MVP1 / MVP1.1), which is what you want for testing Ask FinHive — see `docs/AskFinHive_instructions.md`. This guide covers the paused MVP2 web app only.
 
 ## Prerequisites
 
@@ -21,7 +99,7 @@ local database.
 ## Run it
 
 ```bat
-run_local_windows.bat
+run_local_windows.bat --web
 ```
 
 The script:
@@ -39,7 +117,7 @@ The script:
    those exist (KCH-91, KCH-94, KCH-102 respectively). **Until all three
    exist, the script fails instead of launching a partial app**, since a
    clean-machine run without them is not a working local app. Pass
-   `--allow-partial` (or set `ALLOW_PARTIAL_SETUP=1`) to opt into an
+   `--web --allow-partial` (or set `ALLOW_PARTIAL_SETUP=1`) to opt into an
    SPA-only run anyway, e.g. for frontend-only work.
    Seeding (KCH-94) needs the service-account credentials described below,
    in addition to `DATABASE_URL`.
@@ -79,7 +157,7 @@ MVP1_OWNER_PASSWORD=...
 `SUPABASE_SERVICE_ROLE_KEY` bypasses Row Level Security and is used in
 exactly one place, `finhive/db/admin.py`, to provision the Supabase Auth user
 this seed needs. Re-running `python -m finhive.db.seed_service_account` (or
-`run_local_windows.bat`) is idempotent: it looks the org and auth user up by
+`run_local_windows.bat --web`) is idempotent: it looks the org and auth user up by
 name/email before creating either.
 
 ## Current milestone state
@@ -93,13 +171,13 @@ depend on infrastructure that hasn't landed yet:
 | Service account seed | KCH-94 — done |
 | FastAPI app (`finhive.dev_server:app`) | KCH-102 |
 
-Until all three exist, `run_local_windows.bat` fails with a list of what's
+Until all three exist, `run_local_windows.bat --web` fails with a list of what's
 missing rather than launching an incomplete app — that partial state isn't
-KCH-90's "working local app" acceptance criterion. Pass `--allow-partial`
+KCH-90's "working local app" acceptance criterion. Pass `--web --allow-partial`
 (or set `ALLOW_PARTIAL_SETUP=1`) if you specifically want the SPA-only
 subset anyway, e.g. for frontend-only work; the script prints a `PARTIAL
 SETUP` warning naming what's missing rather than presenting it as success.
-Once those land, re-running `run_local_windows.bat` (no flag needed) picks
+Once those land, re-running `run_local_windows.bat --web` (no other flag needed) picks
 them up automatically.
 
 ## Troubleshooting
@@ -114,7 +192,7 @@ them up automatically.
   — start Docker Desktop (or another Docker API-compatible runtime) and
   retry, or set `DATABASE_URL` in `ops\.env.local` instead.
 - **`KCH-90 is not fully satisfiable yet`** — the migration runner,
-  service-account seed, or API haven't landed. Pass `--allow-partial` for an
+  service-account seed, or API haven't landed. Pass `--web --allow-partial` for an
   SPA-only run, or wait for KCH-91/KCH-94/KCH-102.
 - **Port already in use** — another process is bound to `8000` or `5173`;
   stop it or edit the port in `run_local_windows.bat` / `web\vite.config.ts`.

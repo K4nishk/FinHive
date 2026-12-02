@@ -1,0 +1,11 @@
+{#
+  Staging for orgs: a straight, explicitly-listed select so the contract is checked
+  column by column. Encrypted *_ct and blind-index *_bidx columns pass through
+  untouched (never decrypted).
+#}
+
+select
+    id,
+    name,
+    created_at
+from {{ source('finhive', 'orgs') }}

@@ -19,6 +19,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
 from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
@@ -32,6 +33,7 @@ from loan_manager.application.use_cases.reports.generate_report import GenerateR
 from loan_manager.application.use_cases.reports.get_reports import GetPendingReports, UpdateReportRecord
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.value_objects.status import (
+    ReportActor,
     CalculationMode,
     ExtensionPeriodUnit,
     LoanStatus,
@@ -89,6 +91,26 @@ class TestCreateLoan:
         result = uc.execute(dto)
         assert result.status == LoanStatus.PENDING
 
+    def test_create_loan_ref_id_prefix_uses_injected_clock_month(self, uow_factory, event_bus):
+        """KCH-233: the ref_id's year_month prefix comes from the injected
+        Clock, not the wall clock -- real today is 2026-09, so an ignored
+        clock would produce a "2026_09_" prefix instead of "2020_01_".
+        """
+        ref_service = ReferenceIdService()
+        uc = CreateLoan(uow_factory, ref_service, event_bus, clock=FixedClock(date(2020, 1, 15)))
+
+        dto = LoanCreateDTO(
+            borrower_name="Clocked",
+            borrower_group="G1",
+            depositor_name="D1",
+            amount=10000,
+            giving_date=date(2020, 1, 1),
+            due_date=date(2020, 4, 1),
+        )
+
+        result = uc.execute(dto)
+        assert result.reference_id.startswith("2020_01_")
+
 
 class TestUpdateLoan:
     def test_update_borrower_name(self, uow_factory, event_bus):
@@ -114,6 +136,27 @@ class TestUpdateLoan:
         uc = UpdateLoan(uow_factory)
         with pytest.raises(ValueError, match="not found"):
             uc.execute("9999_99_999", LoanUpdateDTO(borrower_name="x"))
+
+    def test_update_status_recompute_uses_injected_clock(self, uow_factory, event_bus):
+        """KCH-233: recompute-on-update reads the injected Clock. Real today
+        is 2026-09-25, well past due_date 2026-06-01, so an ignored clock
+        would compute OVERDUE instead of ACTIVE.
+        """
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(
+            uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
+        )
+        update_uc = UpdateLoan(uow_factory, clock=FixedClock(date(2026, 5, 15)))
+
+        created = create_uc.execute(LoanCreateDTO(
+            borrower_name="Clocked", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
+        ))
+
+        # Re-set due_date to the same value to trigger the recompute-status
+        # branch (dto.due_date is not None) without changing the schedule.
+        updated = update_uc.execute(created.reference_id, LoanUpdateDTO(due_date=date(2026, 6, 1)))
+        assert updated.status == LoanStatus.ACTIVE
 
 
 class TestDeleteLoan:
@@ -212,6 +255,27 @@ class TestExtendLoan:
         with pytest.raises(ValueError, match="not found"):
             uc.execute("9999_99_999", ExtendLoanDTO(extension_period=3))
 
+    def test_extend_no_due_date_giving_date_uses_injected_clock(self, uow_factory, event_bus):
+        """KCH-233: the no-due-date branch's new_giving_date comes from the
+        injected Clock, not date.today(). Real today is 2026-09-25, so an
+        ignored clock would not equal the pinned 2020-03-10.
+        """
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        fixed_today = date(2020, 3, 10)
+        extend_uc = ExtendLoan(uow_factory, event_bus, clock=FixedClock(fixed_today))
+
+        created = create_uc.execute(LoanCreateDTO(
+            borrower_name="B1", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1),
+        ))
+
+        extended = extend_uc.execute(created.reference_id, ExtendLoanDTO(
+            extension_period=3, extension_period_unit="months",
+            new_due_date=date(2020, 6, 10),
+        ))
+        assert extended.giving_date == fixed_today
+
 
 class TestGetAllLoans:
     def test_get_all_returns_active(self, uow_factory, event_bus):
@@ -281,6 +345,46 @@ class TestRecomputeStatuses:
         count = recompute_uc.execute()
         # Status should have been recomputed (it was set during creation based on current date)
         # Since due_date 2025-06-01 < today 2026-06-30, it should be Overdue
+        get_uc = GetAllLoans(uow_factory)
+        loans = get_uc.execute()
+        assert loans[0].status == LoanStatus.OVERDUE
+
+    def test_recompute_uses_injected_clock_before_due_date(self, uow_factory, event_bus):
+        """KCH-233: recompute reads the injected Clock. due_date is
+        2026-06-01; real today is 2026-09-25 (past it, would give OVERDUE
+        if the clock were ignored), but the injected clock is 2026-05-15
+        (before it), so the correct result is ACTIVE.
+        """
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(
+            uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
+        )
+        create_uc.execute(LoanCreateDTO(
+            borrower_name="B2", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
+        ))
+
+        recompute_uc = RecomputeAllStatuses(uow_factory, clock=FixedClock(date(2026, 5, 15)))
+        recompute_uc.execute()
+
+        get_uc = GetAllLoans(uow_factory)
+        loans = get_uc.execute()
+        assert loans[0].status == LoanStatus.ACTIVE
+
+    def test_recompute_uses_injected_clock_after_due_date(self, uow_factory, event_bus):
+        """Same loan, clock pinned past due_date -> OVERDUE."""
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(
+            uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
+        )
+        create_uc.execute(LoanCreateDTO(
+            borrower_name="B3", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
+        ))
+
+        recompute_uc = RecomputeAllStatuses(uow_factory, clock=FixedClock(date(2026, 7, 1)))
+        recompute_uc.execute()
+
         get_uc = GetAllLoans(uow_factory)
         loans = get_uc.execute()
         assert loans[0].status == LoanStatus.OVERDUE
@@ -427,10 +531,77 @@ class TestGenerateReport:
         report = gen_uc.execute(GenerateReportDTO(
             mode=CalculationMode.MONTHLY,
             records=[record_dto],
+            actor=ReportActor.FORM,
         ))
 
         assert report.report_id.startswith("RPT_")
         assert len(report.records) == 1
+
+    def test_generate_report_persists_agent_fields(self, uow_factory, event_bus):
+        """KCH-243: actor/user_request/turn_id round-trip through
+        GenerateReport, and borrower_group/due_period (KCH-242 fields
+        generate_report.py never actually mapped before this issue) survive
+        a real save+reload via GetPendingReports, not just the same-call
+        return DTO."""
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        gen_uc = GenerateReport(uow_factory, event_bus)
+        get_reports_uc = GetPendingReports(uow_factory)
+
+        created = create_uc.execute(LoanCreateDTO(
+            borrower_name="B1", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
+        ))
+
+        record_dto = ReportRecordDTO(
+            id=None,
+            report_id="placeholder",
+            reference_id=created.reference_id,
+            borrower_name="B1",
+            depositor_name="D1",
+            depositor_group=None,
+            amount=10000,
+            giving_date=date(2026, 1, 1),
+            due_date=date(2026, 4, 1),
+            extension_period=3,
+            extension_period_unit=ExtensionPeriodUnit.MONTHS,
+            interest_rate=Decimal("12"),
+            commission_rate=Decimal("6"),
+            tds_flag=False,
+            interest_amount=Decimal("300.00"),
+            commission_amount=Decimal("150.00"),
+            tds_amount=Decimal("0.00"),
+            chq_amount=Decimal("300.00"),
+            post_extension_giving_date=date(2026, 4, 1),
+            post_extension_due_date=date(2026, 7, 1),
+            paidoff_date=None,
+            borrower_group="G1",
+            due_period=3,
+        )
+
+        report = gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.MONTHLY,
+            records=[record_dto],
+            actor=ReportActor.AGENT,
+            user_request="extend B1's loan",
+            turn_id="turn-1",
+        ))
+
+        assert report.actor == ReportActor.AGENT
+        assert report.user_request == "extend B1's loan"
+        assert report.turn_id == "turn-1"
+        assert report.records[0].borrower_group == "G1"
+        assert report.records[0].due_period == 3
+
+        # Reload through a SEPARATE use case/query, not the same call's
+        # return value -- proves these fields were actually written, not
+        # merely echoed back from the input DTO.
+        reloaded = next(r for r in get_reports_uc.execute() if r.report_id == report.report_id)
+        assert reloaded.actor == ReportActor.AGENT
+        assert reloaded.user_request == "extend B1's loan"
+        assert reloaded.turn_id == "turn-1"
+        assert reloaded.records[0].borrower_group == "G1"
+        assert reloaded.records[0].due_period == 3
 
 
 class TestGetPendingReports:
@@ -454,3 +625,118 @@ class TestGetPendingReports:
         pending = get_reports_uc.execute()
         assert len(pending) == 1
         assert pending[0].report_mode == CalculationMode.PAIDOFF
+
+    @staticmethod
+    def _monthly_record_dto(ref_id: str) -> ReportRecordDTO:
+        return ReportRecordDTO(
+            id=None,
+            report_id="placeholder",
+            reference_id=ref_id,
+            borrower_name="B1",
+            depositor_name="D1",
+            depositor_group=None,
+            amount=10000,
+            giving_date=date(2026, 1, 1),
+            due_date=date(2026, 4, 1),
+            extension_period=3,
+            extension_period_unit=ExtensionPeriodUnit.MONTHS,
+            interest_rate=Decimal("12"),
+            commission_rate=Decimal("6"),
+            tds_flag=False,
+            interest_amount=Decimal("300.00"),
+            commission_amount=Decimal("150.00"),
+            tds_amount=Decimal("0.00"),
+            chq_amount=Decimal("300.00"),
+            post_extension_giving_date=date(2026, 4, 1),
+            post_extension_due_date=date(2026, 7, 1),
+            paidoff_date=None,
+        )
+
+    def test_conflict_ref_ids_flags_a_reference_id_shared_by_two_pending_reports(
+        self, uow_factory, event_bus
+    ):
+        """KCH-245: two PENDING reports proposing the SAME loan must each
+        carry the other's shared reference_id in conflict_ref_ids -- the
+        approvals tab uses this to warn before either is approved. A third,
+        unrelated pending report must stay conflict-free."""
+        ref_service = ReferenceIdService()
+        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        gen_uc = GenerateReport(uow_factory, event_bus)
+        get_reports_uc = GetPendingReports(uow_factory)
+
+        shared = create_uc.execute(LoanCreateDTO(
+            borrower_name="B1", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
+        ))
+        other = create_uc.execute(LoanCreateDTO(
+            borrower_name="B2", borrower_group="G2", depositor_name="D2",
+            amount=20000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
+        ))
+
+        report_a = gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.MONTHLY,
+            records=[self._monthly_record_dto(shared.reference_id)],
+            actor=ReportActor.FORM,
+        ))
+        report_b = gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.MONTHLY,
+            records=[self._monthly_record_dto(shared.reference_id)],
+            actor=ReportActor.AGENT,
+            user_request="extend it again",
+            turn_id="turn-1",
+        ))
+        report_c = gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.MONTHLY,
+            records=[self._monthly_record_dto(other.reference_id)],
+            actor=ReportActor.FORM,
+        ))
+
+        pending = {r.report_id: r for r in get_reports_uc.execute()}
+
+        assert pending[report_a.report_id].conflict_ref_ids == [shared.reference_id]
+        assert pending[report_b.report_id].conflict_ref_ids == [shared.reference_id]
+        assert pending[report_c.report_id].conflict_ref_ids == []
+
+    def test_conflict_ref_ids_ignores_create_mode_none_references(self, uow_factory, event_bus):
+        """CREATE-mode records all carry reference_id=None until approval
+        (Report.__post_init__) -- two pending CREATE reports must never be
+        flagged as conflicting with each other over that shared None."""
+        gen_uc = GenerateReport(uow_factory, event_bus)
+        get_reports_uc = GetPendingReports(uow_factory)
+
+        create_record = ReportRecordDTO(
+            id=None,
+            report_id="placeholder",
+            reference_id=None,
+            borrower_name="new borrower",
+            depositor_name="depositor",
+            depositor_group=None,
+            amount=15000,
+            giving_date=None,
+            due_date=None,
+            extension_period=0,
+            extension_period_unit=ExtensionPeriodUnit.MONTHS,
+            interest_rate=Decimal("0"),
+            commission_rate=Decimal("0"),
+            tds_flag=False,
+            interest_amount=None,
+            commission_amount=None,
+            tds_amount=None,
+            chq_amount=None,
+            post_extension_giving_date=date(2026, 4, 10),
+            post_extension_due_date=date(2026, 7, 10),
+            paidoff_date=None,
+            borrower_group="new-group",
+            due_period=3,
+        )
+
+        gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.CREATE, records=[create_record], actor=ReportActor.FORM,
+        ))
+        gen_uc.execute(GenerateReportDTO(
+            mode=CalculationMode.CREATE, records=[create_record], actor=ReportActor.FORM,
+        ))
+
+        pending = get_reports_uc.execute()
+        assert len(pending) == 2
+        assert all(r.conflict_ref_ids == [] for r in pending)

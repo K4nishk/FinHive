@@ -1,0 +1,14 @@
+{
+  "as_of": "2026-12-01",
+  "source": "No evidenced per-Mtok (prompt/completion) price for qwen/qwen-2.5-72b-instruct on OpenRouter was found in data/settings.json or output/Loan Manager/mvp2/ARB_DECISIONS.md:298-304. data/settings.json['llm']['measured_usd_per_call'] ($0.00037) is a whole-call figure for one specific 7-tool-schema request (ops/probe_openrouter.py stage 2), not a per-token rate, and dividing it by an assumed token count would be inventing a number CLAUDE.md forbids. 'models' is therefore left empty on purpose: pricing.cost_for() returns (None, None) for every model until a real per-Mtok price is evidenced and added here, so OpenAICompatClient reports cost_usd=None rather than a fabricated figure whenever OpenRouter's own usage.cost is also absent from a response. 2026-12-01 (lane F, #74): openai/gpt-6-luna and openai/gpt-6.1-sol were added from the live OpenRouter model list (https://openrouter.ai/api/v1/models, fetched 2026-12-01; per-token prices times 1,000,000).",
+  "models": {
+    "openai/gpt-6-luna": {
+      "prompt_usd_per_mtok": "0.10",
+      "completion_usd_per_mtok": "0.50"
+    },
+    "openai/gpt-6.1-sol": {
+      "prompt_usd_per_mtok": "2.00",
+      "completion_usd_per_mtok": "10.00"
+    }
+  }
+}

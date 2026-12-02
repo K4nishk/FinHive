@@ -27,7 +27,12 @@ fi
 echo "Using: $($PYTHON_CMD --version)"
 
 # Setup virtual environment
-VENV_DIR="$(dirname "$0")/.venv"
+# Resolved from this script's own location so every path below is independent of
+# where the user invoked it from. `cd -P` follows symlinks to a real directory.
+APP_DIR="$(cd -P "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd -P "$APP_DIR/../.." && pwd)"
+
+VENV_DIR="$APP_DIR/.venv"
 if [ ! -d "$VENV_DIR" ]; then
     echo "Creating virtual environment..."
     "$PYTHON_CMD" -m venv "$VENV_DIR"
@@ -39,9 +44,58 @@ source "$VENV_DIR/bin/activate"
 # Install/upgrade requirements
 echo "Installing requirements..."
 pip install --quiet --upgrade pip
-pip install --quiet -r "$(dirname "$0")/requirements.txt"
+pip install --quiet -r "$APP_DIR/requirements.txt"
+
+# The finhive package supplies encryption at rest (ARB D-15). Installed from a
+# path derived from THIS SCRIPT's location, never a relative path in
+# requirements.txt — pip resolves those against its own working directory, so
+# `-e ../..` installs whatever happens to sit two levels above the caller.
+pip install --quiet -e "$REPO_ROOT"
+
+# Encryption master key. Sourced here because the app reads os.environ and has no
+# dotenv dependency; without this, ops/.env.local is a file nothing loads.
+if [ -f "$REPO_ROOT/ops/.env.local" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$REPO_ROOT/ops/.env.local"
+    set +a
+fi
+# --smoke: run the offscreen self-check against a throwaway data folder (it never
+# touches the real data folder or key) and stop. Used by the desktop-nightly job.
+if [ "${1:-}" = "--smoke" ]; then
+    cd "$APP_DIR"
+    echo "Running the self-check (offscreen, throwaway data folder)..."
+    exec env QT_QPA_PLATFORM=offscreen python -m loan_manager.selfcheck
+fi
+# No key in the environment: the app creates data/encryption/master_key.key on
+# first launch and reuses it after that (F-006).
+if [ -z "${FINHIVE_KEY_VERSION:-}" ]; then
+    echo "Encryption key file: $APP_DIR/data/encryption/master_key.key"
+    echo "  Created on first launch if missing. Back it up - without it your data cannot be read."
+fi
 
 # Run the application
+cd "$APP_DIR"
+
+# Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-loan ledger
+# outside data/ on first use and launches on it; `demo-reset` reseeds it. Uses
+# this launcher's venv python, so nothing needs activating by hand and
+# `python` vs `python3` never matters (F-003). Override the location with
+# FINHIVE_DEMO_DB. Without an argument the app opens your real ledger.
+MODE="${1:-}"
+if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
+    DEMO_DB="${FINHIVE_DEMO_DB:-$HOME/finhive-demo/demo.db}"
+    mkdir -p "$(dirname "$DEMO_DB")"
+    # Seed with FINHIVE_DB_PATH unset: the seeder refuses to overwrite the
+    # database the app is currently pointed at.
+    if [ "$MODE" = "demo-reset" ]; then
+        env -u FINHIVE_DB_PATH python -m loan_manager.infrastructure.seed --db "$DEMO_DB" --replace
+    elif [ ! -s "$DEMO_DB" ]; then
+        env -u FINHIVE_DB_PATH python -m loan_manager.infrastructure.seed --db "$DEMO_DB"
+    fi
+    export FINHIVE_DB_PATH="$DEMO_DB"
+    echo "Using the demo ledger: $FINHIVE_DB_PATH"
+fi
+
 echo "Starting Loan Manager..."
-cd "$(dirname "$0")"
 python -m loan_manager.main
