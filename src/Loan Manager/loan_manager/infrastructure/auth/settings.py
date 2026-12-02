@@ -34,7 +34,7 @@ class AuthSettings(BaseModel):
 
 def load_auth_settings(path: Path) -> AuthSettings:
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return AuthSettings()
     return AuthSettings(**data.get("auth", {}))

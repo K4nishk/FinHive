@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableView, QPushButton, QMenu,
     QMessageBox, QStyledItemDelegate, QHeaderView, QLabel, QFrame,
 )
-from PySide6.QtCore import Qt, QSortFilterProxyModel, QModelIndex
+from PySide6.QtCore import Qt, QSortFilterProxyModel, QModelIndex, QTimer
 
 from loan_manager.application.dtos.loan_dto import LoanUpdateDTO, LoanDTO
 from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
@@ -13,7 +13,9 @@ from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
 from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
 from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.domain.value_objects.status import LoanStatus
-from loan_manager.presentation.widgets.loan_table_model import LoanTableModel, COLUMNS, COL_IDX
+from loan_manager.presentation.widgets.loan_table_model import (
+    LoanTableModel, COLUMNS, COL_IDX, parse_cell_edit,
+)
 from loan_manager.presentation.widgets.status_combobox import StatusDelegate
 from loan_manager.presentation.widgets.column_filter_widget import ColumnFilterWidget
 from loan_manager.presentation.dialogs.date_picker_dialog import DatePickerDialog
@@ -174,6 +176,7 @@ class ViewTab(QWidget):
 
         # Table
         self._model = LoanTableModel(self._theme)
+        self._model.set_edit_handler(self._on_cell_edited)
         self._proxy = MultiColumnFilterProxy()
         self._proxy.setSourceModel(self._model)
         self._proxy.setDynamicSortFilter(True)
@@ -313,12 +316,49 @@ class ViewTab(QWidget):
                     self._update_loan_field(loan.reference_id, field, new_date)
             return
 
-        # Status column: handled via delegate, but capture setData
-        if col == COL_IDX["Status"]:
-            return
+        # Status and text columns are edited in place by their delegates; the
+        # commit reaches _on_cell_edited through LoanTableModel.setData.
 
-        # Text columns: use inline editing (default delegate handles it)
-        # We handle the commit via a timer approach
+    def _on_cell_edited(self, loan: LoanDTO, col: int, text: str) -> bool:
+        """Validate and save one typed edit. True only if it was saved."""
+        try:
+            change = parse_cell_edit(loan, col, text)
+        except ValueError as e:
+            QMessageBox.warning(self, "Invalid value", str(e))
+            return False
+        if change is None:
+            return False
+        field, value = change
+        if field == "status" and value == LoanStatus.ACTIVE and loan.status == LoanStatus.OVERDUE:
+            # An overdue loan cannot just be flagged Active: it needs a new due
+            # date, as Extend does. The status then follows from the dates.
+            dlg = DatePickerDialog(loan.due_date, self)
+            if dlg.exec() != DatePickerDialog.DialogCode.Accepted:
+                return False
+            new_due = dlg.selected_date()
+            if new_due is None or new_due <= self._container.clock.today():
+                QMessageBox.warning(
+                    self, "Invalid due date",
+                    "The new due date must be after today to make this loan Active.",
+                )
+                return False
+            return self._save_update(loan.reference_id, LoanUpdateDTO(due_date=new_due))
+        return self._save_update(loan.reference_id, LoanUpdateDTO(**{field: value}))
+
+    def _save_update(self, ref_id: str, dto: LoanUpdateDTO) -> bool:
+        """Run UpdateLoan, report in the status bar, refresh. False on failure."""
+        try:
+            saved = UpdateLoan(self._container.get_uow, self._container.clock).execute(ref_id, dto)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to update loan: {e}")
+            return False
+        if self._main_window:
+            self._main_window.show_status(f"Loan {ref_id} updated.")
+        # Swap the row now, reload after the editor has finished committing:
+        # a model reset inside setData would tear the editor down mid-call.
+        self._model.replace_loan(saved)
+        QTimer.singleShot(0, self.refresh)
+        return True
 
     def _show_context_menu(self, pos) -> None:
         index = self._table.indexAt(pos)
@@ -410,12 +450,9 @@ class ViewTab(QWidget):
 
     def _update_loan_field(self, ref_id: str, field: str, value) -> None:
         try:
-            update_data = {field: value}
-            dto = LoanUpdateDTO(**update_data)
-            update_uc = UpdateLoan(self._container.get_uow)
-            update_uc.execute(ref_id, dto)
-            if self._main_window:
-                self._main_window.show_status(f"Loan {ref_id} updated.")
-            self.refresh()
+            dto = LoanUpdateDTO(**{field: value})
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to update loan: {e}")
+            return
+        if self._save_update(ref_id, dto):
+            self.refresh()

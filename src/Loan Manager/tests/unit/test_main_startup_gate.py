@@ -16,6 +16,7 @@ touches anything under the real `src/Loan Manager/data/` tree (HARD RULE).
 from __future__ import annotations
 
 import base64
+import sys
 
 import loan_manager.config as config
 import loan_manager.infrastructure.database.session as db_session_module
@@ -95,7 +96,10 @@ def test_main_refuses_and_instructs_when_report_proposal_migration_is_needed(
     from pathlib import Path
 
     app_dir = Path(main.__file__).resolve().parent.parent
-    assert f'cd "{app_dir}"' in stderr
+    # Built here, not taken from main.py, so a wrong directory still fails.
+    # cmd.exe needs `cd /d` to change drive as well as folder.
+    expected_cd = f'cd /d "{app_dir}"' if sys.platform == "win32" else f'cd "{app_dir}"'
+    assert expected_cd in stderr
 
     # The migration itself must never have run: `reports`/`report_records`
     # must still be in the exact OLD shape (main() only prints the command,

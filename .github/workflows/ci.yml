@@ -116,6 +116,40 @@ jobs:
           FINHIVE_REQUIRE_INTEGRATION: "1"
         run: pytest tests/integration -q
 
+      # ARB D-19 item 22: dbt is the migrations' contract. This is the REAL gate.
+      # The unit guard (tests/unit/test_dbt_contracts_guard.py) only compares names
+      # in text; a migration that changes a column type, drops NOT NULL, a UNIQUE,
+      # a foreign key or a CHECK reads as an ordinary diff there and passes. Only
+      # Postgres, after the migrations have run, can say what the tables really are,
+      # so `dbt build` runs against them: enforced contracts (names and types),
+      # catalog tests (constraints), then data tests and marts.
+      #
+      # The pytest step above builds and drops its own schema (finhive_integration),
+      # so it leaves nothing in `public`. The step below applies the migrations
+      # there with the same runner the app uses; it is a no-op if they are already
+      # applied. dbt is pinned and installed in THIS job only, not the desktop or
+      # server requirements.
+      - name: Apply migrations for the dbt contracts
+        env:
+          DATABASE_URL: postgresql://finhive:finhive@localhost:5432/finhive_test
+        run: python -m finhive.db.migrate
+
+      - name: Install dbt (pinned, this job only)
+        run: pip install "dbt-core==1.11.17" "dbt-postgres==1.11.0"
+
+      - name: dbt build (model contracts against the applied migrations)
+        working-directory: dbt
+        env:
+          DBT_PG_HOST: localhost
+          DBT_PG_PORT: "5432"
+          DBT_PG_USER: finhive
+          DBT_ENV_SECRET_PG_PASSWORD: finhive
+          DBT_PG_DB: finhive_test
+          DBT_SCHEMA: dbt_ci
+          FINHIVE_SOURCE_SCHEMA: public
+          DO_NOT_TRACK: "1"
+        run: dbt build --profiles-dir .
+
   mvp1-regression:
     name: MVP1 regression
     runs-on: ubuntu-latest
@@ -165,3 +199,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/ -v --cov=loan_manager
+
+      # Desktop end-to-end journeys (pytest-qt, offscreen, Linux only). They also
+      # run in the step above; this one names them so a red journey is easy to find.
+      - name: Run desktop end-to-end journeys
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/e2e_desktop -m e2e -v -p no:cacheprovider
