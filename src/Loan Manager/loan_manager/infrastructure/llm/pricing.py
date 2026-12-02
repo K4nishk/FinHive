@@ -36,7 +36,7 @@ def cost_for(
     """(cost_usd, price_version) for one completion. `cost_usd` is `None` —
     never `Decimal("0")` — for a model with no evidenced entry, so "we don't
     know the price" is never mistaken for "this call was free"."""
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
     entry = data.get("models", {}).get(model)
     if entry is None:
         return None, None
