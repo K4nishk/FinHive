@@ -78,7 +78,9 @@ class ImportPreviewDialog(QDialog):
 
         cancel_btn = QPushButton("Cancel")
         cancel_btn.clicked.connect(self.reject)
-        proceed_btn = QPushButton(f"Import {_plural(ready, 'row')}")
+        proceed_btn = QPushButton(
+            f"Import {_plural(ready, 'row')}" if ready else "Nothing to import"
+        )
         proceed_btn.setObjectName("importProceed")
         proceed_btn.setEnabled(ready > 0)
         proceed_btn.setDefault(ready > 0)

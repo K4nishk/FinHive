@@ -5,7 +5,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent.parent
-DATA_DIR = BASE_DIR / "data"
+# FINHIVE_DATA_DIR points every data path (database, key file, logs) at another
+# folder. The launcher self-check uses it so it never touches the real data.
+_data_dir_override = os.environ.get("FINHIVE_DATA_DIR", "").strip()
+DATA_DIR = (
+    Path(_data_dir_override).expanduser().resolve() if _data_dir_override else BASE_DIR / "data"
+)
 DEFAULT_DB_PATH = DATA_DIR / "loans.db"
 
 
