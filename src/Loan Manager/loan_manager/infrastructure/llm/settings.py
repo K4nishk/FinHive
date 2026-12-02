@@ -101,7 +101,7 @@ def load_router_settings(path: Path = SETTINGS_FILE) -> RouterSettings:
     """The router block of `data/settings.json["llm"]`. A missing file or block
     is an `LLMConfigError`, as in `load_llm_settings`."""
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise LLMConfigError(f"settings file not found: {path}") from exc
     if "llm" not in data:
