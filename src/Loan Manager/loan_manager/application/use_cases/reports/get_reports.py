@@ -12,7 +12,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.domain.services.interest_calculator import InterestCalculator
-from loan_manager.domain.value_objects.status import ExtensionPeriodUnit
+from loan_manager.domain.value_objects.status import ExtensionPeriodUnit, ReportStatus
 
 
 def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
@@ -189,6 +189,10 @@ class UpdateReportRecord:
                 uow.session.query(ReportModel).filter(
                     ReportModel.report_id == report_id,
                     ReportModel.actor == "AGENT",
+                    # tracked reports only (NULL stays unknown), and only
+                    # while the owner has not decided yet
+                    ReportModel.owner_edited.is_not(None),
+                    ReportModel.status == ReportStatus.PENDING.value,
                 ).update({"owner_edited": True}, synchronize_session="fetch")
 
             uow.commit()

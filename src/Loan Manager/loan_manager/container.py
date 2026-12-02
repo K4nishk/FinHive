@@ -186,16 +186,25 @@ class Container:
                 SqlAlchemyMetricsStore,
             )
 
-            store = SqlAlchemyMetricsStore(DatabaseSession.get_session)
+            store = SqlAlchemyMetricsStore(DatabaseSession.get_session, background=True)
             self._metrics_store_instance = store
         return store
 
+    def upgrade_ledger(self) -> None:
+        """Bring the ledger to the latest Alembic revision (`reports.owner_edited`,
+        the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
+        a refusal to start, because every read of `reports` names the new column.
+        Call after `DatabaseSession.initialize`."""
+        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+        upgrade_to_head(DatabaseSession.get_engine())
+
     def start_metrics(self) -> None:
-        """Run once at app start, after `DatabaseSession.initialize`: bring the
-        ledger to the latest Alembic revision (metrics tables, `owner_edited`),
-        fold raw events older than 90 days into the daily totals, time every
-        use-case call, and record each agent turn's metrics. Never raises: a
-        metrics fault must not stop the app."""
+        """Run once at app start, after `upgrade_ledger`: fold raw events older
+        than 90 days into the daily totals, time every use-case call, and record
+        each agent turn's metrics. Never raises: a metrics fault must not stop
+        the app. Metric writes go through a background writer, so a locked
+        ledger never slows a use-case call."""
         import logging
 
         from loan_manager.application.health_metrics import (
@@ -205,11 +214,9 @@ class Container:
         from loan_manager.application.use_cases.health.timed_use_cases import (
             TIMED_USE_CASES,
         )
-        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
 
         log = logging.getLogger(__name__)
         try:
-            upgrade_to_head(DatabaseSession.get_engine())
             store = self.metrics_store()
             store.prune()
             instrument_use_cases(store, TIMED_USE_CASES)

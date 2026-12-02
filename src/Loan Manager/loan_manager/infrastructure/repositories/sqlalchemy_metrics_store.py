@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import queue
+import threading
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta, timezone
@@ -65,10 +67,34 @@ class SqlAlchemyMetricsStore:
         session_factory: Callable[[], Session],
         *,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        background: bool = False,
+        queue_size: int = 1000,
     ) -> None:
         self._session_factory = session_factory
         self._now = now
         self.failure_count = 0
+        self.dropped_count = 0
+        # With `background`, writes are queued and one daemon thread inserts
+        # them, so a locked ledger can never stall the caller (the UI thread).
+        # A full queue drops the event and counts it.
+        self._queue: queue.Queue | None = None
+        if background:
+            self._queue = queue.Queue(maxsize=queue_size)
+            threading.Thread(target=self._drain, name="metrics-writer", daemon=True).start()
+
+    def _drain(self) -> None:
+        assert self._queue is not None
+        while True:
+            events = self._queue.get()
+            try:
+                self._write(events)
+            finally:
+                self._queue.task_done()
+
+    def flush(self) -> None:
+        """Wait until every queued write has been attempted (tests, shutdown)."""
+        if self._queue is not None:
+            self._queue.join()
 
     # -- writes (never raise) ----------------------------------------------
 
@@ -122,6 +148,15 @@ class SqlAlchemyMetricsStore:
         return self._now().replace(tzinfo=None)
 
     def _add(self, events: Sequence[MetricEvent]) -> None:
+        if self._queue is None:
+            self._write(events)
+            return
+        try:
+            self._queue.put_nowait(list(events))
+        except queue.Full:
+            self.dropped_count += 1
+
+    def _write(self, events: Sequence[MetricEvent]) -> None:
         session: Session | None = None
         try:
             session = self._session_factory()
@@ -166,14 +201,27 @@ class SqlAlchemyMetricsStore:
                 (self._naive_now() - timedelta(days=keep_days)).date(), time.min
             )
             session = self._session_factory()
-            old = (
-                session.execute(select(MetricsEventModel).where(MetricsEventModel.at < cutoff))
-                .scalars()
-                .all()
-            )
+            # Delete first and fold only what this call really deleted, so two
+            # prunes at once cannot fold the same rows twice.
+            old = session.execute(
+                delete(MetricsEventModel)
+                .where(MetricsEventModel.at < cutoff)
+                .returning(
+                    MetricsEventModel.at,
+                    MetricsEventModel.kind,
+                    MetricsEventModel.name,
+                    MetricsEventModel.outcome,
+                    MetricsEventModel.duration_ms,
+                    MetricsEventModel.steps,
+                    MetricsEventModel.prompt_tokens,
+                    MetricsEventModel.completion_tokens,
+                    MetricsEventModel.cost_usd,
+                )
+            ).all()
             if not old:
+                session.rollback()
                 return 0
-            groups: dict[tuple[date, str, str, str], list[MetricsEventModel]] = defaultdict(list)
+            groups: dict[tuple[date, str, str, str], list] = defaultdict(list)
             for row in old:
                 groups[(row.at.date(), row.kind, row.name, row.outcome)].append(row)
             for key, rows in groups.items():
@@ -204,7 +252,6 @@ class SqlAlchemyMetricsStore:
                 daily.prompt_tokens += sum(r.prompt_tokens or 0 for r in rows)
                 daily.completion_tokens += sum(r.completion_tokens or 0 for r in rows)
                 daily.cost_usd = format(Decimal(daily.cost_usd) + total_cost, "f")
-            session.execute(delete(MetricsEventModel).where(MetricsEventModel.at < cutoff))
             session.commit()
             return len(old)
         except Exception as exc:  # noqa: BLE001
@@ -280,10 +327,12 @@ class SqlAlchemyMetricsStore:
         decisions: list[ProposalDecision] = []
         untracked = 0
         for status, edited in rows:
-            if status == ReportStatus.DECLINED.value:
+            if edited is None:
+                untracked += (
+                    1  # decided before edit tracking existed: left out, whatever the decision
+                )
+            elif status == ReportStatus.DECLINED.value:
                 decisions.append(ProposalDecision(ProposalStatus.REJECTED))
-            elif edited is None:
-                untracked += 1  # approved before edit tracking existed: unknown, not False
             else:
                 decisions.append(ProposalDecision(ProposalStatus.APPROVED, bool(edited)))
         return decisions, untracked

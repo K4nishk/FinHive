@@ -246,3 +246,98 @@ def test_raw_scan_of_a_wal_database_finds_no_name_or_amount(tmp_path: Path) -> N
         }
     assert not {"user_message", "text", "content", "borrower_name", "amount"} & cols
     engine.dispose()
+
+
+def _file_engine(tmp_path: Path):
+    engine = create_sqlite_engine(tmp_path / "bg.db")
+    Base.metadata.create_all(engine)
+    return engine
+
+
+def test_a_locked_ledger_does_not_slow_a_timed_call(tmp_path: Path) -> None:
+    import time
+
+    from loan_manager.application.health_metrics import (
+        instrument_use_cases,
+        uninstall_use_case_timing,
+    )
+
+    class Reader:
+        def execute(self):
+            return 1
+
+    engine = _file_engine(tmp_path)
+    store = SqlAlchemyMetricsStore(
+        sessionmaker(bind=engine, expire_on_commit=False), now=lambda: NOW, background=True
+    )
+    holder = sqlite3.connect(tmp_path / "bg.db", isolation_level=None, timeout=0)
+    holder.execute("BEGIN IMMEDIATE")  # another process holds the write lock
+    instrument_use_cases(store, [(Reader, "execute")])
+    try:
+        started = time.perf_counter()
+        for _ in range(5):
+            assert Reader().execute() == 1
+        elapsed = time.perf_counter() - started
+    finally:
+        uninstall_use_case_timing()
+    assert elapsed < 0.25, f"timed calls took {elapsed:.2f}s behind a held write lock"
+    holder.execute("ROLLBACK")
+    holder.close()
+    store.flush()
+    with sessionmaker(bind=engine)() as s:
+        assert s.query(MetricsEventModel).count() == 5
+    engine.dispose()
+
+
+def test_a_full_queue_drops_and_counts(tmp_path: Path) -> None:
+    import threading
+
+    gate = threading.Event()
+    engine = _file_engine(tmp_path)
+    real = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def blocked():
+        gate.wait(5)
+        return real()
+
+    store = SqlAlchemyMetricsStore(blocked, now=lambda: NOW, background=True, queue_size=2)
+    for i in range(10):
+        store.record_use_case("A", i, "ok")
+    assert store.dropped_count >= 6
+    gate.set()
+    store.flush()
+    engine.dispose()
+
+
+def test_a_second_prune_during_the_first_cannot_fold_the_same_rows_again(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"timeout": 0.2})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    old = (NOW - timedelta(days=200)).replace(tzinfo=None)
+    with factory() as s:
+        s.add_all(
+            MetricsEventModel(at=old, kind="use_case", name="A", duration_ms=5, outcome="ok")
+            for _ in range(3)
+        )
+        s.commit()
+
+    inner = SqlAlchemyMetricsStore(factory, now=lambda: NOW)
+    fired = []
+
+    def racing_factory():
+        session = factory()
+        real = session.get
+
+        def get(*a, **k):
+            if not fired:  # first prune has read its rows and is about to fold them
+                fired.append(1)
+                inner.prune()  # a second prune runs in the middle of the first
+            return real(*a, **k)
+
+        session.get = get
+        return session
+
+    SqlAlchemyMetricsStore(racing_factory, now=lambda: NOW).prune()
+    with factory() as s:
+        assert sum(d.calls for d in s.query(MetricsDailyModel).all()) == 3
+    engine.dispose()

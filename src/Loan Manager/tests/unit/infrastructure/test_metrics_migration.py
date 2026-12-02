@@ -85,3 +85,20 @@ def test_downgrade_removes_only_what_the_migration_added(legacy_db) -> None:
     upgrade_to_head(engine)  # and it can go up again
     assert "owner_edited" in _cols(legacy_db, "reports")
     engine.dispose()
+
+
+def test_a_metrics_events_table_without_its_index_gets_the_index(legacy_db) -> None:
+    with sqlite3.connect(legacy_db) as c:
+        c.execute(
+            "CREATE TABLE metrics_events (id INTEGER PRIMARY KEY, at DATETIME NOT NULL, "
+            "kind VARCHAR(16) NOT NULL, name VARCHAR(80) NOT NULL, duration_ms INTEGER NOT NULL, "
+            "outcome VARCHAR(32) NOT NULL, error_type VARCHAR(80), steps INTEGER, "
+            "prompt_tokens INTEGER, completion_tokens INTEGER, model_calls INTEGER, "
+            "cost_usd VARCHAR(24), unpriced_calls INTEGER)"
+        )
+    engine = create_engine(f"sqlite:///{legacy_db}")
+    upgrade_to_head(engine)
+    assert "ix_metrics_events_at" in {
+        i["name"] for i in inspect(engine).get_indexes("metrics_events")
+    }
+    engine.dispose()

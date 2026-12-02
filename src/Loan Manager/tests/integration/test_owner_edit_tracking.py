@@ -154,7 +154,7 @@ def test_decisions_split_unedited_edited_rejected_and_untracked(
     add("RPT_1", "Approved", False)
     add("RPT_2", "Approved", False)
     add("RPT_3", "Approved", True)
-    add("RPT_4", "Declined", None)
+    add("RPT_4", "Declined", False)
     add("RPT_5", "Approved", None)  # approved before tracking: unknown
     add("RPT_6", "Approved", None, "FORM")  # a human report: not an agent proposal
     add("RPT_7", "Pending", False)  # undecided
@@ -169,3 +169,56 @@ def test_decisions_split_unedited_edited_rejected_and_untracked(
     assert (m.approved_unedited, m.approved_after_edit, m.rejected) == (2, 1, 1)
     assert m.edit_tracking is Availability.AVAILABLE
     assert m.approved_unedited_share == Decimal("0.5000")  # 2 of 4 decided
+
+
+def test_editing_an_untracked_agent_report_keeps_it_unknown(uow_factory, db_session) -> None:
+    report_id, record_id = _report(uow_factory, actor="AGENT")
+    with uow_factory() as uow:
+        uow.session.query(ReportModel).filter_by(report_id=report_id).update({"owner_edited": None})
+        uow.commit()
+    UpdateReportRecord(uow_factory).execute(
+        report_id, record_id, ReportRecordUpdateDTO(interest_rate=Decimal("24"))
+    )
+    assert _flag(db_session, report_id) is None
+
+
+def test_an_edit_after_the_decision_does_not_set_the_flag(uow_factory, db_session) -> None:
+    report_id, record_id = _report(uow_factory, actor="AGENT")
+    with uow_factory() as uow:
+        uow.session.query(ReportModel).filter_by(report_id=report_id).update({"status": "Approved"})
+        uow.commit()
+    UpdateReportRecord(uow_factory).execute(
+        report_id, record_id, ReportRecordUpdateDTO(interest_rate=Decimal("24"))
+    )
+    assert _flag(db_session, report_id) is False
+
+
+def test_a_declined_report_from_before_tracking_is_left_out_like_an_approved_one(
+    db_session, in_memory_engine
+) -> None:
+    now = datetime(2026, 3, 15)
+    for rid, status, edited in (
+        ("RPT_1", "Declined", None),
+        ("RPT_2", "Approved", None),
+        ("RPT_3", "Declined", False),
+        ("RPT_4", "Approved", False),
+    ):
+        db_session.add(
+            ReportModel(
+                report_id=rid,
+                report_mode="Paidoff",
+                status=status,
+                actor="AGENT",
+                owner_edited=edited,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    db_session.commit()
+    factory = sessionmaker(bind=in_memory_engine, expire_on_commit=False)
+    decisions, untracked = SqlAlchemyMetricsStore(factory).proposal_decisions()
+    from loan_manager.application.agent.metrics import approval_metrics
+
+    m = approval_metrics(decisions)
+    assert untracked == 2
+    assert (m.approved, m.rejected, m.decided) == (1, 1, 2)

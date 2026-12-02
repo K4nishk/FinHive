@@ -49,6 +49,12 @@ def upgrade() -> None:
             sa.Column("cost_usd", sa.String(24), nullable=True),
             sa.Column("unpriced_calls", sa.Integer(), nullable=True),
         )
+
+    # Its own step: a metrics_events table made without the index still gets it.
+    fresh = sa.inspect(op.get_bind())
+    if "metrics_events" in set(fresh.get_table_names()) and "ix_metrics_events_at" not in {
+        i["name"] for i in fresh.get_indexes("metrics_events")
+    }:
         op.create_index("ix_metrics_events_at", "metrics_events", ["at"])
 
     if "metrics_daily" not in tables:

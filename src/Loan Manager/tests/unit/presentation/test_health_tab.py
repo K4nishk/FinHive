@@ -101,7 +101,7 @@ def test_cost_warning_is_shown_at_eighty_percent(qtbot) -> None:
 
 def test_untracked_approvals_are_named_not_counted(qtbot) -> None:
     tab = _tab(qtbot, _snap(decisions=[ProposalDecision(ProposalStatus.REJECTED)], untracked=2))
-    assert "2 approved before edit tracking" in tab._approvals.text()
+    assert "2 decided before edit tracking" in tab._approvals.text()
     assert "Edit share: " + NO_DATA in tab._approvals.text()
 
 
@@ -109,3 +109,10 @@ def test_a_failing_snapshot_does_not_raise_or_leak_the_message(qtbot) -> None:
     tab = _tab(qtbot, fail=True)
     assert "could not be read" in tab._window_label.text()
     assert "Anil" not in tab._window_label.text()
+
+
+def test_the_view_states_the_two_judgement_calls(qtbot) -> None:
+    tab = _tab(qtbot, _snap())
+    text = tab._approvals.text()
+    assert "Reverted proposals count as approved" in text
+    assert "still counts as edited" in text

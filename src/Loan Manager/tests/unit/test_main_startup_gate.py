@@ -12,6 +12,7 @@ Every path here is redirected to `tmp_path` by the autouse
 points `DB_PATH` at a database THIS test builds and owns, so main() never
 touches anything under the real `src/Loan Manager/data/` tree (HARD RULE).
 """
+
 from __future__ import annotations
 
 import base64
@@ -151,3 +152,51 @@ def test_main_does_not_refuse_on_an_already_migrated_database(tmp_path, monkeypa
 
     with pytest.raises(_ReachedStep4):
         main.main()
+
+
+def test_a_failing_ledger_upgrade_stops_start_up_before_any_tab_is_built(
+    tmp_path, monkeypatch, capsys
+):
+    """Lane I fix cycle: every read of `reports` names owner_edited, so a failed
+    Alembic upgrade must refuse to start, not be logged and ignored."""
+    from loan_manager.application.use_cases.loans.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
+    from loan_manager.container import Container
+    from loan_manager.infrastructure.migrations.add_report_proposal_columns import migrate
+    from sqlalchemy.exc import OperationalError
+
+    db_path = tmp_path / "loans.db"
+    ring = _ring()
+    _pre_kch242_db(db_path, ring)
+    migrate(db_path, ring)
+    _point_db_at(monkeypatch, db_path)
+
+    def locked(self):
+        raise OperationalError("ALTER TABLE reports", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(Container, "upgrade_ledger", locked)
+
+    class _KeptGoing(Exception):
+        pass
+
+    def _sentinel(self):
+        raise _KeptGoing
+
+    monkeypatch.setattr(RecomputeAllStatuses, "execute", _sentinel)
+    built = []
+    import loan_manager.presentation.main_window as mw
+
+    monkeypatch.setattr(mw.MainWindow, "__init__", lambda *a, **k: built.append(1))
+
+    from loan_manager import main
+
+    with pytest.raises(SystemExit) as exc_info:
+        main.main()
+
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "Cannot start Loan Manager" in err and "OperationalError" in err
+    assert "Close every other Loan Manager window" in err
+    assert "database is locked" not in err
+    assert built == []

@@ -35,7 +35,7 @@ def main() -> None:
         )
 
     # Step 2: Initialize database
-    from loan_manager.config import DB_PATH
+    from loan_manager.config import DB_PATH, LOG_FILE
 
     logger.info(f"Using database at {DB_PATH}")
     DatabaseSession.initialize()
@@ -180,9 +180,38 @@ Run the migration, then start Loan Manager again:
         )
         sys.exit(1)
 
-    # Step 3d (ARB D-19, lane I): Alembic to head (metrics tables, reports.
-    # owner_edited), fold raw metrics older than 90 days, start timing use
-    # cases. Never raises. After 3c so a pre-KCH-242 ledger is refused first.
+    # Step 3d (ARB D-19, lane I): bring the ledger to the latest Alembic
+    # revision (reports.owner_edited, metrics tables). Every read of `reports`
+    # names owner_edited, so a failed upgrade (a locked file, a read-only
+    # disk) must stop start-up here, not be logged and ignored. After 3c so a
+    # pre-KCH-242 ledger is refused first.
+    try:
+        container.upgrade_ledger()
+    except Exception as exc:  # noqa: BLE001 - reported, then refuse to start
+        logger.error("Ledger upgrade failed: %s -- refusing to start", type(exc).__name__)
+        print(
+            f"""
+Cannot start Loan Manager.
+
+The database at
+{DB_PATH}
+could not be brought up to date ({type(exc).__name__}), so screens that read
+reports would fail. Nothing was changed that you need to undo.
+
+What to do:
+  1. Close every other Loan Manager window and any program that has the
+     database open (a backup tool, a sync folder, a database browser).
+  2. Make sure the folder is on a local disk and is not read-only.
+  3. Start Loan Manager again. If it fails the same way, send the log at
+     {LOG_FILE}
+     (it names the error type only, never your data).
+""",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    # Step 3e: fold raw metrics older than 90 days, start timing use cases.
+    # Never raises: a metrics fault must not stop the app.
     container.start_metrics()
 
     # Step 4: Recompute statuses on launch

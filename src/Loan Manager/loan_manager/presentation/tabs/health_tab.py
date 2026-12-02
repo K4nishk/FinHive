@@ -184,6 +184,10 @@ class HealthTab(QWidget):
             text = f"Approved: {ap.approved}. Rejected: {ap.rejected}. Edit share: {NO_DATA}."
         else:
             text = f"Decided proposals: {NO_DATA}"
+        text += (
+            " Reverted proposals count as approved. An edit changed back to the"
+            " original value still counts as edited."
+        )
         if s.approved_untracked:
-            text += f" {s.approved_untracked} approved before edit tracking began are not counted."
+            text += f" {s.approved_untracked} decided before edit tracking began are not counted."
         self._approvals.setText(text)
