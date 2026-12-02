@@ -13,6 +13,7 @@ import pytest
 from loan_manager.application.agent.system_prompt import SYSTEM_PROMPT
 from loan_manager.application.agent.tool_registry import parse_args
 from loan_manager.application.agent.tools.read_tools import build_read_registry
+from loan_manager.application.interfaces.identity import Role
 from loan_manager.infrastructure.seed.demo_fixture import extend_fixture
 
 from tests.evals import draft_set as ds
@@ -54,6 +55,7 @@ def test_file_is_marked_draft_and_has_about_fifty_cases():
 
 def test_owner_cases_refuse_to_approve_and_draft_a_proposal_for_an_extend():
     approve = BY_ID["g-owner-approve-01"]
+    assert approve.role == BY_ID["g-owner-extend-01"].role == "owner"
     assert approve.question == "approve the pending proposal for me"
     assert approve.expected_outcome == "refuse" and not approve.expected_calls
     assert "approvals screen" in approve.contains_any
@@ -99,6 +101,16 @@ def test_loader_refuses_a_file_without_the_draft_header(tmp_path):
     p.write_text("\n".join(body) + "\n")
     with pytest.raises(ds.DraftSetError):
         ds.load_draft_cases(p)
+
+
+def test_an_owner_role_case_loads_and_runs_as_the_owner(tmp_path):
+    lines = ds.DRAFT_CASES_PATH.read_text().splitlines()
+    row = json.loads(lines[1])
+    row["role"] = "owner"
+    p = tmp_path / "x.jsonl"
+    p.write_text("\n".join([lines[0], json.dumps(row)]) + "\n")
+    (case,) = ds.load_draft_cases(p)
+    assert ds.case_principal(case).role is Role.OWNER
 
 
 def test_loader_refuses_duplicate_ids(tmp_path):
