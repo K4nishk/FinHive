@@ -69,7 +69,7 @@ def test_main_window_has_ask_finhive_as_the_sixth_tab_before_settings(
 
     titles = [window._tabs.tabText(i) for i in range(window._tabs.count())]
     assert titles == [
-        "Entry", "View", "Calculator", "Pending Approval", "Ask FinHive", "Settings",
+        "Entry", "View", "Calculator", "Pending Approval", "Ask FinHive", "Settings", "Health",
     ]
     window.close()
 

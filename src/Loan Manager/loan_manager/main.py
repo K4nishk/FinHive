@@ -180,6 +180,11 @@ Run the migration, then start Loan Manager again:
         )
         sys.exit(1)
 
+    # Step 3d (ARB D-19, lane I): Alembic to head (metrics tables, reports.
+    # owner_edited), fold raw metrics older than 90 days, start timing use
+    # cases. Never raises. After 3c so a pre-KCH-242 ledger is refused first.
+    container.start_metrics()
+
     # Step 4: Recompute statuses on launch
     from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
     recompute = RecomputeAllStatuses(container.get_uow, clock=container.clock)

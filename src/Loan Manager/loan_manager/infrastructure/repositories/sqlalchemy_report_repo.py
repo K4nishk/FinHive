@@ -152,6 +152,9 @@ class SqlAlchemyReportRepository(IReportRepository):
             actor=report.actor.value,
             user_request=report.user_request,
             turn_id=report.turn_id,
+            # D-19 item 21: an agent proposal starts as "not edited"; a form
+            # report is not tracked (NULL).
+            owner_edited=False if report.actor is ReportActor.AGENT else None,
         )
         for record in report.records:
             model.records.append(report_record_to_model(record))
