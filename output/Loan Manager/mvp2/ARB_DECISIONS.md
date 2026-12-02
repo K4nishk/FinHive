@@ -583,6 +583,81 @@ work now, written down so the trigger is recognised rather than rediscovered.
 
 ---
 
+## Loan Manager API track — DECIDED 2026-12-01
+
+### D-18 — model routing: GPT first, the home box first once it serves, GPT as the fallback
+
+**Decision.**
+1. Until the home box serves, OpenRouter's GPT models answer: `gpt-6-luna` by default, GPT-6.1 Sol as the step-up. There is no GPT-6 Terra: Terra was a GPT-5.6 tier.
+2. Once the box serves, the local model answers first, and GPT is the fallback on a timeout, an unavailable server or an unparsable response.
+3. A settings switch, `llm.allow_cloud`, turns every cloud route off.
+4. Every answer from a cloud route is labelled as such in the trace and in the tab.
+
+**Amends** the checkpoint draft of D-18, section 5 ("no automatic fallback, nothing goes to a third party"). The owner reversed it. **Keeps** D-4a: one OpenAI-compatible client, with the provider set by `base_url`.
+
+**Masking is the control (D-12 widened).** Names and amounts are tokenised before **any** model call: the local model, the cloud models and the judge. A `MaskingGate` runs in front of every route. A failed check sends nothing, never falls back, and ends the turn as `BLOCKED_PLAINTEXT`. Traces export tokenised text only.
+
+**Follows.** OQ-01's transfer narrows again. Under D-16, only inference left the machine. Under D-18, only *masked* inference leaves it, and only while cloud routes are on.
+
+### D-19 — the Loan Manager API, and MVP2 in the same track
+
+**Scope.** One track takes in:
+- the HTTP API for every functional requirement (`API_ENDPOINT_PLAN.md`: 58 requirement lines, 32 endpoints);
+- all of MVP2, re-planned against this entry (`MVP2_BACKLOG_RECONCILIATION.md`: 147 rows; 39 keep, 39 rewrite, 62 defer, 7 drop).
+
+This un-pauses MVP2, which was paused after KCH-109.
+
+| # | Area | Decision | Supersedes or amends |
+|---|---|---|---|
+| 1 | Framework | FastAPI with Pydantic v2. OpenAPI is generated from the code and snapshot-tested. Conventions: `API_CONVENTIONS.md`. | Keeps KCH-102's FastAPI choice |
+| 2 | Placement | The API is a presentation layer inside `loan_manager` (`loan_manager/api/`), next to PySide6, and calls the existing use cases through the existing `Container`. No business rule lives in a route. | Defers M1a "Lift MVP1 domain layer" into `finhive/`. The lift is a later, separate decision. |
+| 3 | First client | The PySide6 desktop app becomes the first API client. The React web app is parked until after the hosted phase. | Re-orders MVP2's web-first plan |
+| 4 | Local phase | The launcher starts the API on `127.0.0.1:8765`. The ledger stays SQLite, and only the API writes it. | **Amends D-16**: local Docker Postgres becomes the test lane only, not the ledger |
+| 5 | Hosted phase | Vercel (Mumbai functions) and Supabase Postgres in `ap-south-1` (OQ-01). The real ledger moves last, after weeks on demo data. | Keeps D-6. Revives Supabase for the hosted phase only. |
+| 6 | Keys | Local: unchanged. Hosted: the master key is a Vercel sensitive environment variable, never stored in Supabase, with a sealed escrow copy on the home box (OpenBao). | Extends ADR-2.3 |
+| 7 | Identity | One `IdentityProvider` interface. A **local** provider now (three accounts, argon2id hashes, Supabase-shaped tokens). Supabase Auth later, switched on by configuration alone. Roles live in the app's own `memberships` table and come back from `/api/me`. | See the conflict note below |
+| 8 | Roles | owner, bookkeeper, viewer. Ask FinHive follows OQ-03: viewer 7 read-only tools, bookkeeper all 11 (can propose), owner all 11 plus approval. Screens and approvals follow ARD v2.1.0 section 8. The server enforces every rule. | Keeps OQ-03 |
+| 9 | Approval | Bulk extends, and import rows that replace a loan, go to the approval queue (`202`). A single create, edit, delete or extend goes straight through, with an `If-Match` check. | Narrows ARD v2.1.0's "every bulk write is a proposal" |
+| 10 | Agent | The hand-written loop becomes a LangGraph graph: fixed nodes, a step budget, and no LangGraph checkpointer. History stays in the encrypted agent-turn store. | Rewrites KCH-156 |
+| 11 | Judge | Laya (`convaiinnovations/laya`, Apache 2.0) judges each tool step on masked text, locally. It runs in shadow mode first, and becomes a live gate once its verdicts agree with the evals. | Builds on checkpoint slices 7 and 8 |
+| 12 | Evals and traces | Arize AX, US region, masked spans only, plus a test that scans the exported spans. Evals run on the demo ledger only, on demand. PR CI stays offline, with recorded replies. | New |
+| 13 | Persistence | The SQLAlchemy ORM and Alembic, as built. | Confirms D-1a. Drops KCH-101 and KCH-116 (raw SQL, asyncpg). |
+| 14 | Tracking | Linear for milestones and epics only. GitHub Issues for tasks. Branches are `feat/gh-<n>-<slug>`, and PRs say "Closes #N" and link the Linear epic. | Amends the build-issue skill and CLAUDE.md (the owner edits `.claude/skills/`) |
+| 15 | Testing | Desktop end-to-end with pytest-qt. Playwright for the web app later. CI: PRs on Linux; Windows nightly, with a clean-machine launcher check; macOS on demand. | Extends the e2e-testing skill |
+| 16 | Delivery | Parallel lanes, 4 at a time. Each lane has its own clone, branch and PR. Shared interfaces are fixed first (`wave-0/contracts/`). Sonnet builds every lane. Lanes that touch sign-in, model egress or traces get one Opus review. | Amends "no parallel agents unless the owner asks": the owner asked |
+
+**Added in the grilling rounds of 2026-12-01 (all settled by the owner):**
+
+| # | Area | Decision |
+|---|---|---|
+| 17 | Spending | OpenRouter capped at **$5 a month**: a credit limit on the key and `llm.monthly_cap_usd` in settings, a warning at 80%, cloud routes off at 100%. |
+| 18 | Agent metrics | Per turn: latency at **p50, p95 and p99** (turn, each model call, each tool call); steps, tokens, fallback rate, outcome mix; cost in USD per turn and month to date; groundedness (every fact from a tool result) plus Laya verdicts; accuracy on the fixed eval set plus the thumbs-up rate; approvals: share of agent proposals approved with no owner edit, beside approved-after-edit and rejected. |
+| 19 | App metrics | Per endpoint and per use case: latency p50, p95, p99; requests per minute; failure rate = 5xx and unhandled errors over all requests (4xx counted separately). |
+| 20 | Metrics plumbing | OpenTelemetry in the code. Quality metrics to Arize. Operational metrics to a local metrics table (no names or amounts) shown in a new desktop **Health** view. Grafana reads the same data in the hosted phase. Raw events kept 90 days, daily totals indefinitely. The only alert at first is the cost warning; latency and failure targets are set after two weeks of data. |
+| 21 | Owner edits | Each agent-proposed report records whether the owner changed any line before approval (a migration: one Opus review). |
+| 22 | dbt | **dbt stays, as the migrations' contract**: model contracts on every table (names, types, not-null, unique, relationships, accepted values), run in CI on the Postgres test lane after every migration. Marts use counts and statuses only, never amounts (OQ-04). `GET /api/admin/dbt/status` returns in wave 3 (33 endpoints). |
+| 23 | Security coverage | OWASP Top 10 for LLM Applications 2026, OWASP Top 10 for Agentic Applications 2026 and OWASP API Security Top 10 2023: every item has a test or a written reason in `docs/SECURITY_AND_LEARNINGS.md`, checked in CI. The web Top 10 applies to the web app. The security suite gets one Opus review. |
+| 24 | Evals | About 50 cases on the demo ledger: 30 everyday questions across every tool and both agent roles, plus at least one case per applicable OWASP item. The owner reviews them before they become the baseline. `MAX_STEPS` stays 6. |
+| 25 | Tools by role | The desktop's 10 tools are the basis: viewer gets the 6 READ tools, bookkeeper and owner all 10. `list_reports`, `search_help` and `generate_report` only if asked for. |
+| 26 | Backlog | KCH-78 to KCH-109: the 19 with commits marked done (confirm in Linear), the 13 without marked not built. The orchestrator and `run_builder.sh` rows dropped; the monorepo scaffold done. Amplitude dropped. Retrieval (KCH-159, KCH-161) after the hosted phase. KCH-190's server-side tests move to lanes F and G. Feedback notes stay local unless they pass the masking gate. Only the three fixed accounts in the local phase. RLS on Supabase in wave 5. |
+| 27 | New lanes | H: the View-tab edit bug. I: metrics store, use-case timer, Health view (endpoint timing in wave 2). J: dbt contracts. K: OWASP coverage and the API's cross-cutting security tests. Wave 4 adds three desktop tasks: sign-in screen, role-aware tabs, approvals by role. |
+| 28 | Course learnings | The Problem-First AI principles and lessons apply to every lane (`docs/SECURITY_AND_LEARNINGS.md`). Recommendation to the owner: close D-17 (the model writes SQL) as rejected, because it breaks "typed verbs, never a query language". |
+
+**Conflict (2026-12-01): D-16 versus D-19 item 7.** D-16 said "No login screen in M1.1: a credential check inside a process the user fully controls protects nobody." That remains true of the local provider. On the owner's own machine, a password does not stop the owner. D-19 adds local accounts anyway, for two reasons:
+- role behaviour (what a viewer or a bookkeeper may do) must be built and tested before the hosted phase;
+- the same code path must work unchanged when Supabase arrives.
+
+The security boundary is the hosted phase, not the local passwords. The sign-in screen must not claim otherwise.
+
+**Open, to settle in the reconciliation review** (from `MVP2_BACKLOG_RECONCILIATION.md`, Open doubts):
+- the built state of KCH-78 to KCH-109;
+- whether Grafana, Amplitude and dbt survive next to Arize;
+- whether hosted Postgres keeps row-level security as well as the server-side role checks;
+- the PySide6 equivalents of the deferred React rows;
+- the agent tool count: 10 in the checkpoint, 11 in OQ-03.
+
+---
+
 ## Change history
 
 | Date | Change |
@@ -593,3 +668,4 @@ work now, written down so the trigger is recognised rather than rediscovered.
 | 2026-09-22 | **DECIDED.** D-1a, D-15, D-8 approved; D-12 confirmed. D-4a approved but **modified**: provider is a free-tier open-source endpoint (NVIDIA Build / DeepSeek / OpenRouter), not Groq — dev and demo both at zero cost; the tool-calling spike becomes blocking and moves ahead of the tool work. D-16 approved but **deferrable**: SQLite may carry the PoC, since encryption is backend-independent. OQ-01 amended, plus new **D-17** (model emits parameterised SQL instead of tool calls) — spike before commitment. |
 | 2026-09-22 | **Postgres pivot proposed.** Operator interview added D-1a (SQLAlchemy over Postgres, sync — D-1's raw-SQL choice scoped to the MVP2 web backend), D-15 (encryption at rest mandatory in M1.1; master key interim in env), D-16 (local Docker `pgvector/pgvector:pg16` replaces Supabase). OQ-01 amended: data at rest is local, so only Groq inference crosses. M1a's encryption and schema scope absorbed into M1.1; KCH-99/100/105/114 re-milestoned. Awaiting approval. |
 | 2026-09-22 | **KCH-229 folded into KCH-227.** Encrypting the identity columns breaks `ilike` and `distinct` the moment it lands, so the blind index is not a follow-up — the two are one unit of work. Full-table decrypt accepted for `get_unique_values` at current scale; the columnar/Parquet successor recorded above and on KCH-214. |
+| 2026-12-01 | **DECIDED.** D-18 recorded as amended: GPT first, then the home box first with GPT as fallback; masking before any model, the judge included. D-19: the Loan Manager API (FastAPI, inside `loan_manager`) and all of MVP2 in one track. Desktop first, local phase on SQLite, hosted phase on Vercel and Supabase `ap-south-1`. Configurable identity with `memberships` roles. LangGraph, a Laya shadow judge, Arize AX. GitHub Issues for tasks. Parallel lanes. Amends D-16 (Docker Postgres becomes the test lane only). |
