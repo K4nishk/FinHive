@@ -62,7 +62,9 @@ def test_agent_never_touches_sql_directly_contract() -> None:
     contract = _contract("agent never touches SQL directly")
     assert contract["type"] == "forbidden"
     assert contract["source_modules"] == ["finhive.agent"]
-    for forbidden in ["asyncpg", "finhive.db.raw"]:
+    # The whole data layer, not just the planned (never written) finhive.db.raw:
+    # current import-linter refuses a contract that names a missing module.
+    for forbidden in ["asyncpg", "finhive.db"]:
         assert forbidden in contract["forbidden_modules"]
 
 
