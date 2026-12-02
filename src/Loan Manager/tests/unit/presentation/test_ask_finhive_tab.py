@@ -379,7 +379,7 @@ _EXIT_PROBE = textwrap.dedent(
     from types import SimpleNamespace
 
     class Slow:
-        def execute(self, conv, text, emit=None):
+        def execute(self, conv, text, principal, emit=None):
             time.sleep(float(sys.argv[1]))
             return TurnResult(TurnOutcome.ANSWERED, "ok", "t", 1)
 

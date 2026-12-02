@@ -12,16 +12,27 @@ amount, and this process's log file is not a place for either.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
 from loan_manager.application.agent.llm_port import LLMConfigError
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
+from loan_manager.application.interfaces.identity import Principal, Role
 from loan_manager.application.use_cases.agent.run_agent_turn import MAX_STEPS
 from loan_manager.infrastructure.logging.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Until sign-in exists (wave 4) the desktop app has one person: its owner.
+LOCAL_OWNER = Principal(
+    user_id="local-owner",
+    email="",
+    org_id="local",
+    org_name="This computer",
+    role=Role.OWNER,
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,9 @@ class WorkerResult:
     run_turn: Any
     proposals: int = 0
     not_configured: bool = False
+    answered_by: str | None = None  # the model, when a cloud route answered
+    via_cloud: bool = False
+    spend_fraction: Decimal | None = None  # month-to-date spend / monthly cap
 
 
 class AgentWorker(QThread):
@@ -49,6 +63,7 @@ class AgentWorker(QThread):
         self._user_text = user_text
         self._proposals = 0
         self._last_step = 0
+        self._turn = None
 
     def _emit_event(self, event: TraceEvent) -> None:
         self._last_step = event.step
@@ -63,7 +78,10 @@ class AgentWorker(QThread):
                 self._run_turn = self._container.get_run_agent_turn()
             if self._conversation is None:
                 self._conversation = self._container.get_start_agent_conversation().execute()
-            turn = self._run_turn.execute(self._conversation, self._user_text, self._emit_event)
+            turn = self._run_turn.execute(
+                self._conversation, self._user_text, LOCAL_OWNER, self._emit_event
+            )
+            self._turn = turn
             text = turn.text if turn.outcome is TurnOutcome.ANSWERED else ""
             result = self._result(turn.outcome, text)
         except LLMConfigError:
@@ -88,6 +106,9 @@ class AgentWorker(QThread):
             self._run_turn,
             self._proposals,
             not_configured,
+            getattr(self._turn, "answered_by", None),
+            bool(getattr(self._turn, "via_cloud", False)),
+            getattr(self._turn, "spend_fraction", None),
         )
 
     def _emit_final(self, outcome: TurnOutcome) -> None:
