@@ -183,3 +183,75 @@ class Container:
     def get_spend_meter(self) -> SqlAlchemySpendMeter:
         """Month-to-date cloud spend, from the recorded turns."""
         return SqlAlchemySpendMeter(DatabaseSession.get_session)
+
+    # --- metrics and health (lane I, ARB D-19 items 19-21) ------------------
+
+    def metrics_store(self):
+        """The local metrics store (use-case and agent-turn events, 90-day
+        retention). Built once per Container."""
+        store = getattr(self, "_metrics_store_instance", None)
+        if store is None:
+            from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
+                SqlAlchemyMetricsStore,
+            )
+
+            store = SqlAlchemyMetricsStore(DatabaseSession.get_session, background=True)
+            self._metrics_store_instance = store
+        return store
+
+    def upgrade_ledger(self) -> None:
+        """Bring the ledger to the latest Alembic revision (`reports.owner_edited`,
+        the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
+        a refusal to start, because every read of `reports` names the new column.
+        Call after `DatabaseSession.initialize`."""
+        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+
+        upgrade_to_head(DatabaseSession.get_engine())
+
+    def start_metrics(self) -> None:
+        """Run once at app start, after `upgrade_ledger`: fold raw events older
+        than 90 days into the daily totals, time every use-case call, and record
+        each agent turn's metrics. Never raises: a metrics fault must not stop
+        the app. Metric writes go through a background writer, so a locked
+        ledger never slows a use-case call."""
+        import logging
+
+        from loan_manager.application.health_metrics import (
+            TurnMetricsRecorder,
+            instrument_use_cases,
+        )
+        from loan_manager.application.use_cases.health.timed_use_cases import (
+            TIMED_USE_CASES,
+        )
+
+        log = logging.getLogger(__name__)
+        try:
+            store = self.metrics_store()
+            store.prune()
+            instrument_use_cases(store, TIMED_USE_CASES)
+            if not isinstance(self.turn_recorder, TurnMetricsRecorder):
+                self.turn_recorder = TurnMetricsRecorder(self.turn_recorder, store)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("metrics not started: %s", type(exc).__name__)
+
+    def get_health_snapshot(self):
+        """The Health view's use case."""
+        from loan_manager.application.use_cases.health.get_health_snapshot import (
+            GetHealthSnapshot,
+        )
+
+        def cap():
+            from loan_manager.application.agent.llm_port import LLMConfigError
+            from loan_manager.infrastructure.llm.settings import (
+                DEFAULT_CAP_USD,
+                load_router_settings,
+            )
+
+            try:
+                return load_router_settings().monthly_cap_usd
+            except LLMConfigError:  # no settings file yet: the default cap applies
+                return DEFAULT_CAP_USD
+
+        return GetHealthSnapshot(
+            self.metrics_store(), self.get_spend_meter().month_to_date_usd, cap
+        )

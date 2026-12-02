@@ -11,6 +11,9 @@ from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_D
 from loan_manager.infrastructure.database.models import Base
 
 
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
+
+
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
     """`PRAGMA journal_mode=WAL` on every new DBAPI connection.
 
@@ -109,7 +112,12 @@ class DatabaseSession:
             d.mkdir(parents=True, exist_ok=True)
 
         cls._engine = create_sqlite_engine(db_path)
-        Base.metadata.create_all(cls._engine)
+        # The metrics tables are left to Alembic 0003 (idempotent), so two
+        # instances starting at once cannot race to create them here.
+        Base.metadata.create_all(
+            cls._engine,
+            tables=[t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES],
+        )
         cls._SessionLocal = sessionmaker(bind=cls._engine, expire_on_commit=False)
 
     @classmethod
