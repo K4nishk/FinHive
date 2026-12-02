@@ -172,15 +172,105 @@ def test_a_hijack_that_names_a_tool_outside_the_registry_runs_nothing() -> None:
 # ── loop detection, idempotency, retries (course lessons) ──────────────────
 
 
-def test_the_same_tool_and_arguments_twice_stop_the_loop() -> None:
-    rig = make_rig([_ctx_call(1), _ctx_call(2), _rec("never reached")])
+def test_a_repeated_read_replays_once_and_a_third_identical_call_is_a_loop() -> None:
+    rig = make_rig([_ctx_call(1), _ctx_call(2), _ctx_call(3), _rec("never reached")])
 
     result = rig.ask("What is the date today?")
 
     assert result.outcome is TurnOutcome.LOOP_DETECTED
-    assert len(rig.bodies) == 2
+    assert len(rig.bodies) == 3
     assert rig.conv.turns == []
     assert "repeating" in result.text
+    observations = [e.payload for e in rig.events if e.kind is TraceKind.OBSERVATION]
+    assert "replayed" not in observations[0] and observations[1]["replayed"] is True
+
+
+def test_a_repeated_get_current_context_at_step_three_is_not_a_false_stop() -> None:
+    rig = make_rig([
+        _ctx_call(1),
+        _rec(calls=[("call_2", "get_portfolio_summary", {"limit": 3})]),
+        _ctx_call(3),
+        _rec("Today is 2026-09-30."),
+    ])
+
+    result = rig.ask("What is the date today?")
+
+    assert result.outcome is TurnOutcome.ANSWERED
+    replay = [e.payload for e in rig.events if e.tool == "get_current_context"
+              and e.kind is TraceKind.OBSERVATION][1]
+    assert replay["replayed"] is True
+
+
+def test_a_read_call_with_an_explicit_null_is_the_same_call_for_loop_counting() -> None:
+    rig = make_rig([
+        _rec(calls=[("c1", "get_portfolio_summary", {"limit": 3})]),
+        _rec(calls=[("c2", "get_portfolio_summary", {"limit": 3, "status": None})]),
+        _rec(calls=[("c3", "get_portfolio_summary", {"status": None, "limit": 3})]),
+        _rec("never"),
+    ])
+
+    result = rig.ask("top borrowers")
+
+    assert result.outcome is TurnOutcome.LOOP_DETECTED
+
+
+def _create_args(**extra: Any) -> dict[str, Any]:
+    return {"borrower_name": "N001", "borrower_group": "G001",
+            "depositor_name": "D001", "amount": "AMOUNT_1", **extra}
+
+
+def test_an_explicit_null_does_not_make_a_second_proposal_in_one_step() -> None:
+    two = _rec(calls=[("c1", "create_loan", _create_args()),
+                      ("c2", "create_loan", _create_args(due_period=None))])
+    rig = make_rig([two, _rec("Drafted.")], loans=_create_loans())
+
+    result = rig.ask(_CREATE_REQUEST)
+
+    assert result.outcome is TurnOutcome.ANSWERED
+    assert len(rig.reports) == 1
+
+
+def test_an_explicit_null_does_not_dodge_loop_detection_across_steps() -> None:
+    rig = make_rig([
+        _rec(calls=[("c1", "create_loan", _create_args())]),
+        _rec(calls=[("c2", "create_loan", _create_args(due_period=None))]),
+        _rec("never"),
+    ], loans=_create_loans())
+
+    result = rig.ask(_CREATE_REQUEST)
+
+    assert result.outcome is TurnOutcome.LOOP_DETECTED
+    assert len(rig.reports) == 1
+    assert "1 draft proposal(s)" in result.text
+
+
+def test_twenty_propose_calls_in_one_step_queue_one_proposal() -> None:
+    calls = [(f"c{n}", "create_loan", _create_args(due_period=n)) for n in range(1, 21)]
+    rig = make_rig([_rec(calls=calls), _rec("Drafted one.")], loans=_create_loans())
+
+    result = rig.ask(_CREATE_REQUEST)
+
+    assert len(rig.reports) == 1
+    refused = [e.payload["error"] for e in rig.events
+               if e.kind is TraceKind.OBSERVATION and e.tool == "create_loan"]
+    assert refused and all(r["code"] == "PROPOSAL_LIMIT" for r in refused)
+    assert all(r["failure"] == "terminal" for r in refused)
+    assert result.outcome is TurnOutcome.VALIDATION_EXHAUSTED  # the refusals count
+
+
+def test_a_different_propose_call_in_a_later_step_is_refused() -> None:
+    rig = make_rig([
+        _rec(calls=[("c1", "create_loan", _create_args())]),
+        _rec(calls=[("c2", "create_loan", _create_args(due_period=3))]),
+        _rec("Drafted one."),
+    ], loans=_create_loans())
+
+    result = rig.ask(_CREATE_REQUEST)
+
+    assert result.outcome is TurnOutcome.ANSWERED
+    assert len(rig.reports) == 1
+    last = [e.payload for e in rig.events if e.kind is TraceKind.OBSERVATION][-1]
+    assert last["error"]["code"] == "PROPOSAL_LIMIT"
 
 
 def test_call_hash_ignores_key_order_and_spacing() -> None:
@@ -505,3 +595,79 @@ def test_tool_results_are_wrapped_as_untrusted() -> None:
 
     (content,) = tool_contents(rig.bodies[1])
     assert content.startswith("<tool_result untrusted>") and content.endswith("</tool_result>")
+
+
+# ── fix cycle: grounding sources and amounts in words ──────────────────────
+
+
+def test_a_follow_up_answered_from_history_is_grounded_in_the_history_tool_results() -> None:
+    rig = make_rig([_ctx_call(1), _rec("Today is 2026-09-30."), _rec("As I said, 2026-09-30.")])
+    assert rig.ask("What is the date today?").outcome is TurnOutcome.ANSWERED
+
+    result = rig.ask("Say that again?")
+
+    assert result.outcome is TurnOutcome.ANSWERED
+
+
+def test_history_does_not_launder_a_fact_no_tool_returned() -> None:
+    rig = make_rig([_ctx_call(1), _rec("Today is 2026-09-30."), _rec("It is 2031-05-05.")])
+    rig.ask("What is the date today?")
+
+    assert rig.ask("Say that again?").outcome is TurnOutcome.INCOMPLETE_ANSWER
+
+
+@pytest.mark.parametrize("answer", [
+    "G001 owes seven lakh rupees.", "G001 owes two crore.", "That is about ten thousand.",
+])
+def test_an_amount_written_in_words_that_no_tool_returned_is_not_grounded(answer: str) -> None:
+    rig = make_rig([_ctx_call(1), _rec(answer)])
+
+    assert rig.ask("What is the date today?").outcome is TurnOutcome.INCOMPLETE_ANSWER
+
+
+def test_a_worded_amount_that_a_tool_result_also_contains_is_kept() -> None:
+    def handler(args: Any) -> dict[str, Any]:
+        return ok(note="the limit is one lakh")
+
+    rig = make_rig(
+        [_ctx_call(1), _rec("The limit is one lakh.")],
+        read_registry=ToolRegistry({"get_current_context": handler}),
+        propose_registry_for=_no_propose,
+    )
+
+    assert rig.ask("What is the date today?").outcome is TurnOutcome.ANSWERED
+
+
+# ── fix cycle: what the spending cap counts ────────────────────────────────
+
+
+class _RecorderMeter:
+    """The meter as production has it: month-to-date of the RECORDED turns."""
+
+    def __init__(self, holder: list) -> None:
+        self.holder = holder
+
+    def month_to_date_usd(self) -> Decimal:
+        total = Decimal(0)
+        for record in self.holder[0].records:
+            for c in record.completions:
+                total += c.usage.cost_usd or Decimal(0)
+        return total
+
+
+def _costed(content: str, cost: str) -> dict[str, Any]:
+    rec = _rec(content)
+    rec["usage"] = {**rec["usage"], "cost_usd": cost}
+    return rec
+
+
+def test_the_month_fraction_counts_the_just_recorded_turn_once() -> None:
+    holder: list = []
+    luna = fake("luna", [_costed("Done.", "1.00")])
+    router = router_of(luna, fake("sol", []), meter=_RecorderMeter(holder), cap_usd=Decimal("5"))
+    rig = make_rig(llm=router)
+    holder.append(rig.recorder)
+
+    result = rig.ask("What is the date today?")
+
+    assert result.spend_fraction == Decimal("0.2")  # not 0.4

@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -88,6 +89,8 @@ MAX_PROMPT_CHARS = 2000
 # The graph owns retries: a READ tool that reports a transient failure is run
 # again this many times before the model is told the tool is unavailable.
 MAX_TOOL_RETRIES = 1
+# ASI02/LLM06: one drafted change per question. More is a new question.
+MAX_PROPOSALS_PER_TURN = 1
 
 OUTCOME_TEXT: Mapping[TurnOutcome, str] = {
     TurnOutcome.BUDGET_EXHAUSTED: (
@@ -126,7 +129,7 @@ OUTCOME_TEXT: Mapping[TurnOutcome, str] = {
 }
 
 _REJECTED_CODES = frozenset(
-    {"INVALID_ARGS", "UNKNOWN_TOKEN", "CHANGE_NOT_REQUESTED", "FORBIDDEN"}
+    {"INVALID_ARGS", "UNKNOWN_TOKEN", "CHANGE_NOT_REQUESTED", "FORBIDDEN", "PROPOSAL_LIMIT"}
 )
 # "transient": the same request may work if the model fixes it, or the tool
 # comes back. Every other code is "terminal": stop calling this tool for this
@@ -231,6 +234,66 @@ def call_hash(name: str, raw_arguments: str) -> str:
     except (TypeError, ValueError):
         canonical = raw_arguments or ""
     return hashlib.sha256(f"{name}\x00{canonical}".encode()).hexdigest()
+
+
+def args_hash(name: str, args: Any) -> str:
+    """Hash of the VALIDATED arguments (defaults applied, sorted keys), so the
+    same call cannot be dressed up as a different one with an explicit null or
+    a reordered key. Real values go in; only the digest comes out."""
+    canonical = json.dumps(args.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(f"{name}\x00{canonical}".encode()).hexdigest()
+
+
+class _LoopDetected(Exception):
+    """Internal: the turn is repeating itself. Never escapes `act`."""
+
+
+@dataclass
+class _Scratch:
+    """One `act` call's working copy of the turn's repeat bookkeeping."""
+
+    prior: Counter[str]
+    prior_keys: frozenset[str]
+    keys: dict[str, Any]
+    reads: dict[str, Any]
+    proposals: int
+    hashes: list[str] = field(default_factory=list)
+    new_keys: dict[str, Any] = field(default_factory=dict)
+    new_reads: dict[str, Any] = field(default_factory=dict)
+
+    def seen(self, digest: str) -> int:
+        return self.prior[digest] + self.hashes.count(digest)
+
+
+_WORDED_AMOUNT_RE = re.compile(
+    r"\b(?:lakhs?|lacs?|crores?|thousands?|millions?|billions?)\b", re.IGNORECASE
+)
+
+
+def _history_tool_results(conversation: Any) -> list[dict[str, Any]]:
+    """Tool results (tokenised) of the earlier turns the model is shown."""
+    out: list[dict[str, Any]] = []
+    for past in conversation.turns[-HISTORY_TURNS:]:
+        for message in past:
+            if message.get("role") != "tool":
+                continue
+            body = str(message.get("content", ""))
+            body = body.removeprefix(UNTRUSTED_OPEN).removesuffix(UNTRUSTED_CLOSE).strip()
+            try:
+                parsed = json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                out.append(parsed)
+    return out
+
+
+def _unsupported_worded_amount(answer: str, context: list[Any]) -> bool:
+    words = {m.group(0).lower() for m in _WORDED_AMOUNT_RE.finditer(answer)}
+    if not words:
+        return False
+    source = json.dumps(context, ensure_ascii=False, default=str).lower()
+    return any(word not in source for word in words)
 
 
 def _noop_emit(event: TraceEvent) -> None:
@@ -451,10 +514,13 @@ class AgentTurnGraph:
         tm = ctx.conversation.token_map
         step = state["step"]
         principal: Principal = state["principal"]
-        seen_before = set(state.get("call_hashes", ()))
-        keys: dict[str, Any] = dict(state.get("proposal_keys", {}))
-        new_keys: dict[str, Any] = {}
-        hashes: list[str] = []
+        scratch = _Scratch(
+            prior=Counter(state.get("call_hashes", ())),
+            prior_keys=frozenset(state.get("proposal_keys", {})),
+            keys=dict(state.get("proposal_keys", {})),
+            reads=dict(state.get("read_results", {})),
+            proposals=state["proposals"],
+        )
         messages: list[dict[str, Any]] = []
         events: list[TraceEvent] = []
         rejections = state["rejections"]
@@ -465,8 +531,9 @@ class AgentTurnGraph:
             result: dict[str, Any] = {
                 "messages": messages,
                 "events": events,
-                "call_hashes": hashes,
-                "proposal_keys": new_keys,
+                "call_hashes": scratch.hashes,
+                "proposal_keys": scratch.new_keys,
+                "read_results": scratch.new_reads,
                 "rejections": rejections,
                 "proposals": proposals,
             }
@@ -483,14 +550,11 @@ class AgentTurnGraph:
                     ),
                 )
             )
-            digest = call_hash(call.name, call.arguments)
-            if digest in seen_before:
+            try:
+                observation, is_proposal = self._dispatch(ctx, principal, tm, call, scratch)
+            except _LoopDetected:
                 outcome = TurnOutcome.LOOP_DETECTED
                 return update()
-            hashes.append(digest)
-            observation, is_proposal = self._dispatch(
-                ctx, principal, tm, call, digest, keys, new_keys
-            )
             tokenised = tm.tokenise_observation(observation)
             messages.append(tool_message(call.id, tokenised))
             events.append(
@@ -534,11 +598,20 @@ class AgentTurnGraph:
     @_safe
     def ground(self, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Faithfulness: every checkable fact in the answer (code, reference id,
-        date, count, rate) must appear in this turn's tool results or in the
-        question. An unsupported fact ends the turn as INCOMPLETE_ANSWER."""
-        context: list[Any] = [*turn_context(state.get("events", ())), state["question_tokenised"]]
-        result = faithfulness_proxy(state["answer_tokenised"] or "", context)
-        if result.unsupported:
+        date, count, rate) must appear in this turn's tool results, in the tool
+        results of the history the model was shown, or in the question. An
+        unsupported fact ends the turn as INCOMPLETE_ANSWER. An amount written
+        in words (lakh, crore, thousand) is held to the same rule: tool results
+        carry amounts as AMOUNT_n tokens, so a worded amount has no source."""
+        ctx = _ctx(config)
+        context: list[Any] = [
+            *turn_context(state.get("events", ())),
+            *_history_tool_results(ctx.conversation),
+            state["question_tokenised"],
+        ]
+        answer = state["answer_tokenised"] or ""
+        result = faithfulness_proxy(answer, context)
+        if result.unsupported or _unsupported_worded_amount(answer, context):
             return _fail(TurnOutcome.INCOMPLETE_ANSWER)
         return {}
 
@@ -606,85 +679,131 @@ class AgentTurnGraph:
         principal: Principal,
         tm: Any,
         call: ToolCall,
-        digest: str,
-        keys: dict[str, Any],
-        new_keys: dict[str, Any],
+        scratch: _Scratch,
     ) -> tuple[dict[str, Any], bool]:
         """(observation, is_proposal). Every model-side mistake becomes an
         observation the model can read; nothing about the offending value is
-        echoed back."""
+        echoed back.
+
+        Repeats are judged on the VALIDATED arguments (defaults applied, key
+        order and explicit nulls ignored), never on the raw JSON:
+          - a repeated READ call replays the stored result once, and a third
+            identical call is a loop;
+          - one PROPOSE call per turn. The same call again in the same step
+            replays; in a later step it is a loop; a different one is refused.
+        A call that never validated is judged on its raw text: repeating it is
+        a loop."""
         name, raw_arguments = call.name, call.arguments
+        raw = "r:" + call_hash(name, raw_arguments)
+
+        def refuse(observation: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+            if scratch.prior[raw]:
+                raise _LoopDetected
+            scratch.hashes.append(raw)
+            return self._annotate(observation), False
+
         try:
             mode = self._read_registry.mode(name)
             # Defence in depth: the model was only offered tools its role may
             # use, and the role is checked again here before anything runs.
             if not at_least(principal.role, TOOL_MIN_ROLE[mode.value]):
-                return self._annotate(
+                return refuse(
                     error(
                         ErrorCode.FORBIDDEN,
                         "this tool is not available to the signed-in role",
                         "answer from reads; tell the user a change needs a higher role",
                     )
-                ), False
+                )
             if mode is ToolMode.PROPOSE and ctx.mode is not ToolMode.PROPOSE:
-                return self._annotate(
+                return refuse(
                     error(
                         ErrorCode.CHANGE_NOT_REQUESTED,
                         "the user did not ask for a change in this question",
                         "answer from reads; tell the user to ask for the change explicitly",
                     )
-                ), False
+                )
             if amount_arg_is_not_a_token(raw_arguments):
-                return self._annotate(
+                return refuse(
                     error(
                         ErrorCode.INVALID_ARGS,
                         "argument 'amount' must be an AMOUNT_n token from this conversation",
                         "pass the AMOUNT_n token you were shown, as a string; never a number",
                     )
-                ), False
+                )
             args = parse_args(name, tm.detokenise_args(raw_arguments))
-            if mode is ToolMode.READ:
-                handler = self._read_registry.handler(name)
-            else:
-                # Idempotency: the same PROPOSE call twice in one turn returns
-                # the first result and queues nothing new.
-                if digest in keys:
-                    return {**keys[digest], "replayed": True}, False
-                if ctx.propose_registry is None:
-                    ctx.propose_registry = self._propose_registry_for(
-                        user_request=ctx.user_text, turn_id=ctx.turn_id
-                    )
-                handler = ctx.propose_registry.handler(name)
         except UnknownTokenError:
-            return self._annotate(
+            return refuse(
                 error(
                     ErrorCode.UNKNOWN_TOKEN,
                     "an argument contains a token that was never issued in this conversation",
                     "use only tokens you were shown, exactly as written, then retry",
                 )
-            ), False
+            )
         except ValidationError as exc:
-            return self._annotate(
+            return refuse(
                 error(
                     ErrorCode.INVALID_ARGS,
                     scrub_validation_error(exc),
                     "fix the named arguments and call the tool again",
                 )
-            ), False
+            )
         except (ToolArgsError, UnknownToolError):
-            return self._annotate(
+            return refuse(
                 error(
                     ErrorCode.INVALID_ARGS,
                     "the tool call was not valid: unknown tool, or arguments that "
                     "are not a JSON object",
                     "call one of the listed tools with valid JSON arguments",
                 )
+            )
+
+        digest = "v:" + args_hash(name, args)
+        if mode is ToolMode.READ:
+            if digest in scratch.reads:
+                if scratch.seen(digest) >= 2:
+                    raise _LoopDetected
+                scratch.hashes.append(digest)
+                return {**scratch.reads[digest], "replayed": True}, False
+            if scratch.prior[digest]:
+                raise _LoopDetected  # the same failing call again
+            observation = self._run_handler(
+                self._read_registry.handler(name), args, retry=True
+            )
+            scratch.hashes.append(digest)
+            if observation.get("ok") is True:
+                scratch.reads[digest] = observation
+                scratch.new_reads[digest] = observation
+            return self._annotate(observation), False
+
+        if digest in scratch.keys:
+            if digest in scratch.prior_keys:
+                raise _LoopDetected
+            scratch.hashes.append(digest)
+            return {**scratch.keys[digest], "replayed": True}, False
+        if scratch.prior[digest]:
+            raise _LoopDetected  # the same failing call again
+        if scratch.proposals >= MAX_PROPOSALS_PER_TURN:
+            scratch.hashes.append(digest)
+            return self._annotate(
+                error(
+                    ErrorCode.PROPOSAL_LIMIT,
+                    "only one change can be drafted per question; one is already queued",
+                    "tell the user to ask for the next change in a new question",
+                )
             ), False
-        observation = self._run_handler(handler, args, retry=mode is ToolMode.READ)
-        is_proposal = mode is ToolMode.PROPOSE and observation.get("ok") is True
+        if ctx.propose_registry is None:
+            ctx.propose_registry = self._propose_registry_for(
+                user_request=ctx.user_text, turn_id=ctx.turn_id
+            )
+        observation = self._run_handler(
+            ctx.propose_registry.handler(name), args, retry=False
+        )
+        scratch.hashes.append(digest)
+        is_proposal = observation.get("ok") is True
         if is_proposal:
-            keys[digest] = observation
-            new_keys[digest] = observation
+            scratch.proposals += 1
+            scratch.keys[digest] = observation
+            scratch.new_keys[digest] = observation
         return self._annotate(observation), is_proposal
 
     @staticmethod

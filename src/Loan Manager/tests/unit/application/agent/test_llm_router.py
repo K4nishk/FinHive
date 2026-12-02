@@ -328,3 +328,61 @@ def test_single_wraps_a_bare_port_as_one_route() -> None:
     routed = RoutingLLM.single(port).complete(MSGS)
 
     assert routed.completion.model == "bare" and len(port.calls) == 1
+
+
+# ── fix cycle: an unknown cost is not free ─────────────────────────────────
+
+
+def _estimate(completion) -> Decimal:
+    return Decimal("0.03")
+
+
+def test_an_unpriced_cloud_call_is_counted_at_the_dearest_route() -> None:
+    """LLM06: two calls at 4.98 of 5.00 used to both go out, whatever the count."""
+    routes, ports = _routes()
+    router = RoutingLLM(
+        _cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"), unknown_cost=_estimate
+    )
+
+    first = router.complete(MSGS)
+    with pytest.raises(SpendCapReachedError):
+        router.complete(MSGS)
+
+    assert first.completion.usage.cost_usd == Decimal("0.03")
+    assert first.completion.usage.price_version == "assumed-dearest-route"
+    assert len(ports["luna"].calls) == 1
+
+
+def test_an_unpriced_call_without_an_estimator_stays_unknown() -> None:
+    routes, ports = _routes()
+
+    routed = RoutingLLM(_cloud_only(ports)).complete(MSGS)
+
+    assert routed.completion.usage.cost_usd is None
+
+
+def test_a_reported_cost_is_never_replaced_by_the_estimate() -> None:
+    routes, ports = _routes(luna=Port("luna", cost="0.01"))
+
+    routed = RoutingLLM(_cloud_only(ports), unknown_cost=_estimate).complete(MSGS)
+
+    assert routed.completion.usage.cost_usd == Decimal("0.01")
+    assert routed.completion.usage.price_version is None
+
+
+def test_a_local_call_costs_zero_not_unknown() -> None:
+    routes, ports = _routes()
+
+    routed = RoutingLLM(routes, unknown_cost=_estimate).complete(MSGS)
+
+    assert routed.route == "home-box"
+    assert routed.completion.usage.cost_usd == Decimal(0)
+
+
+def test_recorded_status_reads_the_meter_alone() -> None:
+    routes, ports = _routes(luna=Port("luna", cost="1.00"))
+    router = RoutingLLM(_cloud_only(ports), meter=Meter("1.00"), cap_usd=Decimal("5"))
+    router.complete(MSGS)
+
+    assert router.spend_status().spent_usd == Decimal("2.00")  # to decide the next call
+    assert router.recorded_spend_status().spent_usd == Decimal("1.00")  # to show the person

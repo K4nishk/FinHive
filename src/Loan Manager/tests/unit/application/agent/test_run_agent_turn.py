@@ -690,15 +690,19 @@ def test_a_null_amount_is_not_a_raw_amount() -> None:
 
 
 def test_a_failed_turn_after_proposals_says_drafts_were_queued() -> None:
-    rig = make_rig([_create_call(n, "AMOUNT_1", due_period=n) for n in range(1, 8)],
-                   loans=_create_loans())
+    # One drafted change per question (fix cycle): the draft, then reads until
+    # the step budget ends the turn.
+    rig = make_rig(
+        [_create_call(1, "AMOUNT_1"), *[_distinct_call(n) for n in range(2, 8)]],
+        loans=_create_loans(),
+    )
 
     result = rig.ask(_CREATE_REQUEST)
 
     assert result.outcome is TurnOutcome.BUDGET_EXHAUSTED
-    assert len(rig.reports) == 6
+    assert len(rig.reports) == 1
     assert result.text.endswith(
-        "6 draft proposal(s) from this question were queued for approval; "
+        "1 draft proposal(s) from this question were queued for approval; "
         "review them in Pending Approval."
     )
     assert _final_events(rig)[0].text == result.text

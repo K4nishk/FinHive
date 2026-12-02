@@ -39,7 +39,7 @@ import operator
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Annotated, Any, Optional, Protocol, TypedDict
+from typing import Annotated, Any, Protocol, TypedDict
 
 from loan_manager.application.agent.trace import TraceEvent, TurnOutcome
 from loan_manager.application.interfaces.identity import Principal
@@ -99,15 +99,16 @@ class AgentState(TypedDict, total=False):
     proposals: int
     verdicts: Annotated[list[StepVerdict], operator.add]
     routes_used: Annotated[list[str], operator.add]  # RoutedCompletion.route per model call
-    answer_tokenised: Optional[str]
-    outcome: Optional[TurnOutcome]
+    answer_tokenised: str | None
+    outcome: TurnOutcome | None
     # Added by lane F:
     pending_calls: tuple[Any, ...]  # the tool calls the last completion asked for
     completions: Annotated[list[Any], operator.add]  # llm_port.Completion, for the recorder
     events: Annotated[list[TraceEvent], operator.add]
     call_hashes: Annotated[list[str], operator.add]  # loop detection: tool + arguments
     proposal_keys: Annotated[dict[str, Any], _merge_dicts]  # idempotency key -> observation
-    answered_by: Optional[dict[str, Any]]  # model, route, from_cloud, fell_back
+    read_results: Annotated[dict[str, Any], _merge_dicts]  # validated READ call -> result
+    answered_by: dict[str, Any] | None  # model, route, from_cloud, fell_back
     text: str  # the text the person sees
 
 

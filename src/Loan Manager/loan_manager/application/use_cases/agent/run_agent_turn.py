@@ -175,6 +175,7 @@ class RunAgentTurn:
             "events": [],
             "call_hashes": [],
             "proposal_keys": {},
+            "read_results": {},
             "pending_calls": (),
         }
         final = self._graph.run(state, ctx)
@@ -193,7 +194,8 @@ class RunAgentTurn:
 
     @staticmethod
     def _spend_fraction(router: Any) -> Decimal | None:
-        status = getattr(router, "spend_status", None)
+        # Read after the turn is recorded: the meter then already holds it.
+        status = getattr(router, "recorded_spend_status", None)
         if status is None or not getattr(router, "has_meter", False):
             return None
         return status().fraction

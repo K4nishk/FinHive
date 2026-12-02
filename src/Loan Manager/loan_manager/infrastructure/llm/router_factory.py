@@ -7,20 +7,42 @@ no cloud call is possible.
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
-from loan_manager.application.agent.llm_port import LLMConfigError, LLMPort
+from loan_manager.application.agent.llm_port import Completion, LLMConfigError, LLMPort
 from loan_manager.application.agent.llm_router import (
     ModelRoute,
     RouteTier,
     RoutingLLM,
     SpendMeter,
 )
+from loan_manager.infrastructure.llm import pricing
 from loan_manager.infrastructure.llm.settings import (
+    STEP_UP_MODEL,
     LLMSettings,
     RouterSettings,
     RouteSettings,
 )
+
+# A cloud call whose cost the provider did not report is counted at the
+# step-up model's price (the dearest known route). When the response carried no
+# token counts either, these assumed sizes stand in; they are a guard, not a
+# measurement.
+ASSUMED_PROMPT_TOKENS = 8000
+ASSUMED_COMPLETION_TOKENS = 1000
+
+
+def dearest_route_cost(completion: Completion) -> Decimal | None:
+    usage = completion.usage
+    prompt = usage.prompt_tokens if usage.prompt_tokens is not None else ASSUMED_PROMPT_TOKENS
+    out = (
+        usage.completion_tokens
+        if usage.completion_tokens is not None
+        else ASSUMED_COMPLETION_TOKENS
+    )
+    return pricing.cost_for(STEP_UP_MODEL, prompt, out)[0]
+
 
 # A local route needs no key; the client still wants a name for one.
 _LOCAL_KEY = "local-no-key"
@@ -68,4 +90,5 @@ def build_router(
         allow_cloud=router.allow_cloud,
         cap_usd=router.monthly_cap_usd,
         meter=meter,
+        unknown_cost=dearest_route_cost,
     )

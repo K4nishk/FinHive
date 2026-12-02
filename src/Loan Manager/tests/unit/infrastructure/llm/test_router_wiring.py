@@ -198,3 +198,57 @@ def test_month_to_date_sums_this_months_recorded_costs_only(factory) -> None:
 
 def test_an_empty_month_is_zero(factory) -> None:
     assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal(0)
+
+
+# ── fix cycle: the cost the cap and the recorder see ───────────────────────
+
+
+def test_the_estimate_prices_the_known_tokens_at_the_step_up_model() -> None:
+    from loan_manager.infrastructure.llm.router_factory import dearest_route_cost
+
+    completion = Completion("x", (), "stop", "m", Usage(1_000_000, 1_000_000, 1.0, None, None))
+
+    assert dearest_route_cost(completion) == Decimal("12.000000")  # 2.00 + 10.00 per Mtok
+
+
+def test_the_estimate_assumes_a_size_when_the_response_had_no_token_counts() -> None:
+    from loan_manager.infrastructure.llm.router_factory import (
+        ASSUMED_COMPLETION_TOKENS,
+        ASSUMED_PROMPT_TOKENS,
+        dearest_route_cost,
+    )
+
+    completion = Completion("x", (), "stop", "m", Usage(None, None, 1.0, None, None))
+
+    expected, _ = pricing.cost_for(STEP_UP_MODEL, ASSUMED_PROMPT_TOKENS, ASSUMED_COMPLETION_TOKENS)
+    assert dearest_route_cost(completion) == expected and expected > 0
+
+
+def test_a_built_router_counts_an_unpriced_cloud_call(tmp_path) -> None:
+    from loan_manager.application.agent.llm_router import RoutingLLM  # noqa: F401
+
+    class Port:
+        def complete(self, messages, tools=None):
+            return Completion("ok", (), "stop", "m", Usage(1000, 100, 1.0, None, None))
+
+    router = build_router(
+        RouterSettings(routes=default_routes()), BASE, client_factory=lambda s, **k: Port()
+    )
+
+    routed = router.complete([{"role": "user", "content": "hi"}])
+
+    assert routed.completion.usage.cost_usd > 0
+
+
+def test_a_turn_of_one_cloud_and_one_local_call_records_the_cloud_cost(factory) -> None:
+    """The meter used to read $0 for this turn: one unpriced call made the sum NULL."""
+    cloud = Completion("a", (), "stop", "m", Usage(1, 1, 1.0, Decimal("1.50"), None))
+    local = Completion("b", (), "stop", "m", Usage(1, 1, 1.0, Decimal(0), None))
+    record = TurnRecord(
+        "conv", "t1", "pv", "q", TurnOutcome.ANSWERED, 2,
+        (TraceEvent(TraceKind.FINAL, 2, 6, text="a", outcome=TurnOutcome.ANSWERED),),
+        (cloud, local),
+    )
+    SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(record)
+
+    assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal("1.50")

@@ -55,6 +55,8 @@ class ErrorCode(str, Enum):
     FORBIDDEN = "FORBIDDEN"
     # Lane F (#74): a tool failed in a way that may clear (the graph retried it).
     TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
+    # Fix cycle (#74): a second drafted change in one question.
+    PROPOSAL_LIMIT = "PROPOSAL_LIMIT"
 
 
 def _jsonable(value: Any) -> Any:

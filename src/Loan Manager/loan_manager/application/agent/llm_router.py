@@ -41,11 +41,11 @@ Settings block (data/settings.json):
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Optional, Protocol
+from typing import Any, Protocol
 
 from loan_manager.application.agent.grounding import raw_money_leak
 from loan_manager.application.agent.llm_port import (
@@ -86,7 +86,7 @@ class RoutedCompletion:
     route: str  # the ModelRoute.name that answered
     tier: RouteTier
     fell_back: bool  # True when an earlier route failed first
-    fallback_reason: Optional[str] = None  # an exception type name only
+    fallback_reason: str | None = None  # an exception type name only
 
     @property
     def from_cloud(self) -> bool:
@@ -129,6 +129,8 @@ FALLBACK_ERRORS: tuple[type[LLMError], ...] = (
 )
 DEFAULT_MONTHLY_CAP_USD = Decimal("5")
 CAP_WARN_FRACTION = Decimal("0.8")
+# Marks a cost the router filled in because the provider reported none.
+ASSUMED_PRICE_VERSION = "assumed-dearest-route"
 _OPAQUE_ID_KEYS = frozenset({"id", "tool_call_id", "call_id"})
 
 
@@ -238,12 +240,14 @@ class RoutingLLM:
         allow_cloud: bool = True,
         cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
         meter: SpendMeter | None = None,
+        unknown_cost: Callable[[Completion], Decimal | None] | None = None,
     ) -> None:
         self._all_routes = tuple(routes)
         self._gate: MaskingGate = gate or RawMoneyGate()
         self._allow_cloud = allow_cloud
         self._cap = Decimal(cap_usd)
         self._meter: SpendMeter = meter or NoSpendMeter()
+        self._unknown_cost = unknown_cost
         self._turn_spend = Decimal(0)
 
     @classmethod
@@ -258,11 +262,17 @@ class RoutingLLM:
             allow_cloud=self._allow_cloud,
             cap_usd=self._cap,
             meter=self._meter,
+            unknown_cost=self._unknown_cost,
         )
 
     @property
     def has_meter(self) -> bool:
         return not isinstance(self._meter, NoSpendMeter)
+
+    def recorded_spend_status(self) -> SpendStatus:
+        """Month-to-date from the recorded turns alone. Read it after the turn
+        is recorded: adding this turn's own spend as well would count it twice."""
+        return SpendStatus(self._meter.month_to_date_usd(), self._cap)
 
     def spend_status(self) -> SpendStatus:
         return SpendStatus(self._meter.month_to_date_usd() + self._turn_spend, self._cap)
@@ -302,6 +312,7 @@ class RoutingLLM:
                 failure = exc
                 logger.warning("model route %s failed: %s", route.name, type(exc).__name__)
                 continue
+            completion = self._priced(route, completion)
             cost = completion.usage.cost_usd
             if cost is not None and route.tier is not RouteTier.LOCAL:
                 self._turn_spend += cost
@@ -315,3 +326,20 @@ class RoutingLLM:
         if failure is not None:
             raise failure
         raise SpendCapReachedError("the monthly cloud spending cap is reached")
+
+    def _priced(self, route: ModelRoute, completion: Completion) -> Completion:
+        """Fill an unreported cost so the recorded turn and the cap never see
+        "unknown" as free. A local call costs 0. An unpriced cloud call is
+        counted at the dearest known route (LLM06: fail towards spending less)."""
+        usage = completion.usage
+        if usage.cost_usd is not None:
+            return completion
+        if route.tier is RouteTier.LOCAL:
+            return replace(completion, usage=replace(usage, cost_usd=Decimal(0)))
+        estimate = self._unknown_cost(completion) if self._unknown_cost else None
+        if estimate is None:
+            return completion
+        return replace(
+            completion,
+            usage=replace(usage, cost_usd=estimate, price_version=ASSUMED_PRICE_VERSION),
+        )
