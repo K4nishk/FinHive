@@ -194,3 +194,9 @@ def test_turn_quality_scores_are_plain_attribute_values():
     assert q["judge_verdicts"] == 2 and q["judge_abstained"] == 1
     assert q["judge_min_valid_probability"] == 0.9
     assert all(isinstance(x, (str, int, float, bool)) for x in q.values())
+
+
+def test_all_rejected_is_still_unavailable_for_the_edit_based_numbers():
+    a = m.approval_metrics([m.ProposalDecision(R), m.ProposalDecision(R)])
+    assert a.edit_tracking is m.Availability.UNAVAILABLE
+    assert a.approved_unedited_share is None and (a.approved, a.rejected) == (0, 2)

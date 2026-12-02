@@ -29,30 +29,19 @@ class RecordingTurnTracer(TurnTracerBase):
     string attribute the gate rejects is dropped and counted."""
 
     def __init__(self, gate: MaskingGate) -> None:
-        super().__init__()
-        self._gate = gate
+        super().__init__(gate)
         self.spans: list[RecordedSpan] = []
-
-    def _passes(self, span: RecordedSpan) -> bool:
-        try:
-            self._gate.check([{"content": s} for s in span.all_strings()])
-        except Exception:  # noqa: BLE001 - any failure to prove it is masked drops the span
-            self.counters["spans_dropped_masking"] += 1
-            return False
-        return True
 
     def _open(self, name, attributes, parent):
         return RecordedSpan(name, dict(attributes), parent)
 
     def _close(self, handle: RecordedSpan, attributes) -> None:
         handle.attributes.update(attributes)
-        if self._passes(handle):
-            self.spans.append(handle)
+        self.spans.append(handle)
 
     def _instant(self, name, attributes, parent, duration_ms=0.0, events=()):
         span = RecordedSpan(name, dict(attributes), parent, duration_ms, list(events))
-        if self._passes(span):
-            self.spans.append(span)
+        self.spans.append(span)
 
     def _thought(self, parent: RecordedSpan, attributes) -> None:
         parent.events.append(("thought", dict(attributes)))

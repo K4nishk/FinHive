@@ -9,6 +9,7 @@ so the desktop app can also call `tracer.flush()` from `aboutToQuit`.
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -19,8 +20,11 @@ from loan_manager.infrastructure.tracing.arize import (
     ARIZE_API_KEY_ENV,
     ARIZE_SPACE_ID_ENV,
     ArizeTurnTracer,
+    clean_credential,
 )
 from loan_manager.infrastructure.tracing.noop import NoopTurnTracer
+
+logger = logging.getLogger(__name__)
 
 EXPORTER_ARIZE = "arize"
 
@@ -40,12 +44,17 @@ def build_tracer(
     choice = block.get("exporter") if isinstance(block, Mapping) else None
     if choice != EXPORTER_ARIZE:
         return NoopTurnTracer()
-    key, space = environ.get(ARIZE_API_KEY_ENV), environ.get(ARIZE_SPACE_ID_ENV)
+    key = clean_credential(environ.get(ARIZE_API_KEY_ENV))
+    space = clean_credential(environ.get(ARIZE_SPACE_ID_ENV))
     if exporter is None and not (key and space):
+        logger.warning("tracing is off: Arize credentials are missing or malformed")
         return NoopTurnTracer()
     try:
         return ArizeTurnTracer(gate, api_key=key, space_id=space, exporter=exporter)
-    except ImportError:
+    except Exception as exc:  # noqa: BLE001 - tracing must not stop the app starting
+        logger.warning(
+            "tracing is off: the Arize exporter failed to build (%s)", type(exc).__name__
+        )
         return NoopTurnTracer()
 
 

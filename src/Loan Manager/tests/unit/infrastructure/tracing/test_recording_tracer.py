@@ -97,7 +97,8 @@ def test_a_thought_is_a_span_event_and_is_masked_too():
     t2.turn_started("t", "c", {})
     t2.event("t", TraceEvent(TraceKind.THOUGHT, 1, 6, "look up rakesh sharma"))
     t2.turn_finished("t", TurnOutcome.ANSWERED, 1, "ok")
-    assert t2.turn_spans == [] and t2.counters["spans_dropped_masking"] == 1
+    assert t2.counters["spans_dropped_masking"] == 1  # the thought is dropped
+    assert t2.turn_spans[0].events == []  # the turn span survives without it
 
 
 def test_a_tracer_failure_never_reaches_the_turn():

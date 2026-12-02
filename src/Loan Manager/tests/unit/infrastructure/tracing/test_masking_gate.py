@@ -34,4 +34,4 @@ def test_violation_text_does_not_hold_the_leak():
 
 
 def test_a_name_inside_a_longer_word_is_not_a_hit():
-    _gate().check([{"content": "sharma groups"}])  # whole words only: documented limit
+    _gate().check([{"content": "sharmas groupsx"}])  # whole words only: documented limit

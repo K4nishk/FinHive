@@ -289,9 +289,9 @@ def approval_metrics(decisions: Sequence[ProposalDecision]) -> ApprovalMetrics:
     approved = [d for d in decisions if d.status is ProposalStatus.APPROVED]
     rejected = sum(1 for d in decisions if d.status is ProposalStatus.REJECTED)
     decided = len(approved) + rejected
+    # Unavailable unless there is at least one approved proposal and every
+    # approved one carries a known edit flag. All-rejected is still unavailable.
     tracked = bool(approved) and all(d.owner_edited is not None for d in approved)
-    if not approved and decided:
-        tracked = True  # nothing approved, nothing to know about edits
     if not tracked:
         return ApprovalMetrics(
             decided, len(approved), rejected, None, None, None, Availability.UNAVAILABLE

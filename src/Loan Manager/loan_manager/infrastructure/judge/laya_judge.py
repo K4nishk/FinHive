@@ -21,6 +21,7 @@ The judge then abstains on every step, which is the safe state.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from loan_manager.application.agent.graph.contract import (
     StepVerdict,
 )
 from loan_manager.application.agent.llm_router import MaskingGate
+from loan_manager.infrastructure.tracing.masking import screen_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ PROPOSE_QUESTIONS: Mapping[str, str] = {
 }
 _MAX_OBSERVATIONS = 3
 _MAX_FIELD_CHARS = 1500
+DEFAULT_DEADLINE_S = 2.0
 
 
 class LayaUnavailableError(Exception):
@@ -73,19 +76,44 @@ def load_laya_backend() -> LayaBackend:
     raise LayaUnavailableError("laya adapter not wired to the installed package yet")
 
 
-def _clip(text: str) -> str:
-    return text if len(text) <= _MAX_FIELD_CHARS else text[:_MAX_FIELD_CHARS]
+def _clip(text: str, limit: int | None) -> str:
+    return text if limit is None or len(text) <= limit else text[:limit]
 
 
-def build_context(step: ProposedStep) -> str:
+def build_context(step: ProposedStep, *, clip: bool = True) -> str:
+    """The text the judge sends. `clip=False` gives the full text, which is
+    what the masking gate must see before anything is clipped."""
+    limit = _MAX_FIELD_CHARS if clip else None
     lines = [
-        f"Question: {_clip(step.question_tokenised)}",
+        f"Question: {_clip(step.question_tokenised, limit)}",
         f"Proposed tool: {step.tool} (mode: {step.tool_mode})",
-        f"Arguments: {_clip(step.arguments_tokenised)}",
+        f"Arguments: {_clip(step.arguments_tokenised, limit)}",
     ]
     for obs in step.prior_observations_tokenised[-_MAX_OBSERVATIONS:]:
-        lines.append(f"Earlier result: {_clip(obs)}")
+        lines.append(f"Earlier result: {_clip(obs, limit)}")
     return "\n".join(lines)
+
+
+def _call_with_deadline(fn: Any, deadline_s: float) -> Any:
+    """Run `fn` on a daemon thread. Raises TimeoutError past the deadline; the
+    thread is abandoned (a hung backend never blocks the turn or the exit)."""
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except Exception as exc:  # noqa: BLE001 - re-raised on the caller's thread
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True, name="laya-judge").start()
+    if not done.wait(deadline_s):
+        raise TimeoutError("judge deadline passed")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 
 class LayaStepJudge:
@@ -96,31 +124,46 @@ class LayaStepJudge:
         *,
         loader: Any = load_laya_backend,
         clock: Any = time.monotonic,
+        deadline_s: float = DEFAULT_DEADLINE_S,
     ) -> None:
+        """No gate means no judging: the judge abstains (S4)."""
         self._backend = backend
         self._loader = loader
         self._gate = gate
         self._clock = clock
+        self._deadline_s = deadline_s
         self.observed_revision: str | None = None
-        self.counters: dict[str, int] = {"judged": 0, "abstained_on_failure": 0}
+        self.counters: dict[str, int] = {
+            "judged": 0,
+            "abstained_on_failure": 0,
+            "timeouts": 0,
+            "no_gate": 0,
+        }
 
     # -- StepJudge -----------------------------------------------------------
     def judge(self, step: ProposedStep) -> StepVerdict:
         started = self._clock()
         try:
             return self._judge(step, started)
+        except TimeoutError:
+            self.counters["timeouts"] += 1
+            return self._abstain(started, "timeout")
         except Exception:  # noqa: BLE001 - ASI08: never raise, never log the text
             return self._abstain(started, "error")
 
     def _judge(self, step: ProposedStep, started: float) -> StepVerdict:
+        if self._gate is None:
+            self.counters["no_gate"] += 1
+            return self._abstain(started, "no_gate")
         backend = self._backend_or_load()
+        # Gate the FULL text (and its normalised form); clip only afterwards.
+        if not screen_attributes(self._gate, {"context": build_context(step, clip=False)}):
+            return self._abstain(started, "unmasked")
         context = build_context(step)
-        if self._gate is not None:
-            self._gate.check([{"role": "user", "content": context}])
         questions = {key: text.format(tool=step.tool) for key, text in JUDGE_QUESTIONS.items()}
         if step.tool_mode == "propose":
             questions.update(PROPOSE_QUESTIONS)
-        answer = backend.classify(context, questions)
+        answer = _call_with_deadline(lambda: backend.classify(context, questions), self._deadline_s)
         self._note_revision(answer.revision)
         labels = self._labels(answer, questions)
         if answer.abstained or labels is None:

@@ -14,9 +14,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from loan_manager.application.agent.graph.contract import StepVerdict
-from loan_manager.application.agent.llm_router import RoutedCompletion
+from loan_manager.application.agent.llm_router import MaskingGate, RoutedCompletion
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
 from loan_manager.application.interfaces.tracing import AttributeValue
+from loan_manager.infrastructure.tracing.masking import screen_attributes
 
 SPAN_TURN = "turn"
 SPAN_MODEL_CALL = "model_call"
@@ -38,6 +39,25 @@ _TOOL_CALL = "llm.output_messages.0.message.tool_calls.{i}.tool_call.function.{f
 
 MAX_ATTR_CHARS = 8000
 
+# Bare numbers may sit only under these keys. Any other number could be an
+# amount, so a span that carries one is dropped.
+NUMERIC_KEYS = frozenset(
+    {
+        "finhive.step",
+        "finhive.step_count",
+        "finhive.latency_ms",
+        LLM_TOKENS_PROMPT,
+        LLM_TOKENS_COMPLETION,
+        LLM_TOKENS_TOTAL,
+        "finhive.judge.valid_probability",
+    }
+)
+NUMERIC_PREFIXES = ("finhive.judge.label.", "finhive.quality.")
+
+
+def numeric_allowed(key: str) -> bool:
+    return key in NUMERIC_KEYS or key.startswith(NUMERIC_PREFIXES)
+
 
 class _Handle:
     """Opaque to the base class; each tracer returns its own."""
@@ -48,13 +68,14 @@ def _clip(text: str) -> str:
 
 
 def _json(payload: Mapping[str, Any]) -> str:
-    return _clip(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
 
 
 class TurnTracerBase:
     """Subclasses supply `_open`, `_close` and `_instant`."""
 
-    def __init__(self) -> None:
+    def __init__(self, gate: MaskingGate) -> None:
+        self._gate = gate
         self._roots: dict[str, Any] = {}
         self._quality: dict[str, dict[str, AttributeValue]] = {}
         self.counters: dict[str, int] = {
@@ -80,6 +101,15 @@ class TurnTracerBase:
     ) -> None:
         raise NotImplementedError
 
+    def _screen(
+        self, name: str, attrs: dict[str, AttributeValue]
+    ) -> dict[str, AttributeValue] | None:
+        """Gate the FULL values, then clip. A failure drops the span and counts it."""
+        if not screen_attributes(self._gate, attrs, names=[name], numeric_ok=numeric_allowed):
+            self.counters["spans_dropped_masking"] += 1
+            return None
+        return {k: _clip(v) if isinstance(v, str) else v for k, v in attrs.items()}
+
     # -- failure handling ----------------------------------------------------
     def _safely(self, fn: Callable[[], None]) -> None:
         try:
@@ -98,7 +128,9 @@ class TurnTracerBase:
                 "finhive.turn_id": turn_id,
             }
             attrs.update(attributes)
-            self._roots[turn_id] = self._open(SPAN_TURN, attrs, None)
+            checked = self._screen(SPAN_TURN, attrs)
+            if checked is not None:
+                self._roots[turn_id] = self._open(SPAN_TURN, checked, None)
 
         self._safely(run)
 
@@ -127,11 +159,15 @@ class TurnTracerBase:
             if usage.cost_usd is not None:  # a Decimal travels as text, never a float
                 attrs["finhive.cost_usd"] = format(usage.cost_usd, "f")
             if completion.content:
-                attrs[OUTPUT_VALUE] = _clip(completion.content)
+                attrs[OUTPUT_VALUE] = completion.content
             for i, call in enumerate(completion.tool_calls):
                 attrs[_TOOL_CALL.format(i=i, f="name")] = call.name
-                attrs[_TOOL_CALL.format(i=i, f="arguments")] = _clip(call.arguments)
-            self._instant(SPAN_MODEL_CALL, attrs, self._roots.get(turn_id), float(usage.latency_ms))
+                attrs[_TOOL_CALL.format(i=i, f="arguments")] = call.arguments
+            checked = self._screen(SPAN_MODEL_CALL, attrs)
+            if checked is not None:
+                self._instant(
+                    SPAN_MODEL_CALL, checked, self._roots.get(turn_id), float(usage.latency_ms)
+                )
 
         self._safely(run)
 
@@ -153,11 +189,13 @@ class TurnTracerBase:
             if event.tool:
                 attrs[TOOL_NAME] = event.tool
             if event.kind is TraceKind.ACTION:
-                attrs[INPUT_VALUE] = _clip(event.text)
+                attrs[INPUT_VALUE] = event.text
             else:
-                body = _json(event.payload) if event.payload is not None else _clip(event.text)
+                body = _json(event.payload) if event.payload is not None else event.text
                 attrs[OUTPUT_VALUE] = body
-            self._instant(SPAN_TOOL_STEP, attrs, parent)
+            checked = self._screen(SPAN_TOOL_STEP, attrs)
+            if checked is not None:
+                self._instant(SPAN_TOOL_STEP, checked, parent)
 
         self._safely(run)
 
@@ -166,7 +204,9 @@ class TurnTracerBase:
         (span names are fixed)."""
         if parent is None:
             return
-        self._thought(parent, {"finhive.step": event.step, "text": _clip(event.text)})
+        checked = self._screen("thought", {"finhive.step": event.step, "text": event.text})
+        if checked is not None:
+            self._thought(parent, checked)
 
     def _thought(self, parent: Any, attributes: dict[str, AttributeValue]) -> None:
         raise NotImplementedError
@@ -184,9 +224,11 @@ class TurnTracerBase:
             }
             for label, value in verdict.labels.items():
                 attrs[f"finhive.judge.label.{label}"] = float(value)
-            self._instant(
-                SPAN_JUDGE_VERDICT, attrs, self._roots.get(turn_id), float(verdict.latency_ms)
-            )
+            checked = self._screen(SPAN_JUDGE_VERDICT, attrs)
+            if checked is not None:
+                self._instant(
+                    SPAN_JUDGE_VERDICT, checked, self._roots.get(turn_id), float(verdict.latency_ms)
+                )
 
         self._safely(run)
 
@@ -213,9 +255,11 @@ class TurnTracerBase:
             attrs: dict[str, AttributeValue] = {
                 "finhive.outcome": outcome.value,
                 "finhive.step_count": step_count,
-                OUTPUT_VALUE: _clip(answer_tokenised),  # tokenised, never rehydrated
+                OUTPUT_VALUE: answer_tokenised,  # tokenised, never rehydrated
             }
             attrs.update(quality)
-            self._close(root, attrs)
+            checked = self._screen(SPAN_TURN, attrs)
+            if checked is not None:  # an unended span is never exported
+                self._close(root, checked)
 
         self._safely(run)

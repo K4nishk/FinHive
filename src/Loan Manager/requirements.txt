@@ -12,6 +12,11 @@ openai>=1.40,<3              # OpenAI-compatible client for OpenRouter (ARB D-4a
 fastapi>=0.115,<1           # the HTTP API (ARB D-19); only loan_manager/api imports it
 uvicorn>=0.32,<1            # serves the API on 127.0.0.1 in the local phase
 httpx>=0.28,<1              # FastAPI TestClient in tests
+opentelemetry-sdk==1.45.3                      # Ask FinHive tracing (GH #75); imported lazily
+opentelemetry-exporter-otlp-proto-http==1.45.3  # OTLP/HTTP to Arize AX; imported lazily
+openinference-semantic-conventions==0.1.47     # attribute names; checked by a test, not imported
+# Laya is deliberately NOT listed: it is unwired, and the exact package to pin
+# (name, version, model revision) must be identified first.
 
 # NOTE: the `finhive` package (finhive.db.encryption / .keys) is NOT listed here.
 # A relative `-e ../..` in a requirements file resolves against pip's WORKING

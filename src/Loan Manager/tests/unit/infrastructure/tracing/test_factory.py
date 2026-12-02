@@ -12,8 +12,9 @@ from loan_manager.infrastructure.tracing import (
 )
 
 from tests.unit.infrastructure.tracing.demo_turn import ledger_gate
+from tests.unit.infrastructure.tracing.otel import require_module
 
-ENV = {"ARIZE_API_KEY": "k", "ARIZE_SPACE_ID": "s"}
+ENV = {"ARIZE_API_KEY": "key-ABCDEFGH1234", "ARIZE_SPACE_ID": "space-ABCDEFGH1234"}
 
 
 @pytest.mark.parametrize(
@@ -33,11 +34,13 @@ def test_off_unless_exporter_is_exactly_arize(settings):
 def test_arize_without_credentials_is_off_not_an_error():
     s = {"tracing": {"exporter": "arize"}}
     assert isinstance(build_tracer(s, ledger_gate(), {}), NoopTurnTracer)
-    assert isinstance(build_tracer(s, ledger_gate(), {"ARIZE_API_KEY": "k"}), NoopTurnTracer)
+    assert isinstance(
+        build_tracer(s, ledger_gate(), {"ARIZE_API_KEY": "key-ABCDEFGH1234"}), NoopTurnTracer
+    )
 
 
 def test_arize_with_credentials_builds_the_arize_tracer_without_calling_out():
-    pytest.importorskip("opentelemetry.sdk")
+    require_module("opentelemetry.sdk")
     t = build_tracer({"tracing": {"exporter": "arize"}}, ledger_gate(), ENV)
     assert isinstance(t, ArizeTurnTracer)
     t.shutdown()

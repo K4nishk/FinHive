@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """ArizeTurnTracer over an in-memory exporter. No network: the real OTLP
 exporter is never built here."""
 
@@ -5,7 +6,9 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("opentelemetry.sdk")
+from tests.unit.infrastructure.tracing.otel import require_module
+
+require_module("opentelemetry.sdk")
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 from loan_manager.infrastructure.tracing import ArizeTurnTracer, RecordingTurnTracer
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -115,7 +118,7 @@ def test_shutdown_is_idempotent_and_flush_after_shutdown_is_quiet():
 
 
 def test_attribute_names_match_the_installed_openinference_conventions():
-    pytest.importorskip("openinference.semconv.trace")
+    require_module("openinference.semconv.trace")
     from loan_manager.infrastructure.tracing import _base as b
     from openinference.semconv.trace import SpanAttributes as S
 
