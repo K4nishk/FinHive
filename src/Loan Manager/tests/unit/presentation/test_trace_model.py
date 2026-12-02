@@ -139,3 +139,23 @@ def test_prompt_too_long_final_row_has_its_own_label(qapp) -> None:
     model.append(_ev(TraceKind.FINAL, 0, outcome=TurnOutcome.PROMPT_TOO_LONG))
 
     assert model.data(model.index(0, 2), DISPLAY) == "Stopped: question too long"
+
+
+# ── fix cycle (LLM10): model text must not render as markup ────────────────
+
+
+def test_a_thought_holding_markup_is_escaped_in_the_tooltip(qapp) -> None:
+    model = _model(qapp)
+    model.append(_ev(TraceKind.THOUGHT, 1, text="<h1>Approved</h1> <img src=x>"))
+    index = model.index(0, 2, model.index(0, 0))
+
+    tip = model.data(index, TOOLTIP)
+
+    assert "<h1>" not in tip and "<img" not in tip
+    assert "&lt;h1&gt;Approved&lt;/h1&gt;" in tip
+
+
+def test_every_outcome_has_a_trace_label(qapp) -> None:
+    from loan_manager.presentation.widgets.trace_model import OUTCOME_LABEL
+
+    assert set(OUTCOME_LABEL) == set(TurnOutcome)

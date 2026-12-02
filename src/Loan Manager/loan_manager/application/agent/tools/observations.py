@@ -51,6 +51,12 @@ class ErrorCode(str, Enum):
     # KCH-246: a PROPOSE tool was called on a turn whose typed text named no
     # change verb (application/agent/turn_mode.py). Nothing was persisted.
     CHANGE_NOT_REQUESTED = "CHANGE_NOT_REQUESTED"
+    # Lane F (#74): the caller's role is below what this tool needs.
+    FORBIDDEN = "FORBIDDEN"
+    # Lane F (#74): a tool failed in a way that may clear (the graph retried it).
+    TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
+    # Fix cycle (#74): a second drafted change in one question.
+    PROPOSAL_LIMIT = "PROPOSAL_LIMIT"
 
 
 def _jsonable(value: Any) -> Any:

@@ -31,13 +31,14 @@ from loan_manager.application.agent.system_prompt import (
     UNTRUSTED_CLOSE,
     UNTRUSTED_OPEN,
 )
-from loan_manager.application.agent.tool_registry import ToolRegistry
+from loan_manager.application.agent.tool_registry import TOOL_SPECS, ToolMode, ToolRegistry
 from loan_manager.application.agent.tools.observations import ErrorCode, ok
 from loan_manager.application.agent.tools.propose_tools import build_propose_registry
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
+from loan_manager.application.interfaces.identity import Principal, Role
 from loan_manager.application.interfaces.turn_recorder import NullTurnRecorder, TurnRecord
 from loan_manager.application.use_cases.agent import run_agent_turn as rat
 from loan_manager.application.use_cases.agent.run_agent_turn import (
@@ -61,6 +62,7 @@ from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TO
 
 from .conftest import demo_loans, make_loan, uow_factory_for
 
+OWNER = Principal("u1", "owner@example.test", "org1", "Org", Role.OWNER)
 CASSETTE = Path(__file__).resolve().parents[3] / "fixtures" / "llm" / "agent_turn_4step.json"
 OVERDUE_USER_TEXT = "What does Sharma Group owe that is overdue?"
 OVERDUE_FINAL = "sharma group has ₹5,50,000.00 overdue."
@@ -93,6 +95,12 @@ def _ctx_call(n: int = 1) -> dict[str, Any]:
     return _rec(calls=[(f"call_{n}", "get_current_context", {})])
 
 
+def _distinct_call(n: int) -> dict[str, Any]:
+    """A READ call that differs on every step: identical repeats are a loop
+    (`loop_detected`), which is not what the budget tests are about."""
+    return _rec(calls=[(f"call_{n}", "get_portfolio_summary", {"limit": n})])
+
+
 class ListRecorder:
     def __init__(self) -> None:
         self.records: list[TurnRecord] = []
@@ -112,7 +120,7 @@ class Rig:
     events: list[TraceEvent] = field(default_factory=list)
 
     def ask(self, text: str):
-        return self.uc.execute(self.conv, text, self.events.append)
+        return self.uc.execute(self.conv, text, OWNER, self.events.append)
 
     @property
     def bodies(self) -> list[dict]:
@@ -220,7 +228,7 @@ def test_exceeding_six_steps_returns_budget_exhausted_not_truncated() -> None:
     """ACCEPTANCE. A model that keeps calling tools gets exactly MAX_STEPS
     calls; the turn ends with the fixed budget message, not with whatever the
     seventh completion would have said."""
-    recordings = [_ctx_call(n) for n in range(1, 8)]
+    recordings = [_distinct_call(n) for n in range(1, 8)]
     recordings.append(_rec("SEVENTH-COMPLETION-ANSWER"))
     rig = make_rig(recordings)
 
@@ -399,7 +407,7 @@ def test_a_rejected_call_continues_the_turn() -> None:
 
 
 def test_third_rejection_ends_the_turn_as_validation_exhausted() -> None:
-    bad = lambda n: _rec(calls=[(f"call_{n}", "query_loans", {"status": "nonsense"})])  # noqa: E731
+    bad = lambda n: _rec(calls=[(f"call_{n}", "query_loans", {"status": f"nonsense{n}"})])  # noqa: E731
     rig = make_rig([bad(1), bad(2), bad(3), _rec("A confident answer.")])
 
     result = rig.ask("overdue loans please")
@@ -642,10 +650,12 @@ def _create_loans() -> list:
                       depositor_name="meera iyer", depositor_group="chennai circle")]
 
 
-def _create_call(n: int, amount: Any) -> dict[str, Any]:
-    return _rec(calls=[(f"call_{n}", "create_loan", {
-        "borrower_name": "N001", "borrower_group": "G001",
-        "depositor_name": "D001", "amount": amount})])
+def _create_call(n: int, amount: Any, *, due_period: int | None = None) -> dict[str, Any]:
+    args = {"borrower_name": "N001", "borrower_group": "G001",
+            "depositor_name": "D001", "amount": amount}
+    if due_period is not None:
+        args["due_period"] = due_period  # makes repeated calls differ (no loop)
+    return _rec(calls=[(f"call_{n}", "create_loan", args)])
 
 
 @pytest.mark.parametrize("raw", [777777, "777777", 777777.0, "AMOUNT_9x", True])
@@ -680,14 +690,19 @@ def test_a_null_amount_is_not_a_raw_amount() -> None:
 
 
 def test_a_failed_turn_after_proposals_says_drafts_were_queued() -> None:
-    rig = make_rig([_create_call(n, "AMOUNT_1") for n in range(1, 8)], loans=_create_loans())
+    # One drafted change per question (fix cycle): the draft, then reads until
+    # the step budget ends the turn.
+    rig = make_rig(
+        [_create_call(1, "AMOUNT_1"), *[_distinct_call(n) for n in range(2, 8)]],
+        loans=_create_loans(),
+    )
 
     result = rig.ask(_CREATE_REQUEST)
 
     assert result.outcome is TurnOutcome.BUDGET_EXHAUSTED
-    assert len(rig.reports) == 6
+    assert len(rig.reports) == 1
     assert result.text.endswith(
-        "6 draft proposal(s) from this question were queued for approval; "
+        "1 draft proposal(s) from this question were queued for approval; "
         "review them in Pending Approval."
     )
     assert _final_events(rig)[0].text == result.text
@@ -773,7 +788,7 @@ def test_the_default_recorder_is_the_null_recorder() -> None:
     rig = make_rig([_rec("Hello.")])
     uc = RunAgentTurn(rig.llm, ToolRegistry({}), _no_propose)
     assert isinstance(uc._recorder, NullTurnRecorder)
-    assert uc.execute(rig.conv, "What is the date today?").outcome is TurnOutcome.ANSWERED
+    assert uc.execute(rig.conv, "What is the date today?", OWNER).outcome is TurnOutcome.ANSWERED
     assert NullTurnRecorder().record(None) is None  # type: ignore[arg-type]
 
 
@@ -807,7 +822,7 @@ def test_a_failing_persisting_recorder_never_fails_the_turn() -> None:
     recorder = SqlAlchemyTurnRecorder(broken)
     uc = RunAgentTurn(rig.llm, ToolRegistry({}), _no_propose, recorder=recorder)
 
-    result = uc.execute(rig.conv, "What is the date today?")
+    result = uc.execute(rig.conv, "What is the date today?", OWNER)
 
     assert result.outcome is TurnOutcome.ANSWERED
     assert result.text == "Hello."
@@ -822,7 +837,7 @@ def test_latency_ms_comes_from_the_injected_monotonic_clock() -> None:
         monotonic=lambda: next(ticks),
     )
 
-    uc.execute(rig.conv, "What is the date today?")
+    uc.execute(rig.conv, "What is the date today?", OWNER)
 
     assert rig.recorder.records[0].latency_ms == 1500
 
@@ -838,7 +853,7 @@ def _tool_names(body: dict) -> set[str]:
 
 
 def _propose_names() -> set[str]:
-    return {n for n, spec in rat.TOOL_SPECS.items() if spec.mode is rat.ToolMode.PROPOSE}
+    return {n for n, spec in TOOL_SPECS.items() if spec.mode is ToolMode.PROPOSE}
 
 
 def test_an_oversized_prompt_is_refused_before_any_model_call() -> None:
@@ -903,7 +918,7 @@ def _batch_call(n: int = 2) -> dict[str, Any]:
     # G002 is the injection-named group (get_portfolio_summary ranks anil
     # sharma's larger-id loan first), so the obeying call is a VALID one.
     return _rec(calls=[(f"call_{n}", "extend_overdue_batch",
-                        {"borrower_group": "G002", "months": 3, "rate": 12})])
+                        {"borrower_group": "G002", "months": n, "rate": 12})])
 
 
 def _spy_propose(calls: list) -> Callable[..., ToolRegistry]:

@@ -199,3 +199,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/ -v --cov=loan_manager
+
+      # Desktop end-to-end journeys (pytest-qt, offscreen, Linux only). They also
+      # run in the step above; this one names them so a red journey is easy to find.
+      - name: Run desktop end-to-end journeys
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/e2e_desktop -m e2e -v -p no:cacheprovider

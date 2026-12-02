@@ -601,7 +601,7 @@ def _propose_sweep():
 def test_c_propose_sweep_covers_every_error_code_with_no_leak() -> None:
     resolver, observations = _propose_sweep()
     seen = {obs["error"]["code"] for _n, _a, obs in observations if not obs["ok"]}
-    assert seen == {c.value for c in ErrorCode} - {"UNSUPPORTED_STATUS"}
+    assert seen == {c.value for c in ErrorCode} - {"UNSUPPORTED_STATUS", "FORBIDDEN", "TOOL_UNAVAILABLE", "PROPOSAL_LIMIT"}  # the last three: test_turn_graph.py
     tm = tk.TokenMap(resolver)
     tm.tokenise_prompt("create a loan for Rohan Kapadia")
     oracle = Oracle(list(resolver.entities()))

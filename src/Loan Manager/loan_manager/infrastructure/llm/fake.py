@@ -38,7 +38,7 @@ class RecordedFakeLLM:
 
     @classmethod
     def from_json(cls, path: str | Path, settings: LLMSettings) -> RecordedFakeLLM:
-        recordings = json.loads(Path(path).read_text())
+        recordings = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(recordings, settings)
 
     def complete(

@@ -1,0 +1,11 @@
+# gitleaks: findings that are not secrets.
+# Each line is a gitleaks fingerprint (commit:file:rule:line). It matches only
+# that line in that commit, so a real key added anywhere else is still caught.
+#
+# PR #90, commit d6d894b: the fake key "key-ABCDEFGH1234" in the Arize tracing
+# tests. The tests check that a malformed key never reaches a log or a message.
+d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_factory.py:generic-api-key:17
+d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_factory.py:generic-api-key:38
+d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:205
+d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:227
+d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:259

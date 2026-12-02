@@ -32,6 +32,8 @@ class TurnOutcome(str, Enum):
     CONVERSATION_FULL = "conversation_full"
     LLM_ERROR = "llm_error"
     INTERNAL_ERROR = "internal_error"
+    LOOP_DETECTED = "loop_detected"  # lane F: the same tool and arguments twice
+    SPEND_CAP_REACHED = "spend_cap_reached"  # lane F: the monthly cloud cap
 
 
 @dataclass(frozen=True)
