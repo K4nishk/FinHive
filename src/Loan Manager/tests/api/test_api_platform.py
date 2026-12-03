@@ -24,6 +24,10 @@ from pydantic import BaseModel, ConfigDict, Field
 SECRET = "Ravi Sharma 100000"  # noqa: S105 - a fake borrower name and amount
 
 
+class _Inner(BaseModel):
+    weight: int = 0
+
+
 class _Provider:
     def verify(self, token: str) -> VerifiedIdentity:
         if token != "viewer":  # noqa: S105 - a fake token in a test
@@ -34,6 +38,11 @@ class _Provider:
 class _Members:
     def for_user(self, user_id: str) -> Membership:
         return Membership(user_id=user_id, org_id="org1", org_name="Org", role=Role.VIEWER)
+
+
+class _Tagged(BaseModel):
+    tags: dict[str, int]
+    inner: _Inner | None = None
 
 
 class _Body(BaseModel):
@@ -51,6 +60,10 @@ def _probe_router() -> APIRouter:
 
     @router.post("/body")
     def body(payload: _Body) -> dict:
+        return {}
+
+    @router.post("/tagged")
+    def tagged(payload: _Tagged) -> dict:
         return {}
 
     @router.get("/header")
@@ -136,6 +149,26 @@ def test_a_422_hides_the_name_of_a_field_the_client_invented(client):
     body = _is_problem(response, 422, "validation_failed")
     assert body["errors"] == [{"loc": ["body", "*"], "code": "extra_forbidden"}]
     assert "ravi" not in response.text.lower()
+
+
+def test_a_422_never_echoes_the_key_of_a_free_form_dict_field(client):
+    response = client.post("/api/_probe/tagged", json={"tags": {"Ravi_Sharma": "lots"}})
+    body = _is_problem(response, 422, "validation_failed")
+    assert body["errors"] == [{"loc": ["body", "tags", "*"], "code": "int_parsing"}]
+    assert "Ravi" not in response.text and "lots" not in response.text
+
+
+def test_a_422_still_names_a_declared_nested_field(client):
+    response = client.post("/api/_probe/tagged", json={"tags": {}, "inner": {"weight": "x"}})
+    body = _is_problem(response, 422, "validation_failed")
+    assert body["errors"] == [{"loc": ["body", "inner", "weight"], "code": "int_parsing"}]
+
+
+def test_a_422_on_a_header_names_the_header_and_not_its_value(client):
+    response = client.get("/api/_probe/header", headers={"x-trace": SECRET})
+    body = _is_problem(response, 422, "validation_failed")
+    assert body["errors"] == [{"loc": ["header", "x-trace"], "code": "int_parsing"}]
+    assert "Ravi" not in response.text
 
 
 def test_a_422_for_a_body_that_is_not_json_names_no_part_of_it(client):
@@ -249,3 +282,57 @@ def test_the_422_is_documented_as_a_problem_in_the_openapi_document(client):
         "$ref": "#/components/schemas/Problem"
     }
     assert "HTTPValidationError" not in document["components"]["schemas"]
+
+
+def test_an_error_after_the_response_started_does_not_escape_the_app(caplog):
+    """The server prints whatever escapes the app, message included, so nothing may."""
+    import asyncio
+
+    from fastapi.responses import StreamingResponse
+
+    router = APIRouter(prefix="/api/_probe")
+
+    @router.get("/stream")
+    def stream() -> StreamingResponse:
+        def chunks():
+            yield b"first chunk"
+            raise RuntimeError(f"stream broke for {SECRET}")
+
+        return StreamingResponse(chunks())
+
+    app = create_app(SimpleNamespace(), extra_routers=(router,))
+    sent: list[dict] = []
+
+    requested = False
+
+    async def receive():
+        nonlocal requested
+        if not requested:
+            requested = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # the client stays connected
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/_probe/stream",
+        "raw_path": b"/api/_probe/stream",
+        "query_string": b"",
+        "headers": [],
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "client": ("testclient", 1),
+        "root_path": "",
+        "http_version": "1.1",
+    }
+    with caplog.at_level(logging.INFO):
+        try:
+            asyncio.run(app(scope, receive, send))
+        except Exception as exc:  # noqa: BLE001
+            pytest.fail(f"{type(exc).__name__} escaped the app after the response had started")
+    assert sent[0]["status"] == 200
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("loan_manager"))
+    assert "RuntimeError" in text and "Ravi" not in text and "100000" not in text

@@ -8,7 +8,7 @@ exception's own `detail`; a 500 carries the exception TYPE name only (rule 13).
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, get_args
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, StarletteHTTPException
@@ -53,6 +53,7 @@ MAX_FIELD_PROBLEMS = 20
 # unknown field the client invented) is replaced, so the body cannot echo client text.
 _SAFE_LOC_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,63}$")
 _UNKNOWN_FIELD_ERRORS = {"extra_forbidden"}
+_LOC_KINDS = ("body", "query", "path", "header", "cookie")
 
 
 def problem_response(
@@ -96,10 +97,53 @@ def _http_handler(_request: Request, exc: Exception) -> JSONResponse:
     return problem_response(exc.status_code, code, title, headers=headers or None)
 
 
-def _safe_loc(error: dict[str, Any]) -> list[str | int]:
+def _model_names(annotation: Any, seen: set[Any], names: set[str]) -> None:
+    """Field names and aliases of every pydantic model reachable from `annotation`."""
+    if annotation in seen:
+        return
+    seen.add(annotation)
+    fields = getattr(annotation, "model_fields", None)
+    if isinstance(fields, dict):
+        for name, field in fields.items():
+            names.add(name)
+            for alias in (field.alias, field.validation_alias):
+                if isinstance(alias, str):
+                    names.add(alias)
+            _model_names(field.annotation, seen, names)
+    for arg in get_args(annotation):
+        _model_names(arg, seen, names)
+
+
+def _dependant_names(dependant: Any, seen: set[Any], names: set[str]) -> None:
+    for group in ("path_params", "query_params", "header_params", "cookie_params", "body_params"):
+        for field in getattr(dependant, group, ()):
+            names.add(field.name)
+            alias = getattr(field, "alias", None)
+            if isinstance(alias, str):
+                names.add(alias)
+            annotation = getattr(getattr(field, "field_info", None), "annotation", None)
+            _model_names(annotation, seen, names)
+    for sub in getattr(dependant, "dependencies", ()):
+        _dependant_names(sub, seen, names)
+
+
+def declared_names(route: Any) -> frozenset[str]:
+    """Every parameter and body-field name the matched route declares. A string in a 422
+    `loc` that is not one of these (a key of a free-form dict, a field the client made up)
+    is client text and is never echoed."""
+    names: set[str] = set(_LOC_KINDS)
+    if route is None:
+        return frozenset(names)
+    _dependant_names(route.dependant, set(), names)
+    return frozenset(names)
+
+
+def _safe_loc(error: dict[str, Any], allowed: frozenset[str]) -> list[str | int]:
     parts: list[str | int] = []
     for part in error.get("loc", ()):
-        if isinstance(part, int) or isinstance(part, str) and _SAFE_LOC_PART.match(part):
+        if isinstance(part, int):
+            parts.append(part)
+        elif isinstance(part, str) and part in allowed and _SAFE_LOC_PART.match(part):
             parts.append(part)
         else:
             parts.append("*")
@@ -108,10 +152,11 @@ def _safe_loc(error: dict[str, Any]) -> list[str | int]:
     return parts
 
 
-def _validation_handler(_request: Request, exc: Exception) -> JSONResponse:
+def _validation_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
+    allowed = declared_names(request.scope.get("route"))
     fields = [
-        FieldProblem(loc=_safe_loc(error), code=str(error.get("type", "invalid")))
+        FieldProblem(loc=_safe_loc(error, allowed), code=str(error.get("type", "invalid")))
         for error in exc.errors()[:MAX_FIELD_PROBLEMS]
     ]
     code, title = _HTTP_ERRORS[422]

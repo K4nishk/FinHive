@@ -53,11 +53,11 @@ def _listening(port: int) -> bool:
 class _Running:
     """The real uvicorn server, started the way the launchers start it."""
 
-    def __init__(self) -> None:
+    def __init__(self, target=TARGET) -> None:
         self.port = _free_port()
         self.server = uvicorn.Server(
             uvicorn.Config(
-                TARGET, host="127.0.0.1", port=self.port, log_level="warning", access_log=False
+                target, host="127.0.0.1", port=self.port, log_level="warning", access_log=False
             )
         )
         self.exit_code: int | str | None = None
@@ -203,6 +203,33 @@ def test_a_failed_ledger_upgrade_stops_start_up_and_nothing_serves(server, monke
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "RuntimeError" in text
     assert "Ravi" not in text and "100000" not in text
+
+
+def test_a_stream_that_breaks_after_it_started_prints_no_exception_text_to_the_console(capfd):
+    from fastapi import APIRouter
+    from fastapi.responses import StreamingResponse
+
+    router = APIRouter(prefix="/api/_probe")
+
+    @router.get("/stream")
+    def stream() -> StreamingResponse:
+        def chunks():
+            yield b"first chunk"
+            raise RuntimeError("stream broke for Ravi Sharma 100000")
+
+        return StreamingResponse(chunks())
+
+    running = _Running(create_app(SimpleNamespace(), extra_routers=(router,)))
+    running.start()
+    assert running.wait_started()
+    try:
+        httpx.get(f"http://127.0.0.1:{running.port}/api/_probe/stream", timeout=10)
+    except httpx.HTTPError:
+        pass  # the client sees a cut-off response, as it should
+    running.stop()
+    shown = "".join(capfd.readouterr())
+    assert "Ravi" not in shown and "100000" not in shown and "stream broke" not in shown
+    assert "Traceback" not in shown
 
 
 # ---- the lifespan, without a socket ----------------------------------------------------------

@@ -3,6 +3,7 @@
 The OpenAPI snapshot is the inventory check (OWASP API9): a route added or
 changed without updating tests/api/openapi.json fails here, in the same PR.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,9 +35,7 @@ class _Provider:
             raise TokenExpiredError("expired")
         if token not in ("viewer", "owner"):
             raise InvalidTokenError("bad")
-        return VerifiedIdentity(
-            user_id=token, email=f"{token}@example.test", provider="local"
-        )
+        return VerifiedIdentity(user_id=token, email=f"{token}@example.test", provider="local")
 
 
 class _Members:

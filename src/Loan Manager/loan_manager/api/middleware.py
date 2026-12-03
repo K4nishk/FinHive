@@ -112,8 +112,11 @@ class ApiPlatformMiddleware:
             error_type = type(exc).__name__
             logger.error("unhandled %s in %s (%s)", error_type, endpoint_key(scope), _frames(exc))
             if response_started:
+                # Too late for an error body. Do NOT re-raise: the server would print the
+                # exception, message included, to the console. The client sees a cut-off
+                # response; the log has the type and the route only.
                 self._record(scope, status, error_type, started_at)
-                raise
+                return
             await unhandled_problem(exc)(scope, receive, send_with_headers)
         self._record(scope, status, error_type, started_at)
 
