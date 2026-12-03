@@ -67,13 +67,14 @@ def _port(
 def build_router(
     router: RouterSettings,
     base: LLMSettings,
-    meter: SpendMeter | SpendLedger | None = None,
+    meter: SpendMeter | SpendLedger,
     *,
     client_factory: Callable[..., Any] | None = None,
     cost_estimator: CostEstimator | None = None,
 ) -> RoutingLLM:
     """Build the router. Every cloud route needs a configured price: a model
-    that is not in the price table fails the build, before any client is made."""
+    that is not in the price table fails the build, before any client is made. A
+    spend meter is required, so no router can bypass the monthly cap."""
     estimator = cost_estimator or PriceTableEstimator()
     if client_factory is None:
         from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient

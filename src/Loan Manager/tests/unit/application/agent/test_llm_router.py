@@ -26,6 +26,7 @@ from loan_manager.application.agent.llm_router import (
     CloudDisabledError,
     MaskingViolation,
     ModelRoute,
+    NoSpendMeter,
     RawMoneyGate,
     RouteTier,
     RoutingLLM,
@@ -58,6 +59,8 @@ ESTIMATOR = TableEstimator(
 
 
 def _router(routes, **kw) -> RoutingLLM:
+    # an explicit "no recording meter", for the tests that do not care
+    kw.setdefault("meter", NoSpendMeter())
     return RoutingLLM(routes, cost_estimator=ESTIMATOR, **kw)
 
 
@@ -371,7 +374,7 @@ def test_a_router_cannot_be_built_without_a_cost_estimator() -> None:
     routes, ports = _routes()
 
     with pytest.raises(TypeError):
-        RoutingLLM(_cloud_only(ports))  # type: ignore[call-arg]
+        RoutingLLM(_cloud_only(ports), meter=Meter("0"))  # type: ignore[call-arg]
 
 
 def test_a_cloud_model_with_no_configured_price_cannot_be_built_into_a_router() -> None:
@@ -387,7 +390,9 @@ def test_a_cloud_model_with_no_configured_price_cannot_be_built_into_a_router() 
 def test_a_model_whose_price_is_withdrawn_cannot_be_routed_to() -> None:
     routes, ports = _routes()
     estimator = TableEstimator({"openai/gpt-6-luna": ("0.10", "0.50")})
-    router = RoutingLLM(_cloud_only(ports)[:1], cost_estimator=estimator)
+    router = RoutingLLM(
+        _cloud_only(ports)[:1], cost_estimator=estimator, meter=NoSpendMeter()
+    )
     estimator.table.clear()  # the price table lost the model after the router was built
 
     with pytest.raises(UnpricedModelError):
@@ -400,7 +405,7 @@ def test_a_local_route_needs_no_price() -> None:
     routes, ports = _routes()
 
     routed = RoutingLLM(
-        routes[:1], cost_estimator=TableEstimator({})
+        routes[:1], cost_estimator=TableEstimator({}), meter=NoSpendMeter()
     ).complete(MSGS)
 
     assert routed.route == "home-box" and routed.completion.usage.cost_usd == Decimal(0)
@@ -551,12 +556,20 @@ def test_a_call_that_does_not_fit_the_headroom_is_never_sent() -> None:
 
 @pytest.mark.parametrize(
     ("exc", "settled"),
-    [(LLMUnavailableError, Decimal(0)), (LLMTimeoutError, None), (LLMResponseError, None)],
+    [
+        pytest.param(LLMUnavailableError("x", status=503), Decimal(0), id="http-error-status"),
+        pytest.param(LLMUnavailableError("x", status=429), Decimal(0), id="http-429"),
+        pytest.param(LLMUnavailableError("x"), None, id="dropped-connection-no-status"),
+        pytest.param(LLMTimeoutError("x"), None, id="timeout"),
+        pytest.param(LLMResponseError("x"), None, id="unreadable-reply"),
+    ],
 )
 def test_a_failed_attempt_is_released_unless_the_provider_may_have_billed_it(exc, settled) -> None:
-    """A refused request cost nothing; a timeout or an unreadable reply may have."""
+    """Only a real HTTP error status is a refusal that cost nothing. A connection
+    that dropped with no status may have dropped while the reply was read, after
+    the provider did the work, so it keeps its estimate like a timeout does."""
     ledger = SpyLedger()
-    routes, ports = _routes(luna=Port("luna", raises=exc("x")))
+    routes, ports = _routes(luna=Port("luna", raises=exc))
 
     _router(_cloud_only(ports), meter=ledger).complete(MSGS)
 
@@ -613,3 +626,33 @@ def test_recorded_status_reads_the_meter_alone() -> None:
 
     assert router.spend_status().spent_usd == Decimal("2.00")  # to decide the next call
     assert router.recorded_spend_status().spent_usd == Decimal("1.00")  # to show the person
+
+
+# ── #85 review fix S2: no router without a spend meter ─────────────────────
+
+
+def test_a_router_cannot_be_built_without_a_spend_meter() -> None:
+    routes, ports = _routes()
+
+    with pytest.raises(TypeError):
+        RoutingLLM(_cloud_only(ports), cost_estimator=ESTIMATOR)  # type: ignore[call-arg]
+
+
+def test_a_router_with_no_recording_meter_still_holds_the_cap_across_turns() -> None:
+    """The review's probe: 30 turns at $0.50 went out against a $5 cap, because each
+    turn's spend was dropped when the turn ended and no meter ever took it over."""
+    routes, ports = _routes(luna=Port("luna", cost="0.50"))
+    router = _router(_cloud_only(ports), meter=NoSpendMeter(), cap_usd=Decimal("5"))
+
+    sent = 0
+    for _ in range(30):
+        view = router.with_gate(Gate())
+        try:
+            view.complete(MSGS)
+            sent += 1
+        except SpendCapReachedError:
+            break
+        finally:
+            view.end_turn()
+
+    assert sent <= 10

@@ -137,10 +137,15 @@ FALLBACK_ERRORS: tuple[type[LLMError], ...] = (
     LLMUnavailableError,
     LLMResponseError,
 )
-# A failure after which the provider may still have billed the call (the
-# request was processed, or it was answered with something unreadable): its
-# reservation is kept at the estimate. Every other failure settles at zero.
-MAY_HAVE_BEEN_BILLED: tuple[type[LLMError], ...] = (LLMTimeoutError, LLMResponseError)
+
+def _refused_by_the_gateway(exc: LLMError) -> bool:
+    """True only for a failure that carries an HTTP error status: the gateway
+    refused the request, so nothing was billed and the reservation settles at
+    zero. A timeout, an unreadable reply and a connection that dropped with no
+    status all leave the phase unknown (the provider may have done the work and
+    billed it), so they keep their reservation at the estimate."""
+    return isinstance(exc, LLMUnavailableError) and exc.status is not None
+
 DEFAULT_MONTHLY_CAP_USD = Decimal("5")
 CAP_WARN_FRACTION = Decimal("0.8")
 # Marks a cost the router worked out itself because the provider reported none:
@@ -244,7 +249,9 @@ class InProcessLedger:
     """A `SpendLedger` over a plain `SpendMeter`, shared by every turn of one
     router in this process. It holds the cap across THREADS only; two processes
     need a ledger in the shared database (`SqlAlchemySpendMeter`). Entries drop
-    at `end_turn`, when a recording meter has taken the turn over."""
+    at `end_turn`, when a recording meter has taken the turn over. Over a
+    `NoSpendMeter` nothing ever records them, so they are kept for the router's
+    lifetime and the cap still holds across its turns."""
 
     def __init__(self, meter: SpendMeter) -> None:
         self._meter = meter
@@ -276,6 +283,8 @@ class InProcessLedger:
                 self._open[reservation_id] = (held[0], actual)
 
     def end_turn(self, turn_id: str) -> None:
+        if isinstance(self._meter, NoSpendMeter):
+            return  # no recording meter will ever take the turn over: keep its spend
         with self._lock:
             self._open = {k: v for k, v in self._open.items() if v[0] != turn_id}
 
@@ -366,7 +375,7 @@ class RoutingLLM:
         gate: MaskingGate | None = None,
         allow_cloud: bool = True,
         cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
-        meter: SpendMeter | SpendLedger | None = None,
+        meter: SpendMeter | SpendLedger,
         reserve_completion_tokens: int = RESERVE_COMPLETION_TOKENS,
     ) -> None:
         self._all_routes = tuple(routes)
@@ -375,11 +384,11 @@ class RoutingLLM:
         self._cap = Decimal(cap_usd)
         self._estimator = cost_estimator
         self._reply_tokens = reserve_completion_tokens
-        self._has_meter = meter is not None and not isinstance(meter, NoSpendMeter)
+        self._has_meter = not isinstance(meter, NoSpendMeter)
         self._ledger: SpendLedger = (
             meter  # type: ignore[assignment]
-            if meter is not None and hasattr(meter, "reserve") and hasattr(meter, "settle")
-            else InProcessLedger(meter or NoSpendMeter())
+            if hasattr(meter, "reserve") and hasattr(meter, "settle")
+            else InProcessLedger(meter)
         )
         self._turn_id = uuid.uuid4().hex
         if allow_cloud:
@@ -389,13 +398,20 @@ class RoutingLLM:
 
     @classmethod
     def single(
-        cls, port: LLMPort, name: str = "default", *, cost_estimator: CostEstimator | None = None
+        cls,
+        port: LLMPort,
+        name: str = "default",
+        *,
+        cost_estimator: CostEstimator | None = None,
+        meter: SpendMeter | SpendLedger | None = None,
     ) -> RoutingLLM:
         """One cloud-tier route over `port` (tests, and callers with no settings).
-        With no estimator given it is charged the flat dearest rate."""
+        With no estimator given it is charged the flat dearest rate. With no meter
+        it keeps its own spend in memory (`NoSpendMeter`)."""
         return cls(
             [ModelRoute(name, RouteTier.PRIMARY, name, port)],
             cost_estimator=cost_estimator or FlatRateEstimator(),
+            meter=meter or NoSpendMeter(),
         )
 
     def with_gate(self, gate: MaskingGate) -> RoutingLLM:
@@ -481,7 +497,7 @@ class RoutingLLM:
                 completion = route.port.complete(messages, tools)
             except FALLBACK_ERRORS as exc:
                 failure = exc
-                if reservation is not None and not isinstance(exc, MAY_HAVE_BEEN_BILLED):
+                if reservation is not None and _refused_by_the_gateway(exc):
                     self._ledger.settle(reservation, Decimal(0))
                 logger.warning("model route %s failed: %s", route.name, type(exc).__name__)
                 continue

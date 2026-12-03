@@ -185,5 +185,6 @@ def test_long_replies_cannot_take_two_concurrent_turns_past_the_cap(tmp_path: Pa
         t.join()
 
     assert meter.month_to_date_usd() <= Decimal("5.00")
-    assert pricing.cost_for("openai/gpt-6.1-sol", 20, 60_000)[0] > Decimal("0.5")  # the probe is real
+    probe = pricing.cost_for("openai/gpt-6.1-sol", 20, 60_000)[0]
+    assert probe is not None and probe > Decimal("0.5")  # the probe is real
     engine.dispose()

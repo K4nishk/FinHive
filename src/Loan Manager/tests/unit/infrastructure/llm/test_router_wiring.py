@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from loan_manager.application.agent.llm_port import Completion, LLMConfigError, Usage
-from loan_manager.application.agent.llm_router import RouteTier, UnpricedModelError
+from loan_manager.application.agent.llm_router import NoSpendMeter, RouteTier, UnpricedModelError
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
 from loan_manager.application.interfaces.turn_recorder import TurnRecord
 from loan_manager.config import SETTINGS_FILE
@@ -110,7 +110,9 @@ def test_a_missing_llm_block_is_a_config_error(tmp_path: Path) -> None:
 def test_the_factory_builds_enabled_routes_in_settings_order_and_skips_the_home_box() -> None:
     recorder = Recorder()
 
-    router = build_router(RouterSettings(routes=default_routes()), BASE, client_factory=recorder)
+    router = build_router(
+        RouterSettings(routes=default_routes()), BASE, NoSpendMeter(), client_factory=recorder
+    )
 
     assert [(r.name, r.tier) for r in router._all_routes] == [
         ("openrouter-luna", RouteTier.PRIMARY), ("openrouter-sol", RouteTier.STEP_UP),
@@ -122,7 +124,8 @@ def test_allow_cloud_off_builds_no_cloud_client_and_needs_no_key() -> None:
     recorder = Recorder()
 
     router = build_router(
-        RouterSettings(allow_cloud=False, routes=default_routes()), BASE, client_factory=recorder
+        RouterSettings(allow_cloud=False, routes=default_routes()), BASE, NoSpendMeter(),
+        client_factory=recorder,
     )
 
     assert router._all_routes == () and recorder.built == []
@@ -133,7 +136,10 @@ def test_an_enabled_local_route_is_built_without_a_key() -> None:
     routes = tuple(r.model_copy(update={"enabled": True}) if r.tier is RouteTier.LOCAL else r
                    for r in default_routes())
 
-    build_router(RouterSettings(allow_cloud=False, routes=routes), BASE, client_factory=recorder)
+    build_router(
+        RouterSettings(allow_cloud=False, routes=routes), BASE, NoSpendMeter(),
+        client_factory=recorder,
+    )
 
     assert recorder.built == [("local", "local-no-key")]
 
@@ -143,7 +149,7 @@ def test_a_cloud_route_without_a_key_name_is_a_config_error() -> None:
                    for r in default_routes())
 
     with pytest.raises(LLMConfigError):
-        build_router(RouterSettings(routes=routes), BASE, client_factory=Recorder())
+        build_router(RouterSettings(routes=routes), BASE, NoSpendMeter(), client_factory=Recorder())
 
 
 # ── prices ─────────────────────────────────────────────────────────────────
@@ -220,7 +226,7 @@ def test_a_cloud_route_with_no_configured_price_fails_the_build_before_any_clien
                    else r for r in default_routes())
 
     with pytest.raises(UnpricedModelError):
-        build_router(RouterSettings(routes=routes), BASE, client_factory=recorder)
+        build_router(RouterSettings(routes=routes), BASE, NoSpendMeter(), client_factory=recorder)
 
     assert recorder.built == []
 
@@ -233,7 +239,7 @@ def test_a_disabled_or_local_route_needs_no_price() -> None:
     )
 
     router = build_router(
-        RouterSettings(routes=routes), BASE, client_factory=lambda s, **k: object()
+        RouterSettings(routes=routes), BASE, NoSpendMeter(), client_factory=lambda s, **k: object()
     )
 
     assert router._all_routes == ()  # the home box is off too: nothing to price
@@ -245,7 +251,8 @@ def test_a_built_router_charges_an_unreported_cost_at_the_models_price() -> None
             return Completion("ok", (), "stop", "m", Usage(1_000_000, 100_000, 1.0, None, None))
 
     router = build_router(
-        RouterSettings(routes=default_routes()), BASE, client_factory=lambda s, **k: Port()
+        RouterSettings(routes=default_routes()), BASE, NoSpendMeter(),
+        client_factory=lambda s, **k: Port(),
     )
 
     routed = router.complete([{"role": "user", "content": "hi"}])
@@ -266,3 +273,12 @@ def test_a_turn_of_one_cloud_and_one_local_call_records_the_cloud_cost(factory) 
     SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(record)
 
     assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal("1.50")
+
+
+# ── #85 review fix S2: no router without a spend meter ─────────────────────
+
+
+def test_a_router_cannot_be_built_without_a_spend_meter() -> None:
+    """Finding S2: `meter=None` gave a router with no cap across turns."""
+    with pytest.raises(TypeError):
+        build_router(RouterSettings(routes=default_routes()), BASE, client_factory=Recorder())  # type: ignore[call-arg]

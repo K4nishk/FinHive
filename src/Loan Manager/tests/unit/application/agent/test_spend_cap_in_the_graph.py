@@ -275,6 +275,7 @@ def test_a_real_turn_is_one_entry_across_its_ledger_rows_and_its_recorded_row(
     from loan_manager.application.agent.llm_router import ModelRoute, RouteTier, RoutingLLM
     from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
     from loan_manager.infrastructure.database.models import Base, SpendLedgerModel
+    from loan_manager.infrastructure.database.session import configure_sqlite_transactions
     from loan_manager.infrastructure.llm.fake import RecordedFakeLLM
     from loan_manager.infrastructure.llm.router_factory import PriceTableEstimator
     from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import (
@@ -287,8 +288,6 @@ def test_a_real_turn_is_one_entry_across_its_ledger_rows_and_its_recorded_row(
     from sqlalchemy.orm import sessionmaker
 
     from .test_run_agent_turn import _settings
-
-    from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 
     engine = configure_sqlite_transactions(create_engine(f"sqlite:///{tmp_path / 'turn.db'}"))
     Base.metadata.create_all(engine)
