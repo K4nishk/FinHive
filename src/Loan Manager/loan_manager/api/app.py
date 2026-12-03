@@ -106,7 +106,14 @@ __all__ = [
 identity_router = APIRouter(prefix=ROUTERS["identity"], tags=["identity"])
 admin_router = APIRouter(prefix=ROUTERS["admin"], tags=["admin"])
 
-_AUTH_ERRORS: dict[int | str, dict[str, Any]] = {401: {"model": Problem}, 403: {"model": Problem}}
+# Descriptions are ours, never `http.HTTPStatus` phrases: Python 3.13 renamed 422 from
+# "Unprocessable Entity" to "Unprocessable Content", and FastAPI copies the phrase into the
+# schema, so the committed snapshot would differ by Python version.
+VALIDATION_FAILED = "Validation failed"
+_AUTH_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": Problem, "description": "Not signed in"},
+    403: {"model": Problem, "description": "Your role cannot do this"},
+}
 
 
 @identity_router.get("", response_model=MeResponse, responses=_AUTH_ERRORS)
@@ -171,7 +178,7 @@ def create_app(
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,  # no /docs/oauth2-redirect outside /api
         lifespan=_lifespan,
-        responses={422: {"model": Problem}},
+        responses={422: {"model": Problem, "description": VALIDATION_FAILED}},
     )
     app.state.container = container
     app.state.metrics = metrics

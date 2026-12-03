@@ -42,34 +42,34 @@
             }
           },
           "422": {
+            "description": "Validation failed",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Unprocessable Entity"
+            }
           },
           "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Unauthorized"
+            }
           },
           "403": {
+            "description": "Your role cannot do this",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Forbidden"
+            }
           }
         }
       }
@@ -94,7 +94,7 @@
             }
           },
           "422": {
-            "description": "Unprocessable Entity",
+            "description": "Validation failed",
             "content": {
               "application/json": {
                 "schema": {

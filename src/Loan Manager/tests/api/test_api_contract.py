@@ -7,6 +7,7 @@ changed without updating tests/api/openapi.json fails here, in the same PR.
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated
@@ -118,3 +119,28 @@ def test_an_unhandled_error_returns_500_with_the_type_name_only():
     assert response.status_code == 500
     assert response.json()["detail"] == "ValueError"
     assert "ravi" not in response.text and "100000" not in response.text
+
+
+def test_the_schema_holds_no_python_version_dependent_status_phrase():
+    """FastAPI copies `http.HTTPStatus(code).phrase` into a response with no description of
+    its own, and Python 3.13 renamed 422 from 'Unprocessable Entity' to 'Unprocessable
+    Content'. Every error response here has a description of ours, so the committed snapshot is
+    the same on every Python (the Windows launcher uses 3.13)."""
+    document = _client().get("/api/openapi.json").json()
+    assert "HTTPValidationError" not in document["components"]["schemas"]
+    seen = 0
+    for path, item in document["paths"].items():
+        for method, operation in item.items():
+            for code, response in operation["responses"].items():
+                if not code.isdigit() or int(code) < 400:
+                    continue
+                seen += 1
+                phrases = {
+                    HTTPStatus(int(code)).phrase,
+                    "Unprocessable Entity",
+                    "Unprocessable Content",
+                }
+                assert response["description"] not in phrases, (
+                    f"{method.upper()} {path} {code}: the description is a standard-library phrase"
+                )
+    assert seen >= 4  # the 401, 403 and 422 of /api/me, the 422 of health
