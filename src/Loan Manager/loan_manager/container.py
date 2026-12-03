@@ -234,6 +234,36 @@ class Container:
         except Exception as exc:  # noqa: BLE001
             log.warning("metrics not started: %s", type(exc).__name__)
 
+    def shutdown(self) -> None:
+        """Stop the background work, then release the ledger. Call once when the app or the
+        API ends, and in every test that built a Container.
+
+        THE ORDER IS THE POINT: the metrics writer commits on the ledger's engine from its own
+        thread, so it is closed and joined BEFORE the engine is disposed. If the writer will
+        not stop in time, the engine is left alone (a leaked connection is harmless; a
+        disposed one under a live commit crashes SQLite). Safe to call twice. Never raises."""
+        import logging
+
+        from loan_manager.application.health_metrics import uninstall_use_case_timing
+
+        log = logging.getLogger(__name__)
+        store = getattr(self, "_metrics_store_instance", None)
+        stopped = True
+        try:
+            if store is not None and hasattr(store, "close"):
+                stopped = store.close()
+            uninstall_use_case_timing()
+        except Exception as exc:  # noqa: BLE001
+            stopped = False
+            log.warning("metrics not stopped cleanly: %s", type(exc).__name__)
+        if not stopped:
+            log.warning("metrics writer still running: the ledger engine is left open")
+            return
+        try:
+            DatabaseSession.get_engine().dispose()
+        except Exception as exc:  # noqa: BLE001 - no engine, or already gone
+            log.debug("engine not disposed: %s", type(exc).__name__)
+
     def get_health_snapshot(self):
         """The Health view's use case."""
         from loan_manager.application.use_cases.health.get_health_snapshot import (

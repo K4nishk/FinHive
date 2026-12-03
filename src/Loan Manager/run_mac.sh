@@ -77,12 +77,25 @@ fi
 # Run the application
 cd "$APP_DIR"
 
+# --api (decision Q9): serve the HTTP API on this machine instead of opening the desktop.
+# It binds the loopback address 127.0.0.1 only, never every interface. Combine it with `demo` / `demo-reset` to serve the
+# demo ledger. The default launch (no --api) is unchanged.
+API_MODE=0
+for arg in "$@"; do
+    if [ "$arg" = "--api" ]; then
+        API_MODE=1
+    fi
+done
+
 # Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-loan ledger
 # outside data/ on first use and launches on it; `demo-reset` reseeds it. Uses
 # this launcher's venv python, so nothing needs activating by hand and
 # `python` vs `python3` never matters (F-003). Override the location with
 # FINHIVE_DEMO_DB. Without an argument the app opens your real ledger.
 MODE="${1:-}"
+if [ "$MODE" = "--api" ]; then
+    MODE="${2:-}"  # `--api demo` serves the demo ledger
+fi
 if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     DEMO_DB="${FINHIVE_DEMO_DB:-$HOME/finhive-demo/demo.db}"
     mkdir -p "$(dirname "$DEMO_DB")"
@@ -95,6 +108,13 @@ if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     fi
     export FINHIVE_DB_PATH="$DEMO_DB"
     echo "Using the demo ledger: $FINHIVE_DB_PATH"
+fi
+
+if [ "$API_MODE" = "1" ]; then
+    # --no-access-log: uvicorn's access log prints each URL with its query string, and a
+    # query can carry a borrower name. Errors and start-up still log.
+    echo "Starting the Loan Manager API on http://127.0.0.1:8765 (Ctrl+C to stop)..."
+    exec python -m uvicorn loan_manager.api.app:app --host 127.0.0.1 --port 8765 --no-access-log
 fi
 
 echo "Starting Loan Manager..."

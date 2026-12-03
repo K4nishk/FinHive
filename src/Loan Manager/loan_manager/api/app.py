@@ -1,37 +1,57 @@
-"""Wave 0 contract: the shape of the FastAPI service.
+"""The FastAPI service: `uvicorn loan_manager.api.app:app --host 127.0.0.1 --port 8765`.
 
-Target path: src/Loan Manager/loan_manager/api/  (app.py, deps.py, errors.py, models/common.py)
-Built by: the wave 2 platform lane (KCH-102, 104, 120, 121). Fixed now so lanes D and E
-and every wave 3 lane write routers, models and tests against the same names.
+Wave 0 fixed the shape (contracts/api_app.py); wave 2 lane P (KCH-102, KCH-120) made it a
+service that starts, refuses bad input safely and measures itself:
 
-The API is a presentation layer, next to PySide6. A route parses the request,
-calls a use case that already exists, and maps its DTO to a response model.
-No business rule lives in a route. Conventions: API_CONVENTIONS.md.
+- `app` is a module-level object. Importing this module opens no ledger, reads no key and
+  touches no disk; the Container and the services are built in the lifespan (`lifecycle.py`),
+  which upgrades the ledger first and stops start-up if that fails.
+- Errors are problem+json (`errors.py`); headers, unhandled errors and per-endpoint metrics
+  come from one middleware (`middleware.py`); list paging uses `paging.CursorCodec`.
+- Routers: a module `loan_manager/api/routers/<service>.py` exports `router`; the lane adds one
+  import and one line to `service_routers()` below, and `app` serves it.
 
-Run, local phase (the launcher starts it):
-    uvicorn loan_manager.api.app:app --host 127.0.0.1 --port 8765
+The API is a presentation layer, next to PySide6. A route parses the request, calls a use
+case that already exists, and maps its DTO to a response model. No business rule lives in a
+route. Conventions: wave-0/API_CONVENTIONS.md.
+
 Hosted phase (later): a Vercel Python entry point, api/index.py, re-exports `app`.
 """
+
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Annotated, Any, Generic, Optional, TypeVar
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, Header, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, FastAPI, Request
 
-from loan_manager.application.interfaces.identity import (
-    ForbiddenError,
-    IdentityError,
-    InvalidCredentialsError,
-    InvalidTokenError,
-    NoMembershipError,
-    Principal,
-    Role,
-    TokenExpiredError,
-    require,
+from loan_manager.api.deps import (
+    BookkeeperDep,
+    ContainerDep,
+    CursorsDep,
+    OwnerDep,
+    PrincipalDep,
+    get_container,
+    get_cursors,
+    get_principal,
+    require_role,
 )
+from loan_manager.api.errors import (
+    InvalidCursorError,
+    install_error_handlers,
+    problem_response,
+)
+from loan_manager.api.lifecycle import StartupError, start_runtime, stop_runtime
+from loan_manager.api.middleware import ApiPlatformMiddleware
+from loan_manager.api.models.common import (
+    FieldProblem,
+    HealthResponse,
+    MeResponse,
+    Page,
+    Problem,
+)
+from loan_manager.api.paging import CursorCodec, RequestCursors
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -51,133 +71,49 @@ ROUTERS: dict[str, str] = {
     "agent": "/api/agent",
 }
 
-T = TypeVar("T")
+__all__ = [
+    "API_VERSION",
+    "LOCAL_HOST",
+    "LOCAL_PORT",
+    "ROUTERS",
+    "BookkeeperDep",
+    "ContainerDep",
+    "CursorCodec",
+    "CursorsDep",
+    "RequestCursors",
+    "FieldProblem",
+    "HealthResponse",
+    "InvalidCursorError",
+    "MeResponse",
+    "OwnerDep",
+    "Page",
+    "PrincipalDep",
+    "Problem",
+    "StartupError",
+    "app",
+    "create_app",
+    "service_routers",
+    "get_container",
+    "get_cursors",
+    "get_principal",
+    "problem_response",
+    "require_role",
+]
 
 
-# --- shared response models -----------------------------------------------------
-
-
-class Problem(BaseModel):
-    """Every error body (RFC 9457, application/problem+json). `code` is stable and
-    is what clients branch on. `detail` never holds a name, a group or an amount."""
-
-    type: str = "about:blank"
-    title: str
-    status: int
-    code: str
-    detail: Optional[str] = None
-
-
-class MeResponse(BaseModel):
-    user_id: str
-    org_id: str
-    org_name: str
-    role: Role
-    features: list[str] = Field(default_factory=list)
-
-
-class Page(BaseModel, Generic[T]):
-    """Every list response. Cursor paging (ARB design decision 05)."""
-
-    items: list[T]
-    total: Optional[int] = None
-    next_cursor: Optional[str] = None
-
-
-class HealthResponse(BaseModel):
-    status: str  # "ok"
-    version: str
-    recovery_pending: bool = False
-
-
-# --- dependencies -----------------------------------------------------------------
-
-
-def get_container(request: Request) -> Any:
-    """The desktop's DI Container, put on app.state by create_app."""
-    return request.app.state.container
-
-
-ContainerDep = Annotated[Any, Depends(get_container)]
-
-
-def get_principal(
-    container: ContainerDep,
-    authorization: Annotated[str | None, Header()] = None,
-) -> Principal:
-    """Bearer token -> IdentityProvider.verify -> MembershipRepository.for_user -> Principal."""
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise InvalidTokenError("missing bearer token")
-    identity = container.identity_provider().verify(authorization[7:].strip())
-    membership = container.memberships().for_user(identity.user_id)
-    if membership is None or not membership.active:
-        raise NoMembershipError(identity.user_id)
-    return Principal(
-        user_id=identity.user_id,
-        email=identity.email,
-        org_id=membership.org_id,
-        org_name=membership.org_name,
-        role=membership.role,
-    )
-
-
-PrincipalDep = Annotated[Principal, Depends(get_principal)]
-
-
-def require_role(minimum: Role) -> Callable[..., Principal]:
-    """Route dependency, used as `Annotated[Principal, Depends(require_role(Role.OWNER))]`."""
-
-    def dependency(principal: PrincipalDep) -> Principal:
-        require(principal, minimum)
-        return principal
-
-    return dependency
-
-
-OwnerDep = Annotated[Principal, Depends(require_role(Role.OWNER))]
-BookkeeperDep = Annotated[Principal, Depends(require_role(Role.BOOKKEEPER))]
-
-
-# --- errors -------------------------------------------------------------------------
-
-_IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
-    InvalidCredentialsError: (401, "invalid_credentials", "Email or password is wrong"),
-    TokenExpiredError: (401, "token_expired", "Session expired"),
-    InvalidTokenError: (401, "invalid_token", "Not signed in"),
-    NoMembershipError: (403, "no_membership", "No access to this organisation"),
-    ForbiddenError: (403, "forbidden", "Your role cannot do this"),
-}
-
-
-def problem_response(status: int, code: str, title: str, detail: str | None = None) -> JSONResponse:
-    body = Problem(title=title, status=status, code=code, detail=detail)
-    return JSONResponse(
-        status_code=status,
-        content=body.model_dump(),
-        media_type="application/problem+json",
-    )
-
-
-def _identity_handler(_request: Request, exc: Exception) -> JSONResponse:
-    for error_type in type(exc).__mro__:
-        if error_type in _IDENTITY_ERRORS:
-            status, code, title = _IDENTITY_ERRORS[error_type]
-            return problem_response(status, code, title)
-    return problem_response(401, "invalid_token", "Not signed in")
-
-
-def _unhandled_handler(_request: Request, exc: Exception) -> JSONResponse:
-    # Type name only: str(exc) can carry names or amounts (FinHive data rule).
-    return problem_response(500, "internal_error", "Something went wrong", type(exc).__name__)
-
-
-# --- the app ------------------------------------------------------------------------
+# --- routes ---------------------------------------------------------------------------
 
 identity_router = APIRouter(prefix=ROUTERS["identity"], tags=["identity"])
 admin_router = APIRouter(prefix=ROUTERS["admin"], tags=["admin"])
 
-
-_AUTH_ERRORS: dict[int | str, dict[str, Any]] = {401: {"model": Problem}, 403: {"model": Problem}}
+# Descriptions are ours, never `http.HTTPStatus` phrases: Python 3.13 renamed 422 from
+# "Unprocessable Entity" to "Unprocessable Content", and FastAPI copies the phrase into the
+# schema, so the committed snapshot would differ by Python version.
+VALIDATION_FAILED = "Validation failed"
+_AUTH_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": Problem, "description": "Not signed in"},
+    403: {"model": Problem, "description": "Your role cannot do this"},
+}
 
 
 @identity_router.get("", response_model=MeResponse, responses=_AUTH_ERRORS)
@@ -191,24 +127,72 @@ def read_me(principal: PrincipalDep) -> MeResponse:
 
 
 @admin_router.get("/health", response_model=HealthResponse)
-def read_health() -> HealthResponse:
+def read_health(request: Request) -> HealthResponse:
     """No sign-in needed: the desktop polls it to know the API is up."""
-    return HealthResponse(status="ok", version=API_VERSION)
+    # recovery_pending: the start-up check for an interrupted approval (approval_recovery.tmp)
+    pending = bool(getattr(request.app.state, "recovery_pending", False))
+    return HealthResponse(status="ok", version=API_VERSION, recovery_pending=pending)
 
 
-def create_app(container: Any, extra_routers: tuple[APIRouter, ...] = ()) -> FastAPI:
+# --- the app ----------------------------------------------------------------------------
+
+
+def service_routers() -> tuple[APIRouter, ...]:
+    """The routers of the services behind `app`, in `ROUTERS` order. Wave 2b and 3 lanes add
+    theirs here, one import and one line each: the router modules are listed in the code
+    on purpose, so a file dropped into `routers/` is never served by accident (supply-chain
+    rule: no dynamic imports)."""
+    return ()
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start-up work, for an app that was given no Container. A Container passed to
+    `create_app` is the caller's (a test's): it is used as it is."""
+    owns_container = app.state.container is None
+    if owns_container:
+        app.state.container = start_runtime(app)  # raises StartupError: nothing serves
+    try:
+        yield
+    finally:
+        if owns_container:
+            container, app.state.container = app.state.container, None
+            stop_runtime(app, container)
+
+
+def create_app(
+    container: Any = None,
+    extra_routers: tuple[APIRouter, ...] = (),
+    *,
+    metrics: Any = None,
+    cursor_key: bytes | None = None,
+) -> FastAPI:
+    """Build the app. With no `container`, the lifespan builds the real one on start-up.
+    `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
+    it from the real Container. `cursor_key` is for tests; by default a fresh key per app."""
     app = FastAPI(
         title="FinHive Loan Manager API",
         version=API_VERSION,
         openapi_url="/api/openapi.json",
         docs_url="/api/docs",
         redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,  # no /docs/oauth2-redirect outside /api
+        lifespan=_lifespan,
+        responses={422: {"model": Problem, "description": VALIDATION_FAILED}},
     )
     app.state.container = container
-    app.add_exception_handler(IdentityError, _identity_handler)
-    app.add_exception_handler(Exception, _unhandled_handler)
+    app.state.metrics = metrics
+    app.state.recovery_pending = False
+    app.state.cursor_codec = CursorCodec(cursor_key)
+    install_error_handlers(app)
+    app.add_middleware(ApiPlatformMiddleware)
     app.include_router(identity_router)
     app.include_router(admin_router)
     for router in extra_routers:
         app.include_router(router)
     return app
+
+
+# `uvicorn loan_manager.api.app:app`. Built with no Container: importing this module opens
+# nothing; the lifespan does the work.
+app = create_app(extra_routers=service_routers())

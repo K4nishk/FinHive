@@ -286,7 +286,8 @@ def test_a_locked_ledger_does_not_slow_a_timed_call(tmp_path: Path) -> None:
     store.flush()
     with sessionmaker(bind=engine)() as s:
         assert s.query(MetricsEventModel).count() == 5
-    engine.dispose()
+    assert store.close()  # the writer first ...
+    engine.dispose()  # ... then the engine
 
 
 def test_a_full_queue_drops_and_counts(tmp_path: Path) -> None:
@@ -306,7 +307,8 @@ def test_a_full_queue_drops_and_counts(tmp_path: Path) -> None:
     assert store.dropped_count >= 6
     gate.set()
     store.flush()
-    engine.dispose()
+    assert store.close()  # the writer first ...
+    engine.dispose()  # ... then the engine
 
 
 def test_a_second_prune_during_the_first_cannot_fold_the_same_rows_again(tmp_path: Path) -> None:

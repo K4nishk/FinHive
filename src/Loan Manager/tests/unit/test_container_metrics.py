@@ -4,7 +4,7 @@ recorder; get_health_snapshot reads them back."""
 from __future__ import annotations
 
 import pytest
-from loan_manager.application.health_metrics import TurnMetricsRecorder, uninstall_use_case_timing
+from loan_manager.application.health_metrics import TurnMetricsRecorder
 from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
 from loan_manager.container import Container
 from loan_manager.infrastructure.database.models import MetricsEventModel
@@ -18,8 +18,7 @@ def container(tmp_path):
     DatabaseSession.initialize(tmp_path / "m.db")
     c = Container()
     yield c
-    uninstall_use_case_timing()
-    DatabaseSession.get_engine().dispose()
+    c.shutdown()  # closes the metrics writer, uninstalls the timing, THEN disposes the engine
     DatabaseSession._engine, DatabaseSession._SessionLocal = saved
 
 

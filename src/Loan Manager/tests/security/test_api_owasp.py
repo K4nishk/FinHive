@@ -9,8 +9,9 @@ here come in two parts:
   expects it to be flagged, which proves the guard will fail the day a real route
   appears without its control.
 
-Gaps the tests found are strict xfails named `test_gap_...`: they stay green now
-and turn red the day the gap is closed, so the xfail gets removed with the fix.
+Gaps the tests find are strict xfails named `test_gap_...`: they stay green while the gap is
+open and turn red the day it is closed, so the xfail gets removed with the fix. The five found
+by lane K were closed by lane P (wave 2): they are plain tests now, in the API8 block.
 """
 
 import inspect
@@ -885,48 +886,30 @@ def test_a_hosted_entry_point_needs_a_way_to_turn_the_docs_off():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP (API8): the documented uvicorn target "
-    "`loan_manager.api.app:app` does not exist; app.py only has create_app",
-)
-def test_gap_the_documented_uvicorn_target_exists():
+def test_the_documented_uvicorn_target_exists():
     assert hasattr(api_app, "app")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP (API8, API9): FastAPI mounts the unused Swagger "
-    "OAuth redirect at /docs/oauth2-redirect, outside /api and outside the OpenAPI "
-    "snapshot; pass swagger_ui_oauth2_redirect_url=None to create_app",
-)
-def test_gap_every_route_lives_under_api(stack):
+def test_every_route_lives_under_api(stack):
     app = stack.client().app
     paths = g.other_route_paths(app) | {r.path_format for r in g.api_routes(app)}
     outside = sorted(p for p in paths if not p.startswith("/api/"))
     assert outside == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP (API8): an unknown route and a wrong method return "
-    "FastAPI's default {'detail': ...} as application/json, not problem+json "
-    "(API_CONVENTIONS rule 11)",
-)
-def test_gap_unknown_route_and_wrong_method_are_problem_json(stack):
+def test_unknown_route_and_wrong_method_are_problem_json(stack):
     client = stack.client()
-    for got in (client.get("/api/nope"), client.post("/api/me", headers=stack.auth(Role.VIEWER))):
+    cases = (
+        (client.get("/api/nope"), 404, "not_found"),
+        (client.post("/api/me", headers=stack.auth(Role.VIEWER)), 405, "method_not_allowed"),
+    )
+    for got, status, code in cases:
         assert got.headers["content-type"].startswith("application/problem+json")
         assert {"code", "status", "title"} <= set(got.json())
+        assert (got.status_code, got.json()["code"]) == (status, code)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP (API8, rule 13): a 422 validation error is FastAPI's "
-    "default body, which echoes the rejected input back (names and amounts could "
-    "be in it) and is not problem+json; no RequestValidationError handler exists",
-)
-def test_gap_a_validation_error_never_echoes_the_input(stack):
+def test_a_validation_error_never_echoes_the_input(stack):
     def build(router: APIRouter):
         @router.get("/typed")
         def typed(p: _principal(Role.VIEWER), amount: int = 0) -> dict:
@@ -936,17 +919,14 @@ def test_gap_a_validation_error_never_echoes_the_input(stack):
         f"{PROBE}/typed", params={"amount": "Ravi Sharma 100000"}, headers=stack.auth(Role.VIEWER)
     )
     assert got.status_code == 422
-    assert "Ravi Sharma" not in got.text
+    assert "Ravi Sharma" not in got.text and "100000" not in got.text
     assert got.headers["content-type"].startswith("application/problem+json")
     assert got.json()["code"] == "validation_failed"
+    # it names WHERE (the field) and WHY (a stable type), never WHAT was sent
+    assert got.json()["errors"] == [{"loc": ["query", "amount"], "code": "int_parsing"}]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP (API8): responses carry no X-Content-Type-Options: "
-    "nosniff and no Cache-Control: no-store (identity data on /api/me)",
-)
-def test_gap_json_responses_carry_nosniff_and_authenticated_ones_no_store(stack):
+def test_json_responses_carry_nosniff_and_authenticated_ones_no_store(stack):
     got = stack.client().get("/api/me", headers=stack.auth(Role.VIEWER))
     assert got.headers.get("x-content-type-options") == "nosniff"
     assert "no-store" in got.headers.get("cache-control", "")
