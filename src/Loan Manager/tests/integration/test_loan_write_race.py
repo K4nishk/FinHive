@@ -10,12 +10,15 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO
+from loan_manager.application.dtos.loan_dto import LoanCreateDTO, LoanUpdateDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
 from loan_manager.application.use_cases.data.import_loans import ImportLoans
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
+from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
+from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.models import Base
@@ -141,9 +144,12 @@ def test_an_approved_overwrite_replaces_exactly_the_named_loan(two_writers):
     with factory_a() as uow:
         original_id = uow.loans.get_by_reference_id("2026_01_001").id
 
-    result = seed.commit(SpreadsheetSource(
+    again = SpreadsheetSource(
         "again.csv", b"borrower_name,amount,reference_id\nrewritten,999,2026_01_001\n",
-    ), overwrite_existing=True)
+    )
+    preview = seed.preview(again)
+    assert preview.overwrite_ids == {"2026_01_001": original_id}
+    result = seed.commit(again, approved_overwrites=preview.overwrite_ids)
 
     assert (result.inserted, result.updated) == (0, 1)
     assert _ledger(factory_a) == {
@@ -166,3 +172,128 @@ def test_a_plain_import_never_replaces_a_loan_when_overwrite_is_off(two_writers)
 
     assert (result.inserted, result.updated, result.skipped) == (0, 0, 1)
     assert _ledger(factory_a) == {"2026_01_001": ("one", 100)}
+
+
+# --- the import changes only what the owner saw in the preview (#83 review B1) ---
+
+_HEAD = b"borrower_name,amount,reference_id\n"
+
+
+def _import_uc(factory) -> ImportLoans:
+    return ImportLoans(factory, CsvImportService(), clock=FixedClock(TODAY))
+
+
+def test_a_loan_created_after_the_preview_is_never_replaced_by_the_commit(two_writers):
+    """The preview called 2026_01_001 new. While the dialog was open another
+    writer created a loan under it. Import must refuse, not overwrite."""
+    factory_a, factory_b = two_writers
+    source = SpreadsheetSource("in.csv", _HEAD + b"imported,222,2026_01_001\n")
+    preview = _import_uc(factory_a).preview(source)
+    assert (preview.total_new, preview.total_overwrite, preview.overwrite_ids) == (1, 0, {})
+    _create(factory_b).execute(_dto("api-loan", 111))
+
+    result = _import_uc(factory_a).commit(source, approved_overwrites=preview.overwrite_ids)
+
+    assert _ledger(factory_a) == {"2026_01_001": ("api-loan", 111)}
+    assert result.rolled_back is True
+    assert (result.inserted, result.updated) == (0, 0)
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+    assert "preview" in result.errors[0]
+
+
+def test_a_clash_inside_one_multi_row_commit_undoes_every_row(two_writers):
+    """Row 2's id was free for the preview. Another writer takes it after the
+    commit's first read. Row 2 then finds a loan it was never approved to
+    replace, and row 1, already written, is undone with it."""
+    factory_a, factory_b = two_writers
+    source = SpreadsheetSource(
+        "in.csv", _HEAD + b"row1,555,2026_01_005\nimported,222,2026_01_001\n"
+    )
+    preview = _import_uc(factory_a).preview(source)
+    assert preview.overwrite_ids == {}
+    taker = lambda: _create(factory_b).execute(_dto("taker", 111))  # noqa: E731
+
+    result = _import_uc(_after_first_read(factory_a, taker)).commit(
+        source, approved_overwrites=preview.overwrite_ids
+    )
+
+    assert _ledger(factory_a) == {"2026_01_001": ("taker", 111)}
+    assert result.rolled_back is True
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+
+
+def _seed_two(factory):
+    _import_uc(factory).commit(SpreadsheetSource(
+        "seed.csv", _HEAD + b"one,100,2026_01_001\ntwo,200,2026_01_002\n",
+    ))
+
+
+def test_an_approved_loan_that_is_gone_at_commit_fails_the_whole_import(two_writers):
+    factory_a, factory_b = two_writers
+    _seed_two(factory_a)
+    source = SpreadsheetSource(
+        "in.csv", _HEAD + b"fresh,5,2026_01_005\nrewritten,999,2026_01_001\n"
+    )
+    preview = _import_uc(factory_a).preview(source)
+    assert set(preview.overwrite_ids) == {"2026_01_001"}
+    DeleteLoan(factory_b).execute("2026_01_001")
+
+    result = _import_uc(factory_a).commit(source, approved_overwrites=preview.overwrite_ids)
+
+    assert _ledger(factory_a) == {"2026_01_002": ("two", 200)}
+    assert result.rolled_back is True
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+
+
+def test_an_approved_id_that_now_names_another_loan_fails_the_whole_import(two_writers):
+    """The owner approved replacing 2026_01_002 (database id 2). Before the
+    commit that loan and 001 were deleted and 002 was created again: same
+    reference id, different database id. It is not the loan the owner saw."""
+    factory_a, factory_b = two_writers
+    _seed_two(factory_a)
+    source = SpreadsheetSource("in.csv", _HEAD + b"rewritten,999,2026_01_002\n")
+    preview = _import_uc(factory_a).preview(source)
+    approved_id = preview.overwrite_ids["2026_01_002"]
+    DeleteLoan(factory_b).execute("2026_01_002")
+    DeleteLoan(factory_b).execute("2026_01_001")
+    _import_uc(factory_b).commit(SpreadsheetSource("again.csv", _HEAD + b"newer,333,2026_01_002\n"))
+    with factory_b() as uow:
+        assert uow.loans.get_by_reference_id("2026_01_002").id != approved_id
+
+    result = _import_uc(factory_a).commit(source, approved_overwrites=preview.overwrite_ids)
+
+    assert _ledger(factory_a) == {"2026_01_002": ("newer", 333)}
+    assert result.rolled_back is True
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+
+
+def test_a_commit_with_nothing_approved_refuses_to_overwrite_an_existing_loan(two_writers):
+    factory_a, _ = two_writers
+    _seed_two(factory_a)
+
+    result = _import_uc(factory_a).commit(
+        SpreadsheetSource("in.csv", _HEAD + b"rewritten,999,2026_01_001\n")
+    )
+
+    assert _ledger(factory_a) == {"2026_01_001": ("one", 100), "2026_01_002": ("two", 200)}
+    assert result.rolled_back is True
+
+
+# --- an update lands only on the loan that was read (#83 review B2) ---------------
+
+
+def test_an_update_never_lands_on_a_loan_that_reused_the_database_id(two_writers):
+    factory_a, factory_b = two_writers
+    x = _create(factory_b).execute(_dto("x-borrower", 100))
+
+    def rival():
+        DeleteLoan(factory_b).execute(x.reference_id)
+        z = _create(factory_b).execute(_dto("z-borrower", 777))
+        assert z.id == x.id  # SQLite reused the id, which is what this test is about
+
+    with pytest.raises(LoanNotFoundError):
+        UpdateLoan(_after_first_read(factory_a, rival), FixedClock(TODAY)).execute(
+            x.reference_id, LoanUpdateDTO(depositor_name="edited")
+        )
+
+    assert _ledger(factory_a) == {"2026_01_002": ("z-borrower", 777)}

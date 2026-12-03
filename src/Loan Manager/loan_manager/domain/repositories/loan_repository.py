@@ -14,14 +14,18 @@ class DuplicateReferenceIdError(Exception):
 
 
 class LoanNotFoundError(Exception):
-    """An update or replace named a loan that does not exist.
+    """An update or replace named a loan that is gone, or is no longer the
+    loan the caller read.
 
-    Carries the key it was given (a reference id or a database id), never row
-    values.
+    The message is a plain sentence the desktop can show as it is. `key` holds
+    what the caller named (a reference id or a database id) for code and logs,
+    never row values.
     """
 
     def __init__(self, key: object) -> None:
-        super().__init__(str(key))
+        super().__init__(
+            "That loan was changed or removed by someone else. Reload and try again."
+        )
         self.key = key
 
 
@@ -46,11 +50,13 @@ class ILoanRepository(ABC):
 
     @abstractmethod
     def update(self, loan: Loan) -> Loan:
-        """Update the loan whose database id is `loan.id`.
+        """Update the loan stored under `loan.id` and `loan.reference_id`.
 
-        Raises LoanNotFoundError when `loan.id` is None or names no row. The
-        reference id is not a key here: it is written as a plain field and a
-        clash with another loan surfaces as DuplicateReferenceIdError.
+        The reference id is the loan's name and update never changes it. It
+        must match the stored loan along with the id, so a database id that
+        was freed and reused for another loan cannot be written onto. Raises
+        LoanNotFoundError when `loan.id` is None, names no row, or names a row
+        with a different reference id.
         """
         ...
 
@@ -60,7 +66,8 @@ class ILoanRepository(ABC):
 
         The import's owner-approved overwrite. Raises LoanNotFoundError when
         no loan holds `reference_id`, or when `loan.id` is set and is not that
-        loan's id, so a stale approval can never land on another row.
+        loan's id. The caller passes the id the owner approved, so an approval
+        never lands on a loan created after it was given.
         """
         ...
 

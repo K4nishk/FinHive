@@ -39,6 +39,21 @@ class DataUnreadableError(Exception):
         self.detail = detail
 
 
+class LedgerChangedSincePreviewError(Exception):
+    """An import found the loan book different from what the owner approved.
+
+    A row shown as new now has a loan, a row shown as an overwrite now names
+    another loan or none. Nothing was written. Carries the file line only.
+    """
+
+    def __init__(self, line: int) -> None:
+        super().__init__(
+            f"The loan book changed after the preview (line {line}). "
+            "Nothing was imported; preview the file again."
+        )
+        self.line = line
+
+
 class ReferenceIdUnavailableError(Exception):
     """A new loan could not be given a free reference id.
 

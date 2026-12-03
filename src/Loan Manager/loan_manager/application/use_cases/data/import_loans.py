@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -17,6 +17,8 @@ from loan_manager.application.interfaces.spreadsheet import (
     SpreadsheetSource,
 )
 from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.errors import LedgerChangedSincePreviewError
+from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
@@ -77,12 +79,17 @@ class ImportLoans:
         plans = self._plan(parsed)
         new_count = overwrite_count = 0
         overwrite_ids: list[str] = []
+        approved: dict[str, int] = {}
         with self._uow_factory() as uow:
             for plan in plans:
                 if plan.problems:
                     continue
-                if plan.reference_id and uow.loans.get_by_reference_id(plan.reference_id):
+                found = (
+                    uow.loans.get_by_reference_id(plan.reference_id) if plan.reference_id else None
+                )
+                if found:
                     overwrite_count += 1
+                    approved[plan.reference_id] = found.id
                     if len(overwrite_ids) < 10:
                         overwrite_ids.append(plan.reference_id)
                 else:
@@ -93,6 +100,7 @@ class ImportLoans:
             total_new=new_count,
             total_overwrite=overwrite_count,
             sample_overwrite_ids=overwrite_ids,
+            overwrite_ids=approved,
             file_path=source.file_name,
             total_invalid=len(invalid),
             problems=[plan.message() for plan in invalid],
@@ -103,9 +111,28 @@ class ImportLoans:
             note_items=list(parsed.warning_items) + _summarise_note_items(plans),
         )
 
-    def commit(self, source: SpreadsheetSource, overwrite_existing: bool = True) -> ImportResultDTO:
-        """Insert or upsert every row that passed the checks; skip the rest
-        with their reasons. A storage failure rolls back the whole import."""
+    def commit(
+        self,
+        source: SpreadsheetSource,
+        overwrite_existing: bool = True,
+        approved_overwrites: Mapping[str, int] | None = None,
+    ) -> ImportResultDTO:
+        """Insert or overwrite every row that passed the checks; skip the rest
+        with their reasons. A storage failure rolls back the whole import.
+
+        `approved_overwrites` is what the owner was shown: `{reference_id:
+        database id}` for each row the preview called an overwrite (the
+        preview's `overwrite_ids`). Only those loans are replaced, and only
+        while they are still the loans the owner saw. A row shown as new
+        is only ever inserted. If the loan book no longer matches (a new row's
+        id now exists, an approved loan is gone or is another loan), nothing
+        is written. None means nothing was approved. With
+        `overwrite_existing=False` a row whose id exists is skipped.
+
+        (#83: the overwrite used to follow whatever the book held at commit
+        time, so a loan another writer created during the preview was
+        replaced.)"""
+        approved = dict(approved_overwrites or {}) if overwrite_existing else {}
         parsed = self._reader.read(source)
         if parsed.file_error:
             return ImportResultDTO(
@@ -132,25 +159,22 @@ class ImportLoans:
                 if existing and not overwrite_existing:
                     skipped += 1
                     continue
+                if plan.reference_id and not self._matches_approval(
+                    plan.reference_id, existing, approved
+                ):
+                    return self._ledger_changed(uow, plan, len(plans))
                 if plan.reference_id:
                     self._advance_counter(uow, plan.reference_id)
 
                 try:
-                    self._save(uow, plan, existing, today, now)
+                    self._save(uow, plan, existing, today, now, approved)
+                except (LoanNotFoundError, DuplicateReferenceIdError) as exc:
+                    if plan.reference_id is None:  # a minted row that ran out of tries
+                        return self._save_failed(uow, plan, len(plans), exc)
+                    # Another writer got there between the read and the write.
+                    return self._ledger_changed(uow, plan, len(plans))
                 except Exception as exc:  # noqa: BLE001 -- reported, then the whole import is undone
-                    uow.rollback()
-                    # Type name only: str(exc) can carry names or amounts.
-                    message = (
-                        f"Nothing was imported: line {plan.row.line} could not be saved "
-                        f"({type(exc).__name__})."
-                    )
-                    return ImportResultDTO(
-                        inserted=0, updated=0, skipped=len(plans), errors=[message],
-                        error_items=[ImportMessage(
-                            ImportMessageCode.ROW_SAVE_FAILED, message, plan.row.line, None,
-                        )],
-                        rolled_back=True,
-                    )
+                    return self._save_failed(uow, plan, len(plans), exc)
                 if existing:
                     updated += 1
                 else:
@@ -163,6 +187,42 @@ class ImportLoans:
         )
 
     # --- helpers ------------------------------------------------------------
+
+    @staticmethod
+    def _matches_approval(ref_id: str, existing, approved: Mapping[str, int]) -> bool:
+        """A row named by id is inserted when the owner saw it as new and
+        replaces a loan only when that is the loan the owner saw."""
+        if existing is None:
+            return ref_id not in approved
+        return approved.get(ref_id) == existing.id
+
+    @staticmethod
+    def _save_failed(uow, plan: _Plan, row_count: int, exc: Exception) -> ImportResultDTO:
+        uow.rollback()
+        # Type name only: str(exc) can carry names or amounts.
+        message = (
+            f"Nothing was imported: line {plan.row.line} could not be saved "
+            f"({type(exc).__name__})."
+        )
+        return ImportResultDTO(
+            inserted=0, updated=0, skipped=row_count, errors=[message],
+            error_items=[ImportMessage(
+                ImportMessageCode.ROW_SAVE_FAILED, message, plan.row.line, None,
+            )],
+            rolled_back=True,
+        )
+
+    @staticmethod
+    def _ledger_changed(uow, plan: _Plan, row_count: int) -> ImportResultDTO:
+        uow.rollback()
+        message = str(LedgerChangedSincePreviewError(plan.row.line))
+        return ImportResultDTO(
+            inserted=0, updated=0, skipped=row_count, errors=[message],
+            error_items=[ImportMessage(
+                ImportMessageCode.LEDGER_CHANGED, message, plan.row.line, "reference_id",
+            )],
+            rolled_back=True,
+        )
 
     @staticmethod
     def _plan(parsed: ParsedFile) -> list[_Plan]:
@@ -201,7 +261,10 @@ class ImportLoans:
             plans.append(plan)
         return plans
 
-    def _save(self, uow, plan: _Plan, existing, today: date, now: datetime) -> None:
+    def _save(
+        self, uow, plan: _Plan, existing, today: date, now: datetime,
+        approved: Mapping[str, int],
+    ) -> None:
         """Save one row. A row without its own id is minted one; if another
         writer takes that id first, mint the next free one and try again.
 
@@ -212,6 +275,8 @@ class ImportLoans:
         if plan.reference_id:
             loan = self._loan(plan.row.values, plan.reference_id, existing, today, now)
             if existing:
+                # The id the owner approved, not the one read a moment ago.
+                loan.id = approved[plan.reference_id]
                 uow.loans.replace(plan.reference_id, loan)
             else:
                 uow.loans.add(loan)

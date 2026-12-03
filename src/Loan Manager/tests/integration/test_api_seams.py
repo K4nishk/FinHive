@@ -316,7 +316,13 @@ def test_a_real_clash_is_retried_and_earlier_staged_loans_survive(uow_factory):
 
 
 def _clashing_uow(clashes, seen):
-    """A unit of work whose `add` loses the race `clashes` times, then works."""
+    """A unit of work whose `add` loses the race `clashes` times, then works.
+
+    A fake on purpose. On a real SQLite ledger a second real clash cannot
+    happen: the loser keeps the write lock after its first failed INSERT until
+    it commits, so no rival can slip in again. Do not turn this into a
+    real-connection test; it would only ever pass or flake.
+    """
 
     class Flaky(SqlAlchemyUnitOfWork):
         def __init__(self, session):

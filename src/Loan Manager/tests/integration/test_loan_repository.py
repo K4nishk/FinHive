@@ -2,6 +2,7 @@
 from datetime import date, datetime
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.repositories.loan_repository import (
@@ -11,7 +12,10 @@ from loan_manager.domain.repositories.loan_repository import (
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
-from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
+from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
+    SqlAlchemyLoanRepository,
+    loan_entity_to_model,
+)
 
 
 def _make_loan(
@@ -81,11 +85,15 @@ class TestSqlAlchemyLoanRepository:
         assert repo.get_by_reference_id("2026_03_001") is not None
         assert repo.get_by_reference_id("2026_03_002") is not None
 
-    def test_add_refuses_a_loan_that_already_has_a_database_id(self, db_session):
+    def test_add_refuses_any_preset_database_id_and_inserts_nothing(self, db_session):
         repo = SqlAlchemyLoanRepository(db_session)
-        saved = repo.add(_make_loan())
+        ghost = _make_loan("2026_03_001")
+        ghost.id = 4242  # no such row: only the guard can stop the insert
+
         with pytest.raises(ValueError):
-            repo.add(saved)
+            repo.add(ghost)
+
+        assert repo.get_by_reference_id("2026_03_001") is None
 
     def test_update_changes_the_loan_with_that_database_id(self, db_session):
         repo = SqlAlchemyLoanRepository(db_session)
@@ -121,17 +129,48 @@ class TestSqlAlchemyLoanRepository:
             repo.update(_make_loan(borrower_name="intruder"))
         assert repo.get_by_reference_id("2026_03_001").borrower_name == "stored"
 
-    def test_update_never_moves_a_loan_to_another_reference_id(self, db_session):
+    def test_update_never_renames_a_loan_even_to_a_free_reference_id(self, db_session):
         repo = SqlAlchemyLoanRepository(db_session)
         first = repo.add(_make_loan("2026_03_001", borrower_name="first"))
-        repo.add(_make_loan("2026_03_002", borrower_name="second"))
-        first.borrower_name = "changed"
-        first.reference_id = ReferenceId("2026_03_002")
-        repo.update(first)
         db_session.commit()
+        first.borrower_name = "changed"
+        first.reference_id = ReferenceId("2026_03_007")  # free: nothing holds it
 
-        assert repo.get_by_reference_id("2026_03_001").borrower_name == "changed"
-        assert repo.get_by_reference_id("2026_03_002").borrower_name == "second"
+        with pytest.raises(LoanNotFoundError):
+            repo.update(first)
+
+        assert repo.get_by_reference_id("2026_03_007") is None
+        assert repo.get_by_reference_id("2026_03_001").borrower_name == "first"
+
+    def test_update_never_writes_onto_a_loan_that_reused_the_database_id(self, db_session):
+        """SQLite hands a deleted loan's id to the next insert. A writer that
+        read X must not write X's fields onto Z, which now holds X's id."""
+        repo = SqlAlchemyLoanRepository(db_session)
+        x = repo.add(_make_loan("2026_03_001", borrower_name="x-borrower", amount=100))
+        db_session.commit()
+        repo.delete("2026_03_001")
+        z = repo.add(_make_loan("2026_03_002", borrower_name="z-borrower", amount=777))
+        db_session.commit()
+        assert z.id == x.id  # the reuse this test is about
+
+        x.depositor_name = "edited"
+        with pytest.raises(LoanNotFoundError):
+            repo.update(x)
+
+        kept = repo.get_by_reference_id("2026_03_002")
+        assert (kept.borrower_name, int(kept.amount), kept.depositor_name) == (
+            "z-borrower", 777, "test_depositor",
+        )
+
+    def test_not_found_error_shows_a_plain_sentence_not_the_key(self, db_session):
+        repo = SqlAlchemyLoanRepository(db_session)
+        ghost = _make_loan("2026_03_009")
+        ghost.id = 4242
+        with pytest.raises(LoanNotFoundError) as err:
+            repo.update(ghost)
+        assert "4242" not in str(err.value)
+        assert "Reload and try again" in str(err.value)
+        assert err.value.key == 4242
 
     def test_replace_overwrites_exactly_the_loan_with_that_reference_id(self, db_session):
         repo = SqlAlchemyLoanRepository(db_session)
@@ -267,3 +306,88 @@ class TestSqlAlchemyLoanRepository:
     def test_get_by_reference_id_not_found(self, db_session):
         repo = SqlAlchemyLoanRepository(db_session)
         assert repo.get_by_reference_id("nonexistent") is None
+
+
+class _FakePostgresError(Exception):
+    """What asyncpg or psycopg2 raises, reduced to the fields the check reads."""
+
+    def __init__(self, text, sqlstate=None, pgcode=None, constraint=None):
+        super().__init__(text)
+        if sqlstate is not None:
+            self.sqlstate = sqlstate
+        if pgcode is not None:
+            self.pgcode = pgcode
+        self.diag = type("Diag", (), {"constraint_name": constraint})()
+
+
+def _clash(orig) -> bool:
+    return SqlAlchemyLoanRepository._is_reference_id_clash(IntegrityError("INSERT", {}, orig))
+
+
+class TestReferenceIdClashDetection:
+    """Postgres cannot run in the sandbox, so its branch is tested on constructed
+    errors with the shape the drivers give (sqlstate 23505, constraint name)."""
+
+    def _sqlite_error(self, db_session, model) -> IntegrityError:
+        try:
+            with db_session.begin_nested():
+                db_session.add(model)
+                db_session.flush()
+        except IntegrityError as exc:
+            return exc
+        raise AssertionError("expected an IntegrityError")
+
+    def test_sqlite_unique_reference_id_is_a_clash(self, db_session):
+        SqlAlchemyLoanRepository(db_session).add(_make_loan("2026_03_001"))
+        exc = self._sqlite_error(db_session, loan_entity_to_model(_make_loan("2026_03_001")))
+        assert SqlAlchemyLoanRepository._is_reference_id_clash(exc) is True
+
+    def test_sqlite_unique_primary_key_is_not_a_clash(self, db_session):
+        first = SqlAlchemyLoanRepository(db_session).add(_make_loan("2026_03_001"))
+        other = loan_entity_to_model(_make_loan("2026_03_002"))
+        other.id = first.id
+        exc = self._sqlite_error(db_session, other)
+        assert SqlAlchemyLoanRepository._is_reference_id_clash(exc) is False
+
+    def test_sqlite_not_null_on_reference_id_is_not_a_clash(self, db_session):
+        model = loan_entity_to_model(_make_loan("2026_03_003"))
+        model.reference_id = None
+        exc = self._sqlite_error(db_session, model)
+        assert "reference_id" in str(exc.orig)  # the text names the column
+        assert SqlAlchemyLoanRepository._is_reference_id_clash(exc) is False
+
+    def test_sqlite_not_null_on_another_column_is_not_a_clash(self, db_session):
+        model = loan_entity_to_model(_make_loan("2026_03_004"))
+        model.status = None
+        exc = self._sqlite_error(db_session, model)
+        assert SqlAlchemyLoanRepository._is_reference_id_clash(exc) is False
+
+    @pytest.mark.parametrize("constraint", ["ix_loans_reference_id", "loans_org_id_reference_id_key"])
+    def test_postgres_unique_violation_on_the_reference_id_constraint_is_a_clash(self, constraint):
+        err = _FakePostgresError(
+            f'duplicate key value violates unique constraint "{constraint}"',
+            sqlstate="23505", constraint=constraint,
+        )
+        assert _clash(err) is True
+
+    def test_postgres_unique_violation_read_through_pgcode_is_a_clash(self):
+        err = _FakePostgresError(
+            'duplicate key value violates unique constraint "ix_loans_reference_id"',
+            pgcode="23505", constraint="ix_loans_reference_id",
+        )
+        assert _clash(err) is True
+
+    def test_postgres_unique_violation_on_the_primary_key_is_not_a_clash(self):
+        err = _FakePostgresError(
+            'duplicate key value violates unique constraint "loans_pkey"\n'
+            "DETAIL:  Key (id)=(5) already exists.",
+            sqlstate="23505", constraint="loans_pkey",
+        )
+        assert _clash(err) is False
+
+    def test_postgres_not_null_that_names_reference_id_is_not_a_clash(self):
+        err = _FakePostgresError(
+            'null value in column "reference_id" of relation "loans" violates not-null constraint',
+            sqlstate="23502",
+        )
+        assert _clash(err) is False
