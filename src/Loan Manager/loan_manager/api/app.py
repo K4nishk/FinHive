@@ -29,11 +29,11 @@ from fastapi import APIRouter, FastAPI
 from loan_manager.api.deps import (
     BookkeeperDep,
     ContainerDep,
-    CursorCodecDep,
+    CursorsDep,
     OwnerDep,
     PrincipalDep,
     get_container,
-    get_cursor_codec,
+    get_cursors,
     get_principal,
     require_role,
 )
@@ -51,7 +51,7 @@ from loan_manager.api.models.common import (
     Page,
     Problem,
 )
-from loan_manager.api.paging import CursorCodec
+from loan_manager.api.paging import CursorCodec, RequestCursors
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -79,7 +79,8 @@ __all__ = [
     "BookkeeperDep",
     "ContainerDep",
     "CursorCodec",
-    "CursorCodecDep",
+    "CursorsDep",
+    "RequestCursors",
     "FieldProblem",
     "HealthResponse",
     "InvalidCursorError",
@@ -93,7 +94,7 @@ __all__ = [
     "create_app",
     "service_routers",
     "get_container",
-    "get_cursor_codec",
+    "get_cursors",
     "get_principal",
     "problem_response",
     "require_role",

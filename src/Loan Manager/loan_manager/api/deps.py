@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Header, Request
 
-from loan_manager.api.paging import CursorCodec
+from loan_manager.api.paging import RequestCursors
 from loan_manager.application.interfaces.identity import (
     InvalidTokenError,
     NoMembershipError,
@@ -30,13 +30,6 @@ def get_container(request: Request) -> Any:
 
 
 ContainerDep = Annotated[Any, Depends(get_container)]
-
-
-def get_cursor_codec(request: Request) -> CursorCodec:
-    return request.app.state.cursor_codec
-
-
-CursorCodecDep = Annotated[CursorCodec, Depends(get_cursor_codec)]
 
 
 def get_principal(
@@ -74,3 +67,13 @@ def require_role(minimum: Role) -> Callable[..., Principal]:
 
 OwnerDep = Annotated[Principal, Depends(require_role(Role.OWNER))]
 BookkeeperDep = Annotated[Principal, Depends(require_role(Role.BOOKKEEPER))]
+
+
+def get_cursors(request: Request, principal: PrincipalDep) -> RequestCursors:
+    """The paging codec bound to the signed-in principal and the matched route template."""
+    route = request.scope.get("route")
+    template = getattr(route, "path_format", None) or request.url.path
+    return RequestCursors(request.app.state.cursor_codec, principal, template)
+
+
+CursorsDep = Annotated[RequestCursors, Depends(get_cursors)]
