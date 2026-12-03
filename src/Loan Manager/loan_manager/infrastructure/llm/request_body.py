@@ -17,6 +17,8 @@ Quirks, each cross-referenced to its evidence:
     everywhere"): never rely on a provider default.
   - `tool_choice="auto"` only when tools are actually offered — sending it
     with no tools is a 400 on some backends.
+  - `max_tokens` always -- the router reserves exactly this many reply tokens against
+    the monthly cap (#85), so the provider must not send more.
   - `usage: {"include": True}` — OpenRouter's own cost accounting
     (ops/probe_openrouter.py:152), read back as `usage.cost` by the client.
 """
@@ -44,6 +46,7 @@ def build_request_body(
         "messages": cleaned_messages,
         "temperature": settings.temperature,
         "n": 1,
+        "max_tokens": settings.max_tokens,
         "usage": {"include": True},
     }
 

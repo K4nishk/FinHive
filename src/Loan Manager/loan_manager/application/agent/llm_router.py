@@ -146,12 +146,14 @@ CAP_WARN_FRACTION = Decimal("0.8")
 # Marks a cost the router worked out itself because the provider reported none:
 # the model's configured price per token times the call's token counts.
 ESTIMATED_PRICE_VERSION = "estimated-configured-price"
-# What a call is assumed to cost before it is sent. The client sets no
-# `max_tokens`, so the reply size is a guard, not a measurement: it reserves
-# room for a long answer. A reply that costs more than the reservation still
-# settles at its real cost.
+# The reply size a call reserves against the cap. It is also the default of
+# `LLMSettings.max_tokens`, which every request sends, so a provider cannot send
+# a longer reply than the one that was reserved (one number, #85 review B1).
 RESERVE_COMPLETION_TOKENS = 2000
-_CHARS_PER_TOKEN = 3  # deliberately low (English averages 4): over-reserve, never under
+# Deliberately low (English averages 4), to lean towards over-reserving. It is an
+# estimate, not a bound: digit-heavy text can tokenise denser. Settlement covers
+# the gap, and it is the only residual overshoot (review N4).
+_CHARS_PER_TOKEN = 3
 # A bare port (`RoutingLLM.single`) has no settings and so no price table. It is
 # charged at the dearest rate the app configures (gpt-6.1-sol, 2026-12-01).
 BARE_PORT_PROMPT_USD_PER_MTOK = Decimal("2.00")
@@ -365,12 +367,14 @@ class RoutingLLM:
         allow_cloud: bool = True,
         cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
         meter: SpendMeter | SpendLedger | None = None,
+        reserve_completion_tokens: int = RESERVE_COMPLETION_TOKENS,
     ) -> None:
         self._all_routes = tuple(routes)
         self._gate: MaskingGate = gate or RawMoneyGate()
         self._allow_cloud = allow_cloud
         self._cap = Decimal(cap_usd)
         self._estimator = cost_estimator
+        self._reply_tokens = reserve_completion_tokens
         self._has_meter = meter is not None and not isinstance(meter, NoSpendMeter)
         self._ledger: SpendLedger = (
             meter  # type: ignore[assignment]
@@ -447,7 +451,7 @@ class RoutingLLM:
         self, route: ModelRoute, messages: Sequence[Mapping[str, Any]], tools: Any
     ) -> tuple[str, Decimal, int]:
         prompt = self._prompt_tokens(messages, tools)
-        estimate = self._price(route, prompt, RESERVE_COMPLETION_TOKENS)
+        estimate = self._price(route, prompt, self._reply_tokens)
         if estimate is None:
             raise UnpricedModelError(f"model {route.model!r} has no configured price")
         return self._ledger.reserve(self._turn_id, estimate, self._cap), estimate, prompt
@@ -512,7 +516,7 @@ class RoutingLLM:
         out = (
             usage.completion_tokens
             if usage.completion_tokens is not None
-            else RESERVE_COMPLETION_TOKENS
+            else self._reply_tokens
         )
         charged = self._price(route, prompt, out)
         if charged is None or (usage.prompt_tokens is None and usage.completion_tokens is None):

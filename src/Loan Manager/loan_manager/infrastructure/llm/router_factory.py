@@ -55,6 +55,7 @@ def _port(
         temperature=base.temperature,
         max_steps=base.max_steps,
         timeout_s=route.timeout_s or base.timeout_s,
+        max_tokens=base.max_tokens,
     )
     if route.tier is RouteTier.LOCAL:
         return client_factory(settings, api_key=_LOCAL_KEY)
@@ -94,4 +95,5 @@ def build_router(
         cap_usd=router.monthly_cap_usd,
         meter=meter,
         cost_estimator=estimator,
+        reserve_completion_tokens=base.max_tokens,  # the same number every request sends
     )
