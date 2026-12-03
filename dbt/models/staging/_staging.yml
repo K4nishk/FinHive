@@ -493,10 +493,10 @@ models:
         data_tests:
           - accepted_values:
               arguments:
-                values: ['pending', 'approved', 'rejected']
+                values: ['pending', 'approved', 'rejected', 'reverted']
               config:
-                severity: warn
-        description: 'Values beyond ''pending'' are PROVISIONAL: no migration, code or doc defines them yet. severity is warn until the agent features fix the set.'
+                severity: error
+        description: 'The same status words as the API: pending, approved, rejected, reverted (ARB D-19, decision Q3). The approval queue is `reports`, not this table; proposed_mutations stays dormant until the M1a lift into finhive/, which gets its own ARB decision.'
       - name: created_by
         data_type: uuid
         constraints:

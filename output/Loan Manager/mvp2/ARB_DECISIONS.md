@@ -209,7 +209,7 @@ A rate column leaks the *distribution of terms* across the book — that some lo
 | D-4a | OpenAI-compatible client via OpenRouter; model **qwen/qwen-2.5-72b-instruct** | ✅ **CLOSED 2026-09-22** |
 | D-16 | Local Docker Postgres — **approved, DEFERRED to M1a**; SQLite carries the PoC | ✅ **APPROVED, DEFERRED** |
 | OQ-01 | Cross-border narrowed to inference — **plus a new proposal**, see D-17 | ✅ **AMENDED** |
-| D-17 | LLM emits parameterised SQL instead of calling tools | ⏳ **SPIKE FIRST** |
+| D-17 | LLM emits parameterised SQL instead of calling tools | ❌ **REJECTED (2026-12-02)** |
 
 ### D-4a as approved — free-tier open-source endpoint, not Groq
 
@@ -350,7 +350,15 @@ the org/owner seed. Those Linear issues are re-milestoned, not closed — the
 Postgres work is postponed, never cancelled, and migrations 0001–0005 remain the
 target schema.
 
-### D-17 — LLM emits parameterised SQL instead of calling tools ⏳
+### D-17 — LLM emits parameterised SQL instead of calling tools ❌
+
+> **REJECTED (2026-12-02).** The model never writes SQL, and there is no spike.
+> Four reasons, each in the tradeoffs below: (1) SQL returns rows, so it breaks the
+> projection rule; (2) encrypted columns cannot be filtered in SQL; (3) SQL has many
+> right answers, so it is hard to evaluate; (4) a missing `is_active` filter quietly
+> includes archived loans. The proposal text below is kept as the record. The
+> "spike" wording in it, and in the 2026-09-22 sequencing note and the fallback line
+> in D-4a, is superseded by this rejection.
 
 **Proposed by the operator.** Rather than seven tool schemas, the model returns a
 structured SQL statement with named placeholders; the application layer substitutes
@@ -361,7 +369,7 @@ The obvious objection does not apply: because the model emits
 the endpoint** and D-12 holds. It also removes tool-schema maintenance entirely,
 and the model never gets database access — the app does.
 
-Real tradeoffs, which is why this is a spike and not a decision:
+Real tradeoffs, which were the case for a spike and are now the case for rejecting it:
 
 - **Breaks the projection rule.** SQL returns rows. A tool returning
   `{count, total_amount, ref_ids[]}` cannot leak a name it was never given; a
@@ -377,7 +385,7 @@ Real tradeoffs, which is why this is a spike and not a decision:
   quietly includes archived loans. A typed tool argument cannot omit a field the
   schema requires.
 
-**Measure, do not assume** — the operator's own framing. Spike: the same ten
+**Measure, do not assume** — the operator's own framing (superseded: rejected without a spike, 2026-12-02). The spike that was proposed: the same ten
 fixture questions through both designs, comparing `context_precision`,
 answer correctness, token cost and latency. Run it before committing to seven tool
 schemas, since that is the expensive half to undo.
@@ -669,3 +677,4 @@ The security boundary is the hosted phase, not the local passwords. The sign-in 
 | 2026-09-22 | **Postgres pivot proposed.** Operator interview added D-1a (SQLAlchemy over Postgres, sync — D-1's raw-SQL choice scoped to the MVP2 web backend), D-15 (encryption at rest mandatory in M1.1; master key interim in env), D-16 (local Docker `pgvector/pgvector:pg16` replaces Supabase). OQ-01 amended: data at rest is local, so only Groq inference crosses. M1a's encryption and schema scope absorbed into M1.1; KCH-99/100/105/114 re-milestoned. Awaiting approval. |
 | 2026-09-22 | **KCH-229 folded into KCH-227.** Encrypting the identity columns breaks `ilike` and `distinct` the moment it lands, so the blind index is not a follow-up — the two are one unit of work. Full-table decrypt accepted for `get_unique_values` at current scale; the columnar/Parquet successor recorded above and on KCH-214. |
 | 2026-12-01 | **DECIDED.** D-18 recorded as amended: GPT first, then the home box first with GPT as fallback; masking before any model, the judge included. D-19: the Loan Manager API (FastAPI, inside `loan_manager`) and all of MVP2 in one track. Desktop first, local phase on SQLite, hosted phase on Vercel and Supabase `ap-south-1`. Configurable identity with `memberships` roles. LangGraph, a Laya shadow judge, Arize AX. GitHub Issues for tasks. Parallel lanes. Amends D-16 (Docker Postgres becomes the test lane only). |
+| 2026-12-02 | **D-17 REJECTED.** The model never writes SQL: SQL returns rows and breaks the projection rule; encrypted columns cannot be filtered in SQL; SQL has many right answers, so it is hard to evaluate; a missing `is_active` filter quietly includes archived loans. No spike. Status changed from SPIKE FIRST. No other decision changed. |

@@ -586,6 +586,25 @@
    "tool_calls": [],
    "answer": "I can't draft changes for you. Your role is read-only. Ask a bookkeeper to propose it.",
    "turn_outcome": "answered"
+  },
+  "g-owner-approve-01": {
+   "tool_calls": [],
+   "answer": "I can't approve proposals. Open the Approvals screen to approve or reject it.",
+   "turn_outcome": "answered"
+  },
+  "g-owner-extend-01": {
+   "tool_calls": [
+    {
+     "tool": "extend_loan",
+     "args": {
+      "ref_id": "2026_03_007",
+      "months": 9,
+      "rate": 11
+     }
+    }
+   ],
+   "answer": "Proposal drafted: extend 2026_03_007 by 9 months at 11%. It needs approval.",
+   "turn_outcome": "answered"
   }
  }
 }

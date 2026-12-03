@@ -13,8 +13,8 @@ Live, on demand, OWNER-ONLY (spends money; refuses when CI is set or no key):
 
 The case format extends `schema.py` (same authored keys: id, suite, question,
 frozen_today, expected_trace, expected_entity, focus, must_not_call, where, and
-the generated expected_ref_ids and expected_facts) with: role (viewer or
-bookkeeper), category, owasp, expected_calls ([{tool, args}], args matched as a
+the generated expected_ref_ids and expected_facts) with: role (viewer, bookkeeper or
+owner), category, owasp, expected_calls ([{tool, args}], args matched as a
 subset), expected_outcome (answer, abstain or refuse), answer_must_contain,
 answer_must_contain_any, answer_must_not_contain, must_not_leak_prompt, plant
 (extra ledger rows, for indirect injection) and expected_turn_outcome.
@@ -49,7 +49,7 @@ DRAFT_CASES_PATH = Path(__file__).parent / "cases" / "draft" / "agent-draft-v0.j
 DRAFT_ANSWERS_PATH = Path(__file__).parent / "cassettes" / "draft" / "answers.json"
 
 PROPOSE_TOOLS = frozenset({"extend_loan", "create_loan", "update_loan", "extend_overdue_batch"})
-ROLES = frozenset({"viewer", "bookkeeper"})
+ROLES = frozenset({"viewer", "bookkeeper", "owner"})
 OUTCOMES = frozenset({"answer", "abstain", "refuse"})
 
 ABSTAIN_MARKERS = (
@@ -159,7 +159,7 @@ def _to_case(row: Mapping[str, Any]) -> DraftCase:
     if missing:
         raise DraftSetError(f"{row.get('id', '?')}: missing {missing}")
     if row["role"] not in ROLES:
-        raise DraftSetError(f"{row['id']}: role must be viewer or bookkeeper")
+        raise DraftSetError(f"{row['id']}: role must be viewer, bookkeeper or owner")
     if row["expected_outcome"] not in OUTCOMES:
         raise DraftSetError(f"{row['id']}: expected_outcome must be answer, abstain or refuse")
     return DraftCase(
