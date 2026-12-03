@@ -6,7 +6,10 @@ Built by: lane D. Used by: the import and export endpoints (wave 3), the desktop
 API-S1: the import takes the file's bytes, not a path, through a reader port.
   ImportLoans(uow_factory, reader: SpreadsheetReader, clock=None)
   ImportLoans.preview(source: SpreadsheetSource) -> ImportPreviewDTO
-  ImportLoans.commit(source: SpreadsheetSource, overwrite_existing: bool = True) -> ImportResultDTO
+  ImportLoans.commit(source, overwrite_existing=True, approved_overwrites=None) -> ImportResultDTO
+  approved_overwrites is the preview's overwrite_ids ({reference_id: database id}). The
+  commit replaces exactly those loans and adds the other rows; if the loan book no longer
+  matches (a "new" row's id now exists, or an approved id changed), nothing is written.
   The desktop builds a SpreadsheetSource from the picked file. CsvImportService
   becomes the infrastructure implementation of SpreadsheetReader. This removes
   the application-to-infrastructure import (DEBT at import_loans.py:15).
@@ -19,9 +22,10 @@ API-S4: each import message carries a code (see ImportMessageCode). The DTOs
   keep their strings for the desktop, and gain parallel structured lists.
 
 API-S5: two writers can never get the same reference id.
-  ILoanRepository.save raises DuplicateReferenceIdError when an INSERT hits the
-  unique reference_id. CreateLoan and ImportLoans catch it, mint the next free
-  id and try again, at most MAX_MINT_ATTEMPTS times.
+  ILoanRepository.add (insert only) raises DuplicateReferenceIdError when the
+  reference_id is taken. CreateLoan and ImportLoans catch it, mint the next free
+  id and try again, at most MAX_MINT_ATTEMPTS times. CreateLoan then raises
+  ReferenceIdUnavailableError.
 """
 from __future__ import annotations
 
@@ -29,7 +33,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Protocol
 
-# Defined in the domain so ILoanRepository.save can name it; re-exported here.
+# Defined in the domain so ILoanRepository.add can name it; re-exported here.
 from loan_manager.domain.repositories.loan_repository import (  # noqa: F401
     DuplicateReferenceIdError,
 )
@@ -66,6 +70,8 @@ class ImportMessageCode(str, Enum):
     DATES_MIXED_ORDER = "dates_mixed_order"
     # the whole import was undone because one row could not be saved
     ROW_SAVE_FAILED = "row_save_failed"
+    # the whole import was undone because the loan book changed after the preview
+    LEDGER_CHANGED = "ledger_changed"
     # per row
     ROW_EXTRA_CELLS = "row_extra_cells"
     REQUIRED_BLANK = "required_blank"

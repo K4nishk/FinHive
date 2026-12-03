@@ -272,7 +272,9 @@ class SettingsTab(QWidget):
 
             dlg = ImportPreviewDialog(preview, self)
             if dlg.exec() == ImportPreviewDialog.DialogCode.Accepted and dlg.should_proceed():
-                result = import_uc.commit(source, overwrite_existing=True)
+                result = import_uc.commit(
+                    source, overwrite_existing=True, approved_overwrites=preview.overwrite_ids
+                )
                 msg = (
                     f"Import complete.\n"
                     f"Inserted: {result.inserted}\n"

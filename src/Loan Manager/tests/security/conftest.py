@@ -79,4 +79,4 @@ def stack():
         auth=lambda role: {"Authorization": f"Bearer {token(role)}"},
     )
     yield state
-    DatabaseSession.get_engine().dispose()
+    container.shutdown()

@@ -21,6 +21,10 @@ Routing rules the implementation must keep:
 4. Setting `llm.allow_cloud = false` removes every cloud route. The tab then says
    the assistant is unavailable instead of falling back.
 5. Every answer that a cloud route produced is labelled in the trace and in the UI.
+6. (#85, LLM06) Every cloud call is priced and reserved against the monthly cap
+   BEFORE it is sent, and settled at its real cost after. A call with no reported
+   cost is charged at the model's configured price per token, and a cloud model
+   with no configured price cannot be routed to. The estimator is required.
 
 Settings block (data/settings.json):
 
@@ -40,8 +44,13 @@ Settings block (data/settings.json):
 """
 from __future__ import annotations
 
+import copy
+import json
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import math
+import threading
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import Enum
@@ -50,6 +59,7 @@ from typing import Any, Protocol
 from loan_manager.application.agent.grounding import raw_money_leak
 from loan_manager.application.agent.llm_port import (
     Completion,
+    LLMConfigError,
     LLMError,
     LLMPort,
     LLMResponseError,
@@ -127,10 +137,32 @@ FALLBACK_ERRORS: tuple[type[LLMError], ...] = (
     LLMUnavailableError,
     LLMResponseError,
 )
+
+def _refused_by_the_gateway(exc: LLMError) -> bool:
+    """True only for a failure that carries an HTTP error status: the gateway
+    refused the request, so nothing was billed and the reservation settles at
+    zero. A timeout, an unreadable reply and a connection that dropped with no
+    status all leave the phase unknown (the provider may have done the work and
+    billed it), so they keep their reservation at the estimate."""
+    return isinstance(exc, LLMUnavailableError) and exc.status is not None
+
 DEFAULT_MONTHLY_CAP_USD = Decimal("5")
 CAP_WARN_FRACTION = Decimal("0.8")
-# Marks a cost the router filled in because the provider reported none.
-ASSUMED_PRICE_VERSION = "assumed-dearest-route"
+# Marks a cost the router worked out itself because the provider reported none:
+# the model's configured price per token times the call's token counts.
+ESTIMATED_PRICE_VERSION = "estimated-configured-price"
+# The reply size a call reserves against the cap. It is also the default of
+# `LLMSettings.max_tokens`, which every request sends, so a provider cannot send
+# a longer reply than the one that was reserved (one number, #85 review B1).
+RESERVE_COMPLETION_TOKENS = 2000
+# Deliberately low (English averages 4), to lean towards over-reserving. It is an
+# estimate, not a bound: digit-heavy text can tokenise denser. Settlement covers
+# the gap, and it is the only residual overshoot (review N4).
+_CHARS_PER_TOKEN = 3
+# A bare port (`RoutingLLM.single`) has no settings and so no price table. It is
+# charged at the dearest rate the app configures (gpt-6.1-sol, 2026-12-01).
+BARE_PORT_PROMPT_USD_PER_MTOK = Decimal("2.00")
+BARE_PORT_COMPLETION_USD_PER_MTOK = Decimal("10.00")
 _OPAQUE_ID_KEYS = frozenset({"id", "tool_call_id", "call_id"})
 
 
@@ -144,8 +176,18 @@ class CloudDisabledError(NoRouteError):
 
 
 class SpendCapReachedError(NoRouteError):
-    """Month-to-date cloud spend has reached `llm.monthly_cap_usd`. No cloud
-    call is made."""
+    """Month-to-date cloud spend, with this call's estimate, would pass
+    `llm.monthly_cap_usd`. No cloud call is made."""
+
+
+class SpendLedgerUnavailableError(NoRouteError):
+    """The spend ledger could not be read or written, so the cap cannot be
+    proved. No cloud call is made (fail towards spending less)."""
+
+
+class UnpricedModelError(LLMConfigError):
+    """A cloud route names a model with no configured price per token. It
+    cannot be routed to: its cost could not be counted against the cap."""
 
 
 class SpendMeter(Protocol):
@@ -157,6 +199,94 @@ class SpendMeter(Protocol):
 class NoSpendMeter:
     def month_to_date_usd(self) -> Decimal:
         return Decimal(0)
+
+
+class CostEstimator(Protocol):
+    """The configured price per token. `None` means the model has no price."""
+
+    def estimate(
+        self, model: str, prompt_tokens: int, completion_tokens: int
+    ) -> Decimal | None: ...
+
+
+class FlatRateEstimator:
+    """One rate for every model. For a bare port, which has no price table."""
+
+    def __init__(
+        self,
+        prompt_usd_per_mtok: Decimal = BARE_PORT_PROMPT_USD_PER_MTOK,
+        completion_usd_per_mtok: Decimal = BARE_PORT_COMPLETION_USD_PER_MTOK,
+    ) -> None:
+        self._prompt = Decimal(prompt_usd_per_mtok)
+        self._completion = Decimal(completion_usd_per_mtok)
+
+    def estimate(self, model: str, prompt_tokens: int, completion_tokens: int) -> Decimal | None:
+        total = prompt_tokens * self._prompt + completion_tokens * self._completion
+        return (total / Decimal(1_000_000)).quantize(Decimal("0.000001"))
+
+
+class SpendLedger(SpendMeter, Protocol):
+    """A meter that also holds a reservation for each call before it is sent.
+
+    `reserve` must check `month_to_date_usd() + estimate <= cap` and record the
+    reservation as ONE atomic step, so that two turns, in two threads or in two
+    processes sharing the ledger, cannot both pass the check on the same
+    headroom. It raises `SpendCapReachedError` when the estimate does not fit.
+    `settle` replaces the estimate with the real cost. A reservation counts
+    toward `month_to_date_usd()` until the turn it belongs to is recorded, and
+    not twice after that."""
+
+    def recorded_usd(self) -> Decimal: ...
+
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str: ...
+
+    def settle(self, reservation_id: str, actual: Decimal) -> None: ...
+
+    def end_turn(self, turn_id: str) -> None: ...
+
+
+class InProcessLedger:
+    """A `SpendLedger` over a plain `SpendMeter`, shared by every turn of one
+    router in this process. It holds the cap across THREADS only; two processes
+    need a ledger in the shared database (`SqlAlchemySpendMeter`). Entries drop
+    at `end_turn`, when a recording meter has taken the turn over. Over a
+    `NoSpendMeter` nothing ever records them, so they are kept for the router's
+    lifetime and the cap still holds across its turns."""
+
+    def __init__(self, meter: SpendMeter) -> None:
+        self._meter = meter
+        self._lock = threading.Lock()
+        self._open: dict[str, tuple[str, Decimal]] = {}  # reservation -> (turn, amount)
+
+    def _in_flight(self) -> Decimal:
+        return sum((amount for _turn, amount in self._open.values()), Decimal(0))
+
+    def month_to_date_usd(self) -> Decimal:
+        with self._lock:
+            return self._meter.month_to_date_usd() + self._in_flight()
+
+    def recorded_usd(self) -> Decimal:
+        return self._meter.month_to_date_usd()
+
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+        with self._lock:
+            if self._meter.month_to_date_usd() + self._in_flight() + estimate > cap:
+                raise SpendCapReachedError("the monthly cloud spending cap would be passed")
+            reservation = uuid.uuid4().hex
+            self._open[reservation] = (turn_id, estimate)
+            return reservation
+
+    def settle(self, reservation_id: str, actual: Decimal) -> None:
+        with self._lock:
+            held = self._open.get(reservation_id)
+            if held is not None:
+                self._open[reservation_id] = (held[0], actual)
+
+    def end_turn(self, turn_id: str) -> None:
+        if isinstance(self._meter, NoSpendMeter):
+            return  # no recording meter will ever take the turn over: keep its spend
+        with self._lock:
+            self._open = {k: v for k, v in self._open.items() if v[0] != turn_id}
 
 
 @dataclass(frozen=True)
@@ -228,54 +358,91 @@ def _ordered(routes: Sequence[ModelRoute], step_up: bool) -> list[ModelRoute]:
 class RoutingLLM:
     """The implementation of `LLMRouter`. Route order is the settings order.
 
-    `with_gate` returns a per-turn view that shares the routes and the meter but
-    owns its gate and its in-turn spend, so one conversation's token map never
-    checks another's messages."""
+    Every cloud call is priced and reserved against the monthly cap BEFORE it is
+    sent, and settled at its real cost after. The estimator is required: a cloud
+    model with no configured price cannot be routed to, so building the router
+    fails, and so would routing to it.
+
+    `with_gate` returns a per-turn view that shares the routes and the ledger but
+    owns its gate, so one conversation's token map never checks another's
+    messages."""
 
     def __init__(
         self,
         routes: Sequence[ModelRoute],
         *,
+        cost_estimator: CostEstimator,
         gate: MaskingGate | None = None,
         allow_cloud: bool = True,
         cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
-        meter: SpendMeter | None = None,
-        unknown_cost: Callable[[Completion], Decimal | None] | None = None,
+        meter: SpendMeter | SpendLedger,
+        reserve_completion_tokens: int = RESERVE_COMPLETION_TOKENS,
     ) -> None:
         self._all_routes = tuple(routes)
         self._gate: MaskingGate = gate or RawMoneyGate()
         self._allow_cloud = allow_cloud
         self._cap = Decimal(cap_usd)
-        self._meter: SpendMeter = meter or NoSpendMeter()
-        self._unknown_cost = unknown_cost
-        self._turn_spend = Decimal(0)
+        self._estimator = cost_estimator
+        self._reply_tokens = reserve_completion_tokens
+        self._has_meter = not isinstance(meter, NoSpendMeter)
+        self._ledger: SpendLedger = (
+            meter  # type: ignore[assignment]
+            if hasattr(meter, "reserve") and hasattr(meter, "settle")
+            else InProcessLedger(meter)
+        )
+        self._turn_id = uuid.uuid4().hex
+        if allow_cloud:
+            for route in self._all_routes:
+                if route.tier is not RouteTier.LOCAL and self._price(route, 0, 0) is None:
+                    raise UnpricedModelError(f"model {route.model!r} has no configured price")
 
     @classmethod
-    def single(cls, port: LLMPort, name: str = "default") -> RoutingLLM:
-        """One cloud-tier route over `port` (tests, and callers with no settings)."""
-        return cls([ModelRoute(name, RouteTier.PRIMARY, name, port)])
+    def single(
+        cls,
+        port: LLMPort,
+        name: str = "default",
+        *,
+        cost_estimator: CostEstimator | None = None,
+        meter: SpendMeter | SpendLedger | None = None,
+    ) -> RoutingLLM:
+        """One cloud-tier route over `port` (tests, and callers with no settings).
+        With no estimator given it is charged the flat dearest rate. With no meter
+        it keeps its own spend in memory (`NoSpendMeter`)."""
+        return cls(
+            [ModelRoute(name, RouteTier.PRIMARY, name, port)],
+            cost_estimator=cost_estimator or FlatRateEstimator(),
+            meter=meter or NoSpendMeter(),
+        )
 
     def with_gate(self, gate: MaskingGate) -> RoutingLLM:
-        return RoutingLLM(
-            self._all_routes,
-            gate=gate,
-            allow_cloud=self._allow_cloud,
-            cap_usd=self._cap,
-            meter=self._meter,
-            unknown_cost=self._unknown_cost,
-        )
+        view = copy.copy(self)
+        view._gate = gate
+        view._turn_id = uuid.uuid4().hex
+        return view
+
+    def bind_turn(self, turn_id: str) -> RoutingLLM:
+        """Name this view's turn by the id the recorder will store, so the ledger
+        and the recorded turn are one entry, never two."""
+        self._turn_id = turn_id
+        return self
+
+    def end_turn(self) -> None:
+        self._ledger.end_turn(self._turn_id)
 
     @property
     def has_meter(self) -> bool:
-        return not isinstance(self._meter, NoSpendMeter)
+        return self._has_meter
 
     def recorded_spend_status(self) -> SpendStatus:
         """Month-to-date from the recorded turns alone. Read it after the turn
         is recorded: adding this turn's own spend as well would count it twice."""
-        return SpendStatus(self._meter.month_to_date_usd(), self._cap)
+        return SpendStatus(self._ledger.recorded_usd(), self._cap)
 
     def spend_status(self) -> SpendStatus:
-        return SpendStatus(self._meter.month_to_date_usd() + self._turn_spend, self._cap)
+        return SpendStatus(self._ledger.month_to_date_usd(), self._cap)
+
+    def _price(self, route: ModelRoute, prompt: int, completion: int) -> Decimal | None:
+        return self._estimator.estimate(route.model, prompt, completion)
 
     def _usable(self, step_up: bool) -> list[ModelRoute]:
         routes = _ordered(self._all_routes, step_up)
@@ -291,6 +458,20 @@ class RoutingLLM:
             raise NoRouteError("no model route is enabled")
         return routes
 
+    @staticmethod
+    def _prompt_tokens(messages: Sequence[Mapping[str, Any]], tools: Any) -> int:
+        body = json.dumps([list(messages), list(tools or ())], default=str, ensure_ascii=False)
+        return max(1, math.ceil(len(body) / _CHARS_PER_TOKEN))
+
+    def _reserve(
+        self, route: ModelRoute, messages: Sequence[Mapping[str, Any]], tools: Any
+    ) -> tuple[str, Decimal, int]:
+        prompt = self._prompt_tokens(messages, tools)
+        estimate = self._price(route, prompt, self._reply_tokens)
+        if estimate is None:
+            raise UnpricedModelError(f"model {route.model!r} has no configured price")
+        return self._ledger.reserve(self._turn_id, estimate, self._cap), estimate, prompt
+
     def complete(
         self,
         messages: Sequence[Mapping[str, Any]],
@@ -301,21 +482,28 @@ class RoutingLLM:
         routes = self._usable(step_up)
         failure: LLMError | None = None
         for route in routes:
-            if route.tier is not RouteTier.LOCAL and self.spend_status().reached:
-                break  # the cap was crossed by an earlier attempt this call
             # Before every route, the local one included. A violation leaves
             # the process with nothing sent and is never a reason to fall back.
             self._gate.check(messages)
+            reservation: str | None = None
+            estimate = Decimal(0)
+            prompt_estimate = 0
+            if route.tier is not RouteTier.LOCAL:
+                try:
+                    reservation, estimate, prompt_estimate = self._reserve(route, messages, tools)
+                except SpendCapReachedError:
+                    break  # the cap was reached by an earlier attempt, or by another turn
             try:
                 completion = route.port.complete(messages, tools)
             except FALLBACK_ERRORS as exc:
                 failure = exc
+                if reservation is not None and _refused_by_the_gateway(exc):
+                    self._ledger.settle(reservation, Decimal(0))
                 logger.warning("model route %s failed: %s", route.name, type(exc).__name__)
                 continue
-            completion = self._priced(route, completion)
-            cost = completion.usage.cost_usd
-            if cost is not None and route.tier is not RouteTier.LOCAL:
-                self._turn_spend += cost
+            completion = self._priced(route, completion, estimate, prompt_estimate)
+            if reservation is not None:
+                self._ledger.settle(reservation, completion.usage.cost_usd or Decimal(0))
             return RoutedCompletion(
                 completion=completion,
                 route=route.name,
@@ -327,19 +515,29 @@ class RoutingLLM:
             raise failure
         raise SpendCapReachedError("the monthly cloud spending cap is reached")
 
-    def _priced(self, route: ModelRoute, completion: Completion) -> Completion:
+    def _priced(
+        self, route: ModelRoute, completion: Completion, estimate: Decimal, prompt_estimate: int
+    ) -> Completion:
         """Fill an unreported cost so the recorded turn and the cap never see
-        "unknown" as free. A local call costs 0. An unpriced cloud call is
-        counted at the dearest known route (LLM06: fail towards spending less)."""
+        "unknown" as free. A local call costs 0. A cloud call with no reported
+        cost is charged at the model's configured price per token, from its
+        token counts; a count the provider left out is replaced by the size
+        that was reserved, and with no counts at all the reservation stands."""
         usage = completion.usage
         if usage.cost_usd is not None:
             return completion
         if route.tier is RouteTier.LOCAL:
             return replace(completion, usage=replace(usage, cost_usd=Decimal(0)))
-        estimate = self._unknown_cost(completion) if self._unknown_cost else None
-        if estimate is None:
-            return completion
+        prompt = usage.prompt_tokens if usage.prompt_tokens is not None else prompt_estimate
+        out = (
+            usage.completion_tokens
+            if usage.completion_tokens is not None
+            else self._reply_tokens
+        )
+        charged = self._price(route, prompt, out)
+        if charged is None or (usage.prompt_tokens is None and usage.completion_tokens is None):
+            charged = estimate  # no counts to price: the reservation is the charge
         return replace(
             completion,
-            usage=replace(usage, cost_usd=estimate, price_version=ASSUMED_PRICE_VERSION),
+            usage=replace(usage, cost_usd=charged, price_version=ESTIMATED_PRICE_VERSION),
         )

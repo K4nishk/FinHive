@@ -37,3 +37,34 @@ class DataUnreadableError(Exception):
             + (f"\n\n{detail}" if detail else "")
         )
         self.detail = detail
+
+
+class LedgerChangedSincePreviewError(Exception):
+    """An import found the loan book different from what the owner approved.
+
+    A row shown as new now has a loan, a row shown as an overwrite now names
+    another loan or none. Nothing was written. Carries the file line only.
+    """
+
+    def __init__(self, line: int) -> None:
+        super().__init__(
+            f"The loan book changed after the preview (line {line}). "
+            "Nothing was imported; preview the file again."
+        )
+        self.line = line
+
+
+class ReferenceIdUnavailableError(Exception):
+    """A new loan could not be given a free reference id.
+
+    Raised when every id a use case minted was taken by another writer first.
+    Nothing was written. Carries the number of tries, never an id or a value.
+    """
+
+    def __init__(self, attempts: int) -> None:
+        super().__init__(
+            f"Could not assign a free reference id after {attempts} tries "
+            "because other changes kept taking them. Nothing was saved; "
+            "please try again."
+        )
+        self.attempts = attempts

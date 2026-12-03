@@ -67,7 +67,7 @@ def stack():
     s.token = lambda role: provider.sign_in(EMAILS[role], passwords[role]).access_token
     s.auth = lambda role: {"Authorization": f"Bearer {s.token(role)}"}
     yield s
-    DatabaseSession.get_engine().dispose()
+    container.shutdown()
 
 
 @pytest.mark.parametrize("role", list(Role))

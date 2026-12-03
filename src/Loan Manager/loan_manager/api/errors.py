@@ -1,0 +1,186 @@
+"""Error bodies: every error is `application/problem+json` with a stable `code` (rule 11).
+
+Nothing here echoes the request. A 422 names the field location and pydantic's error type,
+never the rejected value; a 404, 405 or any `HTTPException` gets a fixed title, never the
+exception's own `detail`; a 500 carries the exception TYPE name only (rule 13).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, get_args
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError, StarletteHTTPException
+from fastapi.responses import JSONResponse
+
+from loan_manager.api.models.common import FieldProblem, Problem
+from loan_manager.application.interfaces.identity import (
+    ForbiddenError,
+    IdentityError,
+    InvalidCredentialsError,
+    InvalidTokenError,
+    NoMembershipError,
+    TokenExpiredError,
+)
+
+_IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
+    InvalidCredentialsError: (401, "invalid_credentials", "Email or password is wrong"),
+    TokenExpiredError: (401, "token_expired", "Session expired"),
+    InvalidTokenError: (401, "invalid_token", "Not signed in"),
+    NoMembershipError: (403, "no_membership", "No access to this organisation"),
+    ForbiddenError: (403, "forbidden", "Your role cannot do this"),
+}
+
+# The framework raises HTTPException for a route it cannot find (404) or a method it does not
+# allow (405). Whatever `detail` it carries is dropped: the code and title are fixed here.
+_HTTP_ERRORS: dict[int, tuple[str, str]] = {
+    400: ("bad_request", "Bad request"),
+    401: ("invalid_token", "Not signed in"),
+    403: ("forbidden", "Your role cannot do this"),
+    404: ("not_found", "Not found"),
+    405: ("method_not_allowed", "Method not allowed"),
+    409: ("conflict", "Conflict"),
+    413: ("payload_too_large", "Request too large"),
+    415: ("unsupported_media_type", "Unsupported media type"),
+    422: ("validation_failed", "The request is not valid"),
+    428: ("if_match_required", "If-Match header required"),
+    429: ("rate_limited", "Too many requests"),
+}
+
+MAX_FIELD_PROBLEMS = 20
+# A location part is a field name the route declared. Anything else (a free-form key, an
+# unknown field the client invented) is replaced, so the body cannot echo client text.
+_SAFE_LOC_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,63}$")
+_UNKNOWN_FIELD_ERRORS = {"extra_forbidden"}
+_LOC_KINDS = ("body", "query", "path", "header", "cookie")
+
+
+def problem_response(
+    status: int,
+    code: str,
+    title: str,
+    detail: str | None = None,
+    *,
+    errors: list[FieldProblem] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    body = Problem(title=title, status=status, code=code, detail=detail, errors=errors)
+    content = body.model_dump()
+    if content.get("errors") is None:
+        content.pop("errors", None)
+    return JSONResponse(
+        status_code=status,
+        content=content,
+        media_type="application/problem+json",
+        headers=headers,
+    )
+
+
+def unhandled_problem(exc: BaseException) -> JSONResponse:
+    # Type name only: str(exc) can carry names or amounts (FinHive data rule).
+    return problem_response(500, "internal_error", "Something went wrong", type(exc).__name__)
+
+
+def _identity_handler(_request: Request, exc: Exception) -> JSONResponse:
+    for error_type in type(exc).__mro__:
+        if error_type in _IDENTITY_ERRORS:
+            status, code, title = _IDENTITY_ERRORS[error_type]
+            return problem_response(status, code, title)
+    return problem_response(401, "invalid_token", "Not signed in")
+
+
+def _http_handler(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, StarletteHTTPException)
+    code, title = _HTTP_ERRORS.get(exc.status_code, ("http_error", "Request refused"))
+    headers = {k: v for k, v in (exc.headers or {}).items() if k.lower() == "allow"}
+    return problem_response(exc.status_code, code, title, headers=headers or None)
+
+
+def _model_names(annotation: Any, seen: set[Any], names: set[str]) -> None:
+    """Field names and aliases of every pydantic model reachable from `annotation`."""
+    if annotation in seen:
+        return
+    seen.add(annotation)
+    fields = getattr(annotation, "model_fields", None)
+    if isinstance(fields, dict):
+        for name, field in fields.items():
+            names.add(name)
+            for alias in (field.alias, field.validation_alias):
+                if isinstance(alias, str):
+                    names.add(alias)
+            _model_names(field.annotation, seen, names)
+    for arg in get_args(annotation):
+        _model_names(arg, seen, names)
+
+
+def _dependant_names(dependant: Any, seen: set[Any], names: set[str]) -> None:
+    for group in ("path_params", "query_params", "header_params", "cookie_params", "body_params"):
+        for field in getattr(dependant, group, ()):
+            names.add(field.name)
+            alias = getattr(field, "alias", None)
+            if isinstance(alias, str):
+                names.add(alias)
+            annotation = getattr(getattr(field, "field_info", None), "annotation", None)
+            _model_names(annotation, seen, names)
+    for sub in getattr(dependant, "dependencies", ()):
+        _dependant_names(sub, seen, names)
+
+
+def declared_names(route: Any) -> frozenset[str]:
+    """Every parameter and body-field name the matched route declares. A string in a 422
+    `loc` that is not one of these (a key of a free-form dict, a field the client made up)
+    is client text and is never echoed."""
+    names: set[str] = set(_LOC_KINDS)
+    if route is None:
+        return frozenset(names)
+    _dependant_names(route.dependant, set(), names)
+    return frozenset(names)
+
+
+def _safe_loc(error: dict[str, Any], allowed: frozenset[str]) -> list[str | int]:
+    parts: list[str | int] = []
+    for part in error.get("loc", ()):
+        if isinstance(part, int) or (
+            isinstance(part, str) and part in allowed and _SAFE_LOC_PART.match(part)
+        ):
+            parts.append(part)
+        else:
+            parts.append("*")
+    if parts and error.get("type") in _UNKNOWN_FIELD_ERRORS:
+        parts[-1] = "*"
+    return parts
+
+
+def _validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    allowed = declared_names(request.scope.get("route"))
+    fields = [
+        FieldProblem(loc=_safe_loc(error, allowed), code=str(error.get("type", "invalid")))
+        for error in exc.errors()[:MAX_FIELD_PROBLEMS]
+    ]
+    code, title = _HTTP_ERRORS[422]
+    return problem_response(422, code, title, errors=fields)
+
+
+async def _unhandled_handler(_request: Request, exc: Exception) -> JSONResponse:
+    return unhandled_problem(exc)
+
+
+class InvalidCursorError(ValueError):
+    """A paging cursor that is malformed, tampered with, or made for another list.
+    Raised by `paging.CursorCodec.decode`; the handler below maps it to 400."""
+
+
+def _cursor_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    return problem_response(400, "invalid_cursor", "The paging cursor is not valid")
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(IdentityError, _identity_handler)
+    app.add_exception_handler(InvalidCursorError, _cursor_handler)
+    app.add_exception_handler(StarletteHTTPException, _http_handler)
+    app.add_exception_handler(RequestValidationError, _validation_handler)
+    # Backstop for a failure the platform middleware cannot answer (a response already
+    # started). Starlette runs it outside every middleware, so it adds no headers.
+    app.add_exception_handler(Exception, _unhandled_handler)

@@ -34,7 +34,7 @@ class _Repo:
     def get_by_reference_id(self, ref):
         return next((x for x in self.loans if str(x.reference_id) == ref), None)
 
-    def save(self, loan):
+    def update(self, loan):
         return loan
 
 
@@ -267,7 +267,7 @@ def test_failed_save_keeps_the_old_value(env, monkeypatch, dialogs):
     def boom(*a, **k):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(env.container.repo, "save", boom)
+    monkeypatch.setattr(env.container.repo, "update", boom)
     ref = env.active.reference_id
     _type_into_cell(env, ref, "B Name", "meena")
     assert _shown(env, ref, "B Name") == "asha"

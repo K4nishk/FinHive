@@ -21,12 +21,14 @@ if "%~1"=="--allow-partial" set ALLOW_PARTIAL=1
 
 REM Default: start the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive),
 REM which is what people test today. The paused MVP2 web flow below runs only
-REM with --web. Arguments pass through, so "run_local_windows.bat demo" works.
+REM with --web. Arguments pass through, so "run_local_windows.bat demo" works, and so
+REM does "run_local_windows.bat --api": run_windows.bat serves the API on 127.0.0.1:8765.
 set RUN_WEB=0
 for %%a in (%*) do if /i "%%~a"=="--web" set RUN_WEB=1
 if "!RUN_WEB!"=="0" (
     echo Starting the Loan Manager desktop app ^(MVP1 / MVP1.1 Ask FinHive^).
     echo For the paused MVP2 web app instead: run_local_windows.bat --web
+    echo For the local HTTP API instead ^(127.0.0.1:8765^): run_local_windows.bat --api
     echo.
     call "%~dp0src\Loan Manager\run_windows.bat" %*
     exit /b !errorlevel!

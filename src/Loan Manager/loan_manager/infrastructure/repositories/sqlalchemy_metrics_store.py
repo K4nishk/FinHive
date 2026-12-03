@@ -34,7 +34,10 @@ from loan_manager.application.agent.metrics import (
 from loan_manager.application.interfaces.metrics import (
     KIND_AGENT_TURN,
     KIND_MODEL_CALL,
+    KIND_TOOL_CALL,
     KIND_USE_CASE,
+    OUTCOME_FALLBACK,
+    OUTCOME_OK,
     FeedbackCounts,
     MetricEvent,
 )
@@ -78,18 +81,47 @@ class SqlAlchemyMetricsStore:
         # them, so a locked ledger can never stall the caller (the UI thread).
         # A full queue drops the event and counts it.
         self._queue: queue.Queue | None = None
+        self._writer: threading.Thread | None = None
+        self._closed = False
+        self._lock = threading.Lock()  # makes `_closed` and the queue put one step
         if background:
             self._queue = queue.Queue(maxsize=queue_size)
-            threading.Thread(target=self._drain, name="metrics-writer", daemon=True).start()
+            self._writer = threading.Thread(target=self._drain, name="metrics-writer", daemon=True)
+            self._writer.start()
 
     def _drain(self) -> None:
         assert self._queue is not None
         while True:
             events = self._queue.get()
             try:
+                if events is None:  # close(): the sentinel that ends the writer
+                    return
                 self._write(events)
             finally:
                 self._queue.task_done()
+
+    def close(self, timeout: float = 5.0) -> bool:
+        """Write what is queued, then stop the writer thread and wait for it. Later events are
+        dropped and counted. Safe to call twice.
+
+        Returns True when no writer is left running (also for a store with no writer). Returns
+        False when the writer did not finish within `timeout` (a write stuck behind a held
+        lock): the caller MUST then leave the engine alone, because that thread may still be
+        committing on it. Disposing an engine under a live writer crashed the interpreter in
+        SQLite's C code (PR 109), so every shutdown closes the store first, and disposes only
+        if this returned True."""
+        if self._queue is None or self._writer is None:
+            return True
+        with self._lock:
+            first = not self._closed
+            self._closed = True  # from here `_add` drops, so nothing is queued after the sentinel
+        if first:
+            try:
+                self._queue.put(None, timeout=timeout)
+            except queue.Full:
+                return False
+        self._writer.join(timeout)
+        return not self._writer.is_alive()
 
     def flush(self) -> None:
         """Wait until every queued write has been attempted (tests, shutdown)."""
@@ -128,15 +160,26 @@ class SqlAlchemyMetricsStore:
                     unpriced,
                 )
             ]
+            fell_back = record.fell_back if len(record.fell_back) == len(record.completions) else ()
             events += [
                 MetricEvent(
                     at,
                     KIND_MODEL_CALL,
                     _clip(c.model or "unknown"),
                     round(c.usage.latency_ms),
-                    "ok",
+                    OUTCOME_FALLBACK if fell_back and fell_back[i] else OUTCOME_OK,
                 )
-                for c in record.completions
+                for i, c in enumerate(record.completions)
+            ]
+            events += [
+                MetricEvent(
+                    at,
+                    KIND_TOOL_CALL,
+                    _clip(timing.tool),
+                    round(timing.latency_ms),
+                    OUTCOME_OK,
+                )
+                for timing in record.tool_timings
             ]
         except Exception as exc:  # noqa: BLE001
             self.failure_count += 1
@@ -151,10 +194,14 @@ class SqlAlchemyMetricsStore:
         if self._queue is None:
             self._write(events)
             return
-        try:
-            self._queue.put_nowait(list(events))
-        except queue.Full:
-            self.dropped_count += 1
+        with self._lock:
+            if self._closed:
+                self.dropped_count += 1
+                return
+            try:
+                self._queue.put_nowait(list(events))
+            except queue.Full:
+                self.dropped_count += 1
 
     def _write(self, events: Sequence[MetricEvent]) -> None:
         session: Session | None = None

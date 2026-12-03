@@ -39,7 +39,7 @@ def _create_sample_loans(db_session):
             created_at=now,
             updated_at=now,
         )
-        repo.save(loan)
+        repo.add(loan)
     db_session.commit()
     return repo
 
@@ -68,7 +68,7 @@ class TestFilterByBorrowerGroup:
         """
         repo = SqlAlchemyLoanRepository(db_session)
         now = datetime.now()
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_09_001"),
             borrower_name="narrow_match",
@@ -84,7 +84,7 @@ class TestFilterByBorrowerGroup:
             created_at=now,
             updated_at=now,
         ))
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_09_002"),
             borrower_name="should_not_match",
@@ -176,7 +176,7 @@ class TestByMonthFilter:
         now = datetime.now()
 
         # One loan with due_date in April
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_001"),
             borrower_name="with_due",
@@ -194,7 +194,7 @@ class TestByMonthFilter:
         ))
 
         # One loan with no due_date
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_002"),
             borrower_name="no_due",
@@ -222,7 +222,7 @@ class TestByMonthFilter:
         repo = SqlAlchemyLoanRepository(db_session)
         now = datetime.now()
 
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_001"),
             borrower_name="with_due",
@@ -238,7 +238,7 @@ class TestByMonthFilter:
             created_at=now,
             updated_at=now,
         ))
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_002"),
             borrower_name="no_due",
@@ -266,7 +266,7 @@ class TestFilterExcludesPaidoff:
         repo = SqlAlchemyLoanRepository(db_session)
         now = datetime.now()
 
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_001"),
             borrower_name="active",
@@ -282,7 +282,7 @@ class TestFilterExcludesPaidoff:
             created_at=now,
             updated_at=now,
         ))
-        repo.save(Loan(
+        repo.add(Loan(
             id=None,
             reference_id=ReferenceId("2026_04_002"),
             borrower_name="paidoff",

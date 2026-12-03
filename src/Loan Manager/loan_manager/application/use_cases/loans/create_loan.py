@@ -12,6 +12,7 @@ from loan_manager.application.interfaces.spreadsheet import (
 )
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
 from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.errors import ReferenceIdUnavailableError
 from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
@@ -48,21 +49,20 @@ class CreateLoan:
         status = StatusEngine.compute(dto.giving_date, dto.due_date, today)
         now = datetime.now()
 
-        # Insert-only skip-ahead (KCH-242 review, blocker): `uow.loans.save`
-        # is an upsert by reference_id, so a `loan_meta` counter that lagged
-        # behind an import carrying its own explicit reference_ids
+        # Skip-ahead (KCH-242 review, blocker): a `loan_meta` counter that
+        # lagged behind an import carrying its own explicit reference_ids
         # (ImportLoans advances it since the 2026-11 import fix, but ledgers
-        # written before that can still lag) would
-        # otherwise mint a ref that already names a real loan and silently
-        # OVERWRITE it. Walk forward past every ref that already exists --
+        # written before that can still lag) would otherwise mint a ref that
+        # already names a real loan. Walk forward past every ref that exists --
         # active OR inactive/paid-off, since a paid-off loan stays in
         # `loans` with is_active=False until archival and its ref must never
         # be reused either -- so this always lands on the first genuinely
         # free reference_id, and the counter persisted below never regresses.
         #
-        # Two writers can still pick the same free id at once. The unique
-        # reference_id then makes `save` raise DuplicateReferenceIdError for
-        # the loser, who mints the next free id and tries again.
+        # Two writers can still pick the same free id at once. `add` only
+        # inserts, so the unique reference_id makes it raise
+        # DuplicateReferenceIdError for the loser (#83), who mints the next
+        # free id and tries again. The loser never overwrites the winner.
         for attempt in range(MAX_MINT_ATTEMPTS):
             last_order = uow.loan_meta.get_last_order(year_month_key)
             order = 1 if last_order is None else last_order + 1
@@ -88,10 +88,10 @@ class CreateLoan:
                 updated_at=now,
             )
             try:
-                saved = uow.loans.save(loan)
+                saved = uow.loans.add(loan)
             except DuplicateReferenceIdError:
                 if attempt == MAX_MINT_ATTEMPTS - 1:
-                    raise
+                    raise ReferenceIdUnavailableError(MAX_MINT_ATTEMPTS) from None
                 # Move the counter past the lost id so the next try starts after it.
                 uow.loan_meta.set_last_order(year_month_key, order)
                 continue

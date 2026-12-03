@@ -79,7 +79,7 @@ def container(ledger_path: Path):
     box = Container()
     box.clock = FixedClock(FIXTURE_TODAY)
     yield box
-    DatabaseSession.get_engine().dispose()
+    box.shutdown()  # closes the metrics writer, THEN disposes the engine
     DatabaseSession._engine, DatabaseSession._SessionLocal = saved
 
 

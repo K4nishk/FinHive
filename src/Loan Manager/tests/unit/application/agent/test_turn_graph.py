@@ -28,8 +28,10 @@ from loan_manager.application.agent.llm_port import (
 )
 from loan_manager.application.agent.llm_router import (
     STEP_UP_AFTER_STEPS,
+    FlatRateEstimator,
     MaskingViolation,
     ModelRoute,
+    NoSpendMeter,
     RouteTier,
     RoutingLLM,
 )
@@ -77,7 +79,8 @@ def router_of(luna: RecordedFakeLLM, sol: RecordedFakeLLM, **kw: Any) -> Routing
             ModelRoute("openrouter-luna", RouteTier.PRIMARY, "luna", luna),
             ModelRoute("openrouter-sol", RouteTier.STEP_UP, "sol", sol),
         ],
-        **kw,
+        cost_estimator=FlatRateEstimator(),
+        **{"meter": NoSpendMeter(), **kw},
     )
 
 
@@ -451,7 +454,11 @@ def test_a_cloud_answer_is_labelled_in_the_result_and_the_final_event() -> None:
 
 def test_a_local_answer_is_not_labelled_cloud() -> None:
     local = fake("home/model", [_rec("Done.")])
-    rig = make_rig(llm=RoutingLLM([ModelRoute("home-box", RouteTier.LOCAL, "home", local)]))
+    rig = make_rig(llm=RoutingLLM(
+            [ModelRoute("home-box", RouteTier.LOCAL, "home", local)],
+            cost_estimator=FlatRateEstimator(),
+            meter=NoSpendMeter(),
+        ))
 
     result = rig.ask("What is the date today?")
 
