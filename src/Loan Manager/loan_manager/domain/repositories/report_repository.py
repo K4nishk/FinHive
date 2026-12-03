@@ -1,18 +1,27 @@
 from abc import ABC, abstractmethod
-from typing import Optional
+from datetime import datetime
 
-from loan_manager.domain.entities.report import Report, ReportRecord
+from loan_manager.domain.entities.report import Report
+from loan_manager.domain.value_objects.status import ReportStatus
 
 
 class IReportRepository(ABC):
     @abstractmethod
-    def get_by_report_id(self, report_id: str) -> Optional[Report]: ...
+    def get_by_report_id(self, report_id: str) -> Report | None: ...
 
     @abstractmethod
     def get_all_pending(self) -> list[Report]: ...
 
     @abstractmethod
     def get_recent_approved(self, limit: int) -> list[Report]: ...
+
+    @abstractmethod
+    def get_page_by_status(
+        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+    ) -> list[Report]:
+        """Reports in one status, newest first (updated_at, then id), starting after the
+        (updated_at, id) key `after`. Read-only; used by the API list endpoints."""
+        ...
 
     @abstractmethod
     def save(self, report: Report) -> Report: ...

@@ -53,7 +53,11 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.routers import approvals as approvals_routes
+from loan_manager.api.routers import loans as loans_routes
+from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
+from loan_manager.api.routers import reports as reports_routes
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -150,7 +154,13 @@ def service_routers() -> tuple[APIRouter, ...]:
     theirs here, one import and one line each: the router modules are listed in the code
     on purpose, so a file dropped into `routers/` is never served by accident (supply-chain
     rule: no dynamic imports)."""
-    return (portfolio_routes.router,)
+    return (
+        loans_routes.router,
+        lookups_routes.router,
+        reports_routes.router,
+        approvals_routes.router,
+        portfolio_routes.router,
+    )
 
 
 @asynccontextmanager

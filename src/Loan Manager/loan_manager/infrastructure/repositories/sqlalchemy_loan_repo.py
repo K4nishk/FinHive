@@ -335,3 +335,25 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             ) from exc
         values.discard(None)
         return sorted(values)
+
+    def get_value_group_pairs(
+        self, field: str, group_field: str | None, active_only: bool = True
+    ) -> list[tuple[str, str | None]]:
+        """Like `get_unique_values`, with each value's group read from the same rows: one
+        query. Mapped columns only."""
+        columns = LoanModel.__mapper__.columns
+        if field not in columns or (group_field is not None and group_field not in columns):
+            return []
+        query = self._session.query(LoanModel)
+        if active_only:
+            query = query.filter(LoanModel.is_active == True)  # noqa: E712
+        try:
+            pairs = {
+                (getattr(m, field), getattr(m, group_field) if group_field else None)
+                for m in query.all()
+            }
+        except DecryptionError as exc:
+            raise DataUnreadableError(f"while reading distinct values of {field!r}") from exc
+        return sorted(
+            ((v, g) for v, g in pairs if v is not None), key=lambda p: (p[0], p[1] or "")
+        )

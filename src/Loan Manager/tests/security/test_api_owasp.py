@@ -567,11 +567,19 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     takes a body, an upload or changes state this really sends an oversized body and a
     burst, and fails until the app answers 413 and 429. Declaring two constants is not
     a limit, so the check does not look for constants."""
-    assert g.body_routes(_real_app(stack)) == []  # nothing to send yet; the reason is in the doc
+    # The one body route so far: the name and group filters go in a body, never a URL (Q36).
+    assert g.body_routes(_real_app(stack)) == ["POST /api/loans/search"]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
 
-def test_the_limit_guard_flags_a_post_route_without_limits(stack):
+def test_the_limit_guard_flags_a_post_route_without_limits(stack, monkeypatch):
+    # The platform now limits every body route (middleware.py), so a route "without limits" is
+    # modelled by setting both limits out of reach.
+    from loan_manager.api import middleware
+
+    monkeypatch.setattr(middleware, "MAX_BODY_BYTES", 10**9)
+    monkeypatch.setattr(middleware, "MAX_BODY_REQUESTS", 10**9)
+
     def build(router: APIRouter):
         @router.post("/upload")
         def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
