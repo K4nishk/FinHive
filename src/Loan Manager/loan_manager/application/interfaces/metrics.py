@@ -19,12 +19,16 @@ from loan_manager.application.interfaces.turn_recorder import TurnRecord
 KIND_USE_CASE = "use_case"
 KIND_AGENT_TURN = "agent_turn"
 KIND_MODEL_CALL = "model_call"
+KIND_TOOL_CALL = "tool_call"  # one tool handler run inside a turn (#85, lane I debt)
 
 # Use-case outcomes. A refusal is an expected domain answer (validation failed,
 # not found, not allowed, `success=False`); an error is anything unhandled.
 OUTCOME_OK = "ok"
 OUTCOME_REFUSED = "refused"
 OUTCOME_ERROR = "error"
+# A model call that an earlier route failed to answer (#85): the fallback rate is
+# the share of `model_call` events with this outcome.
+OUTCOME_FALLBACK = "fallback"
 
 
 @dataclass(frozen=True)

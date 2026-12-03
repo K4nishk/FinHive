@@ -57,6 +57,8 @@ class ErrorCode(str, Enum):
     TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
     # Fix cycle (#74): a second drafted change in one question.
     PROPOSAL_LIMIT = "PROPOSAL_LIMIT"
+    # #85 (LLM06): a fifth READ call in one step. Nothing was run.
+    READ_LIMIT = "READ_LIMIT"
 
 
 def _jsonable(value: Any) -> Any:

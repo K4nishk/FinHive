@@ -11,7 +11,7 @@ from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_D
 from loan_manager.infrastructure.database.models import Base
 
 
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "spend_ledger"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
@@ -64,11 +64,33 @@ def _begin_before_first_savepoint(connection, name) -> None:
         connection.exec_driver_sql("BEGIN")
 
 
+# A session that needs the database's write lock for its whole transaction
+# (the spend ledger, #85) asks for it with this execution option.
+SQLITE_WRITE_LOCK = "finhive_sqlite_write_lock"
+
+
+def _begin_immediate_when_asked(connection) -> None:
+    """`BEGIN IMMEDIATE` for a connection that set `SQLITE_WRITE_LOCK`: the write
+    lock is taken before the first read, so a check followed by a write cannot
+    race another process. Every other transaction is left to pysqlite.
+
+    A transaction that is already open cannot be upgraded to hold the lock from
+    its start, so asking for the lock then is an error, not a silent unlocked
+    run: the caller refuses."""
+    if not connection.get_execution_options().get(SQLITE_WRITE_LOCK):
+        return
+    if connection.connection.dbapi_connection.in_transaction:
+        raise RuntimeError("the write lock was asked for inside an open transaction")
+    connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def configure_sqlite_transactions(engine: Engine) -> Engine:
     """Make a rollback undo every insert of a unit of work on SQLite,
-    savepoints included. Every SQLite engine that repositories write through
+    savepoints included, and let a session ask for the write lock up front
+    (`SQLITE_WRITE_LOCK`). Every SQLite engine that repositories write through
     must have it: the app's (below) and the tests'."""
     event.listen(engine, "savepoint", _begin_before_first_savepoint)
+    event.listen(engine, "begin", _begin_immediate_when_asked)
     return engine
 
 
