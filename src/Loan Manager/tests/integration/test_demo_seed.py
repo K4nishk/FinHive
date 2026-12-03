@@ -396,7 +396,7 @@ def test_next_create_loan_ref_does_not_collide(tmp_path: Path) -> None:
             created_at=now,
             updated_at=now,
         )
-        uow.loans.save(new_loan)
+        uow.loans.add(new_loan)
         uow.loan_meta.set_last_order("2026_02", last_order + 1)
         uow.commit()
 
@@ -422,7 +422,7 @@ def test_seed_rolls_back_and_writes_nothing_on_failure(tmp_path: Path, monkeypat
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
 
-    real_save = SqlAlchemyLoanRepository.save
+    real_save = SqlAlchemyLoanRepository.add
     calls = {"n": 0}
 
     def _fail_on_third_save(self, loan):
@@ -431,7 +431,7 @@ def test_seed_rolls_back_and_writes_nothing_on_failure(tmp_path: Path, monkeypat
             raise RuntimeError("simulated failure mid-seed")
         return real_save(self, loan)
 
-    monkeypatch.setattr(SqlAlchemyLoanRepository, "save", _fail_on_third_save)
+    monkeypatch.setattr(SqlAlchemyLoanRepository, "add", _fail_on_third_save)
 
     try:
         with pytest.raises(RuntimeError, match="simulated failure"):

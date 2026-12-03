@@ -109,7 +109,7 @@ def test_auto_assigned_reference_id_never_overwrites_an_existing_loan(
     # what an earlier import with explicit reference_ids left behind.
     now = datetime(2026, 1, 10, 9, 0)
     with uow_factory() as uow:
-        uow.loans.save(
+        uow.loans.add(
             Loan(
                 id=None, reference_id=ReferenceId("2026_01_001"), borrower_name="existing",
                 borrower_group="", depositor_name="dep", depositor_group=None,
@@ -171,7 +171,7 @@ def test_failed_save_rolls_back_and_flags_the_result(importer, uow_factory, tmp_
     def boom(self, loan):
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(SqlAlchemyLoanRepository, "save", boom)
+    monkeypatch.setattr(SqlAlchemyLoanRepository, "add", boom)
     result = importer.commit(_csv(tmp_path, "borrower_name,amount\nalice,100\n"))
 
     assert result.rolled_back is True

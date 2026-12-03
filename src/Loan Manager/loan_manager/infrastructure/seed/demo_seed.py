@@ -222,7 +222,7 @@ def seed(
                 created_at=created_at,
                 updated_at=created_at,
             )
-            saved = uow.loans.save(loan)
+            saved = uow.loans.add(loan)
             count += 1
 
             if fixture.paidoff_date is not None:

@@ -229,7 +229,7 @@ class ApproveReport:
                     loan.depositor_name = rec.depositor_name.strip().lower()
                     loan.amount = Money(rec.amount)
                     loan.updated_at = datetime.now()
-                    uow.loans.save(loan)
+                    uow.loans.update(loan)
             else:
                 # Normal reports: bulk update dates, then recompute status
                 # against the post-extension dates so an approval doesn't

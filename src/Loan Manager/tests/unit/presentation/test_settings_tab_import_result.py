@@ -12,16 +12,21 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 
 class _FakeImport:
     result: ImportResultDTO
+    commit_kwargs: dict
 
     def __init__(self, _uow) -> None:
         pass
 
     def preview(self, source):
         return ImportPreviewDTO(
-            total_new=1, total_overwrite=0, sample_overwrite_ids=[], file_path=source.file_name
+            total_new=1, total_overwrite=1, sample_overwrite_ids=["2026_01_001"],
+            overwrite_ids={"2026_01_001": 7}, file_path=source.file_name,
         )
 
-    def commit(self, source, overwrite_existing=True):
+    def commit(self, source, overwrite_existing=True, approved_overwrites=None):
+        type(self).commit_kwargs = {
+            "overwrite_existing": overwrite_existing, "approved_overwrites": approved_overwrites,
+        }
         return type(self).result
 
 
@@ -88,3 +93,10 @@ def test_rollback_says_nothing_was_imported(run_import):
     assert "Nothing was imported." in box.text
     assert "not imported" not in box.informativeText
     assert "line 2 could not be saved" in box.detailedText
+
+
+def test_the_commit_gets_the_exact_loans_the_preview_showed_the_owner(run_import):
+    run_import(ImportResultDTO(inserted=1, updated=1, skipped=0, errors=[]))
+    assert _FakeImport.commit_kwargs == {
+        "overwrite_existing": True, "approved_overwrites": {"2026_01_001": 7},
+    }

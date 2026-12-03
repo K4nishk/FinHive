@@ -386,7 +386,7 @@ def world(tmp_path_factory):
 
     # Same trap, same fix, for loan A/B: `world["loan_a"]`/`world["loan_b"]`
     # are themselves built by `loan_entity_to_model` -> `loan_model_to_entity`
-    # at creation time (see `SqlAlchemyLoanRepository.save`), the SAME
+    # at creation time (see `SqlAlchemyLoanRepository.add`), the SAME
     # mapping pair the round-trip test re-reads through later. Comparing a
     # fresh read against those DTOs would pass even if that mapping swapped
     # or coerced a field, because both sides would already be wrong the same
@@ -643,7 +643,7 @@ def test_no_plaintext_in_rollback_journal(tmp_path):
     with uow_factory() as uow:
         existing = uow.loans.get_by_reference_id(loan.reference_id)
         existing.borrower_name = updated_borrower_name
-        uow.loans.save(existing)
+        uow.loans.update(existing)
         uow.commit()
 
     journal_path = Path(str(db_path) + "-journal")

@@ -37,8 +37,8 @@ def test_a_rollback_undoes_every_insert_of_the_unit_of_work(tmp_path):
     make_session = sessionmaker(bind=engine, expire_on_commit=False)
     try:
         uow = SqlAlchemyUnitOfWork(make_session())
-        uow.loans.save(_loan("2026_01_001", "alice"))
-        uow.loans.save(_loan("2026_01_002", "bob"))
+        uow.loans.add(_loan("2026_01_001", "alice"))
+        uow.loans.add(_loan("2026_01_002", "bob"))
         uow.rollback()
         uow.session.close()
 
@@ -62,9 +62,9 @@ def test_a_write_after_another_connection_commits_still_saves(tmp_path):
         uow_a = SqlAlchemyUnitOfWork(sessionmaker(bind=engine_a, expire_on_commit=False)())
         assert uow_a.loans.get_by_reference_id("2026_01_002") is None
         with SqlAlchemyUnitOfWork(sessionmaker(bind=engine_b, expire_on_commit=False)()) as uow_b:
-            uow_b.loans.save(_loan("2026_01_001", "bob"))
+            uow_b.loans.add(_loan("2026_01_001", "bob"))
             uow_b.commit()
-        uow_a.loans.save(_loan("2026_01_002", "alice"))
+        uow_a.loans.add(_loan("2026_01_002", "alice"))
         uow_a.commit()
         uow_a.session.close()
 
@@ -82,8 +82,8 @@ def test_a_commit_still_saves_both_inserts(tmp_path):
     make_session = sessionmaker(bind=engine, expire_on_commit=False)
     try:
         with SqlAlchemyUnitOfWork(make_session()) as uow:
-            uow.loans.save(_loan("2026_01_001", "alice"))
-            uow.loans.save(_loan("2026_01_002", "bob"))
+            uow.loans.add(_loan("2026_01_001", "alice"))
+            uow.loans.add(_loan("2026_01_002", "bob"))
             uow.commit()
         with SqlAlchemyUnitOfWork(make_session()) as check:
             assert check.loans.get_by_reference_id("2026_01_002") is not None

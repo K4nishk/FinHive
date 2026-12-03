@@ -12,6 +12,10 @@ class ImportPreviewDTO(BaseModel):
     total_overwrite: int
     sample_overwrite_ids: list[str]
     file_path: str
+    # Every row shown as an overwrite: reference id -> the database id of the
+    # loan the owner saw. Hand it back to `ImportLoans.commit` as
+    # `approved_overwrites`, so the commit replaces those loans and no others.
+    overwrite_ids: dict[str, int] = Field(default_factory=dict)
     # Rows that will be skipped, and why ("Line 4: amount '12.5' has paise ...").
     total_invalid: int = 0
     problems: list[str] = Field(default_factory=list)
