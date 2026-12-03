@@ -287,23 +287,30 @@ What to do:
     # Never raises: a metrics fault must not stop the app.
     container.start_metrics()
 
-    # Step 4: Recompute statuses on launch
-    recompute_statuses(container)
+    # From here a background metrics writer runs. However the app ends (the window closes, a
+    # step raises), it is stopped and joined BEFORE the engine is disposed and the process
+    # exits: a daemon thread committing while the interpreter finalises can crash SQLite.
+    try:
+        # Step 4: Recompute statuses on launch
+        recompute_statuses(container)
 
-    # Step 5: Launch UI
-    from PySide6.QtWidgets import QApplication
-    from loan_manager.presentation.main_window import MainWindow
-    from loan_manager.presentation.themes.theme_manager import ThemeManager
+        # Step 5: Launch UI
+        from PySide6.QtWidgets import QApplication
+        from loan_manager.presentation.main_window import MainWindow
+        from loan_manager.presentation.themes.theme_manager import ThemeManager
 
-    app = QApplication(sys.argv)
+        app = QApplication(sys.argv)
 
-    saved_theme = _load_saved_theme()
-    custom_colours = _load_custom_colours()
-    ThemeManager.apply_theme(saved_theme, app, custom_colours or None)
+        saved_theme = _load_saved_theme()
+        custom_colours = _load_custom_colours()
+        ThemeManager.apply_theme(saved_theme, app, custom_colours or None)
 
-    window = MainWindow(container, ThemeManager)
-    window.show()
-    sys.exit(_run_event_loop(app))
+        window = MainWindow(container, ThemeManager)
+        window.show()
+        exit_code = _run_event_loop(app)
+    finally:
+        container.shutdown()
+    sys.exit(exit_code)
 
 
 def _load_saved_theme() -> str:

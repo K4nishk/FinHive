@@ -88,7 +88,7 @@ def ledger():
     container.upgrade_ledger()
     store = SqlAlchemyMetricsStore(DatabaseSession.get_session)  # synchronous: no wait needed
     yield container, store
-    DatabaseSession.get_engine().dispose()
+    container.shutdown()
 
 
 def _routes() -> APIRouter:
@@ -183,7 +183,7 @@ def test_the_ledger_holds_no_name_or_amount_after_a_run(ledger):
     for path in ("/api/_probe/loans/Ravi-Sharma", "/api/_probe/boom/100000", "/api/Ravi/100000"):
         client.get(path)
     store.flush()
-    DatabaseSession.get_engine().dispose()
+    container.shutdown()  # releases the ledger so the raw bytes below are complete
     raw = b"".join(
         p.read_bytes() for p in config.DB_PATH.parent.glob("loans.db*") if p.is_file()
     ).lower()

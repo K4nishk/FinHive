@@ -41,7 +41,7 @@ def seeded_container(tmp_path: Path, monkeypatch):
     llm = RecordedFakeLLM.from_json(CASSETTE, llm_settings())
     monkeypatch.setattr(container, "get_run_agent_turn", lambda: real(llm=llm))
     yield container, db_path
-    DatabaseSession.get_engine().dispose()
+    container.shutdown()  # closes the metrics writer, THEN disposes the engine
     DatabaseSession._engine, DatabaseSession._SessionLocal = saved
 
 

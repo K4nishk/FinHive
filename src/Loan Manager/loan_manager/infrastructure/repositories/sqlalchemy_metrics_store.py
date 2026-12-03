@@ -83,6 +83,7 @@ class SqlAlchemyMetricsStore:
         self._queue: queue.Queue | None = None
         self._writer: threading.Thread | None = None
         self._closed = False
+        self._lock = threading.Lock()  # makes `_closed` and the queue put one step
         if background:
             self._queue = queue.Queue(maxsize=queue_size)
             self._writer = threading.Thread(target=self._drain, name="metrics-writer", daemon=True)
@@ -99,14 +100,28 @@ class SqlAlchemyMetricsStore:
             finally:
                 self._queue.task_done()
 
-    def close(self, timeout: float = 5.0) -> None:
-        """Write what is queued, then stop the writer thread. Later events are dropped and
-        counted. Safe to call twice. A store without a writer has nothing to stop."""
-        if self._queue is None or self._writer is None or self._closed:
-            return
-        self._closed = True
-        self._queue.put(None)
+    def close(self, timeout: float = 5.0) -> bool:
+        """Write what is queued, then stop the writer thread and wait for it. Later events are
+        dropped and counted. Safe to call twice.
+
+        Returns True when no writer is left running (also for a store with no writer). Returns
+        False when the writer did not finish within `timeout` (a write stuck behind a held
+        lock): the caller MUST then leave the engine alone, because that thread may still be
+        committing on it. Disposing an engine under a live writer crashed the interpreter in
+        SQLite's C code (PR 109), so every shutdown closes the store first, and disposes only
+        if this returned True."""
+        if self._queue is None or self._writer is None:
+            return True
+        with self._lock:
+            first = not self._closed
+            self._closed = True  # from here `_add` drops, so nothing is queued after the sentinel
+        if first:
+            try:
+                self._queue.put(None, timeout=timeout)
+            except queue.Full:
+                return False
         self._writer.join(timeout)
+        return not self._writer.is_alive()
 
     def flush(self) -> None:
         """Wait until every queued write has been attempted (tests, shutdown)."""
@@ -179,13 +194,14 @@ class SqlAlchemyMetricsStore:
         if self._queue is None:
             self._write(events)
             return
-        if self._closed:
-            self.dropped_count += 1
-            return
-        try:
-            self._queue.put_nowait(list(events))
-        except queue.Full:
-            self.dropped_count += 1
+        with self._lock:
+            if self._closed:
+                self.dropped_count += 1
+                return
+            try:
+                self._queue.put_nowait(list(events))
+            except queue.Full:
+                self.dropped_count += 1
 
     def _write(self, events: Sequence[MetricEvent]) -> None:
         session: Session | None = None

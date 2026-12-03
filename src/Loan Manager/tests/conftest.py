@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 
 import loan_manager.config as _config
@@ -93,6 +94,30 @@ def pytest_sessionstart(session):
     a session fixture (after collection) would miss it."""
     global _SNAPSHOT_BEFORE_COLLECTION
     _SNAPSHOT_BEFORE_COLLECTION = _ledger_fingerprint()
+
+
+def _live_metrics_writers() -> set[threading.Thread]:
+    return {t for t in threading.enumerate() if t.name == "metrics-writer" and t.is_alive()}
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_metrics_writers():
+    """Fail any test that leaves a `metrics-writer` thread running. A writer is a daemon thread
+    that commits to the ledger in the background; one that outlives its test can write on an
+    engine that a later teardown disposes, which on Linux crashed the whole run with a
+    segmentation fault (PR 109). The test must `close()` its store (or stop its Container)
+    BEFORE it disposes the engine. Defined first so it is torn down last, after every other
+    fixture has had its chance to close the store."""
+    before = _live_metrics_writers()
+    yield
+    leaked = _live_metrics_writers() - before
+    for thread in leaked:
+        thread.join(0.5)  # a closed store's writer is already on its way out
+    leaked = {t for t in leaked if t.is_alive()}
+    assert not leaked, (
+        f"{len(leaked)} metrics-writer thread(s) still running after the test: close() the "
+        "SqlAlchemyMetricsStore (or the Container) before disposing the engine"
+    )
 
 
 @pytest.fixture(scope="session", autouse=True)

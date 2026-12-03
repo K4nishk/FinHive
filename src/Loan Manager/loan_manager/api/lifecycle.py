@@ -32,22 +32,10 @@ def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
 def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
-    from loan_manager import config
     from loan_manager.container import Container
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
-    from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
-        needs_migration as needs_report_proposal_migration,
-    )
-    from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
-        needs_migration as needs_encryption_migration,
-    )
-    from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
-    from loan_manager.main import (
-        check_recovery_file,
-        recompute_statuses,
-        warn_if_data_dir_overridden,
-    )
+    from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
 
     setup_logging()
     warn_if_data_dir_overridden()
@@ -62,6 +50,26 @@ def start_runtime(app: FastAPI) -> Any:
 
     DatabaseSession.initialize()
     container = Container()
+    # From here the ledger is open, and the metrics writer may start. A step that refuses
+    # must not leave either behind: shut down in the right order (writer first), then raise.
+    try:
+        _prepare(app, container)
+    except BaseException:
+        container.shutdown()
+        raise
+    return container
+
+
+def _prepare(app: FastAPI, container: Any) -> None:
+    from loan_manager import config
+    from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
+        needs_migration as needs_report_proposal_migration,
+    )
+    from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
+        needs_migration as needs_encryption_migration,
+    )
+    from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
+    from loan_manager.main import recompute_statuses
 
     # The master key must be usable before anything can write (main.py step 3a).
     try:
@@ -93,23 +101,10 @@ def start_runtime(app: FastAPI) -> Any:
         recompute_statuses(container)
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the loan statuses could not be recomputed", exc) from None
-    return container
 
 
-def stop_runtime(app: FastAPI) -> None:
-    """Flush queued metrics, take the use-case timing off the classes, stop the writer thread
-    and release the ledger. Best effort: shutdown must finish, and nothing may stay live."""
-    from loan_manager.application.health_metrics import uninstall_use_case_timing
-    from loan_manager.infrastructure.database.session import DatabaseSession
-
-    sink = getattr(app.state, "metrics", None)
-    try:
-        if sink is not None and hasattr(sink, "flush"):
-            sink.flush()
-        uninstall_use_case_timing()
-        if sink is not None and hasattr(sink, "close"):
-            sink.close()
-        DatabaseSession.get_engine().dispose()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("API shutdown was not clean: %s", type(exc).__name__)
+def stop_runtime(app: FastAPI, container: Any) -> None:
+    """End of the app: `Container.shutdown()` closes and joins the metrics writer, takes the
+    use-case timing off the classes, THEN disposes the engine. Never raises."""
+    container.shutdown()
     app.state.metrics = None

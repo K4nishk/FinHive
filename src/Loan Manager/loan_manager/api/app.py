@@ -156,8 +156,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if owns_container:
-            stop_runtime(app)
-            app.state.container = None
+            container, app.state.container = app.state.container, None
+            stop_runtime(app, container)
 
 
 def create_app(
