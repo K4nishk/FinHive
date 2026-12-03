@@ -90,6 +90,31 @@ class RouterSettings(BaseModel):
     routes: tuple[RouteSettings, ...] = ()
 
 
+DEFAULT_KEY_ENV = "OPENROUTER_API_KEY"
+
+
+def cloud_key_env(router: RouterSettings) -> str | None:
+    """The one environment variable that holds the key of every enabled cloud route; None when
+    cloud is off or no cloud route is enabled (so no key is read and no spend file is opened).
+
+    Both caps count per API key (Q38), so every enabled cloud route must use the SAME key: a
+    route with a key of its own would be counted in another key's spend file. Mixed keys are a
+    configuration error (`LLMConfigError`), raised before any client is built (review S2)."""
+    if not router.allow_cloud:
+        return None
+    names = {
+        route.api_key_env or DEFAULT_KEY_ENV
+        for route in router.routes
+        if route.enabled and route.tier is not RouteTier.LOCAL
+    }
+    if len(names) > 1:
+        raise LLMConfigError(
+            "every enabled cloud route must use the same api_key_env: the two spending caps "
+            "count per API key"
+        )
+    return next(iter(names), None)
+
+
 def default_routes() -> tuple[RouteSettings, ...]:
     return (
         RouteSettings(

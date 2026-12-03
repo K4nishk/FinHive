@@ -6,6 +6,10 @@ Runs the case against the live model once and writes `cassettes/<id>.json`
 with `meta.source = "recorded"`. Refuses (exit 2, before any client is built)
 when `CI` is set or `OPENROUTER_API_KEY` is not: cloud agents and pipelines
 never record (ARB U-3); a recording spends money and is reviewed like code.
+
+The request goes through the metered router (`draft_set.build_live_run`): both caps count in
+the key's spend file, together with the app. It stops (exit 3, that case is not written) at a
+cap, and (exit 2) when the spend file cannot be used.
 """
 from __future__ import annotations
 
@@ -13,14 +17,17 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
+from pathlib import Path
+from typing import Any
 
 from loan_manager.application.agent.system_prompt import PROMPT_VERSION
 
 from tests.evals.conftest import LIVE_KEY_ENV
+from tests.evals.draft_set import CAP_OUTCOMES, EXIT_STOPPED_AT_CAP, build_live_run
 from tests.evals.fixture import use_ephemeral_key_ring
-from tests.evals.harness import cassette_path, completion_to_dict, run_case
+from tests.evals.harness import LiveCapture, cassette_path, completion_to_dict, run_case
 from tests.evals.schema import load_cases
 
 
@@ -32,7 +39,14 @@ def refusal_reason(environ: Mapping[str, str]) -> str | None:
     return None
 
 
-def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    environ: Mapping[str, str] | None = None,
+    *,
+    client_factory: Callable[..., Any] | None = None,
+    settings_path: Path | None = None,
+    now: Callable[[], Any] | None = None,
+) -> int:
     environ = os.environ if environ is None else environ
     reason = refusal_reason(environ)
     if reason:
@@ -48,13 +62,38 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         sys.stderr.write(f"unknown case id(s): {', '.join(unknown)}\n")
         return 2
 
-    from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
-    from loan_manager.infrastructure.llm.settings import load_llm_settings
+    from loan_manager.application.agent.llm_port import LLMConfigError
 
     use_ephemeral_key_ring()
-    client = OpenAICompatClient(load_llm_settings())
-    for case_id in args.case_ids:
-        run = run_case(cases[case_id], client)
+    capture = LiveCapture()
+    try:
+        live = build_live_run(
+            settings_path=settings_path, environ=environ, client_factory=client_factory,
+            now=now, wrap_client=capture.wrap,
+        )
+    except LLMConfigError as exc:
+        sys.stderr.write(f"refusing to record: {exc}\n")
+        return 2
+    try:
+        return _record(args.case_ids, cases, live, capture)
+    finally:
+        live.ledger.close()
+
+
+def _record(case_ids: list[str], cases: Mapping[str, Any], live: Any, capture: Any) -> int:
+    for case_id in case_ids:
+        refused_before = live.ledger.unavailable_count
+        capture.requests.clear()
+        capture.completions.clear()
+        run = run_case(cases[case_id], live.router, capture=capture)
+        if live.ledger.unavailable_count > refused_before:
+            sys.stderr.write(f"stopped: the spend file could not be used; {case_id} not recorded\n")
+            return 2
+        if run.result.outcome.value in CAP_OUTCOMES:
+            sys.stderr.write(
+                f"stopped at a spending cap ({run.result.outcome.value}); {case_id} not recorded\n"
+            )
+            return EXIT_STOPPED_AT_CAP
         payload = {
             "meta": {
                 "source": "recorded",

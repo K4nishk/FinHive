@@ -67,3 +67,55 @@ def test_a_live_eval_stops_at_the_daily_cap_and_the_wire_sees_exactly_the_cap(
     assert "stopped at the daily cap after 4 of 6" in capsys.readouterr().err
     meter.close()
     assert DEFAULT_DAILY_CALL_CAP == 50  # and with no setting, the cap is the owner's 50
+
+
+def test_the_cassette_recorder_goes_through_the_caps_and_the_wire_sees_exactly_the_cap(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Review B1: `tests.evals.record` used to build a bare client. It now sends through the
+    metered router: with a cap of 2, the wire sees 2 requests, the key's spend file counts 2,
+    and the case the cap refused is not written."""
+    from tests.evals import record
+
+    wire: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        wire.append(request)
+        return httpx.Response(200, json=_body())
+
+    def factory(settings, api_key=None):
+        return OpenAICompatClient(
+            settings,
+            api_key=api_key or "test-key",
+            _http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+
+    written: dict[str, Path] = {}
+
+    def cassette_path(case_id: str) -> Path:
+        return written.setdefault(case_id, tmp_path / f"{case_id}.json")
+
+    monkeypatch.setattr(record, "cassette_path", cassette_path)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"llm": {
+        "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-6-luna",
+        "api_key_env": "OPENROUTER_API_KEY", "max_steps": 6, "timeout_s": 60,
+        "daily_call_cap": 2,
+    }}))
+
+    code = record.main(
+        ["smoke-001", "smoke-002", "smoke-003"],
+        environ={"OPENROUTER_API_KEY": "not-a-real-key"},
+        client_factory=factory,
+        settings_path=settings,
+    )
+
+    assert code == ds.EXIT_STOPPED_AT_CAP
+    assert len(wire) == 2  # the third request was never made
+    assert sorted(p.name for p in tmp_path.glob("smoke-*.json")) == [
+        "smoke-001.json", "smoke-002.json",
+    ]  # the refused case is not recorded
+    meter = KeyedSpendMeter(lambda: "not-a-real-key", directory=spend_dir)
+    assert meter.calls_today() == 2  # counted in the key's spend file
+    meter.close()
+    assert "smoke-003 not recorded" in capsys.readouterr().err

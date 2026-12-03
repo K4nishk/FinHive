@@ -77,9 +77,13 @@ class SqlAlchemySpendMeter:
         self._now = now
 
     def _month_start(self) -> datetime:
-        return self._now().replace(
-            day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None
-        )
+        return self._now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    def _now_utc(self) -> datetime:
+        """The clock's instant as naive UTC: what the rows store, and what the day and month
+        windows are measured in. A clock in any zone (IST, local) gives the same instant, so
+        the daily cap holds whatever clock the caller passes."""
+        return self._now().astimezone(timezone.utc).replace(tzinfo=None)
 
     def _spent(self, session: Session) -> Decimal:
         return _sum(
@@ -138,12 +142,14 @@ class SqlAlchemySpendMeter:
                 session.close()
 
     def _calls_today(self, session: Session) -> int:
-        start, end = ist_day_window_utc(self._now())
+        # Rows since midnight IST, with no upper bound: a clock set back a day then counts the
+        # newer rows too, which fails towards fewer calls (review N4).
+        start, _end = ist_day_window_utc(self._now())
         return int(
             session.execute(
                 select(func.count())
                 .select_from(SpendLedgerModel)
-                .where(SpendLedgerModel.created_at >= start, SpendLedgerModel.created_at < end)
+                .where(SpendLedgerModel.created_at >= start)
             ).scalar_one()
         )
 
@@ -165,7 +171,7 @@ class SqlAlchemySpendMeter:
                 SpendLedgerModel(
                     id=reservation,
                     turn_id=turn_id,
-                    created_at=self._now().replace(tzinfo=None),
+                    created_at=self._now_utc(),
                     reserved_usd=_amount_text(estimate),
                 )
             )

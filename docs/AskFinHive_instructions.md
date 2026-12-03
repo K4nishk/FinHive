@@ -160,6 +160,16 @@ the demo and the live eval therefore share one count while they use the same key
 ledger or `FINHIVE_DB_PATH` each opens, and a live eval needs no database at all. The file
 creates itself on first use. With no key set, no file is made. The local route is never counted.
 
+Every enabled cloud route must use the same key (`api_key_env`): the caps count per key, so
+routes on two different keys are refused with a clear message before anything is sent. Every path
+to OpenRouter goes through these caps: the app, `python -m tests.evals.draft_set --live`,
+`python -m tests.evals.record`, and the live tests. The live tests (`pytest -m llm`) also need
+`FINHIVE_LIVE_TESTS=1`; a key alone makes `pytest tests/` send nothing. An opted-in live test
+counts in the key's real spend file, with the app's calls. `ops/probe_openrouter.py` is retired
+(it sent outside the caps). If the spend file cannot be opened or written, a request is refused
+and nothing is sent; a live run stops and records no case, and the live eval's pre-flight exits
+before any call.
+
 **Never commit a key** or paste it into an issue or chat.
 
 ---

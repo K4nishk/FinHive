@@ -83,11 +83,56 @@ def _live(tmp_path: Path, ids: list[str], model: Model, **llm: Any) -> tuple[int
 # -- the live run goes through the caps ----------------------------------------------------
 
 
-def test_the_live_command_never_builds_a_client_of_its_own() -> None:
-    source = Path(ds.__file__).read_text()
+APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
+REPO_ROOT = APP_ROOT.parents[1]
+# the one module that builds the real client for a route, under both caps
+THE_CLIENT_BUILDER = "loan_manager/infrastructure/llm/router_factory.py"
+# the client's own unit tests: each passes a fake key or a mock transport, or deletes the env var
+CLIENT_UNIT_TESTS = "tests/unit/infrastructure/llm/test_openai_compat_client.py"
+CHAT_ENDPOINT = "openrouter.ai/api/v1/" + "chat/completions"
 
-    assert "OpenAICompatClient(" not in source  # the only way out is the metered router
-    assert "build_router" in source
+
+def _python_files() -> list[Path]:
+    roots = [APP_ROOT / "loan_manager", APP_ROOT / "tests", REPO_ROOT / "tests", REPO_ROOT / "ops"]
+    return sorted(p for root in roots for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def _uncapped_openrouter_paths() -> list[str]:
+    """Every way the code base could reach OpenRouter outside `build_router`: a real client
+    built by hand (no fake key, no mock transport), or the chat endpoint named anywhere but the
+    infrastructure LLM package."""
+    import ast
+
+    found = []
+    for path in _python_files():
+        rel = path.relative_to(APP_ROOT).as_posix() if APP_ROOT in path.parents else (
+            path.relative_to(REPO_ROOT).as_posix()
+        )
+        text = path.read_text(encoding="utf-8")
+        if rel.endswith(CLIENT_UNIT_TESTS):  # its mock transports name the endpoint
+            continue
+        if CHAT_ENDPOINT in text and "loan_manager/infrastructure/llm/" not in rel:
+            found.append(f"{rel}: names the chat endpoint")
+        if rel == THE_CLIENT_BUILDER:
+            continue
+        for node in ast.walk(ast.parse(text, filename=str(path))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name == "OpenAICompatClient" and not {"_http_client", "api_key"} & {
+                kw.arg for kw in node.keywords
+            }:
+                found.append(f"{rel}:{node.lineno}: builds OpenAICompatClient by hand")
+    return found
+
+
+def test_no_module_reaches_openrouter_outside_the_metered_router() -> None:
+    """Review B1: the caps are the only spending control (Q21), so the app, the evals, the
+    recorder and the ops scripts reach OpenRouter only through `build_router`."""
+    assert _uncapped_openrouter_paths() == []
+    source = Path(ds.__file__).read_text()
+    assert "build_router" in source  # the live command's way in
 
 
 def test_every_live_request_is_counted_in_the_keys_spend_file(tmp_path: Path, capsys) -> None:
@@ -448,3 +493,146 @@ def test_a_live_run_leaves_a_given_ledger_file_byte_identical(
     assert (ledger.read_bytes(), ledger.stat().st_mtime_ns) == before  # same bytes, same mtime
     assert not any(p.name.startswith("ledger.db-") for p in tmp_path.iterdir())  # no -wal, -shm
     meter.close()
+
+
+# -- review S1: a fallback that meets the daily cap stops the run -------------------------------
+
+
+class TimesOutOnLuna:
+    """Luna's request times out; Sol (the fallback) would answer. Counts what reaches each."""
+
+    def __init__(self) -> None:
+        self.sent: dict[str, int] = {}
+
+    def __call__(self, settings: Any, **kwargs: Any) -> Any:
+        owner = self
+
+        class Port:
+            def complete(self, messages, tools=None) -> Completion:
+                from loan_manager.application.agent.llm_port import LLMTimeoutError
+
+                owner.sent[settings.model] = owner.sent.get(settings.model, 0) + 1
+                if "luna" in settings.model:
+                    raise LLMTimeoutError("slow")
+                usage = Usage(50, 10, 1.0, Decimal("0.0001"), None)
+                return Completion("I don't have that.", (), "stop", settings.model, usage)
+
+        return Port()
+
+
+def test_a_fallback_that_meets_the_daily_cap_stops_the_run_and_records_nothing(
+    tmp_path: Path, capsys
+) -> None:
+    model = TimesOutOnLuna()
+
+    code, record, meter = _live(tmp_path, ONE_CALL_CASES[:2], model, daily_call_cap=1)
+
+    assert code == ds.EXIT_STOPPED_AT_CAP  # not exit 1 with an llm_error case
+    assert model.sent == {"openai/gpt-6-luna": 1}  # Sol was refused and sent nothing
+    assert json.loads(record.read_text())["answers"] == {}  # the case is not recorded
+    err = capsys.readouterr().err
+    assert "stopped at the daily cap after 0 of 2" in err
+    assert ONE_CALL_CASES[0] in err  # it is in the "Not run" list, so it runs again tomorrow
+    meter.close()
+
+
+def test_merge_refuses_a_part_holding_a_cap_or_model_error_outcome(
+    tmp_path: Path, capsys
+) -> None:
+    for bad in ("llm_error", "daily_cap_reached", "spend_cap_reached", "spend_file_unavailable"):
+        parts = _parts(tmp_path)
+        data = json.loads(parts[0].read_text())
+        first = next(iter(data["answers"]))
+        data["answers"][first]["turn_outcome"] = bad
+        parts[0].write_text(json.dumps(data))
+
+        code, out = _merge(tmp_path, parts)
+
+        assert code == 2 and not out.exists(), bad
+        assert bad in capsys.readouterr().err
+
+
+def test_merge_refuses_a_record_with_no_tool_calls_or_answer_instead_of_crashing(
+    tmp_path: Path, capsys
+) -> None:
+    parts = _parts(tmp_path)
+    data = json.loads(parts[0].read_text())
+    first = next(iter(data["answers"]))
+    del data["answers"][first]["tool_calls"]
+    parts[0].write_text(json.dumps(data))
+
+    code, out = _merge(tmp_path, parts)
+
+    assert code == 2 and not out.exists()
+    assert "no recorded tool calls or answer" in capsys.readouterr().err
+
+
+# -- review S3: an unusable spend file refuses, it is never read as "0 of 50" ------------------
+
+
+def test_a_corrupt_spend_file_refuses_at_pre_flight_and_sends_nothing(
+    tmp_path: Path, capsys
+) -> None:
+    from loan_manager.infrastructure.llm.spend_store import spend_file_for
+
+    folder = spend_dir()
+    folder.mkdir(parents=True)
+    spend_file_for(ENV[ds.LIVE_KEY_ENV], folder).write_bytes(b"not a database" * 200)
+    model = Model()
+
+    code, record, _ = _live(tmp_path, ONE_CALL_CASES[:3], model)
+
+    assert code == 2
+    assert model.sent == 0
+    assert not record.exists()  # no recorded answers
+    err = capsys.readouterr().err
+    assert "calls made today" not in err and "0 of" not in err  # no invented count
+    assert "spend file could not be read" in err
+
+
+def test_a_run_stops_when_the_spend_file_becomes_unusable_and_records_no_llm_error(
+    tmp_path: Path, capsys
+) -> None:
+    """The file was fine at pre-flight, then fails (locked, corrupted, disk full): the case is
+    not recorded as a model error, and the run stops (exit 2 from `main`)."""
+    from loan_manager.infrastructure.llm.spend_store import spend_file_for
+
+    model = Model()
+    live = ds.build_live_run(settings_path=_settings(tmp_path), environ=ENV, client_factory=model)
+    folder = spend_dir()
+    folder.mkdir(parents=True)
+    spend_file_for(ENV[ds.LIVE_KEY_ENV], folder).write_bytes(b"not a database" * 200)
+
+    answers, stopped = ds.run_live_cases(
+        [BY_ID[i] for i in ONE_CALL_CASES[:3]], live.router, live.ledger
+    )
+    live.ledger.close()
+
+    assert stopped == ds.SPEND_FILE_UNAVAILABLE
+    assert answers == {}  # nothing recorded, in particular no llm_error answers
+    assert model.sent == 0
+
+
+def test_routes_on_two_keys_are_refused_before_anything_is_sent(tmp_path: Path, capsys) -> None:
+    settings = tmp_path / "settings.json"
+    route = {"tier": "primary", "base_url": "https://openrouter.ai/api/v1"}
+    settings.write_text(json.dumps({"llm": {
+        "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-6-luna",
+        "api_key_env": "OPENROUTER_API_KEY", "max_steps": 6, "timeout_s": 60,
+        "routes": [
+            {**route, "name": "luna", "model": "openai/gpt-6-luna",
+             "api_key_env": "OPENROUTER_API_KEY"},
+            {**route, "name": "sol", "tier": "step_up", "model": "openai/gpt-6.1-sol",
+             "api_key_env": "OPENROUTER_SOL_KEY"},
+        ],
+    }}))
+    model = Model()
+
+    code = ds.main(
+        ["--live", "--ids", ONE_CALL_CASES[0], "--settings", str(settings)],
+        environ={**ENV, "OPENROUTER_SOL_KEY": "another-key"},
+        client_factory=model,
+    )
+
+    assert code == 2 and model.sent == 0
+    assert "same api_key_env" in capsys.readouterr().err

@@ -37,16 +37,17 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
+from loan_manager.application.agent.llm_port import LLMConfigError
 from loan_manager.application.agent.llm_router import SpendLedgerUnavailableError
 from loan_manager.infrastructure.database.models import SpendLedgerModel
 from loan_manager.infrastructure.database.session import create_sqlite_engine
+from loan_manager.infrastructure.llm.settings import cloud_key_env
 from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
 
 logger = logging.getLogger(__name__)
 
 SPEND_DIR_ENV = "FINHIVE_SPEND_DIR"
 _FINGERPRINT_CHARS = 16
-_DEFAULT_KEY_ENV = "OPENROUTER_API_KEY"
 _CREATE_ATTEMPTS = 3
 
 
@@ -141,6 +142,7 @@ class KeyedSpendMeter:
         self._directory = directory
         self._now = now
         self._lock = threading.Lock()
+        self._unavailable = 0
         self._open: dict[Path, tuple[SqlAlchemySpendMeter, Callable[[], None]]] = {}
 
     def _meter(self) -> SqlAlchemySpendMeter | None:
@@ -174,9 +176,26 @@ class KeyedSpendMeter:
     def recorded_usd(self) -> Decimal:
         return self.month_to_date_usd()
 
-    def calls_today(self) -> int:
-        meter = self._meter_or_none()
-        return 0 if meter is None else meter.calls_today()
+    def calls_today(self, *, strict: bool = False) -> int:
+        """Calls counted today. A reading for a screen shows 0 when the file cannot be opened.
+        `strict=True` (a pre-flight) raises `SpendLedgerUnavailableError` instead, so a run
+        never starts on a count it could not read."""
+        if not strict:
+            meter = self._meter_or_none()
+            return 0 if meter is None else meter.calls_today()
+        meter = self._required()
+        try:
+            return meter.calls_today()
+        except Exception as exc:  # noqa: BLE001 - the type name only; fail closed
+            logger.warning("spend file not read: %s", type(exc).__name__)
+            self._unavailable += 1
+            raise SpendLedgerUnavailableError("the spend file could not be read") from None
+
+    @property
+    def unavailable_count(self) -> int:
+        """How many reservations or strict readings the spend file refused because it could not
+        be used (a live run stops when this goes up)."""
+        return self._unavailable
 
     def _meter_or_none(self) -> SqlAlchemySpendMeter | None:
         """For readings only (the Health view, a pre-flight): a file that cannot be opened
@@ -192,7 +211,11 @@ class KeyedSpendMeter:
     def reserve(
         self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
     ) -> str:
-        return self._required().reserve(turn_id, estimate, cap, daily_cap)
+        try:
+            return self._required().reserve(turn_id, estimate, cap, daily_cap)
+        except SpendLedgerUnavailableError:
+            self._unavailable += 1
+            raise
 
     def settle(self, reservation_id: str, actual: Decimal) -> None:
         meter = self._meter_or_none()
@@ -211,20 +234,6 @@ class KeyedSpendMeter:
                 dispose()
 
 
-def key_env_name(router_settings) -> str | None:
-    """The environment variable of the key the cloud routes use: the first enabled cloud
-    route's `api_key_env`. None when cloud is off or no cloud route is enabled, so no key is
-    read and no spend file is touched."""
-    from loan_manager.application.agent.llm_router import RouteTier
-
-    if not router_settings.allow_cloud:
-        return None
-    for route in router_settings.routes:
-        if route.enabled and route.tier is not RouteTier.LOCAL:
-            return route.api_key_env or _DEFAULT_KEY_ENV
-    return None
-
-
 def keyed_spend_meter(
     router_settings,
     *,
@@ -234,9 +243,14 @@ def keyed_spend_meter(
 ) -> KeyedSpendMeter:
     """The meter for `router_settings`' cloud key, read from `environ` (default the process
     environment) at each call."""
-    env_name = key_env_name(router_settings)
+    try:
+        env_name, mixed = cloud_key_env(router_settings), None
+    except LLMConfigError as exc:
+        env_name, mixed = None, exc
 
     def key() -> str | None:
+        if mixed is not None:  # routes on different keys: no file is right, so none is used
+            raise mixed
         source = os.environ if environ is None else environ
         return source.get(env_name) if env_name else None
 

@@ -270,3 +270,70 @@ def test_the_factory_passes_the_cap_and_the_metric_hook_to_the_router() -> None:
     with pytest.raises(DailyCapReachedError):
         router.complete(MSGS)
     assert hits == ["daily_call_cap"]
+
+
+# -- review S1: a cap that refuses the last route is why nothing answered ---------------------
+
+
+def test_a_fallback_that_meets_the_daily_cap_raises_the_cap_not_the_first_routes_failure() -> None:
+    luna = Port("luna-m", raises=LLMTimeoutError("slow"))  # call 1 of 1, and it times out
+    sol = Port("sol-m")
+    router = _router([_cloud(luna), _cloud(sol, "sol", RouteTier.STEP_UP)], cap=1)
+
+    with pytest.raises(DailyCapReachedError):
+        router.complete(MSGS)
+
+    assert (luna.sent, sol.sent) == (1, 0)  # Sol was refused and sent nothing
+
+
+def test_a_fallback_that_meets_the_monthly_cap_raises_the_cap_not_the_failure() -> None:
+    class OneCallLedger:
+        """Grants the first reservation, then refuses on the month."""
+
+        def __init__(self) -> None:
+            self.granted = 0
+
+        def month_to_date_usd(self) -> Decimal:
+            return Decimal(0)
+
+        recorded_usd = month_to_date_usd
+
+        def reserve(self, turn_id, estimate, cap, daily_cap=None) -> str:
+            if self.granted:
+                raise SpendCapReachedError("the monthly cloud spending cap would be passed")
+            self.granted += 1
+            return "r1"
+
+        def settle(self, reservation_id, actual) -> None:
+            return None
+
+        def end_turn(self, turn_id) -> None:
+            return None
+
+    luna = Port("luna-m", raises=LLMTimeoutError("slow"))
+    sol = Port("sol-m")
+    router = RoutingLLM(
+        [_cloud(luna), _cloud(sol, "sol", RouteTier.STEP_UP)],
+        cost_estimator=FlatRateEstimator(),
+        meter=OneCallLedger(),
+        now=Clock(NOON_IST),
+    )
+
+    with pytest.raises(SpendCapReachedError) as raised:
+        router.complete(MSGS)
+
+    assert not isinstance(raised.value, DailyCapReachedError)
+    assert (luna.sent, sol.sent) == (1, 0)
+
+
+def test_a_turn_whose_fallback_meets_the_daily_cap_ends_as_daily_cap_reached() -> None:
+    luna = Port("luna-m", raises=LLMTimeoutError("slow"))
+    sol = Port("sol-m")
+    llm = _router([_cloud(luna), _cloud(sol, "sol", RouteTier.STEP_UP)], cap=1)
+    rig = make_rig(llm=llm)
+
+    result = rig.ask("What is the date today?")
+
+    assert result.outcome is TurnOutcome.DAILY_CAP_REACHED  # not the generic model error
+    assert (luna.sent, sol.sent) == (1, 0)
+    assert "midnight IST" in result.text

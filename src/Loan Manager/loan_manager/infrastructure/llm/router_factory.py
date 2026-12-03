@@ -26,6 +26,7 @@ from loan_manager.infrastructure.llm.settings import (
     LLMSettings,
     RouterSettings,
     RouteSettings,
+    cloud_key_env,
 )
 
 
@@ -72,10 +73,14 @@ def build_router(
     client_factory: Callable[..., Any] | None = None,
     cost_estimator: CostEstimator | None = None,
     on_cap_hit: Callable[[str], None] | None = None,
+    wrap_client: Callable[[LLMPort], LLMPort] | None = None,
 ) -> RoutingLLM:
     """Build the router. Every cloud route needs a configured price: a model
     that is not in the price table fails the build, before any client is made. A
-    spend meter is required, so no router can bypass the monthly cap."""
+    spend meter is required, so no router can bypass the monthly cap. `wrap_client` (an eval's
+    recorder) wraps each route's client INSIDE the router, so what it sees is one request and
+    one completion, and the caps still come first."""
+    cloud_key_env(router)  # mixed keys would be counted in the wrong spend file: refuse first
     estimator = cost_estimator or PriceTableEstimator()
     if client_factory is None:
         from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
@@ -90,6 +95,8 @@ def build_router(
         if route.tier is not RouteTier.LOCAL and estimator.estimate(route.model, 0, 0) is None:
             raise UnpricedModelError(f"model {route.model!r} has no configured price")
         port = _port(route, base, client_factory)
+        if wrap_client is not None:
+            port = wrap_client(port)
         routes.append(ModelRoute(route.name, route.tier, route.model, port))
     return RoutingLLM(
         routes,

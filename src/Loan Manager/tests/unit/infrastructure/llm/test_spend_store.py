@@ -251,8 +251,12 @@ def test_a_local_route_never_opens_a_spend_file_even_with_a_key_set(spend_folder
     """Local routes are never counted. With cloud off, or no cloud route enabled, no key is
     looked up at all."""
     from loan_manager.application.agent.llm_router import RouteTier
-    from loan_manager.infrastructure.llm.settings import RouterSettings, RouteSettings
-    from loan_manager.infrastructure.llm.spend_store import key_env_name, keyed_spend_meter
+    from loan_manager.infrastructure.llm.settings import (
+        RouterSettings,
+        RouteSettings,
+        cloud_key_env,
+    )
+    from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
 
     local = RouteSettings(
         name="home-box", tier=RouteTier.LOCAL, model="local", base_url="http://127.0.0.1:8000/v1"
@@ -268,7 +272,7 @@ def test_a_local_route_never_opens_a_spend_file_even_with_a_key_set(spend_folder
         RouterSettings(allow_cloud=False, routes=(cloud,)), environ=environ
     )
 
-    assert key_env_name(RouterSettings(routes=(local, cloud))) == "OPENROUTER_API_KEY"
+    assert cloud_key_env(RouterSettings(routes=(local, cloud))) == "OPENROUTER_API_KEY"
     for meter in (local_only, cloud_off):
         assert meter.calls_today() == 0
         with pytest.raises(SpendLedgerUnavailableError):
@@ -381,3 +385,180 @@ def test_the_real_ledger_tripwire_also_watches_the_real_spend_folder(
     monkeypatch.undo()
     assert conftest._REAL_SPEND_DIRS
     assert all(str(tmp_path) not in str(p) for p in conftest._REAL_SPEND_DIRS)
+
+
+# -- review S2: one key for every cloud route ----------------------------------------------
+
+
+def _two_cloud_routes(second_key_env: str):
+    from loan_manager.application.agent.llm_router import RouteTier
+    from loan_manager.infrastructure.llm.settings import RouterSettings, RouteSettings
+
+    return RouterSettings(
+        routes=(
+            RouteSettings(
+                name="luna", tier=RouteTier.PRIMARY, model="openai/gpt-6-luna",
+                base_url="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY",
+            ),
+            RouteSettings(
+                name="sol", tier=RouteTier.STEP_UP, model="openai/gpt-6.1-sol",
+                base_url="https://openrouter.ai/api/v1", api_key_env=second_key_env,
+            ),
+        )
+    )
+
+
+def test_routes_on_two_different_keys_are_refused_before_any_client_is_built() -> None:
+    from loan_manager.application.agent.llm_port import LLMConfigError
+    from loan_manager.infrastructure.llm.router_factory import build_router
+    from loan_manager.infrastructure.llm.settings import LLMSettings, cloud_key_env
+
+    settings = _two_cloud_routes("OPENROUTER_SOL_KEY")
+    built: list[object] = []
+
+    with pytest.raises(LLMConfigError, match="same api_key_env"):
+        cloud_key_env(settings)
+    with pytest.raises(LLMConfigError, match="same api_key_env"):
+        build_router(
+            settings,
+            LLMSettings(
+                base_url="https://openrouter.ai/api/v1", model="openai/gpt-6-luna",
+                api_key_env="OPENROUTER_API_KEY", max_steps=6, timeout_s=60,
+            ),
+            object(),  # never reached
+            client_factory=lambda *a, **k: built.append(1),
+        )
+    assert built == []  # refused before any client was made
+
+
+def test_the_meter_of_mixed_keys_counts_nothing_and_refuses_every_reservation(
+    spend_folder: Path,
+) -> None:
+    from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
+
+    meter = keyed_spend_meter(
+        _two_cloud_routes("OPENROUTER_SOL_KEY"),
+        environ={"OPENROUTER_API_KEY": KEY_A, "OPENROUTER_SOL_KEY": KEY_B},
+    )
+
+    assert meter.calls_today() == 0  # a screen still renders
+    with pytest.raises(SpendLedgerUnavailableError):  # but no call can be reserved in any file
+        meter.reserve("t", Decimal("0.01"), CAP, daily_cap=50)
+    assert not spend_folder.exists()
+
+
+def test_routes_on_one_key_are_still_accepted() -> None:
+    from loan_manager.infrastructure.llm.settings import cloud_key_env
+
+    assert cloud_key_env(_two_cloud_routes("OPENROUTER_API_KEY")) == "OPENROUTER_API_KEY"
+
+
+# -- review S3: an unusable spend file is refused, never read as zero ------------------------
+
+
+def test_a_strict_reading_of_a_corrupt_spend_file_raises_and_a_plain_one_shows_zero(
+    spend_folder: Path,
+) -> None:
+    from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_file_for
+
+    spend_folder.mkdir(parents=True)
+    spend_file_for(KEY_A, spend_folder).write_bytes(b"not a database" * 200)
+    meter = KeyedSpendMeter(lambda: KEY_A, directory=lambda: spend_folder)
+
+    assert meter.calls_today() == 0  # for a screen: nothing to show
+    with pytest.raises(SpendLedgerUnavailableError):
+        meter.calls_today(strict=True)  # for a pre-flight: no count, no run
+    with pytest.raises(SpendLedgerUnavailableError):
+        meter.reserve("t", Decimal("0.01"), CAP, daily_cap=50)
+    assert meter.unavailable_count == 1  # the reservation; the strict reading is not counted twice
+    meter.close()
+
+
+# -- review S4: the window is UTC whatever clock the caller passes ------------------------------
+
+
+def test_a_clock_west_of_utc_stores_utc_too(spend_folder: Path) -> None:
+    from datetime import timedelta
+
+    from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_dir
+
+    # 12:00 in UTC-12 is 00:00 UTC on the 16th, which is 05:30 IST on the 16th
+    west = timezone(timedelta(hours=-12))
+    meter = KeyedSpendMeter(
+        lambda: KEY_A, directory=spend_dir, now=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=west)
+    )
+    meter.reserve("t1", Decimal("0.01"), CAP, daily_cap=1)
+
+    with pytest.raises(DailyCapReachedError):
+        meter.reserve("t2", Decimal("0.01"), CAP, daily_cap=1)
+    assert meter.calls_today() == 1
+    meter.close()
+
+
+def test_a_clock_in_another_zone_stores_utc_so_the_daily_cap_still_holds(
+    spend_folder: Path,
+) -> None:
+    from loan_manager.application.agent.llm_router import IST
+    from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_dir
+
+    ist_clock = lambda: datetime(2026, 12, 15, 23, 30, tzinfo=IST)  # noqa: E731 - 18:00 UTC
+    meter = KeyedSpendMeter(lambda: KEY_A, directory=spend_dir, now=ist_clock)
+
+    for n in range(2):
+        meter.reserve(f"t{n}", Decimal("0.01"), CAP, daily_cap=2)
+    with pytest.raises(DailyCapReachedError):
+        meter.reserve("t3", Decimal("0.01"), CAP, daily_cap=2)
+
+    assert meter.calls_today() == 2
+    assert meter.month_to_date_usd() == Decimal("0.020000")
+    meter.close()
+
+
+# -- review B1: live tests are opt-in, and only an opted-in live test may spend for real -------
+
+
+def test_without_the_opt_in_the_tripwire_watches_the_real_spend_folder_even_if_a_key_is_set(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from tests import conftest
+
+    watched = tmp_path / "real-spend"
+    monkeypatch.setattr(conftest, "_REAL_SPEND_DIRS", (watched,))
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY_A)  # a key alone opts nothing in
+    monkeypatch.delenv("FINHIVE_LIVE_TESTS", raising=False)
+
+    assert str(watched) in conftest._ledger_fingerprint()
+    monkeypatch.setenv("FINHIVE_LIVE_TESTS", "0")
+    assert str(watched) in conftest._ledger_fingerprint()
+    monkeypatch.setenv("FINHIVE_LIVE_TESTS", "1")  # the owner asked for live tests
+    assert str(watched) not in conftest._ledger_fingerprint()
+
+
+def test_only_an_opted_in_live_test_is_let_out_of_the_tmp_spend_folder() -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    live = SimpleNamespace(get_closest_marker=lambda name: object() if name == "llm" else None)
+    plain = SimpleNamespace(get_closest_marker=lambda name: None)
+    opted_in, not_opted_in = {"FINHIVE_LIVE_TESTS": "1"}, {"OPENROUTER_API_KEY": KEY_A}
+
+    assert conftest._live_test_keeps_the_real_spend_dir(live, opted_in) is True
+    assert conftest._live_test_keeps_the_real_spend_dir(live, not_opted_in) is False  # key only
+    assert conftest._live_test_keeps_the_real_spend_dir(plain, opted_in) is False  # not live
+
+
+def test_a_clock_set_back_a_day_still_counts_the_newer_rows(spend_folder: Path) -> None:
+    """Review N4: the count has no upper bound, so a wrong clock fails towards fewer calls."""
+    from datetime import timedelta
+
+    from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_dir
+
+    clock = {"now": NOON_IST}
+    meter = KeyedSpendMeter(lambda: KEY_A, directory=spend_dir, now=lambda: clock["now"])
+    meter.reserve("t1", Decimal("0.01"), CAP, daily_cap=5)
+
+    clock["now"] = NOON_IST - timedelta(days=1)  # the clock is set back
+
+    assert meter.calls_today() == 1
+    meter.close()

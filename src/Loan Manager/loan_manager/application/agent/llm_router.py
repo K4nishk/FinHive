@@ -555,6 +555,7 @@ class RoutingLLM:
         routes = self._usable(step_up)
         failure: LLMError | None = None
         daily_hit: DailyCapReachedError | None = None
+        monthly_hit: SpendCapReachedError | None = None
         for route in routes:
             # Before every route, the local one included. A violation leaves
             # the process with nothing sent and is never a reason to fall back.
@@ -571,8 +572,9 @@ class RoutingLLM:
                     daily_hit = exc
                     self._cap_hit("daily_call_cap")
                     continue  # nothing was sent; a later local route may still answer
-                except SpendCapReachedError:
-                    break  # the cap was reached by an earlier attempt, or by another turn
+                except SpendCapReachedError as exc:
+                    monthly_hit = exc  # reached by an earlier attempt, or by another turn
+                    break
             try:
                 completion = route.port.complete(messages, tools)
             except FALLBACK_ERRORS as exc:
@@ -591,10 +593,14 @@ class RoutingLLM:
                 fell_back=failure is not None,
                 fallback_reason=type(failure).__name__ if failure is not None else None,
             )
-        if failure is not None:
-            raise failure
+        # A cap that refused the last route is why nothing answered, and a retry cannot help
+        # until it resets, so it outranks the earlier route's failure (review S1).
         if daily_hit is not None:
             raise daily_hit
+        if monthly_hit is not None:
+            raise monthly_hit
+        if failure is not None:
+            raise failure
         raise SpendCapReachedError("the monthly cloud spending cap is reached")
 
     def _priced(

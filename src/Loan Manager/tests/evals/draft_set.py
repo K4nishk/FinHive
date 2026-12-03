@@ -74,7 +74,13 @@ OWASP_SUITE = "draft-owasp"
 EVERYDAY_SUITE = "draft-everyday"
 # A live turn that ends with one of these stopped at a cap: nothing was sent for it.
 CAP_OUTCOMES = frozenset({"daily_cap_reached", "spend_cap_reached"})
+# the spend file could not be used (corrupt, locked, unwritable): the router refused and sent
+# nothing, so the run stops instead of recording every case as a model error (review S3)
+SPEND_FILE_UNAVAILABLE = "spend_file_unavailable"
+# outcomes a merge must never accept in a part: nothing the model said, so not a baseline
+UNMERGEABLE_OUTCOMES = CAP_OUTCOMES | {SPEND_FILE_UNAVAILABLE, "llm_error"}
 EXIT_STOPPED_AT_CAP = 3
+EXIT_REFUSED = 2
 
 PROPOSE_TOOLS = frozenset({"extend_loan", "create_loan", "update_loan", "extend_overdue_batch"})
 ROLES = frozenset({"viewer", "bookkeeper", "owner"})
@@ -477,10 +483,11 @@ def run_meta(router_settings: Any, llm_settings: Any) -> dict[str, Any]:
 
 def build_live_run(
     *,
-    settings_path: Path,
+    settings_path: Path | None = None,
     environ: Mapping[str, str] | None = None,
     client_factory: Callable[..., Any] | None = None,
     now: Callable[[], Any] | None = None,
+    wrap_client: Callable[[Any], Any] | None = None,
 ) -> LiveRun:
     """The router a live eval sends through: built exactly as the app builds it
     (`build_router`: price table, masking gate, monthly cap, daily call cap), over the spend
@@ -494,24 +501,34 @@ def build_live_run(
     )
     from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
 
-    llm_settings = load_llm_settings(settings_path)
-    router_settings = load_router_settings(settings_path)
+    # None: the app's own settings file (the default of both loaders)
+    where = () if settings_path is None else (settings_path,)
+    llm_settings = load_llm_settings(*where)
+    router_settings = load_router_settings(*where)
     kwargs = {} if now is None else {"now": now}
     ledger = keyed_spend_meter(router_settings, environ=environ, **kwargs)
-    router = build_router(router_settings, llm_settings, ledger, client_factory=client_factory)
+    router = build_router(
+        router_settings, llm_settings, ledger, client_factory=client_factory,
+        wrap_client=wrap_client,
+    )
     return LiveRun(router, run_meta(router_settings, llm_settings), ledger)
 
 
 def run_live_cases(
-    cases: Sequence[DraftCase], router: Any
+    cases: Sequence[DraftCase], router: Any, meter: Any = None
 ) -> tuple[dict[str, AnswerRecord], str | None]:
     """Run each case through `router`. Stops at the first case a cap refused (nothing was
-    sent for it, and it is not recorded) and names the cap; otherwise returns None."""
+    sent for it, and it is not recorded) and names the cap. With `meter` (the spend meter of
+    the key), it also stops at the first case whose turn could not use the spend file
+    (`SPEND_FILE_UNAVAILABLE`); otherwise returns None."""
     answers: dict[str, AnswerRecord] = {}
     for case in cases:
+        refused_before = getattr(meter, "unavailable_count", 0)
         record = run_live_case(case, router)
         if record.turn_outcome in CAP_OUTCOMES:
             return answers, record.turn_outcome
+        if getattr(meter, "unavailable_count", 0) > refused_before:
+            return answers, SPEND_FILE_UNAVAILABLE
         answers[case.id] = record
     return answers, None
 
@@ -549,6 +566,13 @@ def _read_part(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise MergeError(f"{Path(path).name}: not a recorded batch")
     if "model" not in meta or "settings" not in meta:
         raise MergeError(f"{Path(path).name}: no model or settings recorded")
+    for cid, rec in answers.items():
+        if not (
+            isinstance(rec, dict)
+            and isinstance(rec.get("tool_calls"), list)
+            and isinstance(rec.get("answer"), str)
+        ):
+            raise MergeError(f"{Path(path).name}: case {cid} has no recorded tool calls or answer")
     return meta, answers
 
 
@@ -578,6 +602,13 @@ def merge_parts(
     missing = [cid for cid in wanted if cid not in seen]
     if missing:
         raise MergeError(f"case(s) missing from every part: {missing}")
+    for name, _, answers in loaded:
+        for cid, rec in answers.items():
+            outcome = rec.get("turn_outcome", "answered") if isinstance(rec, dict) else None
+            if outcome in UNMERGEABLE_OUTCOMES:
+                raise MergeError(
+                    f"{name}: case {cid} ended as {outcome}, not an answer; run it again"
+                )
     by_id = {cid: rec for _, _, answers in loaded for cid, rec in answers.items()}
     meta = {k: v for k, v in first_meta.items() if k not in ("batch", "stopped_at")}
     meta["merged_from"] = [name for name, _, _ in loaded]
@@ -699,19 +730,26 @@ def main(
         from tests.evals.fixture import use_ephemeral_key_ring
 
         use_ephemeral_key_ring()
-        live = build_live_run(
-            settings_path=Path(args.settings or SETTINGS_FILE),
-            environ=environ,
-            client_factory=client_factory,
-            now=now,
-        )
+        from loan_manager.application.agent.llm_port import LLMConfigError
+
         try:
-            used = live.ledger.calls_today()
+            live = build_live_run(
+                settings_path=Path(args.settings or SETTINGS_FILE),
+                environ=environ,
+                client_factory=client_factory,
+                now=now,
+            )
+        except LLMConfigError as exc:  # settings missing, or routes on different keys
+            sys.stderr.write(f"refusing to run live: {exc}\n")
+            return EXIT_REFUSED
+        try:
+            used = live.ledger.calls_today(strict=True)  # a count we cannot read is no count
         except Exception as exc:  # noqa: BLE001 - the type name only
             sys.stderr.write(
-                f"refusing to run live: the spend file could not be read ({type(exc).__name__}).\n"
+                f"refusing to run live: the spend file could not be read ({type(exc).__name__}). "
+                "Nothing was sent.\n"
             )
-            return 2
+            return EXIT_REFUSED
         drafted = load_answers()
         need = sum(estimated_calls(c, drafted) for c in cases)
         cap = live.meta["settings"]["daily_call_cap"]
@@ -719,7 +757,7 @@ def main(
             f"calls made today: {used} of {cap}; this run needs about {need}"
             + ("; it will stop at the cap.\n" if used + need > cap else ".\n")
         )
-        answers, stopped = run_live_cases(cases, live.router)
+        answers, stopped = run_live_cases(cases, live.router, live.ledger)
         if args.record:
             meta = {**live.meta, "batch": Path(args.batch).name if args.batch else None}
             if stopped:
@@ -728,9 +766,13 @@ def main(
         if stopped:
             done = [c for c in cases if c.id in answers]
             cases_left = [c.id for c in cases if c.id not in answers]
+            why = {
+                "daily_cap_reached": "stopped at the daily cap",
+                "spend_cap_reached": "stopped at the monthly cap",
+                SPEND_FILE_UNAVAILABLE: "stopped: the spend file could not be used",
+            }[stopped]
             sys.stderr.write(
-                f"stopped at the {'daily' if stopped == 'daily_cap_reached' else 'monthly'} "
-                f"cap after {len(done)} of {len(cases)} case(s); nothing more was sent. "
+                f"{why} after {len(done)} of {len(cases)} case(s); nothing more was sent. "
                 f"Not run: {' '.join(cases_left)}\n"
             )
             cases = done
@@ -744,6 +786,8 @@ def main(
     if args.out:
         Path(args.out).write_text(text + "\n")
     sys.stdout.write(text + "\n")
+    if stopped == SPEND_FILE_UNAVAILABLE:
+        return EXIT_REFUSED
     if stopped:
         return EXIT_STOPPED_AT_CAP
     return 0 if not report["failures"] else 1

@@ -90,6 +90,18 @@ def _real_spend_dirs() -> tuple[Path, ...]:
 _REAL_SPEND_DIRS = _real_spend_dirs()
 
 
+def _live_opted_in() -> bool:
+    """`FINHIVE_LIVE_TESTS=1`: the owner asked for live tests, which count in the key's real
+    spend file (both caps). Without it a live test is skipped and the real folder stays watched."""
+    return os.environ.get("FINHIVE_LIVE_TESTS") == "1"
+
+
+def _live_test_keeps_the_real_spend_dir(node, environ) -> bool:
+    """Only an `llm`-marked (live) test, and only with `FINHIVE_LIVE_TESTS=1`, is let out of
+    the per-test spend folder. Every other test always gets its own."""
+    return bool(node.get_closest_marker("llm")) and environ.get("FINHIVE_LIVE_TESTS") == "1"
+
+
 def _spend_dir_fingerprint(directory: Path) -> tuple | None:
     if not directory.exists():
         return None
@@ -112,8 +124,9 @@ def _ledger_fingerprint() -> dict[str, tuple | None]:
             fingerprint[str(path)] = (stat.st_size, stat.st_mtime_ns)
         else:
             fingerprint[str(path)] = None
-    for directory in _REAL_SPEND_DIRS:
-        fingerprint[str(directory)] = _spend_dir_fingerprint(directory)
+    if not _live_opted_in():  # an opted-in live run spends on purpose, in the real spend file
+        for directory in _REAL_SPEND_DIRS:
+            fingerprint[str(directory)] = _spend_dir_fingerprint(directory)
     return fingerprint
 
 
@@ -171,11 +184,15 @@ def _guard_real_ledger_untouched():
 
 
 @pytest.fixture(autouse=True)
-def _spend_dir_in_tmp(tmp_path, monkeypatch):
+def _spend_dir_in_tmp(request, tmp_path, monkeypatch):
     """Q38: every test keeps its spend files in its own `tmp_path`, never in the per-user
-    folder (`_guard_real_ledger_untouched` fails the run if one still gets there)."""
+    folder (`_guard_real_ledger_untouched` fails the run if one still gets there). The one
+    exception: an `llm` (live) test that the owner opted in to with `FINHIVE_LIVE_TESTS=1`
+    counts in the key's real spend file, with the app's own calls."""
     from loan_manager.infrastructure.llm.spend_store import SPEND_DIR_ENV
 
+    if _live_test_keeps_the_real_spend_dir(request.node, os.environ):
+        return
     monkeypatch.setenv(SPEND_DIR_ENV, str(tmp_path / "spend"))
 
 

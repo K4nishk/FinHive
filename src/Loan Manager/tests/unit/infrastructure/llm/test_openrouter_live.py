@@ -1,6 +1,8 @@
-"""KCH-234: the one test in this suite allowed to touch the real network.
+"""KCH-234: a test in this suite allowed to touch the real network.
 Skipped everywhere `OPENROUTER_API_KEY` is unset -- this worktree included,
-per BRIEF.md ("No network calls to any LLM (no key exists here)"). Marked
+per BRIEF.md ("No network calls to any LLM (no key exists here)") -- and also unless
+`FINHIVE_LIVE_TESTS=1` (a key alone never makes a pytest run spend money). The call goes
+through the metered router (both caps, the key's spend file), never a bare client. Marked
 `llm` (pytest.ini) so a CI lane can also exclude it with `-m "not llm"`.
 """
 
@@ -10,24 +12,24 @@ import os
 
 import pytest
 from loan_manager.application.agent.llm_port import Completion
-from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
-from loan_manager.infrastructure.llm.settings import load_llm_settings
 
-requires_live_key = pytest.mark.skipif(
-    not os.environ.get("OPENROUTER_API_KEY"),
-    reason="OPENROUTER_API_KEY not set -- no live LLM calls without a key",
-)
+from tests.evals.conftest import live_skip_reason
+from tests.evals.draft_set import build_live_run
+
+_WHY_NOT = live_skip_reason(["llm"], os.environ)
+requires_live_key = pytest.mark.skipif(_WHY_NOT is not None, reason=_WHY_NOT or "")
 
 
 @pytest.mark.llm
 @requires_live_key
 def test_live_call_returns_completion_through_same_port() -> None:
-    settings = load_llm_settings()
-    client = OpenAICompatClient(settings)
-
-    completion = client.complete(
-        [{"role": "user", "content": "Reply with exactly the word: pong"}]
-    )
+    live = build_live_run(environ=os.environ)
+    try:
+        completion = live.router.complete(
+            [{"role": "user", "content": "Reply with exactly the word: pong"}]
+        ).completion
+    finally:
+        live.ledger.close()
 
     assert isinstance(completion, Completion)
     assert completion.model
