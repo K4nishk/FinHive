@@ -243,7 +243,7 @@ class TestUndoRefusesWholeBatchOnConflict:
         mid_uow = _make_uow(db_session)
         b_loan = mid_uow.loans.get_by_reference_id("2026_03_002")
         b_loan.due_date = date(2026, 12, 1)
-        mid_uow.loans.save(b_loan)
+        mid_uow.loans.update(b_loan)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory)
@@ -389,7 +389,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanEditedSince:
         mid_uow = _make_uow(db_session)
         loan = mid_uow.loans.get_by_reference_id(minted_ref)
         loan.giving_date = date(2026, 4, 20)
-        mid_uow.loans.save(loan)
+        mid_uow.loans.update(loan)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory, clock=create_clock)

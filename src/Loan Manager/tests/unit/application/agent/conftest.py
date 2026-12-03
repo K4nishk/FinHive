@@ -117,7 +117,13 @@ class FakeLoanRepo:
             (loan for loan in self._loans if str(loan.reference_id) == ref_id), None
         )
 
-    def save(self, loan: Loan) -> Loan:
+    def add(self, loan: Loan) -> Loan:
+        raise AssertionError("loan write")
+
+    def update(self, loan: Loan) -> Loan:
+        raise AssertionError("loan write")
+
+    def replace(self, reference_id: str, loan: Loan) -> Loan:
         raise AssertionError("loan write")
 
     def delete(self, reference_id: str) -> None:

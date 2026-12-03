@@ -52,7 +52,7 @@ class _SpyLoanRepo:
                 return loan
         return None
 
-    def save(self, loan):
+    def add(self, loan):
         self.saved.append(loan)
         return loan
 
@@ -133,8 +133,8 @@ def test_stage_mints_sequential_reference_ids_across_calls_on_the_same_uow():
 
 
 def test_stage_skips_an_already_existing_reference_id_and_never_overwrites_it():
-    """KCH-242 review cycle 1 (BLOCKER): `uow.loans.save()` upserts by
-    reference_id, so a `loan_meta` counter that lagged behind a loan already
+    """KCH-242 review cycle 1 (BLOCKER): before #83 `uow.loans.save()`
+    upserted by reference_id, so a `loan_meta` counter that lagged behind a loan already
     on record under the NEXT id it would otherwise mint (e.g. an import that
     wrote its own explicit reference_id without bumping the counter --
     ImportLoans does exactly this, see import_loans.py) must never make

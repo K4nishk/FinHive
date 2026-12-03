@@ -49,7 +49,7 @@ class ExtendLoan:
             loan.status = StatusEngine.compute(new_giving_date, new_due_date, today)
             loan.updated_at = datetime.now()
 
-            saved = uow.loans.save(loan)
+            saved = uow.loans.update(loan)
             uow.commit()
 
         self._event_bus.publish(
