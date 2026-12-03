@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from loan_manager import config
 from loan_manager.api.app import create_app
 from loan_manager.api.lifecycle import StartupError
+from loan_manager.api.metrics import is_endpoint_event
 from loan_manager.container import Container
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import SqlAlchemyMetricsStore
@@ -180,7 +181,8 @@ def test_the_request_metrics_reach_the_ledger_of_the_running_server(server):
     events = SqlAlchemyMetricsStore(DatabaseSession.get_session).events_since(datetime(2000, 1, 1))
     counted = {}
     for event in events:
-        counted[event.name] = counted.get(event.name, 0) + 1
+        if is_endpoint_event(event):  # start-up also timed the status recompute, a use case
+            counted[event.name] = counted.get(event.name, 0) + 1
     assert counted == {"GET /api/admin/health": 3, "<unmatched>": 1}
 
 
@@ -259,6 +261,101 @@ def test_the_lifespan_builds_the_container_upgrades_first_and_clears_it_on_exit(
         Container.upgrade_ledger = real_upgrade
     assert order == ["upgrade", "serving"]
     assert module.app.state.container is None  # a second start builds a fresh one
+
+
+def _writer_threads() -> int:
+    return sum(t.name == "metrics-writer" and t.is_alive() for t in threading.enumerate())
+
+
+def test_the_lifespan_leaves_no_use_case_timing_and_no_writer_thread_behind():
+    import loan_manager.api.app as module
+    from loan_manager.application import health_metrics
+
+    health_metrics.uninstall_use_case_timing()  # start from a clean process
+    threads_before = _writer_threads()
+    with TestClient(module.app):
+        assert health_metrics._ORIGINALS, "the lifespan should have timed the use cases"
+        assert _writer_threads() == threads_before + 1
+    assert health_metrics._ORIGINALS == {}, "use-case timing is still installed after shutdown"
+    assert health_metrics._sink is None
+    assert _writer_threads() == threads_before, "a metrics writer thread outlived the lifespan"
+
+
+def test_a_closed_metrics_store_writes_what_is_queued_then_drops_the_rest():
+    from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
+        SqlAlchemyMetricsStore,
+    )
+
+    DatabaseSession.initialize(config.DB_PATH)
+    Container().upgrade_ledger()
+    store = SqlAlchemyMetricsStore(DatabaseSession.get_session, background=True)
+    store.record_use_case("Before", 1, "ok")
+    store.close()
+    store.close()  # twice is fine
+    store.record_use_case("After", 1, "ok")
+    assert not store._writer.is_alive()
+    names = [e.name for e in store.events_since(datetime(2000, 1, 1))]
+    assert names == ["Before"] and store.dropped_count == 1
+
+
+def test_start_up_runs_the_desktop_steps_in_the_desktop_order(monkeypatch):
+    import loan_manager.main as desktop
+
+    order: list[str] = []
+
+    def spy(owner, name, label):
+        real = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            order.append(label)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+
+    spy(desktop, "check_recovery_file", "recovery file")
+    spy(Container, "get_key_ring", "key ring")
+    spy(Container, "upgrade_ledger", "ledger upgrade")
+    spy(desktop, "recompute_statuses", "status recompute")
+    with TestClient(create_app()):
+        pass
+    assert order == ["recovery file", "key ring", "ledger upgrade", "status recompute"]
+
+
+def test_a_waiting_recovery_file_is_reported_by_health_like_the_desktop_warns():
+    config.RECOVERY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.RECOVERY_FILE.write_text("{}", encoding="utf-8")
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/api/admin/health").json()["recovery_pending"] is True
+    config.RECOVERY_FILE.unlink()
+    with TestClient(create_app()) as client:
+        assert client.get("/api/admin/health").json()["recovery_pending"] is False
+
+
+def test_a_recovery_check_that_fails_stops_start_up_before_the_ledger_is_opened(monkeypatch):
+    def broken(self):
+        raise PermissionError("cannot stat /Users/x/approval_recovery.tmp for Ravi")
+
+    monkeypatch.setattr(
+        "loan_manager.infrastructure.recovery.recovery_service.RecoveryService.exists", broken
+    )
+    opened = []
+    monkeypatch.setattr(Container, "get_key_ring", lambda self, also_protect=(): opened.append(1))
+    with pytest.raises(StartupError) as caught:
+        _start(create_app())
+    assert str(caught.value) == "the approval recovery file could not be checked (PermissionError)"
+    assert opened == []
+
+
+def test_a_status_recompute_that_fails_stops_start_up(monkeypatch):
+    def broken(container):
+        raise RuntimeError("bad row for Ravi Sharma 100000")
+
+    monkeypatch.setattr("loan_manager.main.recompute_statuses", broken)
+    with pytest.raises(StartupError) as caught:
+        _start(create_app())
+    assert str(caught.value) == "the loan statuses could not be recomputed (RuntimeError)"
+    assert "Ravi" not in str(caught.value)
 
 
 def test_a_container_handed_to_create_app_is_used_as_it_is(monkeypatch):

@@ -30,7 +30,8 @@ def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
 
 
 def start_runtime(app: FastAPI) -> Any:
-    """Build the Container and the services. Returns the Container."""
+    """Build the Container and the services, with the SAME ledger-integrity steps as the
+    desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager import config
     from loan_manager.container import Container
     from loan_manager.infrastructure.database.session import DatabaseSession
@@ -42,8 +43,23 @@ def start_runtime(app: FastAPI) -> Any:
         needs_migration as needs_encryption_migration,
     )
     from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
+    from loan_manager.main import (
+        check_recovery_file,
+        recompute_statuses,
+        warn_if_data_dir_overridden,
+    )
 
     setup_logging()
+    warn_if_data_dir_overridden()
+
+    # main.py step 1: an approval-recovery file means an approval was in progress. Like the
+    # desktop, warn and carry on; the health route reports it. A file that cannot even be
+    # inspected stops start-up.
+    try:
+        app.state.recovery_pending = check_recovery_file()
+    except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
+        raise _refuse("the approval recovery file could not be checked", exc) from None
+
     DatabaseSession.initialize()
     container = Container()
 
@@ -70,17 +86,29 @@ def start_runtime(app: FastAPI) -> Any:
     # Step 3e: never raises (a metrics fault must not stop the app).
     container.start_metrics()
     app.state.metrics = container.metrics_store()
+
+    # Step 4: statuses follow the dates, not what was stored (CLAUDE.md). A read route must
+    # never serve a loan that went overdue since the last launch.
+    try:
+        recompute_statuses(container)
+    except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
+        raise _refuse("the loan statuses could not be recomputed", exc) from None
     return container
 
 
 def stop_runtime(app: FastAPI) -> None:
-    """Flush queued metrics and release the ledger. Best effort: shutdown must finish."""
+    """Flush queued metrics, take the use-case timing off the classes, stop the writer thread
+    and release the ledger. Best effort: shutdown must finish, and nothing may stay live."""
+    from loan_manager.application.health_metrics import uninstall_use_case_timing
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     sink = getattr(app.state, "metrics", None)
     try:
         if sink is not None and hasattr(sink, "flush"):
             sink.flush()
+        uninstall_use_case_timing()
+        if sink is not None and hasattr(sink, "close"):
+            sink.close()
         DatabaseSession.get_engine().dispose()
     except Exception as exc:  # noqa: BLE001
         logger.warning("API shutdown was not clean: %s", type(exc).__name__)

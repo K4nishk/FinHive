@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 
 from loan_manager.api.deps import (
     BookkeeperDep,
@@ -120,9 +120,11 @@ def read_me(principal: PrincipalDep) -> MeResponse:
 
 
 @admin_router.get("/health", response_model=HealthResponse)
-def read_health() -> HealthResponse:
+def read_health(request: Request) -> HealthResponse:
     """No sign-in needed: the desktop polls it to know the API is up."""
-    return HealthResponse(status="ok", version=API_VERSION)
+    # recovery_pending: the start-up check for an interrupted approval (approval_recovery.tmp)
+    pending = bool(getattr(request.app.state, "recovery_pending", False))
+    return HealthResponse(status="ok", version=API_VERSION, recovery_pending=pending)
 
 
 # --- the app ----------------------------------------------------------------------------
@@ -173,6 +175,7 @@ def create_app(
     )
     app.state.container = container
     app.state.metrics = metrics
+    app.state.recovery_pending = False
     app.state.cursor_codec = CursorCodec(cursor_key)
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)

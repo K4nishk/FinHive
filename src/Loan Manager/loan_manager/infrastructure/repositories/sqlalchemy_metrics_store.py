@@ -78,18 +78,32 @@ class SqlAlchemyMetricsStore:
         # them, so a locked ledger can never stall the caller (the UI thread).
         # A full queue drops the event and counts it.
         self._queue: queue.Queue | None = None
+        self._writer: threading.Thread | None = None
+        self._closed = False
         if background:
             self._queue = queue.Queue(maxsize=queue_size)
-            threading.Thread(target=self._drain, name="metrics-writer", daemon=True).start()
+            self._writer = threading.Thread(target=self._drain, name="metrics-writer", daemon=True)
+            self._writer.start()
 
     def _drain(self) -> None:
         assert self._queue is not None
         while True:
             events = self._queue.get()
             try:
+                if events is None:  # close(): the sentinel that ends the writer
+                    return
                 self._write(events)
             finally:
                 self._queue.task_done()
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Write what is queued, then stop the writer thread. Later events are dropped and
+        counted. Safe to call twice. A store without a writer has nothing to stop."""
+        if self._queue is None or self._writer is None or self._closed:
+            return
+        self._closed = True
+        self._queue.put(None)
+        self._writer.join(timeout)
 
     def flush(self) -> None:
         """Wait until every queued write has been attempted (tests, shutdown)."""
@@ -150,6 +164,9 @@ class SqlAlchemyMetricsStore:
     def _add(self, events: Sequence[MetricEvent]) -> None:
         if self._queue is None:
             self._write(events)
+            return
+        if self._closed:
+            self.dropped_count += 1
             return
         try:
             self._queue.put_nowait(list(events))

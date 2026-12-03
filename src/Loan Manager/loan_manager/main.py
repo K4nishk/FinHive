@@ -70,22 +70,40 @@ def warn_if_data_dir_overridden(env: dict[str, str] | None = None) -> bool:
     return bool(value)
 
 
+def check_recovery_file() -> bool:
+    """Step 1: is an approval-recovery file waiting? It means an approval was in progress when
+    the app last closed. Warns (log and console) and returns True; False when there is none.
+    A file that cannot be inspected raises, so a caller that must not serve (the API) stops."""
+    if not RecoveryService().exists():
+        return False
+    logger.warning(
+        "approval_recovery.tmp detected — an approval was in progress when the app last closed. "
+        "Please check the Pending Approval queue and verify loan records."
+    )
+    print(
+        "\nWARNING: An approval was in progress when the application last closed. "
+        "Please check the Pending Approval queue and verify loan records.\n"
+    )
+    return True
+
+
+def recompute_statuses(container: Container) -> int:
+    """Step 4: recompute every loan's status from its dates, overriding the stored one
+    (CLAUDE.md: it runs on every launch). Returns how many loans changed."""
+    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+
+    updated = RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
+    logger.info(f"Recomputed statuses for {updated} loans")
+    return updated
+
+
 def main() -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
     warn_if_data_dir_overridden()
 
     # Step 1: Check for crash recovery file
-    recovery = RecoveryService()
-    if recovery.exists():
-        logger.warning(
-            "approval_recovery.tmp detected — an approval was in progress when the app last closed. "
-            "Please check the Pending Approval queue and verify loan records."
-        )
-        print(
-            "\nWARNING: An approval was in progress when the application last closed. "
-            "Please check the Pending Approval queue and verify loan records.\n"
-        )
+    check_recovery_file()
 
     # Step 2: Initialize database
     from loan_manager.config import DB_PATH, LOG_FILE
@@ -270,10 +288,7 @@ What to do:
     container.start_metrics()
 
     # Step 4: Recompute statuses on launch
-    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-    recompute = RecomputeAllStatuses(container.get_uow, clock=container.clock)
-    updated = recompute.execute()
-    logger.info(f"Recomputed statuses for {updated} loans")
+    recompute_statuses(container)
 
     # Step 5: Launch UI
     from PySide6.QtWidgets import QApplication
