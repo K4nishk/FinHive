@@ -13,8 +13,9 @@ Live, on demand, OWNER-ONLY (spends money; refuses when CI is set or no key):
         --record <part.json>
 
 A live run goes through the SAME metered router the app uses (`build_router` over the
-shared spend ledger), so every request counts against the monthly cost cap and the daily
-call cap (Q21, `llm.daily_call_cap`), and the run stops, cleanly, at either one. The
+spend file of the API key, Q38), so every request counts against the monthly cost cap and the
+daily call cap (Q21, `llm.daily_call_cap`) together with the desktop, the API and every other
+run on that key, and the run stops, cleanly, at either one. It never opens a ledger. The
 whole set is about 99 model calls, so it runs as three batches over three days
 (`cases/draft/batches/`), each recorded with `--record`, then merged:
 
@@ -445,7 +446,7 @@ def load_batch(path: Path, cases: Sequence[DraftCase]) -> list[str]:
 class LiveRun:
     router: Any
     meta: dict[str, Any]
-    ledger: Any  # the shared spend ledger the run counts against
+    ledger: Any  # the spend meter of the API key the run counts against (Q38)
 
 
 def run_meta(router_settings: Any, llm_settings: Any) -> dict[str, Any]:
@@ -477,31 +478,26 @@ def run_meta(router_settings: Any, llm_settings: Any) -> dict[str, Any]:
 def build_live_run(
     *,
     settings_path: Path,
-    ledger_db: Path,
+    environ: Mapping[str, str] | None = None,
     client_factory: Callable[..., Any] | None = None,
     now: Callable[[], Any] | None = None,
 ) -> LiveRun:
     """The router a live eval sends through: built exactly as the app builds it
-    (`build_router`: price table, masking gate, monthly cap, daily call cap), over the
-    app's shared spend ledger (`ledger_db`), so an eval run and the app count against the
-    same two caps and the same write lock. There is no way to build a client around it."""
-    from loan_manager.infrastructure.database.session import create_sqlite_engine
+    (`build_router`: price table, masking gate, monthly cap, daily call cap), over the spend
+    file of the API key in `environ` (Q38), so an eval run, the desktop and the API count
+    against the same two caps whatever ledger each uses. No ledger is opened or written, and
+    there is no way to build a client around the router."""
     from loan_manager.infrastructure.llm.router_factory import build_router
     from loan_manager.infrastructure.llm.settings import (
         load_llm_settings,
         load_router_settings,
     )
-    from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import (
-        SqlAlchemySpendMeter,
-    )
-    from sqlalchemy.orm import sessionmaker
+    from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
 
     llm_settings = load_llm_settings(settings_path)
     router_settings = load_router_settings(settings_path)
     kwargs = {} if now is None else {"now": now}
-    ledger = SqlAlchemySpendMeter(
-        sessionmaker(bind=create_sqlite_engine(ledger_db), expire_on_commit=False), **kwargs
-    )
+    ledger = keyed_spend_meter(router_settings, environ=environ, **kwargs)
     router = build_router(router_settings, llm_settings, ledger, client_factory=client_factory)
     return LiveRun(router, run_meta(router_settings, llm_settings), ledger)
 
@@ -670,7 +666,6 @@ def main(
         "--out", default=None, help="write the summary as JSON; with --merge, the baseline file"
     )
     parser.add_argument("--settings", default=None, help="(--live) settings.json to read")
-    parser.add_argument("--ledger", default=None, help="(--live) the app's ledger database")
     args = parser.parse_args(argv)
 
     cases = load_draft_cases()
@@ -699,14 +694,14 @@ def main(
         if reason:
             sys.stderr.write(reason + "\n")
             return 2
-        from loan_manager.config import DB_PATH, SETTINGS_FILE
+        from loan_manager.config import SETTINGS_FILE
 
         from tests.evals.fixture import use_ephemeral_key_ring
 
         use_ephemeral_key_ring()
         live = build_live_run(
             settings_path=Path(args.settings or SETTINGS_FILE),
-            ledger_db=Path(args.ledger or DB_PATH),
+            environ=environ,
             client_factory=client_factory,
             now=now,
         )
@@ -714,8 +709,7 @@ def main(
             used = live.ledger.calls_today()
         except Exception as exc:  # noqa: BLE001 - the type name only
             sys.stderr.write(
-                f"refusing to run live: the spend ledger is not ready ({type(exc).__name__}). "
-                "Start the app once so it upgrades its database, or pass --ledger.\n"
+                f"refusing to run live: the spend file could not be read ({type(exc).__name__}).\n"
             )
             return 2
         drafted = load_answers()

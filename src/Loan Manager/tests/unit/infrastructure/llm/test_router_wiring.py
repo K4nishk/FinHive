@@ -10,8 +10,6 @@ from pathlib import Path
 import pytest
 from loan_manager.application.agent.llm_port import Completion, LLMConfigError, Usage
 from loan_manager.application.agent.llm_router import NoSpendMeter, RouteTier, UnpricedModelError
-from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
-from loan_manager.application.interfaces.turn_recorder import TurnRecord
 from loan_manager.config import SETTINGS_FILE
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.llm import pricing
@@ -26,7 +24,6 @@ from loan_manager.infrastructure.llm.settings import (
     load_router_settings,
 )
 from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
-from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import SqlAlchemyTurnRecorder
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -178,30 +175,6 @@ def factory():
     engine.dispose()
 
 
-def _turn(turn_id: str, cost: Decimal | None) -> TurnRecord:
-    completion = Completion("ok", (), "stop", "m", Usage(1, 1, 1.0, cost, None))
-    return TurnRecord(
-        "conv", turn_id, "pv", "q", TurnOutcome.ANSWERED, 1,
-        (TraceEvent(TraceKind.FINAL, 1, 6, text="a", outcome=TurnOutcome.ANSWERED),),
-        (completion,),
-    )
-
-
-def _record(factory, turn_id: str, cost: Decimal | None, when: datetime) -> None:
-    SqlAlchemyTurnRecorder(factory, now=lambda: when).record(_turn(turn_id, cost))
-
-
-def test_month_to_date_sums_this_months_recorded_costs_only(factory) -> None:
-    _record(factory, "a", Decimal("1.25"), datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc))
-    _record(factory, "b", Decimal("0.75"), datetime(2026, 12, 14, tzinfo=timezone.utc))
-    _record(factory, "c", Decimal("9.00"), datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc))
-    _record(factory, "d", None, datetime(2026, 12, 10, tzinfo=timezone.utc))
-
-    total = SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd()
-
-    assert total == Decimal("2.00")
-
-
 def test_an_empty_month_is_zero(factory) -> None:
     assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal(0)
 
@@ -259,20 +232,6 @@ def test_a_built_router_charges_an_unreported_cost_at_the_models_price() -> None
 
     # luna: 1M prompt at 0.10 + 100k completion at 0.50 per Mtok
     assert routed.completion.usage.cost_usd == Decimal("0.150000")
-
-
-def test_a_turn_of_one_cloud_and_one_local_call_records_the_cloud_cost(factory) -> None:
-    """The meter used to read $0 for this turn: one unpriced call made the sum NULL."""
-    cloud = Completion("a", (), "stop", "m", Usage(1, 1, 1.0, Decimal("1.50"), None))
-    local = Completion("b", (), "stop", "m", Usage(1, 1, 1.0, Decimal(0), None))
-    record = TurnRecord(
-        "conv", "t1", "pv", "q", TurnOutcome.ANSWERED, 2,
-        (TraceEvent(TraceKind.FINAL, 2, 6, text="a", outcome=TurnOutcome.ANSWERED),),
-        (cloud, local),
-    )
-    SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(record)
-
-    assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal("1.50")
 
 
 # ── #85 review fix S2: no router without a spend meter ─────────────────────

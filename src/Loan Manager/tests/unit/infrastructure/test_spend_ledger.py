@@ -1,5 +1,6 @@
-"""#85 the spend ledger in the shared database: a reservation before each call,
-settled after, counted once, and failing closed.
+"""#85 the spend meter: a reservation before each call, settled after, counted once, and
+failing closed. Since Q38 the table it counts is the one in a key's SPEND FILE
+(`test_spend_store.py`), not in a ledger; these tests use the same table shape.
 
 In-memory or file SQLite, real SQL. The two-PROCESS proof is
 `tests/integration/test_spend_cap_two_processes.py`.
@@ -7,28 +8,22 @@ In-memory or file SQLite, real SQL. The two-PROCESS proof is
 from __future__ import annotations
 
 import re
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from loan_manager.application.agent.llm_port import Completion, Usage
 from loan_manager.application.agent.llm_router import (
     SpendCapReachedError,
     SpendLedgerUnavailableError,
 )
-from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
-from loan_manager.application.interfaces.turn_recorder import TurnRecord
-from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
 from loan_manager.infrastructure.database.models import Base, SpendLedgerModel
 from loan_manager.infrastructure.database.session import (
     configure_sqlite_transactions,
     create_sqlite_engine,
 )
 from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
-from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import SqlAlchemyTurnRecorder
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -50,15 +45,6 @@ def factory():
 @pytest.fixture()
 def meter(factory) -> SqlAlchemySpendMeter:
     return SqlAlchemySpendMeter(factory, now=lambda: NOW)
-
-
-def _turn(turn_id: str, cost: Decimal | None) -> TurnRecord:
-    completion = Completion("ok", (), "stop", "m", Usage(1, 1, 1.0, cost, None))
-    return TurnRecord(
-        "conv", turn_id, "pv", "q", TurnOutcome.ANSWERED, 1,
-        (TraceEvent(TraceKind.FINAL, 1, 6, text="a", outcome=TurnOutcome.ANSWERED),),
-        (completion,),
-    )
 
 
 def _rows(factory) -> list[SpendLedgerModel]:
@@ -98,40 +84,6 @@ def test_a_call_that_exactly_fills_the_headroom_is_allowed(meter) -> None:
     meter.reserve("t2", Decimal("0.10"), CAP)
 
     assert meter.month_to_date_usd() == Decimal("5.00")
-
-
-def test_a_turn_recorded_before_the_ledger_existed_still_counts(meter, factory) -> None:
-    SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(_turn("old", Decimal("1.25")))
-
-    assert meter.month_to_date_usd() == Decimal("1.25")
-    with pytest.raises(SpendCapReachedError):
-        meter.reserve("t1", Decimal("3.80"), CAP)
-
-
-def test_a_recorded_turn_with_ledger_rows_is_counted_once_from_the_ledger(meter, factory) -> None:
-    """The ledger holds the real cost; the recorded row is the same spend."""
-    reservation = meter.reserve("t1", Decimal("0.50"), CAP)
-    meter.settle(reservation, Decimal("0.30"))
-    SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(_turn("t1", Decimal("0.30")))
-
-    assert meter.month_to_date_usd() == Decimal("0.30")  # not 0.60
-    assert meter.recorded_usd() == Decimal("0.30")
-
-
-def test_a_recorded_turn_with_one_unpriced_call_counts_its_known_cost(meter, factory) -> None:
-    """#85 finding 2 end to end: the cost used to be NULL, so this turn read as $0."""
-    completions = (
-        Completion("a", (), "stop", "m", Usage(1, 1, 1.0, Decimal("1.00"), None)),
-        Completion("b", (), "stop", "m", Usage(1, 1, 1.0, None, None)),
-    )
-    record = TurnRecord(
-        "conv", "t9", "pv", "q", TurnOutcome.ANSWERED, 2,
-        (TraceEvent(TraceKind.FINAL, 2, 6, text="a", outcome=TurnOutcome.ANSWERED),),
-        completions,
-    )
-    SqlAlchemyTurnRecorder(factory, now=lambda: NOW).record(record)
-
-    assert meter.month_to_date_usd() == Decimal("1.000000")
 
 
 def test_only_this_months_spend_counts(meter, factory) -> None:
@@ -202,51 +154,13 @@ def test_a_ledger_that_cannot_be_written_refuses_the_call_and_never_says_nothing
     tmp_path: Path,
 ) -> None:
     engine = create_sqlite_engine(tmp_path / "unmigrated.db")  # no spend_ledger table
-    with sqlite3.connect(tmp_path / "unmigrated.db") as c:
-        c.execute(
-            "CREATE TABLE agent_turns (id VARCHAR(36) PRIMARY KEY, created_at DATETIME, "
-            "cost_usd VARCHAR(24))"
-        )
     meter = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
 
     with pytest.raises(SpendLedgerUnavailableError) as info:
         meter.reserve("t1", Decimal("0.01"), CAP)
 
-    assert "agent_turns" not in str(info.value) and "no such table" not in str(info.value)
-    engine.dispose()
-
-
-def test_the_month_to_date_reads_an_unmigrated_ledger_from_the_recorded_turns(
-    tmp_path: Path,
-) -> None:
-    """Lane I's start-up lesson: reading before the migration must neither crash
-    nor touch a column the migration adds."""
-    path = tmp_path / "legacy.db"
-    month = NOW.strftime("%Y-%m-%d %H:%M:%S")
-    with sqlite3.connect(path) as c:  # an agent_turns table from before #85: no flag column
-        c.execute(
-            "CREATE TABLE agent_turns (id VARCHAR(36) PRIMARY KEY, conversation_id VARCHAR(36), "
-            "user_message_ct BLOB, react_trace_ct BLOB, prompt_tokens INTEGER, "
-            "completion_tokens INTEGER, cost_usd VARCHAR(24), latency_ms INTEGER NOT NULL, "
-            "model VARCHAR(128), feedback VARCHAR(4), key_version SMALLINT, created_at DATETIME, "
-            "prompt_version VARCHAR(64), outcome VARCHAR(32), step_count INTEGER, "
-            "finish_reason VARCHAR(32), eval_scores_ct BLOB)"
-        )
-        c.execute(
-            "INSERT INTO agent_turns (id, cost_usd, latency_ms, created_at) VALUES (?, ?, 0, ?)",
-            ("legacy", "2.500000", month),
-        )
-    engine = create_sqlite_engine(path)
-    meter = SqlAlchemySpendMeter(
-        sessionmaker(bind=engine, expire_on_commit=False), now=lambda: NOW
-    )
-
-    assert meter.month_to_date_usd() == Decimal("2.500000")
-
-    upgrade_to_head(engine)  # after the migration the same reading still holds
-    assert meter.month_to_date_usd() == Decimal("2.500000")
-    meter.reserve("t1", Decimal("1.00"), CAP)
-    assert meter.month_to_date_usd() == Decimal("3.500000")
+    assert "spend_ledger" not in str(info.value) and "no such table" not in str(info.value)
+    assert meter.month_to_date_usd() == Decimal(0)  # a reading shows nothing; a reservation refuses
     engine.dispose()
 
 

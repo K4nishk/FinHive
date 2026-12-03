@@ -151,6 +151,15 @@ one, a fallback to the second model included. At the daily limit Ask FinHive say
 limit reached (50 calls). It resets at midnight IST." and sends nothing more. The live
 eval (`python -m tests.evals.draft_set --live`) goes through the same caps.
 
+**Where the count lives.** Both caps count in one small file **per API key**, kept outside every
+ledger and outside the repo: `~/Library/Application Support/FinHive/spend` on macOS,
+`%LOCALAPPDATA%\FinHive\spend` on Windows, `~/.local/state/finhive/spend` elsewhere
+(`FINHIVE_SPEND_DIR` moves it). The file is named by a short fingerprint of the key
+(`spend-<16 hex>.db`); the key itself is never in its name or contents. The desktop, the API,
+the demo and the live eval therefore share one count while they use the same key, whichever
+ledger or `FINHIVE_DB_PATH` each opens, and a live eval needs no database at all. The file
+creates itself on first use. With no key set, no file is made. The local route is never counted.
+
 **Never commit a key** or paste it into an issue or chat.
 
 ---

@@ -12,9 +12,6 @@ from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
-from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import (
-    SqlAlchemySpendMeter,
-)
 from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
@@ -184,9 +181,27 @@ class Container:
             self._memberships_instance = repo
         return repo
 
-    def get_spend_meter(self) -> SqlAlchemySpendMeter:
-        """Month-to-date cloud spend, from the recorded turns."""
-        return SqlAlchemySpendMeter(DatabaseSession.get_session)
+    def get_spend_meter(self):
+        """The spend meter: both caps count in ONE file per API key, outside every ledger
+        (Q38, `infrastructure/llm/spend_store.py`), so every process that uses the key shares
+        one count. Built once per Container; it opens nothing until a key is set and used."""
+        meter = getattr(self, "_spend_meter_instance", None)
+        if meter is None:
+            from loan_manager.application.agent.llm_port import LLMConfigError
+            from loan_manager.infrastructure.llm.settings import (
+                RouterSettings,
+                default_routes,
+                load_router_settings,
+            )
+            from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
+
+            try:
+                settings = load_router_settings()
+            except LLMConfigError:  # no settings file yet: the default route and key apply
+                settings = RouterSettings(routes=default_routes())
+            meter = keyed_spend_meter(settings)
+            self._spend_meter_instance = meter
+        return meter
 
     # --- metrics and health (lane I, ARB D-19 items 19-21) ------------------
 
@@ -263,6 +278,9 @@ class Container:
         if not stopped:
             log.warning("metrics writer still running: the ledger engine is left open")
             return
+        spend = getattr(self, "_spend_meter_instance", None)
+        if spend is not None:
+            spend.close()
         try:
             DatabaseSession.get_engine().dispose()
         except Exception as exc:  # noqa: BLE001 - no engine, or already gone

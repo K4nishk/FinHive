@@ -10,11 +10,8 @@ from pathlib import Path
 
 import httpx
 from loan_manager.application.agent.llm_router import DEFAULT_DAILY_CALL_CAP
-from loan_manager.infrastructure.database.models import Base
-from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
-from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
-from sqlalchemy.orm import sessionmaker
+from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_dir
 
 from tests.evals import draft_set as ds
 
@@ -56,19 +53,17 @@ def test_a_live_eval_stops_at_the_daily_cap_and_the_wire_sees_exactly_the_cap(
         "api_key_env": "OPENROUTER_API_KEY", "max_steps": 6, "timeout_s": 60,
         "daily_call_cap": 4,
     }}))
-    db = tmp_path / "ledger.db"
-    engine = create_sqlite_engine(db)
-    Base.metadata.create_all(engine)
 
     code = ds.main(
-        ["--live", "--ids", *CASES, "--settings", str(settings), "--ledger", str(db)],
+        ["--live", "--ids", *CASES, "--settings", str(settings)],
         environ={ds.LIVE_KEY_ENV: "not-a-real-key"},
         client_factory=factory,
     )
 
     assert code == ds.EXIT_STOPPED_AT_CAP
     assert len(wire) == 4  # four requests on the wire, and the fifth was never made
-    meter = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
-    assert meter.calls_today() == 4
+    meter = KeyedSpendMeter(lambda: "not-a-real-key", directory=spend_dir)
+    assert meter.calls_today() == 4  # counted in the key's spend file
     assert "stopped at the daily cap after 4 of 6" in capsys.readouterr().err
+    meter.close()
     assert DEFAULT_DAILY_CALL_CAP == 50  # and with no setting, the cap is the owner's 50

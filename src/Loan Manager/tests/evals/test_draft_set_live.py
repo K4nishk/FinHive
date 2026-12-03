@@ -1,5 +1,6 @@
-"""Q22: the live eval goes through the app's caps; `--record` saves a batch; `--merge`
-combines three batches into one baseline.
+"""Q22, Q38: the live eval goes through the app's caps, counted in the spend file of its API
+key (never in a ledger); `--record` saves a batch; `--merge` combines three batches into one
+baseline.
 
 Offline only: the model is a recorded stand-in at the `LLMPort` boundary (the eval lane
 blocks sockets and the OpenAI client; the real client over a mock transport is covered in
@@ -16,10 +17,7 @@ from typing import Any
 
 import pytest
 from loan_manager.application.agent.llm_port import Completion, Usage
-from loan_manager.infrastructure.database.models import Base
-from loan_manager.infrastructure.database.session import create_sqlite_engine
-from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
-from sqlalchemy.orm import sessionmaker
+from loan_manager.infrastructure.llm.spend_store import KeyedSpendMeter, spend_dir
 
 from tests.evals import draft_set as ds
 
@@ -65,23 +63,21 @@ def _settings(tmp_path: Path, **llm: Any) -> Path:
     return path
 
 
-def _ledger(tmp_path: Path) -> tuple[Path, SqlAlchemySpendMeter]:
-    db = tmp_path / "ledger.db"
-    engine = create_sqlite_engine(db)
-    Base.metadata.create_all(engine)
-    return db, SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
+def _spend() -> KeyedSpendMeter:
+    """The spend file of ENV's key, in this test's spend folder (conftest sets it): the same
+    count the live command writes to, read from outside it."""
+    return KeyedSpendMeter(lambda: ENV[ds.LIVE_KEY_ENV], directory=spend_dir)
 
 
 def _live(tmp_path: Path, ids: list[str], model: Model, **llm: Any) -> tuple[int, Path, Any]:
-    db, meter = _ledger(tmp_path)
     record = tmp_path / "part.json"
     code = ds.main(
         ["--live", "--ids", *ids, "--record", str(record),
-         "--settings", str(_settings(tmp_path, **llm)), "--ledger", str(db)],
+         "--settings", str(_settings(tmp_path, **llm))],
         environ=ENV,
         client_factory=model,
     )
-    return code, record, meter
+    return code, record, _spend()
 
 
 # -- the live run goes through the caps ----------------------------------------------------
@@ -94,13 +90,13 @@ def test_the_live_command_never_builds_a_client_of_its_own() -> None:
     assert "build_router" in source
 
 
-def test_every_live_request_is_counted_in_the_shared_ledger(tmp_path: Path, capsys) -> None:
+def test_every_live_request_is_counted_in_the_keys_spend_file(tmp_path: Path, capsys) -> None:
     model = Model()
 
     _code, _record, meter = _live(tmp_path, ONE_CALL_CASES[:2], model)
 
     assert model.sent == 2
-    assert meter.calls_today() == 2  # the app's own ledger, the app's own count
+    assert meter.calls_today() == 2  # the key's count, which the app reads too
 
 
 def test_the_run_stops_at_the_daily_cap_and_sends_nothing_past_it(tmp_path: Path, capsys) -> None:
@@ -120,14 +116,13 @@ def test_the_run_stops_at_the_daily_cap_and_sends_nothing_past_it(tmp_path: Path
 
 
 def test_calls_the_app_already_made_today_count_against_the_eval(tmp_path: Path) -> None:
-    db, meter = _ledger(tmp_path)
-    for n in range(48):  # the app made 48 calls earlier today, on the same ledger
+    meter = _spend()
+    for n in range(48):  # the app made 48 calls earlier today, with the same key
         meter.reserve(f"app-{n}", Decimal("0.0001"), Decimal("5"), daily_cap=50)
     model = Model()
 
     code = ds.main(
-        ["--live", "--ids", *ONE_CALL_CASES, "--settings", str(_settings(tmp_path)),
-         "--ledger", str(db)],
+        ["--live", "--ids", *ONE_CALL_CASES, "--settings", str(_settings(tmp_path))],
         environ=ENV,
         client_factory=model,
     )
@@ -225,11 +220,9 @@ def test_the_batch_option_runs_exactly_the_cases_in_the_file(tmp_path: Path) -> 
     model = Model()
     batch = tmp_path / "b.txt"
     batch.write_text("# a comment\ng-ctx-01\n\ng-ctx-02\n")
-    db, _ = _ledger(tmp_path)
 
     ds.main(
-        ["--live", "--batch", str(batch), "--settings", str(_settings(tmp_path)),
-         "--ledger", str(db)],
+        ["--live", "--batch", str(batch), "--settings", str(_settings(tmp_path))],
         environ=ENV,
         client_factory=model,
     )
@@ -410,17 +403,48 @@ def test_a_run_that_cannot_finish_today_says_so_before_it_starts(tmp_path: Path,
     assert "it will stop at the cap." in capsys.readouterr().err
 
 
-def test_a_ledger_that_is_not_migrated_refuses_before_any_request(tmp_path: Path, capsys) -> None:
+def test_a_run_needs_no_ledger_and_no_migrated_database(tmp_path: Path) -> None:
+    """Q38: "start the app once" is no longer a prerequisite. The spend file makes its own
+    schema on first use, and no database is looked for."""
     model = Model()
-    empty = tmp_path / "empty.db"
-    create_sqlite_engine(empty).dispose()  # a database with no spend_ledger table
+    assert not (tmp_path / "data" / "loans.db").exists()
 
     code = ds.main(
-        ["--live", "--ids", "g-ctx-01", "--settings", str(_settings(tmp_path)),
-         "--ledger", str(empty)],
+        ["--live", "--ids", "g-ctx-01", "--settings", str(_settings(tmp_path))],
         environ=ENV,
         client_factory=model,
     )
 
-    assert code == 2 and model.sent == 0
-    assert "spend ledger is not ready" in capsys.readouterr().err
+    assert code != 2 and model.sent == 1  # it ran (2 is a refusal); the stand-in scores 0
+    assert not (tmp_path / "data" / "loans.db").exists()  # still no ledger
+
+
+def test_a_live_run_has_no_ledger_option(tmp_path: Path, capsys) -> None:
+    with pytest.raises(SystemExit):
+        ds.main(
+            ["--live", "--ids", "g-ctx-01", "--ledger", str(tmp_path / "x.db"),
+             "--settings", str(_settings(tmp_path))],
+            environ=ENV,
+            client_factory=Model(),
+        )
+
+    assert "--ledger" in capsys.readouterr().err  # argparse: unrecognised arguments
+
+
+def test_a_live_run_leaves_a_given_ledger_file_byte_identical(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The owner's real ledger is the file `FINHIVE_DB_PATH` names. A live eval counts its
+    calls in the key's spend file and never writes there."""
+    ledger = tmp_path / "ledger.db"
+    ledger.write_bytes(b"SQLite format 3\x00" + bytes(range(256)) * 20)
+    monkeypatch.setenv("FINHIVE_DB_PATH", str(ledger))
+    before = (ledger.read_bytes(), ledger.stat().st_mtime_ns)
+    model = Model()
+
+    code, _record, meter = _live(tmp_path, ONE_CALL_CASES[:2], model)
+
+    assert code != 2 and model.sent == 2 and meter.calls_today() == 2  # the run really ran
+    assert (ledger.read_bytes(), ledger.stat().st_mtime_ns) == before  # same bytes, same mtime
+    assert not any(p.name.startswith("ledger.db-") for p in tmp_path.iterdir())  # no -wal, -shm
+    meter.close()

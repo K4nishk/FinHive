@@ -1,3 +1,5 @@
+import os
+import sys
 import threading
 from pathlib import Path
 
@@ -69,18 +71,49 @@ _REAL_SIGNING_KEY = _REAL_DATA_DIR / "auth" / "signing.key"
 _REAL_WATCHED_FILES = _REAL_LEDGER_FILES + (_REAL_SETTINGS_FILE, _REAL_KEY_FILE, _REAL_SIGNING_KEY)
 
 
-def _ledger_fingerprint() -> dict[str, tuple[int, int] | None]:
+# Q38: the spend files (both caps count there, one file per API key) live in a per-user folder
+# outside the repo. A test that reached it would add to the owner's real count of calls and
+# dollars, so the folder is watched like the ledger: the per-OS default, and the folder
+# `FINHIVE_SPEND_DIR` names if the shell that runs the suite has set it. Taken BEFORE any
+# fixture overrides the variable. A directory fingerprint is its files' (name, size, mtime).
+def _real_spend_dirs() -> tuple[Path, ...]:
+    from loan_manager.infrastructure.llm.spend_store import SPEND_DIR_ENV, default_spend_dir
+
+    outer = {k: v for k, v in os.environ.items() if k != SPEND_DIR_ENV}
+    dirs = [Path(default_spend_dir(platform=sys.platform, environ=outer, home=Path.home()))]
+    named = (os.environ.get(SPEND_DIR_ENV) or "").strip()
+    if named:
+        dirs.append(Path(named).expanduser())
+    return tuple(dirs)
+
+
+_REAL_SPEND_DIRS = _real_spend_dirs()
+
+
+def _spend_dir_fingerprint(directory: Path) -> tuple | None:
+    if not directory.exists():
+        return None
+    entries = []
+    for path in sorted(directory.rglob("*")):
+        stat = path.stat()
+        entries.append((str(path.relative_to(directory)), stat.st_size, stat.st_mtime_ns))
+    return tuple(entries)
+
+
+def _ledger_fingerprint() -> dict[str, tuple | None]:
     """(size, mtime_ns) per real watched file, or `None` if it does not
-    exist. Cheap enough to take twice a session without reading file
-    contents.
+    exist; the listing of each real spend folder (Q38). Cheap enough to take
+    twice a session without reading file contents.
     """
-    fingerprint: dict[str, tuple[int, int] | None] = {}
+    fingerprint: dict[str, tuple | None] = {}
     for path in _REAL_WATCHED_FILES:
         if path.exists():
             stat = path.stat()
             fingerprint[str(path)] = (stat.st_size, stat.st_mtime_ns)
         else:
             fingerprint[str(path)] = None
+    for directory in _REAL_SPEND_DIRS:
+        fingerprint[str(directory)] = _spend_dir_fingerprint(directory)
     return fingerprint
 
 
@@ -123,18 +156,27 @@ def _no_leaked_metrics_writers():
 @pytest.fixture(scope="session", autouse=True)
 def _guard_real_ledger_untouched():
     """Session-wide tripwire around the ENTIRE test run: the real `data/loans.db` and its
-    `-wal`/`-shm` sidecars, the tracked `data/settings.json`, the key file and the signing key
-    must come out exactly as they were BEFORE COLLECTION (`pytest_sessionstart`), or the run
-    fails. An import-time write is caught too.
+    `-wal`/`-shm` sidecars, the tracked `data/settings.json`, the key file, the signing key and
+    the real per-user spend folder (Q38) must come out exactly as they were BEFORE COLLECTION
+    (`pytest_sessionstart`), or the run fails. An import-time write is caught too.
     """
     before = _SNAPSHOT_BEFORE_COLLECTION or _ledger_fingerprint()
     yield
     after = _ledger_fingerprint()
     changed = {path: (before[path], after[path]) for path in before if before[path] != after[path]}
     assert not changed, (
-        f"a test wrote to a REAL watched file under {_REAL_DATA_DIR} -- this "
-        f"must never happen: {changed}"
+        f"a test wrote to a REAL watched file or folder (under {_REAL_DATA_DIR}, or a real "
+        f"spend folder) -- this must never happen: {changed}"
     )
+
+
+@pytest.fixture(autouse=True)
+def _spend_dir_in_tmp(tmp_path, monkeypatch):
+    """Q38: every test keeps its spend files in its own `tmp_path`, never in the per-user
+    folder (`_guard_real_ledger_untouched` fails the run if one still gets there)."""
+    from loan_manager.infrastructure.llm.spend_store import SPEND_DIR_ENV
+
+    monkeypatch.setenv(SPEND_DIR_ENV, str(tmp_path / "spend"))
 
 
 @pytest.fixture(autouse=True)
