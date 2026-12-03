@@ -15,7 +15,7 @@ from typing import Annotated
 import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
-from loan_manager.api.app import create_app, require_role
+from loan_manager.api.app import create_app, require_role, service_routers
 from loan_manager.application.interfaces.identity import (
     InvalidTokenError,
     Membership,
@@ -45,11 +45,11 @@ class _Members:
         return Membership(user_id=user_id, org_id="org1", org_name="Demo org", role=role)
 
 
-def _client(extra=()) -> TestClient:
+def _client(extra=None) -> TestClient:
     container = SimpleNamespace(
         identity_provider=lambda: _Provider(), memberships=lambda: _Members()
     )
-    app = create_app(container, extra_routers=tuple(extra))
+    app = create_app(container, extra_routers=tuple(service_routers() if extra is None else extra))
     return TestClient(app, raise_server_exceptions=False)
 
 
