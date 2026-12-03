@@ -58,6 +58,13 @@ DATE_FACETS = ("giving_date", "due_date")
 # The fields `/api/lookups/{field}` serves. Anything else is a 404: `get_unique_values`
 # would answer for any mapped column, ciphertext columns included.
 LOOKUP_FIELDS = ("borrower_name", "borrower_group", "depositor_name", "depositor_group")
+# The group each name field carries (R1.4: fill in the group when a known name is typed).
+LOOKUP_GROUP_OF = {"borrower_name": "borrower_group", "depositor_name": "depositor_group"}
+
+
+class LookupEntryDTO(BaseModel):
+    value: str
+    group: str | None = None
 
 
 class LoanPageQueryDTO(BaseModel):

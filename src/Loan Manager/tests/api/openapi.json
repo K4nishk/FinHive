@@ -1228,6 +1228,30 @@
         ],
         "title": "LoanSummary"
       },
+      "LookupEntry": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "LookupEntry"
+      },
       "LookupResponse": {
         "properties": {
           "field": {
@@ -1236,7 +1260,7 @@
           },
           "values": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/LookupEntry"
             },
             "type": "array",
             "title": "Values"

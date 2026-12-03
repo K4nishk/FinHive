@@ -372,7 +372,34 @@ def test_facets_refuse_a_field_off_the_list(stack):
 
 def test_lookup_returns_the_whole_sorted_list(stack):
     got = stack.client.get("/api/lookups/borrower_group", headers=stack.auth()).json()
-    assert got == {"field": "borrower_group", "values": ["das circle", "khan clan", "sharma fund"]}
+    assert got == {
+        "field": "borrower_group",
+        "values": [{"value": v, "group": None} for v in ("das circle", "khan clan", "sharma fund")],
+    }
+
+
+def test_a_borrower_lookup_gives_each_name_its_group(stack):
+    got = stack.client.get("/api/lookups/borrower_name", headers=stack.auth()).json()["values"]
+    assert {"value": "ravi kumar", "group": "sharma fund"} in got
+    assert {"value": "omar sheikh", "group": "khan clan"} in got
+    assert got == sorted(got, key=lambda e: (e["value"], e["group"] or ""))
+
+
+def test_a_depositor_lookup_gives_its_group_which_may_be_null(stack):
+    got = stack.client.get("/api/lookups/depositor_name", headers=stack.auth()).json()["values"]
+    assert got == [
+        {"value": "john dsouza", "group": None},
+        {"value": "john dsouza", "group": "dsouza set"},
+        {"value": "meera iyer", "group": "iyer trust"},
+    ]  # one name under two groups: two entries, nothing merged
+
+
+def test_lookup_query_count_is_exact_and_does_not_grow(stack):
+    h = stack.auth()
+    small = _count(stack, lambda: stack.client.get("/api/lookups/borrower_name", headers=h))
+    _seed(stack.container, [ROWS[i % 5] for i in range(40)], start=5)
+    big = _count(stack, lambda: stack.client.get("/api/lookups/borrower_name", headers=h))
+    assert small == big == 2  # the membership lookup, and ONE read of the loan book
 
 
 @pytest.mark.parametrize("field", ["amount", "id", "borrower_name_ct", "metadata", "nope"])
@@ -391,11 +418,12 @@ def test_lookup_active_only_false_includes_inactive_loans(stack):
         uow.loans.set_inactive("2026_01_003")
         uow.commit()
     h = stack.auth()
-    assert (
-        "anil das" not in stack.client.get("/api/lookups/borrower_name", headers=h).json()["values"]
-    )
-    both = stack.client.get("/api/lookups/borrower_name?active_only=false", headers=h).json()
-    assert "anil das" in both["values"]
+
+    def names(url: str) -> set[str]:
+        return {e["value"] for e in stack.client.get(url, headers=h).json()["values"]}
+
+    assert "anil das" not in names("/api/lookups/borrower_name")
+    assert "anil das" in names("/api/lookups/borrower_name?active_only=false")
 
 
 # ---- parity -----------------------------------------------------------------------------

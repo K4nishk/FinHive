@@ -57,6 +57,11 @@ class FacetsResponse(BaseModel):
     has_blank: bool
 
 
+class LookupEntry(BaseModel):
+    value: str
+    group: str | None = None  # the borrower or depositor group of a name; None for a group
+
+
 class LookupResponse(BaseModel):
     field: str
-    values: list[str]
+    values: list[LookupEntry]

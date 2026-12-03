@@ -159,3 +159,30 @@ def test_facets_values_blanks_and_year_months():
 def test_facets_refuse_a_field_off_the_list():
     with pytest.raises(ValueError):
         GetLoanFacets(lambda: Uow([])).execute("id")
+
+
+def test_lookup_entries_keep_one_entry_per_value_and_group_pair_lowercased():
+    from loan_manager.application.use_cases.loans.get_lookup_entries import GetLookupEntries
+
+    class Repo:
+        def get_value_group_pairs(self, field, group_field, active_only=True):
+            assert (field, group_field) == ("depositor_name", "depositor_group")
+            return [("Meera", None), ("Meera", "Iyer Trust"), ("Zed", "z")]
+
+    class U:
+        loans = Repo()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    got = GetLookupEntries(lambda: U()).execute("depositor_name")
+    assert [(e.value, e.group) for e in got] == [
+        ("meera", None),
+        ("meera", "iyer trust"),
+        ("zed", "z"),
+    ]
+    with pytest.raises(ValueError):
+        GetLookupEntries(lambda: U()).execute("amount")
