@@ -8,40 +8,37 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
-from loan_manager.application.agent.llm_port import Completion, LLMConfigError, LLMPort
+from loan_manager.application.agent.llm_port import LLMConfigError, LLMPort
 from loan_manager.application.agent.llm_router import (
+    CostEstimator,
     ModelRoute,
     RouteTier,
     RoutingLLM,
+    SpendLedger,
     SpendMeter,
+    UnpricedModelError,
 )
 from loan_manager.infrastructure.llm import pricing
 from loan_manager.infrastructure.llm.settings import (
-    STEP_UP_MODEL,
     LLMSettings,
     RouterSettings,
     RouteSettings,
 )
 
-# A cloud call whose cost the provider did not report is counted at the
-# step-up model's price (the dearest known route). When the response carried no
-# token counts either, these assumed sizes stand in; they are a guard, not a
-# measurement.
-ASSUMED_PROMPT_TOKENS = 8000
-ASSUMED_COMPLETION_TOKENS = 1000
 
+class PriceTableEstimator:
+    """The configured price per token: `prices.json`, read through `pricing`.
+    A model that is not in the table has no price (`None`), so it cannot be
+    routed to (#85)."""
 
-def dearest_route_cost(completion: Completion) -> Decimal | None:
-    usage = completion.usage
-    prompt = usage.prompt_tokens if usage.prompt_tokens is not None else ASSUMED_PROMPT_TOKENS
-    out = (
-        usage.completion_tokens
-        if usage.completion_tokens is not None
-        else ASSUMED_COMPLETION_TOKENS
-    )
-    return pricing.cost_for(STEP_UP_MODEL, prompt, out)[0]
+    def __init__(self, path: Path = pricing.PRICES_FILE) -> None:
+        self._path = path
+
+    def estimate(self, model: str, prompt_tokens: int, completion_tokens: int) -> Decimal | None:
+        return pricing.cost_for(model, prompt_tokens, completion_tokens, self._path)[0]
 
 
 # A local route needs no key; the client still wants a name for one.
@@ -69,10 +66,14 @@ def _port(
 def build_router(
     router: RouterSettings,
     base: LLMSettings,
-    meter: SpendMeter | None = None,
+    meter: SpendMeter | SpendLedger | None = None,
     *,
     client_factory: Callable[..., Any] | None = None,
+    cost_estimator: CostEstimator | None = None,
 ) -> RoutingLLM:
+    """Build the router. Every cloud route needs a configured price: a model
+    that is not in the price table fails the build, before any client is made."""
+    estimator = cost_estimator or PriceTableEstimator()
     if client_factory is None:
         from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
 
@@ -83,6 +84,8 @@ def build_router(
             continue
         if route.tier is not RouteTier.LOCAL and not router.allow_cloud:
             continue  # cloud is off: no client, no key, no call
+        if route.tier is not RouteTier.LOCAL and estimator.estimate(route.model, 0, 0) is None:
+            raise UnpricedModelError(f"model {route.model!r} has no configured price")
         port = _port(route, base, client_factory)
         routes.append(ModelRoute(route.name, route.tier, route.model, port))
     return RoutingLLM(
@@ -90,5 +93,5 @@ def build_router(
         allow_cloud=router.allow_cloud,
         cap_usd=router.monthly_cap_usd,
         meter=meter,
-        unknown_cost=dearest_route_cost,
+        cost_estimator=estimator,
     )

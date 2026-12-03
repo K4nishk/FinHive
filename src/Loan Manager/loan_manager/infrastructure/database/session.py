@@ -11,7 +11,7 @@ from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_D
 from loan_manager.infrastructure.database.models import Base
 
 
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "spend_ledger"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:

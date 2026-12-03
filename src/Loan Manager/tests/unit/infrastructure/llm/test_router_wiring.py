@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 from loan_manager.application.agent.llm_port import Completion, LLMConfigError, Usage
-from loan_manager.application.agent.llm_router import RouteTier
+from loan_manager.application.agent.llm_router import RouteTier, UnpricedModelError
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
 from loan_manager.application.interfaces.turn_recorder import TurnRecord
 from loan_manager.config import SETTINGS_FILE
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.llm import pricing
-from loan_manager.infrastructure.llm.router_factory import build_router
+from loan_manager.infrastructure.llm.router_factory import PriceTableEstimator, build_router
 from loan_manager.infrastructure.llm.settings import (
     PRIMARY_MODEL,
     STEP_UP_MODEL,
@@ -200,36 +200,49 @@ def test_an_empty_month_is_zero(factory) -> None:
     assert SqlAlchemySpendMeter(factory, now=lambda: NOW).month_to_date_usd() == Decimal(0)
 
 
-# ── fix cycle: the cost the cap and the recorder see ───────────────────────
+# ── #85: every cloud route is priced, or the router is not built ────────────
 
 
-def test_the_estimate_prices_the_known_tokens_at_the_step_up_model() -> None:
-    from loan_manager.infrastructure.llm.router_factory import dearest_route_cost
+def test_the_price_table_prices_the_known_tokens_at_each_models_own_rate() -> None:
+    estimator = PriceTableEstimator()
 
-    completion = Completion("x", (), "stop", "m", Usage(1_000_000, 1_000_000, 1.0, None, None))
+    assert estimator.estimate(STEP_UP_MODEL, 1_000_000, 1_000_000) == Decimal("12.000000")
+    assert estimator.estimate(PRIMARY_MODEL, 1_000_000, 1_000_000) == Decimal("0.600000")
 
-    assert dearest_route_cost(completion) == Decimal("12.000000")  # 2.00 + 10.00 per Mtok
+
+def test_a_model_not_in_the_price_table_has_no_price() -> None:
+    assert PriceTableEstimator().estimate("vendor/unlisted", 1000, 100) is None
 
 
-def test_the_estimate_assumes_a_size_when_the_response_had_no_token_counts() -> None:
-    from loan_manager.infrastructure.llm.router_factory import (
-        ASSUMED_COMPLETION_TOKENS,
-        ASSUMED_PROMPT_TOKENS,
-        dearest_route_cost,
+def test_a_cloud_route_with_no_configured_price_fails_the_build_before_any_client_is_made() -> None:
+    recorder = Recorder()
+    routes = tuple(r.model_copy(update={"model": "vendor/unlisted"}) if r.tier is RouteTier.PRIMARY
+                   else r for r in default_routes())
+
+    with pytest.raises(UnpricedModelError):
+        build_router(RouterSettings(routes=routes), BASE, client_factory=recorder)
+
+    assert recorder.built == []
+
+
+def test_a_disabled_or_local_route_needs_no_price() -> None:
+    routes = tuple(
+        r.model_copy(update={"model": "vendor/unlisted"}) if r.tier is RouteTier.LOCAL
+        else r.model_copy(update={"enabled": False, "model": "vendor/unlisted"})
+        for r in default_routes()
     )
 
-    completion = Completion("x", (), "stop", "m", Usage(None, None, 1.0, None, None))
+    router = build_router(
+        RouterSettings(routes=routes), BASE, client_factory=lambda s, **k: object()
+    )
 
-    expected, _ = pricing.cost_for(STEP_UP_MODEL, ASSUMED_PROMPT_TOKENS, ASSUMED_COMPLETION_TOKENS)
-    assert dearest_route_cost(completion) == expected and expected > 0
+    assert router._all_routes == ()  # the home box is off too: nothing to price
 
 
-def test_a_built_router_counts_an_unpriced_cloud_call(tmp_path) -> None:
-    from loan_manager.application.agent.llm_router import RoutingLLM  # noqa: F401
-
+def test_a_built_router_charges_an_unreported_cost_at_the_models_price() -> None:
     class Port:
         def complete(self, messages, tools=None):
-            return Completion("ok", (), "stop", "m", Usage(1000, 100, 1.0, None, None))
+            return Completion("ok", (), "stop", "m", Usage(1_000_000, 100_000, 1.0, None, None))
 
     router = build_router(
         RouterSettings(routes=default_routes()), BASE, client_factory=lambda s, **k: Port()
@@ -237,7 +250,8 @@ def test_a_built_router_counts_an_unpriced_cloud_call(tmp_path) -> None:
 
     routed = router.complete([{"role": "user", "content": "hi"}])
 
-    assert routed.completion.usage.cost_usd > 0
+    # luna: 1M prompt at 0.10 + 100k completion at 0.50 per Mtok
+    assert routed.completion.usage.cost_usd == Decimal("0.150000")
 
 
 def test_a_turn_of_one_cloud_and_one_local_call_records_the_cloud_cost(factory) -> None:

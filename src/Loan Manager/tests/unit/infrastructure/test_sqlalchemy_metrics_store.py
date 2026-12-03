@@ -341,3 +341,56 @@ def test_a_second_prune_during_the_first_cannot_fold_the_same_rows_again(tmp_pat
     with factory() as s:
         assert sum(d.calls for d in s.query(MetricsDailyModel).all()) == 3
     engine.dispose()
+
+
+# ── #85, lane I's debt: the fallback rate and the tool-call latency ────────
+
+
+def test_a_model_call_that_fell_back_is_stored_as_a_fallback(store, factory) -> None:
+    from dataclasses import replace
+
+    store.record_agent_turn(replace(_record(), fell_back=(False, True)))
+
+    calls = [e for e in _events(factory) if e.kind == "model_call"]
+    assert [c.outcome for c in calls] == ["ok", "fallback"]
+    # the rate is then the share of model_call events with that outcome: 1 of 2
+    assert sum(c.outcome == "fallback" for c in calls) / len(calls) == 0.5
+
+
+def test_a_turn_that_did_not_record_its_fallbacks_stores_none_as_such(store, factory) -> None:
+    store.record_agent_turn(_record())  # fell_back left empty: not recorded
+
+    calls = [e for e in _events(factory) if e.kind == "model_call"]
+    assert [c.outcome for c in calls] == ["ok", "ok"]
+
+
+def test_each_tool_handler_run_is_stored_with_its_latency(store, factory) -> None:
+    from dataclasses import replace
+
+    from loan_manager.application.interfaces.turn_recorder import ToolTiming
+
+    record = replace(
+        _record(),
+        tool_timings=(ToolTiming("query_loans", 12.4), ToolTiming("format_inr", 0.6)),
+    )
+
+    store.record_agent_turn(record)
+
+    tools = [e for e in _events(factory) if e.kind == "tool_call"]
+    assert [(t.name, t.duration_ms, t.outcome) for t in tools] == [
+        ("query_loans", 12, "ok"), ("format_inr", 1, "ok"),
+    ]
+
+
+def test_the_stored_tool_and_fallback_events_hold_no_name_or_amount(store, factory) -> None:
+    from dataclasses import replace
+
+    from loan_manager.application.interfaces.turn_recorder import ToolTiming
+
+    store.record_agent_turn(
+        replace(_record(), fell_back=(True, False), tool_timings=(ToolTiming("query_loans", 3.0),))
+    )
+
+    with factory() as s:
+        dump = repr([vars(e) for e in s.query(MetricsEventModel).all()])
+    assert "Anil" not in dump and "150000" not in dump

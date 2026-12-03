@@ -27,7 +27,7 @@ from enum import Enum
 from loan_manager.application.agent.graph.contract import StepVerdict
 from loan_manager.application.agent.grounding import production_scores
 from loan_manager.application.interfaces.tracing import AttributeValue
-from loan_manager.application.interfaces.turn_recorder import TurnRecord
+from loan_manager.application.interfaces.turn_recorder import ToolTiming, TurnRecord
 
 _FOUR_DP = Decimal("0.0001")
 _CENT_FRACTION = Decimal("0.000001")  # cost keeps 6 places: calls cost fractions of a cent
@@ -36,12 +36,6 @@ _CENT_FRACTION = Decimal("0.000001")  # cost keeps 6 places: calls cost fraction
 class Availability(str, Enum):
     AVAILABLE = "available"
     UNAVAILABLE = "unavailable"
-
-
-@dataclass(frozen=True)
-class ToolTiming:
-    tool: str
-    latency_ms: float
 
 
 @dataclass(frozen=True)

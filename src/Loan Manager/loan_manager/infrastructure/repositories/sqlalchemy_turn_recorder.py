@@ -19,6 +19,11 @@ that need ground truth are None in production. Scoring is best-effort and
 caught on its own: a scoring bug yields `eval_scores=None`, the row is still
 written and `failure_count` is untouched.
 
+`cost_usd` is never NULL (#85): it is the sum of the completion costs that are known
+(`"0"` for a turn with no model call), and `partly_unpriced` says when some completion
+had none, so the figure is a floor. The spend meter therefore never reads such a turn
+as $0. The column is added by Alembic 0004, which must run before the first record.
+
 Deliberately its own session, not `SqlAlchemyUnitOfWork`: a turn row is not
 part of any loan/report transaction.
 """
@@ -100,10 +105,19 @@ def _trace_json(record: TurnRecord) -> dict[str, Any]:
 
 def _total(values: list[Any]) -> Any:
     """Sum only when every completion reported it; else None (a partial sum
-    would claim a count nobody made). None when there are no completions."""
+    would claim a count nobody made). None when there are no completions.
+    Tokens only: cost uses `_cost_total`."""
     if not values or any(v is None for v in values):
         return None
     return sum(values)
+
+
+def _cost_total(completions: tuple[Completion, ...]) -> tuple[Decimal, bool]:
+    """(the sum of the costs that are known, whether any completion had none).
+    Never None: a turn with an unknown cost still records what is known, and the
+    flag says the figure is a floor (#85), so the spend meter never reads "$0"."""
+    known = [c.usage.cost_usd for c in completions if c.usage.cost_usd is not None]
+    return sum(known, Decimal(0)), len(known) != len(completions)
 
 
 class SqlAlchemyTurnRecorder:
@@ -145,7 +159,7 @@ class SqlAlchemyTurnRecorder:
     def _row(self, record: TurnRecord) -> AgentTurnModel:
         completions = record.completions
         last = completions[-1] if completions else None
-        cost = _total([c.usage.cost_usd for c in completions])
+        cost, partly_unpriced = _cost_total(completions)
         return AgentTurnModel(
             id=record.turn_id,
             conversation_id=record.conversation_id,
@@ -154,6 +168,7 @@ class SqlAlchemyTurnRecorder:
             prompt_tokens=_total([c.usage.prompt_tokens for c in completions]),
             completion_tokens=_total([c.usage.completion_tokens for c in completions]),
             cost_usd=_cost_str(cost),
+            partly_unpriced=partly_unpriced,
             latency_ms=record.latency_ms or 0,
             model=last.model if last else None,
             key_version=active_key_version(),

@@ -1,24 +1,61 @@
-"""Month-to-date cloud spend, read from the recorded turns (lane F, #74).
+"""Month-to-date cloud spend, and the reservation that holds the cap (lane F #74,
+lane S #85).
 
-Sums `agent_turns.cost_usd` (a canonical Decimal string) for rows created since
-the first of the current month, UTC. A turn whose cost was not reported
-(`cost_usd` NULL) adds nothing: the figure is a floor, never an invention.
-Reads one column in its own session; it never touches an encrypted column.
+What counts toward the cap this month:
+- every `spend_ledger` row: the real cost once the call has settled, else the
+  estimate reserved before it was sent;
+- every recorded turn (`agent_turns.cost_usd`) that has NO ledger row, which is
+  all the turns recorded before the ledger existed. A turn that has ledger rows
+  is counted from them, so it is never counted twice.
+
+`reserve` is the one place the cap is enforced. It takes a write lock on the
+shared ledger, adds up the month, and only then writes its reservation, so two
+turns in two processes (the desktop and the API) cannot both spend the same
+headroom. SQLite: `BEGIN IMMEDIATE`. PostgreSQL: a transaction-scoped advisory
+lock. Any failure to read or write the ledger refuses the call (fail towards
+spending less); it is never read as "nothing spent".
+
+Reads only plaintext columns (`cost_usd`, `created_at`, `id`), in their own
+sessions; it never touches an encrypted column or `agent_turns.partly_unpriced`.
 """
 from __future__ import annotations
 
 import contextlib
 import logging
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from loan_manager.infrastructure.database.models import AgentTurnModel
+from loan_manager.application.agent.llm_router import (
+    SpendCapReachedError,
+    SpendLedgerUnavailableError,
+)
+from loan_manager.infrastructure.database.models import AgentTurnModel, SpendLedgerModel
 
 logger = logging.getLogger(__name__)
+
+_PLACES = Decimal("0.000001")
+_ADVISORY_LOCK_KEY = 85  # issue #85: one cap, one lock, for every process on the ledger
+_SETTLE_ATTEMPTS = 3
+
+
+def _text(amount: Decimal) -> str:
+    return format(Decimal(amount).quantize(_PLACES, rounding=ROUND_HALF_UP), "f")
+
+
+def _sum(values) -> Decimal:
+    total = Decimal(0)
+    for raw in values:
+        try:
+            total += Decimal(raw)
+        except (InvalidOperation, TypeError):
+            logger.warning("spend ledger cost not numeric")
+    return total
 
 
 class SqlAlchemySpendMeter:
@@ -31,25 +68,122 @@ class SqlAlchemySpendMeter:
         self._session_factory = session_factory
         self._now = now
 
-    def month_to_date_usd(self) -> Decimal:
-        month_start = self._now().replace(
+    def _month_start(self) -> datetime:
+        return self._now().replace(
             day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None
         )
+
+    def _spent(self, session: Session, *, with_ledger: bool = True) -> Decimal:
+        month_start = self._month_start()
+        recorded = select(AgentTurnModel.cost_usd).where(
+            AgentTurnModel.created_at >= month_start,
+            AgentTurnModel.cost_usd.is_not(None),
+        )
+        total = Decimal(0)
+        if with_ledger:
+            recorded = recorded.where(
+                AgentTurnModel.id.not_in(select(SpendLedgerModel.turn_id))
+            )
+            total += _sum(
+                session.execute(
+                    select(
+                        func.coalesce(SpendLedgerModel.settled_usd, SpendLedgerModel.reserved_usd)
+                    ).where(SpendLedgerModel.created_at >= month_start)
+                ).scalars()
+            )
+        return total + _sum(session.execute(recorded).scalars())
+
+    # -- SpendMeter ----------------------------------------------------------
+
+    def month_to_date_usd(self) -> Decimal:
         session = self._session_factory()
         try:
-            rows = session.execute(
-                select(AgentTurnModel.cost_usd).where(
-                    AgentTurnModel.created_at >= month_start,
-                    AgentTurnModel.cost_usd.is_not(None),
-                )
-            ).scalars()
-            total = Decimal(0)
-            for raw in rows:
-                try:
-                    total += Decimal(raw)
-                except (InvalidOperation, TypeError):
-                    logger.warning("agent turn cost not numeric")
-            return total
+            try:
+                return self._spent(session)
+            except (OperationalError, ProgrammingError):
+                # The ledger table is not there yet (the ledger has not been
+                # migrated): the recorded turns are all there is to count. A
+                # reservation, below, still refuses.
+                session.rollback()
+                return self._spent(session, with_ledger=False)
         finally:
             with contextlib.suppress(Exception):
                 session.close()
+
+    def recorded_usd(self) -> Decimal:
+        # A turn's ledger rows are the same spend as its recorded row, never an
+        # addition to it, so the one figure serves both.
+        return self.month_to_date_usd()
+
+    # -- SpendLedger ---------------------------------------------------------
+
+    @staticmethod
+    def _take_write_lock(session: Session) -> None:
+        connection = session.connection()
+        name = connection.dialect.name
+        if name == "sqlite":
+            dbapi = connection.connection.dbapi_connection
+            if not dbapi.in_transaction:  # a nested BEGIN is an error; the owner holds it then
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+        elif name == "postgresql":
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_LOCK_KEY}
+            )
+        else:  # no lock we can name: refuse rather than reserve unlocked
+            raise SpendLedgerUnavailableError("no write lock for this database")
+
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+        session: Session | None = None
+        try:
+            session = self._session_factory()
+            self._take_write_lock(session)
+            if self._spent(session) + Decimal(estimate) > Decimal(cap):
+                session.rollback()
+                raise SpendCapReachedError("the monthly cloud spending cap would be passed")
+            reservation = uuid.uuid4().hex
+            session.add(
+                SpendLedgerModel(
+                    id=reservation,
+                    turn_id=turn_id,
+                    created_at=self._now().replace(tzinfo=None),
+                    reserved_usd=_text(estimate),
+                )
+            )
+            session.commit()
+            return reservation
+        except SpendCapReachedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fail closed; the type name only
+            if session is not None:
+                with contextlib.suppress(Exception):
+                    session.rollback()
+            logger.warning("spend reservation refused: %s", type(exc).__name__)
+            raise SpendLedgerUnavailableError("the spend ledger could not be written") from None
+        finally:
+            if session is not None:
+                with contextlib.suppress(Exception):
+                    session.close()
+
+    def settle(self, reservation_id: str, actual: Decimal) -> None:
+        for attempt in range(_SETTLE_ATTEMPTS):
+            session = self._session_factory()
+            try:
+                session.execute(
+                    update(SpendLedgerModel)
+                    .where(SpendLedgerModel.id == reservation_id)
+                    .values(settled_usd=_text(actual))
+                )
+                session.commit()
+                return
+            except Exception as exc:  # noqa: BLE001 - the estimate stays; never lose the answer
+                with contextlib.suppress(Exception):
+                    session.rollback()
+                if attempt + 1 == _SETTLE_ATTEMPTS:
+                    logger.warning("spend settlement not written: %s", type(exc).__name__)
+            finally:
+                with contextlib.suppress(Exception):
+                    session.close()
+
+    def end_turn(self, turn_id: str) -> None:
+        """Nothing to do: the recorded turn and its ledger rows reconcile by id."""
+        return None

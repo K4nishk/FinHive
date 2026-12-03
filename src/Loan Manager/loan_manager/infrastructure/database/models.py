@@ -239,10 +239,36 @@ class AgentTurnModel(Base):
     step_count: Mapped[int] = mapped_column(Integer, nullable=False)
     finish_reason: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     eval_scores: Mapped[Optional[dict]] = mapped_column("eval_scores_ct", EncryptedJSON(), nullable=True)
+    # Alembic 0004 (#85): True when some completion of the turn had no cost, so
+    # `cost_usd` is the sum of the KNOWN costs only. NULL on a turn recorded
+    # before the flag existed (unknown, never False).
+    partly_unpriced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     __table_args__ = (
         CheckConstraint("feedback IN ('up','down')", name="agent_turns_feedback_ck"),
     )
+
+
+class SpendLedgerModel(Base):
+    """One model call's claim on the monthly spending cap (#85, ARB D-19 item 17).
+
+    Written BEFORE the call is sent (`reserved_usd`, the estimate) and updated
+    after it (`settled_usd`, the real cost), under a write lock, so two turns
+    in two processes sharing this ledger cannot both spend the same headroom.
+    `turn_id` is the id the turn is recorded under in `agent_turns`: a recorded
+    turn that has ledger rows is counted from the ledger, never twice.
+
+    NPI rule: ids, a timestamp and two cost strings. No name, amount, text or
+    model reply. Created by Alembic 0004 only (see `ALEMBIC_ONLY_TABLES`).
+    """
+
+    __tablename__ = "spend_ledger"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    turn_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # UTC, naive
+    reserved_usd: Mapped[str] = mapped_column(String(24), nullable=False)
+    settled_usd: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 
 class MetricsEventModel(Base):

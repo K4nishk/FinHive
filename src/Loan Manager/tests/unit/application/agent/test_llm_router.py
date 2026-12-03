@@ -6,6 +6,7 @@ OWASP rows: LLM02 (gate), LLM06 (cap), ASI08 (provider down), ASI10 (switch).
 """
 from __future__ import annotations
 
+import contextlib
 from decimal import Decimal
 from typing import Any
 
@@ -19,6 +20,8 @@ from loan_manager.application.agent.llm_port import (
     Usage,
 )
 from loan_manager.application.agent.llm_router import (
+    ESTIMATED_PRICE_VERSION,
+    RESERVE_COMPLETION_TOKENS,
     STEP_UP_AFTER_STEPS,
     CloudDisabledError,
     MaskingViolation,
@@ -28,10 +31,35 @@ from loan_manager.application.agent.llm_router import (
     RoutingLLM,
     SpendCapReachedError,
     TokenMapGate,
+    UnpricedModelError,
 )
 from loan_manager.application.agent.tokeniser import TokenMap
 
 from .conftest import demo_loans, uow_factory_for
+
+
+class TableEstimator:
+    """The configured price per token, as a dict: USD per million tokens."""
+
+    def __init__(self, table: dict[str, tuple[str, str]]) -> None:
+        self.table = {m: (Decimal(p), Decimal(c)) for m, (p, c) in table.items()}
+
+    def estimate(self, model: str, prompt_tokens: int, completion_tokens: int):
+        if model not in self.table:
+            return None
+        prompt, completion = self.table[model]
+        return (prompt_tokens * prompt + completion_tokens * completion) / Decimal(1_000_000)
+
+
+# The two GPT routes are priced as in prices.json; the home box is free and needs none.
+ESTIMATOR = TableEstimator(
+    {"openai/gpt-6-luna": ("0.10", "0.50"), "openai/gpt-6.1-sol": ("2.00", "10.00")}
+)
+
+
+def _router(routes, **kw) -> RoutingLLM:
+    return RoutingLLM(routes, cost_estimator=ESTIMATOR, **kw)
+
 
 SECRET = "Anil Kumar owes 5,50,000"  # noqa: S105 - an exception text that must never be copied
 
@@ -101,7 +129,7 @@ def _cloud_only(ports) -> list[ModelRoute]:
 
 def test_primary_route_answers_first_and_is_labelled_cloud() -> None:
     routes, ports = _routes()
-    router = RoutingLLM(_cloud_only(ports))
+    router = _router(_cloud_only(ports))
 
     routed = router.complete(MSGS)
 
@@ -115,7 +143,7 @@ def test_primary_route_answers_first_and_is_labelled_cloud() -> None:
 def test_a_serving_home_box_answers_first_and_is_not_labelled_cloud() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(routes).complete(MSGS)
+    routed = _router(routes).complete(MSGS)
 
     assert routed.route == "home-box"
     assert routed.from_cloud is False
@@ -125,7 +153,7 @@ def test_a_serving_home_box_answers_first_and_is_not_labelled_cloud() -> None:
 def test_step_up_starts_at_the_step_up_route() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(_cloud_only(ports)).complete(MSGS, step_up=True)
+    routed = _router(_cloud_only(ports)).complete(MSGS, step_up=True)
 
     assert routed.route == "openrouter-sol"
     assert routed.tier is RouteTier.STEP_UP
@@ -136,7 +164,7 @@ def test_step_up_starts_at_the_step_up_route() -> None:
 def test_fallback_on_timeout_unavailable_or_bad_response_names_the_type_only(exc) -> None:
     routes, ports = _routes(luna=Port("luna", raises=exc(SECRET)))
 
-    routed = RoutingLLM(_cloud_only(ports)).complete(MSGS)
+    routed = _router(_cloud_only(ports)).complete(MSGS)
 
     assert routed.route == "openrouter-sol"
     assert routed.fell_back is True
@@ -148,7 +176,7 @@ def test_any_other_error_does_not_fall_back() -> None:
     routes, ports = _routes(luna=Port("luna", raises=LLMConfigError("no key")))
 
     with pytest.raises(LLMConfigError):
-        RoutingLLM(_cloud_only(ports)).complete(MSGS)
+        _router(_cloud_only(ports)).complete(MSGS)
 
     assert ports["sol"].calls == []
 
@@ -161,7 +189,7 @@ def test_provider_down_tries_each_route_once_then_raises() -> None:
     )
 
     with pytest.raises(LLMTimeoutError):
-        RoutingLLM(_cloud_only(ports)).complete(MSGS)
+        _router(_cloud_only(ports)).complete(MSGS)
 
     assert len(ports["luna"].calls) == 1 and len(ports["sol"].calls) == 1
 
@@ -175,7 +203,7 @@ def test_step_up_after_steps_constant_is_four() -> None:
 
 def test_a_failed_gate_sends_nothing_and_never_falls_back() -> None:
     routes, ports = _routes()
-    router = RoutingLLM(routes, gate=Gate(fail=True))
+    router = _router(routes, gate=Gate(fail=True))
 
     with pytest.raises(MaskingViolation):
         router.complete(MSGS)
@@ -190,7 +218,7 @@ def test_the_gate_runs_before_every_route_the_local_one_included() -> None:
     )
     gate = Gate()
 
-    routed = RoutingLLM(routes, gate=gate).complete(MSGS)
+    routed = _router(routes, gate=gate).complete(MSGS)
 
     assert routed.route == "openrouter-sol"
     assert gate.checks == 3  # home-box, luna, sol
@@ -233,9 +261,9 @@ def test_allow_cloud_off_makes_no_cloud_call() -> None:
     cloud_only = _cloud_only(ports)
 
     with pytest.raises(CloudDisabledError):
-        RoutingLLM(cloud_only, allow_cloud=False).complete(MSGS)
+        _router(cloud_only, allow_cloud=False).complete(MSGS)
     with pytest.raises(CloudDisabledError):
-        RoutingLLM(cloud_only, allow_cloud=False).complete(MSGS, step_up=True)
+        _router(cloud_only, allow_cloud=False).complete(MSGS, step_up=True)
 
     assert ports["luna"].calls == [] and ports["sol"].calls == []
 
@@ -243,7 +271,7 @@ def test_allow_cloud_off_makes_no_cloud_call() -> None:
 def test_allow_cloud_off_still_uses_a_local_route() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(routes, allow_cloud=False).complete(MSGS)
+    routed = _router(routes, allow_cloud=False).complete(MSGS)
 
     assert routed.route == "home-box"
     assert ports["luna"].calls == [] and ports["sol"].calls == []
@@ -253,7 +281,7 @@ def test_allow_cloud_off_never_falls_back_to_cloud_when_local_fails() -> None:
     routes, ports = _routes(local=Port("local", raises=LLMUnavailableError("down")))
 
     with pytest.raises(LLMUnavailableError):
-        RoutingLLM(routes, allow_cloud=False).complete(MSGS)
+        _router(routes, allow_cloud=False).complete(MSGS)
 
     assert ports["luna"].calls == [] and ports["sol"].calls == []
 
@@ -265,14 +293,14 @@ def test_at_the_cap_no_cloud_call_is_made() -> None:
     routes, ports = _routes()
 
     with pytest.raises(SpendCapReachedError):
-        RoutingLLM(_cloud_only(ports), meter=Meter("5.00"), cap_usd=Decimal("5")).complete(MSGS)
+        _router(_cloud_only(ports), meter=Meter("5.00"), cap_usd=Decimal("5")).complete(MSGS)
 
     assert ports["luna"].calls == [] and ports["sol"].calls == []
 
 
 def test_just_under_the_cap_still_answers_and_warns_from_80_percent() -> None:
     routes, ports = _routes()
-    router = RoutingLLM(_cloud_only(ports), meter=Meter("4.00"), cap_usd=Decimal("5"))
+    router = _router(_cloud_only(ports), meter=Meter("4.00"), cap_usd=Decimal("5"))
 
     assert router.spend_status().warn is True
     assert router.spend_status().reached is False
@@ -282,7 +310,7 @@ def test_just_under_the_cap_still_answers_and_warns_from_80_percent() -> None:
 def test_below_80_percent_does_not_warn() -> None:
     routes, ports = _routes()
 
-    router = RoutingLLM(_cloud_only(ports), meter=Meter("3.99"), cap_usd=Decimal("5"))
+    router = _router(_cloud_only(ports), meter=Meter("3.99"), cap_usd=Decimal("5"))
     status = router.spend_status()
 
     assert status.warn is False and status.reached is False
@@ -290,7 +318,7 @@ def test_below_80_percent_does_not_warn() -> None:
 
 def test_this_turns_own_spend_counts_toward_the_cap() -> None:
     routes, ports = _routes(luna=Port("luna", cost="0.03"))
-    router = RoutingLLM(_cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"))
+    router = _router(_cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"))
 
     router.complete(MSGS)  # 4.98 < 5.00: allowed; costs 0.03
     with pytest.raises(SpendCapReachedError):
@@ -299,10 +327,15 @@ def test_this_turns_own_spend_counts_toward_the_cap() -> None:
     assert len(ports["luna"].calls) == 1
 
 
-def test_a_view_for_the_next_turn_starts_with_no_in_turn_spend() -> None:
+def test_ending_a_turn_hands_its_spend_to_the_recording_meter() -> None:
+    """The in-process ledger holds a turn's spend only until the turn is recorded."""
     routes, ports = _routes(luna=Port("luna", cost="0.03"))
-    router = RoutingLLM(_cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"))
-    router.complete(MSGS)
+    router = _router(_cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"))
+    view = router.with_gate(Gate())
+    view.complete(MSGS)
+
+    assert view.spend_status().spent_usd == Decimal("5.01")  # the turn counts while it runs
+    view.end_turn()
 
     assert router.with_gate(Gate()).spend_status().spent_usd == Decimal("4.98")
 
@@ -310,7 +343,7 @@ def test_a_view_for_the_next_turn_starts_with_no_in_turn_spend() -> None:
 def test_a_local_route_still_answers_at_the_cap() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(routes, meter=Meter("9"), cap_usd=Decimal("5")).complete(MSGS)
+    routed = _router(routes, meter=Meter("9"), cap_usd=Decimal("5")).complete(MSGS)
 
     assert routed.route == "home-box"
 
@@ -319,7 +352,7 @@ def test_a_zero_cap_is_always_reached() -> None:
     routes, ports = _routes()
 
     with pytest.raises(SpendCapReachedError):
-        RoutingLLM(_cloud_only(ports), meter=Meter("0"), cap_usd=Decimal("0")).complete(MSGS)
+        _router(_cloud_only(ports), meter=Meter("0"), cap_usd=Decimal("0")).complete(MSGS)
 
 
 def test_single_wraps_a_bare_port_as_one_route() -> None:
@@ -330,41 +363,91 @@ def test_single_wraps_a_bare_port_as_one_route() -> None:
     assert routed.completion.model == "bare" and len(port.calls) == 1
 
 
-# ── fix cycle: an unknown cost is not free ─────────────────────────────────
+# ── #85: no free unknowns, and the cap is reserved before the call ──────────
 
 
-def _estimate(completion) -> Decimal:
-    return Decimal("0.03")
-
-
-def test_an_unpriced_cloud_call_is_counted_at_the_dearest_route() -> None:
-    """LLM06: two calls at 4.98 of 5.00 used to both go out, whatever the count."""
+def test_a_router_cannot_be_built_without_a_cost_estimator() -> None:
+    """LLM06 finding 1: `unknown_cost=None` used to be the default."""
     routes, ports = _routes()
-    router = RoutingLLM(
-        _cloud_only(ports), meter=Meter("4.98"), cap_usd=Decimal("5"), unknown_cost=_estimate
-    )
 
-    first = router.complete(MSGS)
-    with pytest.raises(SpendCapReachedError):
+    with pytest.raises(TypeError):
+        RoutingLLM(_cloud_only(ports))  # type: ignore[call-arg]
+
+
+def test_a_cloud_model_with_no_configured_price_cannot_be_built_into_a_router() -> None:
+    port = Port("mystery")
+    route = ModelRoute("mystery", RouteTier.PRIMARY, "vendor/mystery", port)
+
+    with pytest.raises(UnpricedModelError) as info:
+        _router([route])
+
+    assert "vendor/mystery" in str(info.value) and port.calls == []
+
+
+def test_a_model_whose_price_is_withdrawn_cannot_be_routed_to() -> None:
+    routes, ports = _routes()
+    estimator = TableEstimator({"openai/gpt-6-luna": ("0.10", "0.50")})
+    router = RoutingLLM(_cloud_only(ports)[:1], cost_estimator=estimator)
+    estimator.table.clear()  # the price table lost the model after the router was built
+
+    with pytest.raises(UnpricedModelError):
         router.complete(MSGS)
 
-    assert first.completion.usage.cost_usd == Decimal("0.03")
-    assert first.completion.usage.price_version == "assumed-dearest-route"
-    assert len(ports["luna"].calls) == 1
+    assert ports["luna"].calls == []
 
 
-def test_an_unpriced_call_without_an_estimator_stays_unknown() -> None:
+def test_a_local_route_needs_no_price() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(_cloud_only(ports)).complete(MSGS)
+    routed = RoutingLLM(
+        routes[:1], cost_estimator=TableEstimator({})
+    ).complete(MSGS)
 
-    assert routed.completion.usage.cost_usd is None
+    assert routed.route == "home-box" and routed.completion.usage.cost_usd == Decimal(0)
+
+
+def test_an_unreported_cost_is_charged_at_the_models_configured_price_per_token() -> None:
+    """LLM06 finding 1: an unreported cost used to be counted as free. Luna:
+    10 prompt tokens at 0.10 and 2 completion tokens at 0.50 per Mtok."""
+    routes, ports = _routes()
+
+    routed = _router(_cloud_only(ports)).complete(MSGS)
+
+    usage = routed.completion.usage
+    assert usage.cost_usd == Decimal("0.000002")  # (10 * 0.10 + 2 * 0.50) / 1e6
+    assert usage.price_version == ESTIMATED_PRICE_VERSION
+
+
+def test_the_charge_follows_the_model_that_answered_not_the_dearest() -> None:
+    routes, ports = _routes()
+
+    routed = _router(_cloud_only(ports)).complete(MSGS, step_up=True)
+
+    assert routed.route == "openrouter-sol"
+    assert routed.completion.usage.cost_usd == Decimal("0.000040")  # (10 * 2 + 2 * 10) / 1e6
+
+
+def test_a_response_with_no_token_counts_is_charged_the_reservation() -> None:
+    class NoUsage(Port):
+        def complete(self, messages, tools=None) -> Completion:
+            self.calls.append(list(messages))
+            return Completion("ok", (), "stop", self.model, Usage(None, None, 1.0, None, None))
+
+    routes, ports = _routes(luna=NoUsage("luna"))
+
+    routed = _router(_cloud_only(ports)).complete(MSGS)
+
+    # prompt size is the estimate of the outbound body; reply size is the reserved one
+    charged = routed.completion.usage.cost_usd
+    assert charged is not None
+    assert charged >= Decimal(RESERVE_COMPLETION_TOKENS) * Decimal("0.5") / Decimal(1_000_000)
+    assert routed.completion.usage.price_version == ESTIMATED_PRICE_VERSION
 
 
 def test_a_reported_cost_is_never_replaced_by_the_estimate() -> None:
     routes, ports = _routes(luna=Port("luna", cost="0.01"))
 
-    routed = RoutingLLM(_cloud_only(ports), unknown_cost=_estimate).complete(MSGS)
+    routed = _router(_cloud_only(ports)).complete(MSGS)
 
     assert routed.completion.usage.cost_usd == Decimal("0.01")
     assert routed.completion.usage.price_version is None
@@ -373,15 +456,159 @@ def test_a_reported_cost_is_never_replaced_by_the_estimate() -> None:
 def test_a_local_call_costs_zero_not_unknown() -> None:
     routes, ports = _routes()
 
-    routed = RoutingLLM(routes, unknown_cost=_estimate).complete(MSGS)
+    routed = _router(routes).complete(MSGS)
 
     assert routed.route == "home-box"
     assert routed.completion.usage.cost_usd == Decimal(0)
 
 
+def test_unpriced_calls_cannot_walk_a_turn_past_the_cap() -> None:
+    """The #74 probe: 200 unpriced calls at $4.99 of $5 all went out."""
+
+    class Counted(Port):
+        def complete(self, messages, tools=None) -> Completion:
+            self.calls.append(list(messages))
+            return Completion("ok", (), "stop", self.model, Usage(20, 1000, 1.0, None, None))
+
+    routes, ports = _routes(luna=Counted("luna"))
+    router = _router(_cloud_only(ports), meter=Meter("4.998"), cap_usd=Decimal("5"))
+
+    sent = 0
+    for _ in range(200):
+        try:
+            router.complete(MSGS)
+        except SpendCapReachedError:
+            break
+        sent += 1
+
+    assert 0 < sent <= 4  # 0.002 of headroom at 0.0005 a call
+    assert router.spend_status().spent_usd <= Decimal("5.00")
+
+
+class SpyLedger:
+    """A ledger that records the order of events and holds the cap."""
+
+    def __init__(self, spent: str = "0") -> None:
+        self.spent = Decimal(spent)
+        self.events: list[tuple[str, Any]] = []
+
+    def month_to_date_usd(self) -> Decimal:
+        return self.spent
+
+    recorded_usd = month_to_date_usd
+
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+        self.events.append(("reserve", estimate))
+        if self.spent + estimate > cap:
+            raise SpendCapReachedError("full")
+        self.spent += estimate
+        return f"r{len(self.events)}"
+
+    def settle(self, reservation_id: str, actual: Decimal) -> None:
+        self.events.append(("settle", actual))
+
+    def end_turn(self, turn_id: str) -> None:
+        self.events.append(("end", turn_id))
+
+
+def test_the_estimate_is_reserved_before_the_call_is_sent_and_settled_after() -> None:
+    """LLM06 finding 3."""
+    ledger = SpyLedger()
+
+    class Watching(Port):
+        def complete(self, messages, tools=None) -> Completion:
+            self.at_send = list(ledger.events)  # what the ledger held when the call went out
+            return super().complete(messages, tools)
+
+    routes, ports = _routes(luna=Watching("luna", cost="0.03"))
+
+    _router(_cloud_only(ports), meter=ledger).complete(MSGS)
+
+    assert [kind for kind, _ in ports["luna"].at_send] == ["reserve"]
+    assert [kind for kind, _ in ledger.events] == ["reserve", "settle"]
+    assert ledger.events[1][1] == Decimal("0.03")  # settled at the real cost
+
+
+def test_the_reservation_covers_a_long_reply_not_just_the_prompt() -> None:
+    ledger = SpyLedger()
+    routes, ports = _routes()
+
+    _router(_cloud_only(ports), meter=ledger).complete(MSGS)
+
+    reserved = ledger.events[0][1]
+    assert reserved >= Decimal(RESERVE_COMPLETION_TOKENS) * Decimal("0.5") / Decimal(1_000_000)
+
+
+def test_a_call_that_does_not_fit_the_headroom_is_never_sent() -> None:
+    ledger = SpyLedger("4.9999")
+    routes, ports = _routes()
+
+    with pytest.raises(SpendCapReachedError):
+        _router(_cloud_only(ports), meter=ledger, cap_usd=Decimal("5")).complete(MSGS)
+
+    assert ports["luna"].calls == [] and ports["sol"].calls == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "settled"),
+    [(LLMUnavailableError, Decimal(0)), (LLMTimeoutError, None), (LLMResponseError, None)],
+)
+def test_a_failed_attempt_is_released_unless_the_provider_may_have_billed_it(exc, settled) -> None:
+    """A refused request cost nothing; a timeout or an unreadable reply may have."""
+    ledger = SpyLedger()
+    routes, ports = _routes(luna=Port("luna", raises=exc("x")))
+
+    _router(_cloud_only(ports), meter=ledger).complete(MSGS)
+
+    luna_events = ledger.events[:2]
+    assert luna_events[0][0] == "reserve"
+    if settled is None:
+        assert luna_events[1][0] == "reserve"  # no settle: the reservation stands at the estimate
+    else:
+        assert luna_events[1] == ("settle", settled)
+
+
+def test_two_concurrent_turns_cannot_both_spend_the_same_headroom() -> None:
+    """LLM06 finding 3, the probe: 4.90 of 5.00 and two turns at once went to 5.90."""
+    import threading
+
+    arrived = threading.Barrier(2)
+
+    class Slow(Port):
+        def complete(self, messages, tools=None) -> Completion:
+            with contextlib.suppress(threading.BrokenBarrierError):
+                arrived.wait(timeout=0.5)  # both calls in flight together, if both were sent
+            return super().complete(messages, tools)
+
+    routes, ports = _routes(luna=Slow("luna", cost="0.06"))
+    dear = TableEstimator({"openai/gpt-6-luna": ("0", "30")})  # a 2000-token reply reserves 0.06
+    router = RoutingLLM(
+        _cloud_only(ports)[:1], cost_estimator=dear, meter=Meter("4.94"), cap_usd=Decimal("5")
+    )
+    outcomes: list[str] = []
+
+    def turn() -> None:
+        view = router.with_gate(Gate())
+        try:
+            view.complete(MSGS)
+            outcomes.append("sent")
+        except SpendCapReachedError:
+            outcomes.append("refused")
+
+    threads = [threading.Thread(target=turn) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(outcomes) == ["refused", "sent"]
+    assert len(ports["luna"].calls) == 1
+    assert router.spend_status().spent_usd == Decimal("5.00")
+
+
 def test_recorded_status_reads_the_meter_alone() -> None:
     routes, ports = _routes(luna=Port("luna", cost="1.00"))
-    router = RoutingLLM(_cloud_only(ports), meter=Meter("1.00"), cap_usd=Decimal("5"))
+    router = _router(_cloud_only(ports), meter=Meter("1.00"), cap_usd=Decimal("5"))
     router.complete(MSGS)
 
     assert router.spend_status().spent_usd == Decimal("2.00")  # to decide the next call
