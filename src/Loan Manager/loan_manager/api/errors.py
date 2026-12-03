@@ -141,9 +141,9 @@ def declared_names(route: Any) -> frozenset[str]:
 def _safe_loc(error: dict[str, Any], allowed: frozenset[str]) -> list[str | int]:
     parts: list[str | int] = []
     for part in error.get("loc", ()):
-        if isinstance(part, int):
-            parts.append(part)
-        elif isinstance(part, str) and part in allowed and _SAFE_LOC_PART.match(part):
+        if isinstance(part, int) or (
+            isinstance(part, str) and part in allowed and _SAFE_LOC_PART.match(part)
+        ):
             parts.append(part)
         else:
             parts.append("*")

@@ -8,6 +8,7 @@ The server is the real uvicorn on a free loopback port, run in a thread of this 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -222,10 +223,8 @@ def test_a_stream_that_breaks_after_it_started_prints_no_exception_text_to_the_c
     running = _Running(create_app(SimpleNamespace(), extra_routers=(router,)))
     running.start()
     assert running.wait_started()
-    try:
+    with contextlib.suppress(httpx.HTTPError):  # the client sees a cut-off response, as it should
         httpx.get(f"http://127.0.0.1:{running.port}/api/_probe/stream", timeout=10)
-    except httpx.HTTPError:
-        pass  # the client sees a cut-off response, as it should
     running.stop()
     shown = "".join(capfd.readouterr())
     assert "Ravi" not in shown and "100000" not in shown and "stream broke" not in shown
