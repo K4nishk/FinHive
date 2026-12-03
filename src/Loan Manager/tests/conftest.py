@@ -62,7 +62,10 @@ _REAL_SETTINGS_FILE = _REAL_DATA_DIR / "settings.json"
 # F-006: the app now creates its master key here on first launch. A test that
 # reached the real path would mint a key a real ledger could end up using.
 _REAL_KEY_FILE = _REAL_DATA_DIR / "encryption" / "master_key.key"
-_REAL_WATCHED_FILES = _REAL_LEDGER_FILES + (_REAL_SETTINGS_FILE, _REAL_KEY_FILE)
+# The sign-in signing key (data/auth/): a lifespan or a Container that reached the real folder
+# would mint one there.
+_REAL_SIGNING_KEY = _REAL_DATA_DIR / "auth" / "signing.key"
+_REAL_WATCHED_FILES = _REAL_LEDGER_FILES + (_REAL_SETTINGS_FILE, _REAL_KEY_FILE, _REAL_SIGNING_KEY)
 
 
 def _ledger_fingerprint() -> dict[str, tuple[int, int] | None]:
@@ -80,15 +83,26 @@ def _ledger_fingerprint() -> dict[str, tuple[int, int] | None]:
     return fingerprint
 
 
+_SNAPSHOT_BEFORE_COLLECTION: dict[str, tuple[int, int] | None] | None = None
+
+
+def pytest_sessionstart(session):
+    """Take the tripwire's first snapshot BEFORE collection. Collection imports every test
+    module, and so the API; a module that opens the ledger or builds a Container at import
+    time writes to the real data folder then, before any fixture has run. A snapshot taken in
+    a session fixture (after collection) would miss it."""
+    global _SNAPSHOT_BEFORE_COLLECTION
+    _SNAPSHOT_BEFORE_COLLECTION = _ledger_fingerprint()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _guard_real_ledger_untouched():
-    """Session-wide tripwire around the ENTIRE test run (session-scoped, so
-    its snapshot is taken before the first test and its assertion runs after
-    the last): the real `data/loans.db` and its `-wal`/`-shm` sidecars, and
-    the tracked `data/settings.json`, must come out exactly as they went in,
-    or the run fails.
+    """Session-wide tripwire around the ENTIRE test run: the real `data/loans.db` and its
+    `-wal`/`-shm` sidecars, the tracked `data/settings.json`, the key file and the signing key
+    must come out exactly as they were BEFORE COLLECTION (`pytest_sessionstart`), or the run
+    fails. An import-time write is caught too.
     """
-    before = _ledger_fingerprint()
+    before = _SNAPSHOT_BEFORE_COLLECTION or _ledger_fingerprint()
     yield
     after = _ledger_fingerprint()
     changed = {path: (before[path], after[path]) for path in before if before[path] != after[path]}
