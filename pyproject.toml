@@ -2,15 +2,16 @@
 name = "finhive"
 version = "0.1.0"
 description = "FinHive Loan Manager — MVP2 API and domain"
-requires-python = ">=3.10"
+# One supported range (decisions Q24, Q25): CI tests 3.11, 3.12 and 3.13. 3.10 was declared
+# but never tested; 3.14 was never tested and the Postgres tooling has no 3.14 wheel.
+requires-python = ">=3.11,<3.14"
 
 # Kept deliberately small. Every addition is a dependency the Vercel Python bundle
 # has to cold-start with, and at 3 DAU most requests are cold (ARD v2.0.0 §7).
 # Kept to what `finhive.db` (encryption, keys, blind index) actually imports, so
 # the desktop app can `pip install -e .` for crypto without dragging in the MVP2
-# server stack. asyncpg is a C extension with no guaranteed cp314 wheel, and the
-# desktop venv is Python 3.14 — installing it there means a source build for a
-# package that path never imports.
+# server stack. asyncpg is a C extension, so a desktop install that does not need it
+# should not build it.
 dependencies = [
     "pydantic>=2.5,<3",
     "python-dateutil>=2.8.2,<5",
@@ -61,18 +62,23 @@ show_missing = true
 # ── lint ─────────────────────────────────────────────────────────────────────
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "S"]
-ignore = ["S101"]  # assert is how tests assert
+# S101: assert is how tests assert. UP017: this repo writes `datetime.now(timezone.utc)`
+# (CLAUDE.md), and `datetime.UTC` is a 3.11 alias for the same thing.
+ignore = ["S101", "UP017"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "B"]
+# The desktop app (src/) is not in CI's `ruff check finhive tests`; its `class X(str, Enum)`
+# is the repo-wide pattern for serialisable enums (loan-manager-conventions).
+"src/*" = ["UP042"]
 
 # ── types ────────────────────────────────────────────────────────────────────
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_unused_configs = true
 warn_return_any = true
 

@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - macOS 10.15 (Catalina) or later
-- Python 3.10 or higher
+- Python 3.11 to 3.13 (3.13 recommended)
 
 ### Check your Python version
 ```bash
@@ -27,7 +27,7 @@ If the output shows Python 3.9 or lower, download a newer version from [python.o
    ```
 
 The script will:
-- Verify Python 3.10+
+- Verify Python 3.11 to 3.13
 - Create a virtual environment (`.venv/`)
 - Install all required packages
 - Launch the application
@@ -154,7 +154,7 @@ Do not delete `loans.db` unless you want to start fresh.
 
 ### App doesn't start
 ```bash
-python3 --version  # Must be 3.10+
+python3 --version  # Must be 3.11 to 3.13
 bash run_mac.sh    # Re-run to reinstall packages
 ```
 

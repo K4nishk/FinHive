@@ -66,10 +66,12 @@ if %LEN_N% GTR 150 (
 )
 
 REM ---- Step 2: find Python --------------------------------------------------
+REM One supported range, 3.11 to 3.13 (decisions Q24, Q25), 3.13 preferred. "py -3" and
+REM "python" are used only if their version is in range.
 set "PYTHON_CMD="
-set "SAW_OLD=0"
+set "SAW_OUT=0"
 set "SAW_STUB=0"
-for %%c in ("py -3.13" "py -3.12" "py -3" "python") do call :try_python "%%~c"
+for %%c in ("py -3.13" "py -3.12" "py -3.11" "py -3" "python") do call :try_python "%%~c"
 if not defined PYTHON_CMD goto :no_python
 echo Using: %PYTHON_CMD%
 call :log "python found: %PYTHON_CMD%"
@@ -78,10 +80,10 @@ goto :python_ok
 :try_python
 if defined PYTHON_CMD exit /b 0
 set "CAND=%~1"
-%CAND% -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 3)" >nul 2>&1
+%CAND% -c "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 3)" >nul 2>&1
 set "CAND_RC=%errorlevel%"
 if "%CAND_RC%"=="0" set "PYTHON_CMD=%CAND%"
-if "%CAND_RC%"=="3" set "SAW_OLD=1"
+if "%CAND_RC%"=="3" set "SAW_OUT=1"
 if not "%CAND_RC%"=="0" if "%CAND%"=="python" call :check_stub
 exit /b 0
 
@@ -93,12 +95,12 @@ if not errorlevel 1 set "SAW_STUB=1"
 exit /b 0
 
 :no_python
-echo ERROR: Python 3.10 or higher is required, and no usable one was found.
-if "%SAW_OLD%"=="1" echo        An older Python is installed, but this app needs 3.10 or newer.
+echo ERROR: Python 3.11 to 3.13 is required, and no usable one was found.
+if "%SAW_OUT%"=="1" echo        A Python is installed, but its version is outside 3.11 to 3.13.
 if "%SAW_STUB%"=="1" echo        "python" here is the Microsoft Store stub, which does not run Python.
-echo        Install Python 3.13 from https://www.python.org/downloads/ and tick
+echo        Install Python 3.13, the recommended version, from https://www.python.org/downloads/ and tick
 echo        "Add python.exe to PATH" and "py launcher", then run this again.
-set "FAIL_STEP=finding Python 3.10 or newer (tried py -3.13, py -3.12, py -3, python)"
+set "FAIL_STEP=finding Python 3.11 to 3.13 (tried py -3.13, py -3.12, py -3.11, py -3, python)"
 goto :die
 
 :python_ok
@@ -117,7 +119,7 @@ if not "%ENV_N%"=="0" echo Loaded %ENV_N% setting(s) from .env
 REM ---- Step 4: virtual environment ------------------------------------------
 :ensure_venv
 if not exist "%VPY%" goto :create_venv
-"%VPY%" -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>&1
+"%VPY%" -c "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 1)" >nul 2>&1
 if errorlevel 1 goto :bad_venv
 goto :venv_ready
 

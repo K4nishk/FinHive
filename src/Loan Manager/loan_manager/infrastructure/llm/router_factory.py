@@ -71,6 +71,7 @@ def build_router(
     *,
     client_factory: Callable[..., Any] | None = None,
     cost_estimator: CostEstimator | None = None,
+    on_cap_hit: Callable[[str], None] | None = None,
 ) -> RoutingLLM:
     """Build the router. Every cloud route needs a configured price: a model
     that is not in the price table fails the build, before any client is made. A
@@ -94,7 +95,9 @@ def build_router(
         routes,
         allow_cloud=router.allow_cloud,
         cap_usd=router.monthly_cap_usd,
+        daily_call_cap=router.daily_call_cap,
         meter=meter,
+        on_cap_hit=on_cap_hit,
         cost_estimator=estimator,
         reserve_completion_tokens=base.max_tokens,  # the same number every request sends
     )

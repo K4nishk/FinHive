@@ -8,6 +8,11 @@ What counts toward the cap this month:
   all the turns recorded before the ledger existed. A turn that has ledger rows
   is counted from them, so it is never counted twice.
 
+`reserve` is also where the daily call cap (Q21) is enforced: each reservation IS one
+request sent to a cloud model, so the day's requests are the day's ledger rows, counted
+under the same write lock and written in the same transaction. The day is the IST
+calendar day (midnight Asia/Kolkata), by the meter's own clock.
+
 `reserve` is the one place the cap is enforced. It takes a write lock on the
 shared ledger, adds up the month, and only then writes its reservation, so two
 turns in two processes (the desktop and the API) cannot both spend the same
@@ -33,8 +38,10 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from loan_manager.application.agent.llm_router import (
+    DailyCapReachedError,
     SpendCapReachedError,
     SpendLedgerUnavailableError,
+    ist_day_window_utc,
 )
 from loan_manager.infrastructure.database.models import AgentTurnModel, SpendLedgerModel
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
@@ -136,11 +143,35 @@ class SqlAlchemySpendMeter:
         else:  # no lock we can name: refuse rather than reserve unlocked
             raise SpendLedgerUnavailableError("no write lock for this database")
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+    def calls_today(self) -> int:
+        """Requests sent to a cloud model so far today (IST): the ledger rows since midnight."""
+        session = self._session_factory()
+        try:
+            return self._calls_today(session)
+        finally:
+            with contextlib.suppress(Exception):
+                session.close()
+
+    def _calls_today(self, session: Session) -> int:
+        start, end = ist_day_window_utc(self._now())
+        return int(
+            session.execute(
+                select(func.count())
+                .select_from(SpendLedgerModel)
+                .where(SpendLedgerModel.created_at >= start, SpendLedgerModel.created_at < end)
+            ).scalar_one()
+        )
+
+    def reserve(
+        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+    ) -> str:
         session: Session | None = None
         try:
             session = self._session_factory()
             self._take_write_lock(session)
+            if daily_cap is not None and self._calls_today(session) >= daily_cap:
+                session.rollback()
+                raise DailyCapReachedError("the daily call cap would be passed", daily_cap)
             if self._spent(session) + Decimal(estimate) > Decimal(cap):
                 session.rollback()
                 raise SpendCapReachedError("the monthly cloud spending cap would be passed")

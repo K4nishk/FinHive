@@ -54,7 +54,7 @@ def launcher(tmp_path):
     (app / "requirements.txt").write_text("")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3"):
+    for name in ("python3.13", "python3.12", "python3.11", "python3"):
         stub = bin_dir / name
         stub.write_text(STUB)
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)

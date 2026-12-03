@@ -21,6 +21,10 @@ Routing rules the implementation must keep:
 4. Setting `llm.allow_cloud = false` removes every cloud route. The tab then says
    the assistant is unavailable instead of falling back.
 5. Every answer that a cloud route produced is labelled in the trace and in the UI.
+7. (Q21) Every request sent to a cloud route counts one against `llm.daily_call_cap`
+   (default 50), reserved with the monthly cost, under the same write lock, BEFORE it
+   is sent. The day resets at midnight IST. At the cap a cloud route refuses with
+   `DailyCapReachedError` and sends nothing; a local route is never counted.
 6. (#85, LLM06) Every cloud call is priced and reserved against the monthly cap
    BEFORE it is sent, and settled at its real cost after. A call with no reported
    cost is charged at the model's configured price per token, and a cloud model
@@ -50,8 +54,9 @@ import logging
 import math
 import threading
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Protocol
@@ -147,6 +152,24 @@ def _refused_by_the_gateway(exc: LLMError) -> bool:
     return isinstance(exc, LLMUnavailableError) and exc.status is not None
 
 DEFAULT_MONTHLY_CAP_USD = Decimal("5")
+DEFAULT_DAILY_CALL_CAP = 50
+# India has no daylight saving, so a fixed offset is Asia/Kolkata exactly, and it needs
+# no tz database (Windows has none unless `tzdata` is installed).
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+def ist_day_window_utc(now: datetime) -> tuple[datetime, datetime]:
+    """[start, end) of the IST calendar day that holds `now`, as naive UTC (the way the
+    ledger stores `created_at`). `now` must carry a zone: a naive clock is a bug."""
+    if now.tzinfo is None:
+        raise ValueError("the daily cap needs a clock with a time zone")
+    local = now.astimezone(IST)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def to_utc(moment: datetime) -> datetime:
+        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+    return to_utc(start), to_utc(start + timedelta(days=1))
 CAP_WARN_FRACTION = Decimal("0.8")
 # Marks a cost the router worked out itself because the provider reported none:
 # the model's configured price per token times the call's token counts.
@@ -178,6 +201,16 @@ class CloudDisabledError(NoRouteError):
 class SpendCapReachedError(NoRouteError):
     """Month-to-date cloud spend, with this call's estimate, would pass
     `llm.monthly_cap_usd`. No cloud call is made."""
+
+
+class DailyCapReachedError(SpendCapReachedError):
+    """This call would be the one past `llm.daily_call_cap` for today (IST). No cloud
+    call is made. A kind of spend-cap refusal, so a caller that only knows the monthly
+    one still stops; the turn graph tells them apart and ends with its own outcome."""
+
+    def __init__(self, message: str, cap: int | None = None) -> None:
+        super().__init__(message)
+        self.cap = cap
 
 
 class SpendLedgerUnavailableError(NoRouteError):
@@ -238,7 +271,12 @@ class SpendLedger(SpendMeter, Protocol):
 
     def recorded_usd(self) -> Decimal: ...
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str: ...
+    def reserve(
+        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+    ) -> str:
+        """Also counts this request against `daily_cap` calls for the IST day, in the
+        same step (None: no daily limit). Raises `DailyCapReachedError` at the limit."""
+        ...
 
     def settle(self, reservation_id: str, actual: Decimal) -> None: ...
 
@@ -253,10 +291,17 @@ class InProcessLedger:
     `NoSpendMeter` nothing ever records them, so they are kept for the router's
     lifetime and the cap still holds across its turns."""
 
-    def __init__(self, meter: SpendMeter) -> None:
+    def __init__(
+        self,
+        meter: SpendMeter,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
         self._meter = meter
+        self._now = now
         self._lock = threading.Lock()
         self._open: dict[str, tuple[str, Decimal]] = {}  # reservation -> (turn, amount)
+        self._calls: dict[object, int] = {}  # IST day -> requests sent that day
 
     def _in_flight(self) -> Decimal:
         return sum((amount for _turn, amount in self._open.values()), Decimal(0))
@@ -268,10 +313,16 @@ class InProcessLedger:
     def recorded_usd(self) -> Decimal:
         return self._meter.month_to_date_usd()
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+    def reserve(
+        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+    ) -> str:
         with self._lock:
+            day = ist_day_window_utc(self._now())[0]  # the IST day, named by its start
+            if daily_cap is not None and self._calls.get(day, 0) >= daily_cap:
+                raise DailyCapReachedError("the daily call cap would be passed", daily_cap)
             if self._meter.month_to_date_usd() + self._in_flight() + estimate > cap:
                 raise SpendCapReachedError("the monthly cloud spending cap would be passed")
+            self._calls = {day: self._calls.get(day, 0) + 1}  # older days are never read again
             reservation = uuid.uuid4().hex
             self._open[reservation] = (turn_id, estimate)
             return reservation
@@ -375,20 +426,27 @@ class RoutingLLM:
         gate: MaskingGate | None = None,
         allow_cloud: bool = True,
         cap_usd: Decimal = DEFAULT_MONTHLY_CAP_USD,
+        daily_call_cap: int = DEFAULT_DAILY_CALL_CAP,
         meter: SpendMeter | SpendLedger,
         reserve_completion_tokens: int = RESERVE_COMPLETION_TOKENS,
+        on_cap_hit: Callable[[str], None] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
+        if daily_call_cap < 1:
+            raise LLMConfigError("llm.daily_call_cap must be at least 1")
         self._all_routes = tuple(routes)
         self._gate: MaskingGate = gate or RawMoneyGate()
         self._allow_cloud = allow_cloud
         self._cap = Decimal(cap_usd)
+        self._daily_cap = int(daily_call_cap)
+        self._on_cap_hit = on_cap_hit
         self._estimator = cost_estimator
         self._reply_tokens = reserve_completion_tokens
         self._has_meter = not isinstance(meter, NoSpendMeter)
         self._ledger: SpendLedger = (
             meter  # type: ignore[assignment]
             if hasattr(meter, "reserve") and hasattr(meter, "settle")
-            else InProcessLedger(meter)
+            else InProcessLedger(meter, now=now)
         )
         self._turn_id = uuid.uuid4().hex
         if allow_cloud:
@@ -413,6 +471,18 @@ class RoutingLLM:
             cost_estimator=cost_estimator or FlatRateEstimator(),
             meter=meter or NoSpendMeter(),
         )
+
+    @property
+    def daily_call_cap(self) -> int:
+        return self._daily_cap
+
+    def _cap_hit(self, name: str) -> None:
+        """Tell the metrics sink a cap refused a call: a count, nothing else. Never raises."""
+        if self._on_cap_hit is not None:
+            try:
+                self._on_cap_hit(name)
+            except Exception as exc:  # noqa: BLE001 - metrics must never stop a refusal
+                logger.warning("cap-hit metric not recorded: %s", type(exc).__name__)
 
     def with_gate(self, gate: MaskingGate) -> RoutingLLM:
         view = copy.copy(self)
@@ -470,7 +540,10 @@ class RoutingLLM:
         estimate = self._price(route, prompt, self._reply_tokens)
         if estimate is None:
             raise UnpricedModelError(f"model {route.model!r} has no configured price")
-        return self._ledger.reserve(self._turn_id, estimate, self._cap), estimate, prompt
+        reservation = self._ledger.reserve(
+            self._turn_id, estimate, self._cap, daily_cap=self._daily_cap
+        )
+        return reservation, estimate, prompt
 
     def complete(
         self,
@@ -481,6 +554,7 @@ class RoutingLLM:
     ) -> RoutedCompletion:
         routes = self._usable(step_up)
         failure: LLMError | None = None
+        daily_hit: DailyCapReachedError | None = None
         for route in routes:
             # Before every route, the local one included. A violation leaves
             # the process with nothing sent and is never a reason to fall back.
@@ -489,8 +563,14 @@ class RoutingLLM:
             estimate = Decimal(0)
             prompt_estimate = 0
             if route.tier is not RouteTier.LOCAL:
+                if daily_hit is not None:
+                    continue  # today's calls are used up: only a local route can answer
                 try:
                     reservation, estimate, prompt_estimate = self._reserve(route, messages, tools)
+                except DailyCapReachedError as exc:
+                    daily_hit = exc
+                    self._cap_hit("daily_call_cap")
+                    continue  # nothing was sent; a later local route may still answer
                 except SpendCapReachedError:
                     break  # the cap was reached by an earlier attempt, or by another turn
             try:
@@ -513,6 +593,8 @@ class RoutingLLM:
             )
         if failure is not None:
             raise failure
+        if daily_hit is not None:
+            raise daily_hit
         raise SpendCapReachedError("the monthly cloud spending cap is reached")
 
     def _priced(

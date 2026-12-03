@@ -109,7 +109,7 @@ class _SpyLedger:
 
     recorded_usd = month_to_date_usd
 
-    def reserve(self, turn_id, estimate, cap) -> str:
+    def reserve(self, turn_id, estimate, cap, daily_cap=None) -> str:
         self.reserved.append(estimate)
         return "r"
 

@@ -19,6 +19,7 @@ from loan_manager.application.interfaces.turn_recorder import TurnRecord
 KIND_USE_CASE = "use_case"
 KIND_AGENT_TURN = "agent_turn"
 KIND_MODEL_CALL = "model_call"
+KIND_CAP_HIT = "cap_hit"  # a spending cap refused a call (Q21): a count, nothing else
 KIND_TOOL_CALL = "tool_call"  # one tool handler run inside a turn (#85, lane I debt)
 
 # Use-case outcomes. A refusal is an expected domain answer (validation failed,

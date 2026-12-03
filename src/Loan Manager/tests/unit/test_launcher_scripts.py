@@ -33,7 +33,7 @@ def test_gitattributes_forces_crlf_for_batch_files():
 def test_python_discovery_tries_py_launcher_before_python(bat):
     text = bat.read_text()
 
-    chain = '"py -3.13" "py -3.12" "py -3" "python"'
+    chain = '"py -3.13" "py -3.12" "py -3.11" "py -3" "python"'
     assert chain in text
 
 

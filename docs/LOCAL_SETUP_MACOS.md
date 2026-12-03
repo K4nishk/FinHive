@@ -7,7 +7,7 @@ local database.
 
 ## Prerequisites
 
-- **Python 3.10+** (3.13+ recommended) — https://www.python.org/downloads/
+- **Python 3.11 to 3.13** (3.13 recommended) — https://www.python.org/downloads/
 - **Node.js 20+** — https://nodejs.org/
 - **Supabase CLI** (optional but recommended) — `brew install supabase/tap/supabase`.
   Provides local Postgres + Auth via `supabase start`. If you'd rather point at a
@@ -105,8 +105,8 @@ up automatically.
 
 ## Troubleshooting
 
-- **`ERROR: Python 3.10 or higher is required`** — install a supported Python
-  version and make sure it's on `PATH` (`python3 --version`).
+- **`ERROR: Python 3.11 to 3.13 is required`** — install Python 3.13 (3.11 and
+  3.12 also work; 3.10 and 3.14 do not) and make sure it's on `PATH` (`python3 --version`).
 - **`ERROR: Node.js 20 or higher is required`** — install Node 20+
   (`node --version` to check).
 - **`no DATABASE_URL is set and the Supabase CLI was not found`** — install

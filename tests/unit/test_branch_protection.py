@@ -96,11 +96,14 @@ def test_mvp1_regression_job_runs_on_every_pr_path() -> None:
         "the pull_request trigger must not filter by paths -- mvp1-regression has "
         "to run on every PR regardless of which files changed"
     )
-    job = workflow["jobs"]["mvp1-regression"]
-    assert "if" not in job, (
-        "mvp1-regression must not be conditioned on changed paths -- it has to "
-        "run on every PR regardless of which files changed"
-    )
+    for key in ("mvp1-regression", "mvp1-regression-matrix"):
+        job = workflow["jobs"][key]
+        # The gate job carries `if: always()` (a skipped required check counts as passing);
+        # that is not a path condition. Anything else would be.
+        assert job.get("if") in (None, "${{ always() }}", "always()"), (
+            f"{key} must not be conditioned on changed paths -- it has to "
+            "run on every PR regardless of which files changed"
+        )
 
 
 def test_documented_ruleset_does_not_require_the_retired_cli_gate() -> None:

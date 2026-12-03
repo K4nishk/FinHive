@@ -57,7 +57,7 @@ recommended order is: **try the demo first (§4–§6), then move your real ledg
 
 | Requirement | Notes |
 |---|---|
-| Python **3.10+** | 3.11–3.13 recommended. **macOS:** check with `python3 --version` — macOS has no `python` command, and you do not need one. **Windows:** install from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"**; check with `py --version`. |
+| Python **3.11 to 3.13** | 3.13 recommended; 3.10 and 3.14 are not supported. **macOS:** check with `python3 --version` — macOS has no `python` command, and you do not need one. **Windows:** install from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"**; check with `py --version`. |
 | Git | To clone or update the repo. |
 | An **OpenRouter API key** | Sign up at openrouter.ai and create a key. The demo uses `qwen/qwen-2.5-72b-instruct` (paid tier): about **$0.0004 per model call**, and one question makes 3–6 calls. A full tour costs well under $0.10. |
 | ~500 MB disk | For the app's environment (PySide6 is large). |
@@ -136,6 +136,20 @@ setx OPENROUTER_API_KEY "<your OpenRouter key>"
 **Then close PowerShell and open a new window.** `setx` saves it permanently for your
 Windows user, but only windows opened afterwards see it. Do **not** use
 `$env:OPENROUTER_API_KEY = ...` for this: that lasts only until the window closes.
+
+**Or use a `.env` file, on both systems:** put `OPENROUTER_API_KEY=<your OpenRouter key>`
+(one `KEY=VALUE` per line, no `export`, no quotes) in `src/Loan Manager/.env`. Both launchers
+read it on every start: blank lines and lines starting with `#` are skipped, a variable
+already set in your environment wins, and the launcher prints only how many settings it
+loaded, never their values. The Mac launcher reads the file as plain text and never runs
+it, so a `$(...)` in a value is just text.
+
+**Spending limits.** The key itself may have no credit limit, so the app enforces two caps:
+$5 a month (`llm.monthly_cap_usd`) and **50 requests a day** (`llm.daily_call_cap` in
+`data/settings.json`; the day resets at midnight IST). Every request to OpenRouter counts
+one, a fallback to the second model included. At the daily limit Ask FinHive says "Daily
+limit reached (50 calls). It resets at midnight IST." and sends nothing more. The live
+eval (`python -m tests.evals.draft_set --live`) goes through the same caps.
 
 **Never commit a key** or paste it into an issue or chat.
 

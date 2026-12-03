@@ -110,7 +110,11 @@ class Container:
             )
 
             llm = build_router(
-                load_router_settings(), load_llm_settings(), self.get_spend_meter()
+                load_router_settings(),
+                load_llm_settings(),
+                self.get_spend_meter(),
+                # looked up only at a cap hit, so building the router starts no metrics writer
+                on_cap_hit=lambda name: self.metrics_store().record_cap_hit(name),
             )
         uow_factory = self.get_uow
 

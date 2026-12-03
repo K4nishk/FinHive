@@ -66,6 +66,8 @@ CAP_REACHED_TEXT = (
     "The monthly limit for the AI service is reached. Ask FinHive will answer "
     "again next month."
 )
+DAILY_CAP_REACHED_TEXT = "Daily limit reached ({cap} calls). It resets at midnight IST."
+DAILY_CAP_REACHED_UNKNOWN_TEXT = "Daily limit reached. It resets at midnight IST."
 LOAN_LOOKUP_FAILED_TEXT = "The loans behind this answer could not be loaded."
 GENERIC_FAILURE_TEXT = "Something went wrong while answering. Please try again."
 
@@ -99,6 +101,7 @@ OUTCOME_TEXT: dict[TurnOutcome, str] = {
         "I stopped because I was repeating the same step. Please ask in a different way."
     ),
     TurnOutcome.SPEND_CAP_REACHED: CAP_REACHED_TEXT,
+    TurnOutcome.DAILY_CAP_REACHED: DAILY_CAP_REACHED_UNKNOWN_TEXT,
 }
 
 logger = get_logger(__name__)
@@ -314,6 +317,8 @@ class AskFinHiveTab(QWidget):
             text = NOT_CONFIGURED_TEXT
         elif result.outcome is TurnOutcome.ANSWERED:
             text = result.text
+        elif result.outcome is TurnOutcome.DAILY_CAP_REACHED and result.daily_call_cap:
+            text = DAILY_CAP_REACHED_TEXT.format(cap=result.daily_call_cap)
         else:
             text = OUTCOME_TEXT.get(result.outcome, GENERIC_FAILURE_TEXT)
         if result.proposals:
@@ -336,7 +341,10 @@ class AskFinHiveTab(QWidget):
             self._provenance.show()
         fraction = result.spend_fraction
         warn = fraction is not None and fraction >= Decimal("0.8")
-        if warn and result.outcome is not TurnOutcome.SPEND_CAP_REACHED:
+        if warn and result.outcome not in (
+            TurnOutcome.SPEND_CAP_REACHED,
+            TurnOutcome.DAILY_CAP_REACHED,
+        ):
             percent = min(int(fraction * 100), 99) if fraction < 1 else 100
             self._cap_note.setText(CAP_WARNING_TEXT.format(percent=percent))
             self._cap_note.show()

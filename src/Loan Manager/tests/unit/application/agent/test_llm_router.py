@@ -502,7 +502,7 @@ class SpyLedger:
 
     recorded_usd = month_to_date_usd
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap=None) -> str:
         self.events.append(("reserve", estimate))
         if self.spent + estimate > cap:
             raise SpendCapReachedError("full")

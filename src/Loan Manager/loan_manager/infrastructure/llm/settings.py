@@ -11,7 +11,11 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from loan_manager.application.agent.llm_port import LLMConfigError
-from loan_manager.application.agent.llm_router import RESERVE_COMPLETION_TOKENS, RouteTier
+from loan_manager.application.agent.llm_router import (
+    DEFAULT_DAILY_CALL_CAP,
+    RESERVE_COMPLETION_TOKENS,
+    RouteTier,
+)
 from loan_manager.config import SETTINGS_FILE
 
 
@@ -81,6 +85,8 @@ class RouterSettings(BaseModel):
 
     allow_cloud: bool = True
     monthly_cap_usd: Decimal = Field(default=DEFAULT_CAP_USD, ge=0)
+    # Q21: every request sent to a cloud model counts one. Resets at midnight IST.
+    daily_call_cap: int = Field(default=DEFAULT_DAILY_CALL_CAP, ge=1)
     routes: tuple[RouteSettings, ...] = ()
 
 
@@ -114,5 +120,6 @@ def load_router_settings(path: Path = SETTINGS_FILE) -> RouterSettings:
     return RouterSettings(
         allow_cloud=block.get("allow_cloud", True),
         monthly_cap_usd=Decimal(str(block.get("monthly_cap_usd", DEFAULT_CAP_USD))),
+        daily_call_cap=block.get("daily_call_cap", DEFAULT_DAILY_CALL_CAP),
         routes=tuple(block.get("routes") or default_routes()),
     )
