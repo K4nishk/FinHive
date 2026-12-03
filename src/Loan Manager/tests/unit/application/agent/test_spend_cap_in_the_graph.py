@@ -288,7 +288,9 @@ def test_a_real_turn_is_one_entry_across_its_ledger_rows_and_its_recorded_row(
 
     from .test_run_agent_turn import _settings
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'turn.db'}")
+    from loan_manager.infrastructure.database.session import configure_sqlite_transactions
+
+    engine = configure_sqlite_transactions(create_engine(f"sqlite:///{tmp_path / 'turn.db'}"))
     Base.metadata.create_all(engine)
     upgrade_to_head(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)

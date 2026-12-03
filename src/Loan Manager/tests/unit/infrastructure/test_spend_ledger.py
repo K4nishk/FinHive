@@ -6,6 +6,7 @@ In-memory or file SQLite, real SQL. The two-PROCESS proof is
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -22,7 +23,10 @@ from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutc
 from loan_manager.application.interfaces.turn_recorder import TurnRecord
 from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
 from loan_manager.infrastructure.database.models import Base, SpendLedgerModel
-from loan_manager.infrastructure.database.session import create_sqlite_engine
+from loan_manager.infrastructure.database.session import (
+    configure_sqlite_transactions,
+    create_sqlite_engine,
+)
 from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
 from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import SqlAlchemyTurnRecorder
 from sqlalchemy import create_engine, select
@@ -35,8 +39,8 @@ CAP = Decimal("5")
 
 @pytest.fixture()
 def factory():
-    engine = create_engine(
-        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    engine = configure_sqlite_transactions(
+        create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     )
     Base.metadata.create_all(engine)
     yield sessionmaker(bind=engine, expire_on_commit=False)
@@ -260,3 +264,116 @@ def test_the_app_leaves_the_ledger_table_to_alembic_and_start_up_makes_it(tmp_pa
     Container().upgrade_ledger()
 
     assert "spend_ledger" in inspect(engine).get_table_names()
+
+
+# ── #85 review fix B2: the write lock comes from the engine, not from raw SQL ─
+
+
+def test_the_meter_writes_no_raw_sql_of_its_own() -> None:
+    """The repo rule: no raw SQL outside migrations. The lock is the engine's
+    `begin` event (session.py) on SQLite and a Core `select` on PostgreSQL."""
+    from loan_manager.infrastructure.repositories import sqlalchemy_spend_meter
+
+    source = Path(sqlalchemy_spend_meter.__file__).read_text(encoding="utf-8")
+
+    assert "exec_driver_sql" not in source
+    assert re.search(r"(?<![\w])text\(", source) is None  # no sqlalchemy.text() statement
+
+
+def test_an_engine_without_the_write_lock_hook_refuses_the_call(tmp_path: Path) -> None:
+    """If the hook is missing nothing takes the write lock, so the meter must not
+    reserve at all (fail towards spending less), never reserve unlocked."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'plain.db'}")  # no configure_sqlite_transactions
+    Base.metadata.create_all(engine)
+    plain = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
+
+    with pytest.raises(SpendLedgerUnavailableError):
+        plain.reserve("t1", Decimal("0.01"), CAP)
+
+    assert plain.month_to_date_usd() == Decimal(0)
+    engine.dispose()
+
+
+def test_only_the_ledger_asks_for_the_write_lock(tmp_path: Path) -> None:
+    """The hook must leave every other session on the engine as it was."""
+    from sqlalchemy import event
+
+    engine = create_sqlite_engine(tmp_path / "hook.db")
+    Base.metadata.create_all(engine)
+    seen: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def note(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+        if statement.startswith("BEGIN"):
+            seen.append(statement)
+
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:  # an ordinary write
+        session.add(SpendLedgerModel(
+            id="x", turn_id="t", created_at=NOW.replace(tzinfo=None), reserved_usd="0.1",
+        ))
+        session.commit()
+    assert seen == []
+
+    SqlAlchemySpendMeter(factory).reserve("t1", Decimal("0.01"), CAP)
+
+    assert seen == ["BEGIN IMMEDIATE"]
+    engine.dispose()
+
+
+def test_on_postgresql_the_lock_is_a_core_select_not_a_text_statement() -> None:
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.sql.elements import TextClause
+
+    class Dialect:
+        name = "postgresql"
+
+    class Bind:
+        dialect = Dialect()
+
+    class Connection:
+        dialect = Dialect()
+
+        def __init__(self, sink) -> None:
+            self.sink = sink
+
+        def execute(self, statement, *args):
+            self.sink.append(statement)
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.statements: list = []
+
+        def get_bind(self):
+            return Bind()
+
+        def connection(self, **kwargs):
+            return Connection(self.statements)
+
+        def execute(self, statement, *args):
+            self.statements.append(statement)
+
+    session = FakeSession()
+
+    SqlAlchemySpendMeter._take_write_lock(session)  # type: ignore[arg-type]
+
+    (statement,) = session.statements
+    assert not isinstance(statement, TextClause)
+    assert "pg_advisory_xact_lock" in str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_a_reservation_inside_an_open_transaction_is_refused_not_run_unlocked(factory) -> None:
+    """On one connection a transaction that is already open cannot be upgraded to
+    hold the write lock from its start (review N3). Refuse, so the check and the
+    write are never made without the lock."""
+    meter = SqlAlchemySpendMeter(factory)
+    with factory() as session:
+        session.add(SpendLedgerModel(
+            id="x", turn_id="t", created_at=NOW.replace(tzinfo=None), reserved_usd="0.1",
+        ))
+        session.flush()  # a write is open on the shared connection
+
+        with pytest.raises(SpendLedgerUnavailableError):
+            meter.reserve("t1", Decimal("0.01"), CAP)
+
+        session.rollback()

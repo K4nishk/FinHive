@@ -11,8 +11,9 @@ What counts toward the cap this month:
 `reserve` is the one place the cap is enforced. It takes a write lock on the
 shared ledger, adds up the month, and only then writes its reservation, so two
 turns in two processes (the desktop and the API) cannot both spend the same
-headroom. SQLite: `BEGIN IMMEDIATE`. PostgreSQL: a transaction-scoped advisory
-lock. Any failure to read or write the ledger refuses the call (fail towards
+headroom. SQLite: `BEGIN IMMEDIATE`, issued by the engine's `begin` event when the
+session asks for it (`session.py`, no raw SQL here). PostgreSQL: a transaction-scoped
+advisory lock. Any failure to read or write the ledger refuses the call (fail towards
 spending less); it is never read as "nothing spent".
 
 Reads only plaintext columns (`cost_usd`, `created_at`, `id`), in their own
@@ -27,7 +28,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -36,6 +37,7 @@ from loan_manager.application.agent.llm_router import (
     SpendLedgerUnavailableError,
 )
 from loan_manager.infrastructure.database.models import AgentTurnModel, SpendLedgerModel
+from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,7 @@ _ADVISORY_LOCK_KEY = 85  # issue #85: one cap, one lock, for every process on th
 _SETTLE_ATTEMPTS = 3
 
 
-def _text(amount: Decimal) -> str:
+def _amount_text(amount: Decimal) -> str:
     return format(Decimal(amount).quantize(_PLACES, rounding=ROUND_HALF_UP), "f")
 
 
@@ -119,16 +121,18 @@ class SqlAlchemySpendMeter:
 
     @staticmethod
     def _take_write_lock(session: Session) -> None:
-        connection = session.connection()
-        name = connection.dialect.name
+        name = session.get_bind().dialect.name
         if name == "sqlite":
-            dbapi = connection.connection.dbapi_connection
-            if not dbapi.in_transaction:  # a nested BEGIN is an error; the owner holds it then
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            # The engine's `begin` event (session.py) turns this option into
+            # BEGIN IMMEDIATE. An engine without that hook leaves no transaction
+            # open here, and nothing would hold the lock: refuse, never go unlocked.
+            connection = session.connection(execution_options={SQLITE_WRITE_LOCK: True})
+            if not connection.connection.dbapi_connection.in_transaction:
+                raise SpendLedgerUnavailableError("the engine has no write-lock hook")
         elif name == "postgresql":
-            connection.execute(
-                text("SELECT pg_advisory_xact_lock(:key)"), {"key": _ADVISORY_LOCK_KEY}
-            )
+            # Transaction-scoped; READ COMMITTED (the default) is assumed, so the
+            # month is read after the lock is won (review N5).
+            session.execute(select(func.pg_advisory_xact_lock(_ADVISORY_LOCK_KEY)))
         else:  # no lock we can name: refuse rather than reserve unlocked
             raise SpendLedgerUnavailableError("no write lock for this database")
 
@@ -146,7 +150,7 @@ class SqlAlchemySpendMeter:
                     id=reservation,
                     turn_id=turn_id,
                     created_at=self._now().replace(tzinfo=None),
-                    reserved_usd=_text(estimate),
+                    reserved_usd=_amount_text(estimate),
                 )
             )
             session.commit()
@@ -171,7 +175,7 @@ class SqlAlchemySpendMeter:
                 session.execute(
                     update(SpendLedgerModel)
                     .where(SpendLedgerModel.id == reservation_id)
-                    .values(settled_usd=_text(actual))
+                    .values(settled_usd=_amount_text(actual))
                 )
                 session.commit()
                 return
