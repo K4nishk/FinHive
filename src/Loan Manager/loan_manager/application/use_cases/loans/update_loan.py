@@ -49,7 +49,7 @@ class UpdateLoan:
                 )
 
             loan.updated_at = datetime.now()
-            saved = uow.loans.save(loan)
+            saved = uow.loans.update(loan)
             uow.commit()
 
         return LoanDTO(

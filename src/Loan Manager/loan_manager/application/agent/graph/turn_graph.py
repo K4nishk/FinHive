@@ -21,6 +21,7 @@ a person or a log can read it, because those strings can carry names and amounts
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -78,7 +79,11 @@ from loan_manager.application.interfaces.identity import (
     Principal,
     at_least,
 )
-from loan_manager.application.interfaces.turn_recorder import TurnRecord, TurnRecorder
+from loan_manager.application.interfaces.turn_recorder import (
+    ToolTiming,
+    TurnRecord,
+    TurnRecorder,
+)
 
 MAX_STEPS = 6
 MAX_VALIDATION_RETRIES = 2
@@ -91,6 +96,10 @@ MAX_PROMPT_CHARS = 2000
 MAX_TOOL_RETRIES = 1
 # ASI02/LLM06: one drafted change per question. More is a new question.
 MAX_PROPOSALS_PER_TURN = 1
+# LLM06 (#85): READ tool calls the graph runs in one step. A fifth call in the
+# same step is refused with `READ_LIMIT`; the model may ask again in a later
+# step, which is still bounded by MAX_STEPS.
+MAX_READ_CALLS_PER_STEP = 4
 
 OUTCOME_TEXT: Mapping[TurnOutcome, str] = {
     TurnOutcome.BUDGET_EXHAUSTED: (
@@ -128,6 +137,8 @@ OUTCOME_TEXT: Mapping[TurnOutcome, str] = {
     ),
 }
 
+# READ_LIMIT is deliberately not a rejection: the call was fine, the step was
+# full, so refusing it must not spend the turn's validation retries.
 _REJECTED_CODES = frozenset(
     {"INVALID_ARGS", "UNKNOWN_TOKEN", "CHANGE_NOT_REQUESTED", "FORBIDDEN", "PROPOSAL_LIMIT"}
 )
@@ -135,7 +146,14 @@ _REJECTED_CODES = frozenset(
 # comes back. Every other code is "terminal": stop calling this tool for this
 # request and tell the person.
 _TRANSIENT_CODES = frozenset(
-    {"INVALID_ARGS", "UNKNOWN_TOKEN", "CONFIRM_REQUIRED", "UNRESOLVED_ENTITY", "TOOL_UNAVAILABLE"}
+    {
+        "INVALID_ARGS",
+        "UNKNOWN_TOKEN",
+        "CONFIRM_REQUIRED",
+        "UNRESOLVED_ENTITY",
+        "TOOL_UNAVAILABLE",
+        "READ_LIMIT",
+    }
 )
 
 
@@ -257,6 +275,7 @@ class _Scratch:
     keys: dict[str, Any]
     reads: dict[str, Any]
     proposals: int
+    read_calls: int = 0  # READ calls seen in this step, run or not
     hashes: list[str] = field(default_factory=list)
     new_keys: dict[str, Any] = field(default_factory=dict)
     new_reads: dict[str, Any] = field(default_factory=dict)
@@ -313,6 +332,10 @@ class TurnContext:
     tools: list[dict[str, Any]] = field(default_factory=list)
     propose_registry: ToolRegistry | None = None
     t0: float = 0.0
+    # Per-turn bookkeeping for the record (not graph state): one `fell_back` per
+    # model call, one timing per tool handler that ran.
+    fell_back: list[bool] = field(default_factory=list)
+    tool_timings: list[ToolTiming] = field(default_factory=list)
 
 
 def _ctx(config: RunnableConfig) -> TurnContext:
@@ -443,6 +466,11 @@ class AgentTurnGraph:
         # Ingress: a typed token-shaped literal raises UnknownTokenError here,
         # before any model call.
         question = conversation.token_map.tokenise_prompt(ctx.user_text)
+        # The router's spend reservations are filed under the id this turn is
+        # recorded under, so the ledger and the recorded turn are one entry.
+        bind = getattr(ctx.router, "bind_turn", None)
+        if bind is not None and ctx.turn_id:
+            bind(ctx.turn_id)
         return {
             "question_tokenised": question,
             "messages": [{"role": "user", "content": question}],
@@ -459,6 +487,7 @@ class AgentTurnGraph:
         step_up = state["rejections"] > 0 or step > STEP_UP_AFTER_STEPS
         routed = ctx.router.complete(messages, ctx.tools, step_up=step_up)
         completion = routed.completion
+        ctx.fell_back.append(bool(routed.fell_back))
         update: dict[str, Any] = {
             "step": step,
             "completions": [completion],
@@ -658,8 +687,14 @@ class AgentTurnGraph:
                 events=tuple(events),
                 completions=tuple(state.get("completions", ())),
                 latency_ms=int((self._monotonic() - ctx.t0) * 1000),
+                fell_back=tuple(ctx.fell_back),
+                tool_timings=tuple(ctx.tool_timings),
             )
         )
+        end_turn = getattr(ctx.router, "end_turn", None)
+        if end_turn is not None:
+            with contextlib.suppress(Exception):  # a ledger tidy-up never fails the answer
+                end_turn()
         return {"text": text, "outcome": outcome, "events": [final]}
 
     @staticmethod
@@ -714,6 +749,19 @@ class AgentTurnGraph:
                         "answer from reads; tell the user a change needs a higher role",
                     )
                 )
+            if mode is ToolMode.READ:
+                scratch.read_calls += 1
+                if scratch.read_calls > MAX_READ_CALLS_PER_STEP:
+                    # Not hashed and not a rejection: the same call may be asked
+                    # again in a later step and then runs.
+                    return self._annotate(
+                        error(
+                            ErrorCode.READ_LIMIT,
+                            f"only {MAX_READ_CALLS_PER_STEP} read calls run in one step; "
+                            "this one was not run",
+                            "ask for the rest in your next step, or answer from what you have",
+                        )
+                    ), False
             if mode is ToolMode.PROPOSE and ctx.mode is not ToolMode.PROPOSE:
                 return refuse(
                     error(
@@ -766,8 +814,8 @@ class AgentTurnGraph:
                 return {**scratch.reads[digest], "replayed": True}, False
             if scratch.prior[digest]:
                 raise _LoopDetected  # the same failing call again
-            observation = self._run_handler(
-                self._read_registry.handler(name), args, retry=True
+            observation = self._timed(
+                ctx, name, self._read_registry.handler(name), args, retry=True
             )
             scratch.hashes.append(digest)
             if observation.get("ok") is True:
@@ -795,8 +843,8 @@ class AgentTurnGraph:
             ctx.propose_registry = self._propose_registry_for(
                 user_request=ctx.user_text, turn_id=ctx.turn_id
             )
-        observation = self._run_handler(
-            ctx.propose_registry.handler(name), args, retry=False
+        observation = self._timed(
+            ctx, name, ctx.propose_registry.handler(name), args, retry=False
         )
         scratch.hashes.append(digest)
         is_proposal = observation.get("ok") is True
@@ -805,6 +853,22 @@ class AgentTurnGraph:
             scratch.keys[digest] = observation
             scratch.new_keys[digest] = observation
         return self._annotate(observation), is_proposal
+
+    def _timed(
+        self,
+        ctx: TurnContext,
+        name: str,
+        handler: Callable[[Any], dict[str, Any]],
+        args: Any,
+        *,
+        retry: bool,
+    ) -> dict[str, Any]:
+        """Run a handler and note how long it took (retries included)."""
+        started = self._monotonic()
+        try:
+            return self._run_handler(handler, args, retry=retry)
+        finally:
+            ctx.tool_timings.append(ToolTiming(name, (self._monotonic() - started) * 1000))
 
     @staticmethod
     def _run_handler(

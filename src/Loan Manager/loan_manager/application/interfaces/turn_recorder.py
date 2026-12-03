@@ -15,10 +15,19 @@ application layer does not decide storage. Every other event, and the
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Protocol
 
 from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.trace import TraceEvent, TurnOutcome
+
+
+@dataclass(frozen=True)
+class ToolTiming:
+    """How long one tool call took (the handler run, not the model's wait)."""
+
+    tool: str
+    latency_ms: float
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,28 @@ class TurnRecord:
     events: tuple[TraceEvent, ...]
     completions: tuple[Completion, ...]
     latency_ms: int | None = None
+    # One entry per completion, in order: True when an earlier route failed and
+    # another answered (`RoutedCompletion.fell_back`). Empty = not recorded.
+    fell_back: tuple[bool, ...] = ()
+    # One entry per tool handler that ran (refused calls never reach one).
+    tool_timings: tuple[ToolTiming, ...] = ()
+
+    @property
+    def fallback_calls(self) -> int:
+        return sum(1 for f in self.fell_back if f)
+
+    @property
+    def fallback_rate(self) -> Decimal | None:
+        """Share of this turn's model calls that fell back to another route;
+        None when the turn made no call or did not record it."""
+        if not self.completions or len(self.fell_back) != len(self.completions):
+            return None
+        return Decimal(self.fallback_calls) / Decimal(len(self.completions))
+
+    @property
+    def tool_latency_ms(self) -> float:
+        """Total time spent in tool handlers."""
+        return sum(t.latency_ms for t in self.tool_timings)
 
 
 class TurnRecorder(Protocol):

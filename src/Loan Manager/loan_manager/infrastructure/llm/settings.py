@@ -11,7 +11,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from loan_manager.application.agent.llm_port import LLMConfigError
-from loan_manager.application.agent.llm_router import RouteTier
+from loan_manager.application.agent.llm_router import RESERVE_COMPLETION_TOKENS, RouteTier
 from loan_manager.config import SETTINGS_FILE
 
 
@@ -33,6 +33,10 @@ class LLMSettings(BaseModel):
     temperature: float = Field(default=0.1, ge=0, le=2)
     max_steps: int = Field(ge=1, le=20)
     timeout_s: float = Field(gt=0, le=300)
+    # LLM06 (#85): the longest reply a call may return. It is sent in every request
+    # AND is the reply size the router reserves against the monthly cap, so one
+    # number bounds what a call can cost. A reply that hits it ends `length`.
+    max_tokens: int = Field(default=RESERVE_COMPLETION_TOKENS, ge=1, le=32_000)
 
 
 def load_llm_settings(path: Path = SETTINGS_FILE) -> LLMSettings:

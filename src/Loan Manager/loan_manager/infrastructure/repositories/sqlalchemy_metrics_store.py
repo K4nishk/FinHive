@@ -34,7 +34,10 @@ from loan_manager.application.agent.metrics import (
 from loan_manager.application.interfaces.metrics import (
     KIND_AGENT_TURN,
     KIND_MODEL_CALL,
+    KIND_TOOL_CALL,
     KIND_USE_CASE,
+    OUTCOME_FALLBACK,
+    OUTCOME_OK,
     FeedbackCounts,
     MetricEvent,
 )
@@ -142,15 +145,26 @@ class SqlAlchemyMetricsStore:
                     unpriced,
                 )
             ]
+            fell_back = record.fell_back if len(record.fell_back) == len(record.completions) else ()
             events += [
                 MetricEvent(
                     at,
                     KIND_MODEL_CALL,
                     _clip(c.model or "unknown"),
                     round(c.usage.latency_ms),
-                    "ok",
+                    OUTCOME_FALLBACK if fell_back and fell_back[i] else OUTCOME_OK,
                 )
-                for c in record.completions
+                for i, c in enumerate(record.completions)
+            ]
+            events += [
+                MetricEvent(
+                    at,
+                    KIND_TOOL_CALL,
+                    _clip(timing.tool),
+                    round(timing.latency_ms),
+                    OUTCOME_OK,
+                )
+                for timing in record.tool_timings
             ]
         except Exception as exc:  # noqa: BLE001
             self.failure_count += 1

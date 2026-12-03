@@ -292,7 +292,38 @@ def test_token_totals_none_when_any_completion_lacks_usage(recorder, factory) ->
         _completion(_usage(None, None, None), finish="stop"),
     )))
     row = _row(factory)
-    assert (row.prompt_tokens, row.completion_tokens, row.cost_usd) == (None, None, None)
+    assert (row.prompt_tokens, row.completion_tokens) == (None, None)
+
+
+def test_a_turn_with_an_unpriced_call_records_the_known_cost_and_flags_it(
+    recorder, factory
+) -> None:
+    """#85 finding 2: the cost used to be NULL, so the meter read this turn as $0."""
+    recorder.record(_record(completions=(
+        _completion(_usage(100, 10, Decimal("0.500000"))),
+        _completion(_usage(50, 5, None), finish="stop"),
+        _completion(_usage(10, 1, Decimal("0.250000")), finish="stop"),
+    )))
+    row = _row(factory)
+    assert row.cost_usd == "0.750000"
+    assert row.partly_unpriced is True
+    assert recorder.failure_count == 0
+
+
+def test_a_fully_priced_turn_is_not_flagged(recorder, factory) -> None:
+    recorder.record(_record())
+    row = _row(factory)
+    assert row.cost_usd == "0.000246"
+    assert row.partly_unpriced is False
+
+
+def test_a_turn_whose_every_call_is_unpriced_records_zero_known_and_is_flagged(
+    recorder, factory
+) -> None:
+    recorder.record(_record(completions=(_completion(_usage(5, 5, None)),)))
+    row = _row(factory)
+    assert row.cost_usd == "0"
+    assert row.partly_unpriced is True
 
 
 def test_totals_sum_when_every_completion_reports(recorder, factory) -> None:
@@ -307,7 +338,8 @@ def test_no_completions_means_no_model_and_no_totals(recorder, factory) -> None:
     recorder.record(_record(completions=(), latency_ms=None))
     row = _row(factory)
     assert row.model is None and row.finish_reason is None
-    assert (row.prompt_tokens, row.completion_tokens, row.cost_usd) == (None, None, None)
+    assert (row.prompt_tokens, row.completion_tokens) == (None, None)
+    assert (row.cost_usd, row.partly_unpriced) == ("0", False)  # nothing was called: nothing owed
     assert row.latency_ms == 0
 
 
