@@ -46,6 +46,9 @@ class TurnRecord:
     fell_back: tuple[bool, ...] = ()
     # One entry per tool handler that ran (refused calls never reach one).
     tool_timings: tuple[ToolTiming, ...] = ()
+    # Wave 3 (Q40): the user id of whoever asked, so only they can rate the turn (AF4). Kept
+    # inside the encrypted trace blob, never in a plaintext column. None: not known.
+    asked_by: str | None = None
 
     @property
     def fallback_calls(self) -> int:

@@ -12,6 +12,9 @@ from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.infrastructure.repositories.sqlalchemy_turn_feedback_store import (
+    SqlAlchemyTurnFeedbackStore,
+)
 from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
@@ -26,6 +29,10 @@ from loan_manager.application.agent.tools.propose_tools import build_propose_reg
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.interfaces.turn_recorder import TurnRecorder
+from loan_manager.application.interfaces.turn_feedback import TurnFeedbackStore
+from loan_manager.application.use_cases.agent.record_answer_feedback import (
+    RecordAnswerFeedback,
+)
 from loan_manager.application.use_cases.agent.run_agent_turn import RunAgentTurn
 from loan_manager.application.use_cases.agent.start_agent_conversation import (
     StartAgentConversation,
@@ -130,6 +137,13 @@ class Container:
             propose_registry_for,
             recorder=self.turn_recorder,
         )
+
+    def turn_feedback_store(self) -> TurnFeedbackStore:
+        """Where a thumbs and its note are kept: the ledger's `agent_turns` row (Q40)."""
+        return SqlAlchemyTurnFeedbackStore(DatabaseSession.get_session)
+
+    def get_record_answer_feedback(self) -> RecordAnswerFeedback:
+        return RecordAnswerFeedback(self.turn_feedback_store())
 
     def get_start_agent_conversation(self) -> StartAgentConversation:
         uow_factory = self.get_uow

@@ -100,6 +100,8 @@ def _trace_json(record: TurnRecord) -> dict[str, Any]:
     return {
         "events": [_event_json(e) for e in record.events],
         "completions": [_completion_json(c) for c in record.completions],
+        # Who asked (Q40, AF4): `SqlAlchemyTurnFeedbackStore` lets only this user rate the turn.
+        "asked_by": record.asked_by,
     }
 
 

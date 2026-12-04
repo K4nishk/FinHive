@@ -50,6 +50,7 @@ class WorkerResult:
     via_cloud: bool = False
     spend_fraction: Decimal | None = None  # month-to-date spend / monthly cap
     daily_call_cap: int | None = None  # the cap, when the turn ended at the daily limit
+    turn_id: str | None = None  # the recorded turn, so the tab can rate it (Q40)
 
 
 class AgentWorker(QThread):
@@ -111,6 +112,7 @@ class AgentWorker(QThread):
             bool(getattr(self._turn, "via_cloud", False)),
             getattr(self._turn, "spend_fraction", None),
             getattr(self._turn, "daily_call_cap", None),
+            getattr(self._turn, "turn_id", None),
         )
 
     def _emit_final(self, outcome: TurnOutcome) -> None:
