@@ -8,7 +8,7 @@ from loan_manager.config import BACKUP_DIR, DB_PATH
 
 
 class BackupService:
-    def create_backup(self, db_path: Path | None = None) -> Path:
+    def create_backup(self, db_path: Path | None = None, name: str | None = None) -> Path:
         """Snapshot the database via SQLite's own online backup API.
 
         `db_path` defaults to the configured `DB_PATH`. Was `shutil.copy2`
@@ -19,6 +19,9 @@ class BackupService:
         `sqlite3.Connection.backup` reads through SQLite's own backup API,
         which merges the WAL for you, and it is safe to run against a
         database another connection (the running app) has open.
+
+        `name` is the file name without extension (default `loans_backup_<timestamp>`);
+        the pre-migration backup uses it to show the revisions it sits between.
         """
         db_path = DB_PATH if db_path is None else db_path
         if not db_path.exists():
@@ -32,7 +35,7 @@ class BackupService:
             raise FileNotFoundError(f"cannot back up {db_path}: no such database file")
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = BACKUP_DIR / f"loans_backup_{timestamp}.db"
+        backup_path = BACKUP_DIR / f"{name or f'loans_backup_{timestamp}'}.db"
 
         source = sqlite3.connect(str(db_path))
         try:

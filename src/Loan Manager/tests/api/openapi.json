@@ -106,6 +106,76 @@
         }
       }
     },
+    "/api/admin/statuses/recompute": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Recompute Statuses",
+        "description": "Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a\nsecond call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3).",
+        "operationId": "recompute_statuses_api_admin_statuses_recompute_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusRecomputeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans": {
       "get": {
         "tags": [
@@ -1496,6 +1566,76 @@
         }
       }
     },
+    "/api/calculations": {
+      "post": {
+        "tags": [
+          "calculations"
+        ],
+        "summary": "Calculate",
+        "description": "Calculate; nothing is stored.",
+        "operationId": "calculate_api_calculations_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports": {
       "get": {
         "tags": [
@@ -1509,7 +1649,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/ApiReportStatus",
+              "$ref": "#/components/schemas/ReportListStatus",
               "default": "pending"
             }
           },
@@ -1581,6 +1721,84 @@
           },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Generate Report",
+        "description": "Generate a report into Pending (R5.4). The server works the amounts out from the ledger\nand sets `actor` itself: a signed-in person is the form (FORM), never the agent.",
+        "operationId": "generate_report_api_reports_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateReportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid, or a loan is unknown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
             "content": {
               "application/json": {
                 "schema": {
@@ -1689,6 +1907,156 @@
           },
           "404": {
             "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/{report_id}/records/{record_id}": {
+      "patch": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Update Report Record",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit.",
+        "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Record Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRecordDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record changed since it was read; `current_version` says to what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record in that report",
             "content": {
               "application/json": {
                 "schema": {
@@ -1834,11 +2202,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The approval",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApprovalResponse"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The report's version as `\"v<n>\"`: the `If-Match` of an approve, reject or revert",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1865,6 +2241,434 @@
           },
           "404": {
             "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/approvals/{report_id}/approve": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Approve",
+        "description": "Approve a pending report: the loans change as the report says (R5.10). Another pending\nreport that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`\napproves anyway.",
+        "operationId": "approve_api_approvals__report_id__approve_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ApproveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The report's version after the action, as `\"v<n>\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can approve, reject or revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). Otherwise `code` says why it was refused, and `conflicts` lists the reference ids and report ids involved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalProblem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/approvals/{report_id}/reject": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Reject",
+        "description": "Reject a pending report: its status becomes `rejected` and the loans do not change\n(R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word\n`Declined`; the API says `rejected` (Q3).",
+        "operationId": "reject_api_approvals__report_id__reject_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalActionResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The report's version after the action, as `\"v<n>\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can approve, reject or revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). Otherwise `code` says why it was refused, and `conflicts` lists the reference ids and report ids involved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalProblem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/approvals/{report_id}/revert": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Revert",
+        "description": "Revert an approved report: the loans go back as they were (R5.12). A report that cannot\nbe undone (not approved, paid off, a kind that has no undo, or a loan changed since) is a\n409 whose `code` is the reason.",
+        "operationId": "revert_api_approvals__report_id__revert_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reverted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalActionResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The report's version after the action, as `\"v<n>\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can approve, reject or revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). Otherwise `code` says why it was refused, and `conflicts` lists the reference ids and report ids involved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalProblem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
             "content": {
               "application/json": {
                 "schema": {
@@ -1966,6 +2770,170 @@
           }
         }
       }
+    },
+    "/api/me/preferences": {
+      "get": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Read My Preferences",
+        "operationId": "read_my_preferences_api_me_preferences_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Replace My Preferences",
+        "operationId": "replace_my_preferences_api_me_preferences_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record changed since it was read; `current_version` says to what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1979,6 +2947,139 @@
           "reverted"
         ],
         "title": "ApiReportStatus"
+      },
+      "ApprovalActionResult": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiReportStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "status",
+          "row_version"
+        ],
+        "title": "ApprovalActionResult",
+        "description": "The outcome of a reject or a revert: the report's status and version as they stand now.\nThe version is also the `ETag` of the response."
+      },
+      "ApprovalConflicts": {
+        "properties": {
+          "shared_with_pending": {
+            "items": {
+              "$ref": "#/components/schemas/SharedLoan"
+            },
+            "type": "array",
+            "title": "Shared With Pending"
+          },
+          "deleted_reference_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleted Reference Ids"
+          },
+          "inactive_reference_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Inactive Reference Ids"
+          },
+          "changed_reference_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed Reference Ids"
+          }
+        },
+        "type": "object",
+        "title": "ApprovalConflicts",
+        "description": "What stands in the way of an approve or a revert. Reference ids and report ids only."
+      },
+      "ApprovalProblem": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldProblem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "current_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version"
+          },
+          "conflicts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalConflicts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "status",
+          "code"
+        ],
+        "title": "ApprovalProblem",
+        "description": "A 409 of an approval action: the usual problem body plus the conflicts, when there are\nany. `code` says which refusal it is."
       },
       "ApprovalResponse": {
         "properties": {
@@ -2009,6 +3110,10 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
           "conflict_ref_ids": {
             "items": {
               "type": "string"
@@ -2033,6 +3138,7 @@
           "record_count",
           "created_at",
           "updated_at",
+          "row_version",
           "records"
         ],
         "title": "ApprovalResponse"
@@ -2066,6 +3172,10 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
           "conflict_ref_ids": {
             "items": {
               "type": "string"
@@ -2082,10 +3192,51 @@
           "actor",
           "record_count",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "row_version"
         ],
         "title": "ApprovalSummary",
         "description": "A report as the approval queue shows it: with the reference ids it shares with another\npending report (approving one first would make the other stale)."
+      },
+      "ApproveRequest": {
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "description": "Approve although another pending report shares a loan or a loan in the report was deleted",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ApproveRequest",
+        "description": "The body of an approve. It may be left out; `force` answers the 409 conflicts."
+      },
+      "ApproveResult": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiReportStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
+          "overridden": {
+            "$ref": "#/components/schemas/ApprovalConflicts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "status",
+          "row_version"
+        ],
+        "title": "ApproveResult",
+        "description": "The outcome of an approve. `overridden` is what `force` went past (empty otherwise)."
       },
       "BulkDeleteRequest": {
         "properties": {
@@ -2107,6 +3258,229 @@
         ],
         "title": "BulkDeleteRequest"
       },
+      "CalculationFilters": {
+        "properties": {
+          "borrower_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "due_month": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "maximum": 12.0,
+                  "minimum": 1.0
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Month"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CalculationFilters",
+        "description": "Which active loans to calculate. Names and groups are exact matches (lower-cased) and\ntravel in the body, never in a URL (decision Q36)."
+      },
+      "CalculationLineDTO": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "borrower_name": {
+            "type": "string",
+            "title": "Borrower Name"
+          },
+          "depositor_name": {
+            "type": "string",
+            "title": "Depositor Name"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "giving_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Giving Date"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "extension_period": {
+            "type": "integer",
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "$ref": "#/components/schemas/ExtensionPeriodUnit"
+          },
+          "interest_rate": {
+            "type": "string",
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "type": "string",
+            "title": "Commission Rate"
+          },
+          "tds_flag": {
+            "type": "boolean",
+            "title": "Tds Flag"
+          },
+          "interest_amount": {
+            "type": "string",
+            "title": "Interest Amount"
+          },
+          "commission_amount": {
+            "type": "string",
+            "title": "Commission Amount"
+          },
+          "tds_amount": {
+            "type": "string",
+            "title": "Tds Amount"
+          },
+          "chq_amount": {
+            "type": "string",
+            "title": "Chq Amount"
+          },
+          "post_extension_giving_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Extension Giving Date"
+          },
+          "post_extension_due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Extension Due Date"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "borrower_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Group"
+          },
+          "due_period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Period"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_id",
+          "borrower_name",
+          "depositor_name",
+          "amount",
+          "giving_date",
+          "due_date",
+          "extension_period",
+          "extension_period_unit",
+          "interest_rate",
+          "commission_rate",
+          "tds_flag",
+          "interest_amount",
+          "commission_amount",
+          "tds_amount",
+          "chq_amount",
+          "post_extension_giving_date",
+          "post_extension_due_date"
+        ],
+        "title": "CalculationLineDTO"
+      },
       "CalculationMode": {
         "type": "string",
         "enum": [
@@ -2119,6 +3493,138 @@
           "Delete"
         ],
         "title": "CalculationMode"
+      },
+      "CalculationRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "Monthly",
+              "Daily",
+              "Both"
+            ],
+            "title": "Mode"
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Commission Rate"
+          },
+          "extension_period": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtensionPeriodUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tds_flag": {
+            "type": "boolean",
+            "title": "Tds Flag",
+            "default": false
+          },
+          "filters": {
+            "$ref": "#/components/schemas/CalculationFilters"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RowOverride"
+            },
+            "type": "array",
+            "maxItems": 2000,
+            "title": "Overrides"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "interest_rate",
+          "commission_rate",
+          "extension_period"
+        ],
+        "title": "CalculationRequest"
+      },
+      "CalculationResponse": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CalculationMode"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/CalculationLineDTO"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CalculationTotals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "lines",
+          "totals"
+        ],
+        "title": "CalculationResponse"
+      },
+      "CalculationTotals": {
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "interest": {
+            "type": "string",
+            "title": "Interest"
+          },
+          "commission": {
+            "type": "string",
+            "title": "Commission"
+          },
+          "tds": {
+            "type": "string",
+            "title": "Tds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "interest",
+          "commission",
+          "tds"
+        ],
+        "title": "CalculationTotals"
       },
       "ExtendRequest": {
         "properties": {
@@ -2310,6 +3816,86 @@
         ],
         "title": "FieldProblem",
         "description": "One rejected field in a 422 body. `loc` says where (`[\"query\", \"amount\"]`), `code` says\nwhy, in pydantic's stable error-type words (`int_parsing`, `missing`). Neither ever holds\nthe rejected value."
+      },
+      "GenerateReportRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "Monthly",
+              "Daily",
+              "Both"
+            ],
+            "title": "Mode"
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Commission Rate"
+          },
+          "extension_period": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtensionPeriodUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tds_flag": {
+            "type": "boolean",
+            "title": "Tds Flag",
+            "default": false
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/RowOverride"
+            },
+            "type": "array",
+            "maxItems": 2000,
+            "minItems": 1,
+            "title": "Records"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "interest_rate",
+          "commission_rate",
+          "extension_period",
+          "records"
+        ],
+        "title": "GenerateReportRequest",
+        "description": "The loans to put in the report (each with its own overrides, if any), and the inputs\nthat apply to all. The report is Pending until an owner decides (Q45: no submit step)."
       },
       "HealthResponse": {
         "properties": {
@@ -3301,6 +4887,55 @@
         "title": "PortfolioSummaryResponse",
         "description": "Amounts are decimal strings (\"12500.00\"), never floats."
       },
+      "PreferencesBody": {
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ],
+            "title": "Theme"
+          },
+          "status_colours": {
+            "$ref": "#/components/schemas/StatusColours"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "theme"
+        ],
+        "title": "PreferencesBody",
+        "description": "The whole preference row."
+      },
+      "PreferencesResponse": {
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ],
+            "title": "Theme"
+          },
+          "status_colours": {
+            "$ref": "#/components/schemas/StatusColours"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version",
+            "description": "0 until the person has saved once"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "theme",
+          "row_version"
+        ],
+        "title": "PreferencesResponse"
+      },
       "Problem": {
         "properties": {
           "type": {
@@ -3366,6 +5001,80 @@
         "title": "Problem",
         "description": "Every error body (RFC 9457, application/problem+json). `code` is stable and\nis what clients branch on. `detail` never holds a name, a group or an amount.\n`errors` is an RFC 9457 extension member, present on a 422 only (an empty one is left out\nof the body, so older bodies keep their shape)."
       },
+      "RecordPatch": {
+        "properties": {
+          "extension_period": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtensionPeriodUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Rate"
+          },
+          "tds_flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tds Flag"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RecordPatch",
+        "description": "The fields of one report record an owner or bookkeeper may change in line (R5.7). The\namounts and the post-extension dates are worked out again."
+      },
       "ReportActor": {
         "type": "string",
         "enum": [
@@ -3374,6 +5083,31 @@
         ],
         "title": "ReportActor",
         "description": "Who proposed a report (KCH-242): a human via the form, or the agent\n(`Ask FinHive`, KCH-243+) on the user's behalf. Stored in `reports.actor`\nas a 5-char code (`String(5)`), so both members' values must fit."
+      },
+      "ReportCreated": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id"
+        ],
+        "title": "ReportCreated"
+      },
+      "ReportListStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "reverted",
+          "all"
+        ],
+        "title": "ReportListStatus",
+        "description": "The four API status words, and `all` for every status (a list only)."
       },
       "ReportRecordDTO": {
         "properties": {
@@ -3631,6 +5365,10 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
           }
         },
         "type": "object",
@@ -3641,7 +5379,8 @@
           "actor",
           "record_count",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "row_version"
         ],
         "title": "ReportSummary",
         "description": "One report in a list. Holds no name, group or amount."
@@ -3654,6 +5393,199 @@
           "owner"
         ],
         "title": "Role"
+      },
+      "RowOverride": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^\\d{4}_\\d{2}_\\d{1,6}$",
+            "title": "Reference Id"
+          },
+          "extension_period": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtensionPeriodUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Rate"
+          },
+          "tds_flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tds Flag"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reference_id"
+        ],
+        "title": "RowOverride",
+        "description": "One loan's own rates, period, unit or TDS flag. A field left out keeps the request's\nvalue. A unit counts in Both mode only (Monthly and Daily fix the unit)."
+      },
+      "SharedLoan": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "report_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Report Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_id",
+          "report_ids"
+        ],
+        "title": "SharedLoan",
+        "description": "A loan this report shares with other pending reports (approving one makes the others\nstale)."
+      },
+      "StatusColour": {
+        "properties": {
+          "background": {
+            "type": "string",
+            "title": "Background"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "bold": {
+            "type": "boolean",
+            "title": "Bold",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "background",
+          "text"
+        ],
+        "title": "StatusColour",
+        "description": "The shape the desktop's `custom_colours` uses: `#rrggbb` only, no names or `rgb()`."
+      },
+      "StatusColours": {
+        "properties": {
+          "Active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Overdue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Paidoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StatusColours",
+        "description": "One optional colour for each loan status, under the status's own name (\"Active\").\nA fixed set of keys, not a free-form object: a client cannot invent one. A status left out\nuses the theme's own colour."
+      },
+      "StatusRecomputeResponse": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "title": "StatusRecomputeResponse",
+        "description": "How many loans changed. Never a name, a reference id or an amount."
       }
     }
   }

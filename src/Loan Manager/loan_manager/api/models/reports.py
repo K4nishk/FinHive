@@ -56,6 +56,9 @@ class ReportSummary(BaseModel):
     record_count: int
     created_at: datetime
     updated_at: datetime
+    # Q43: the report's own version. An approve, reject or revert names it in `If-Match`, so
+    # the owner decides on what he saw (a record edit after his read raises it: 409).
+    row_version: int
 
 
 class ApprovalSummary(ReportSummary):
@@ -92,6 +95,7 @@ def _head(dto: ReportDTO) -> dict[str, Any]:
         "record_count": len(dto.records),
         "created_at": dto.created_at,
         "updated_at": dto.updated_at,
+        "row_version": dto.row_version,
     }
 
 
