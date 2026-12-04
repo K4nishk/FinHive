@@ -197,6 +197,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 .first()
             )
         if model is None:
+            if expected_version is not None:
+                raise StaleVersionError(ROW_GONE)  # deleted after the caller read it
             raise LoanNotFoundError(loan.id)
         return self._write_fields(model, loan, expected_version)
 
@@ -211,6 +213,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             .first()
         )
         if model is None or (loan.id is not None and loan.id != model.id):
+            if model is None and expected_version is not None:
+                raise StaleVersionError(ROW_GONE)
             raise LoanNotFoundError(reference_id)
         return self._write_fields(model, loan, expected_version)
 

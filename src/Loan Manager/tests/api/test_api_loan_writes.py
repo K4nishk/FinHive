@@ -1406,3 +1406,365 @@ def test_no_write_leaves_a_name_group_or_amount_in_clear_in_the_ledger_file(stac
     )
     for banned in (NAME, GROUP, str(AMOUNT), str(AMOUNT + 1)):
         assert banned.encode() not in raw
+
+
+# ---- review of 201119a ------------------------------------------------------------------------
+#
+# S1 to S5 and the nits: each test below fails on 201119a for the reason its name gives.
+
+
+def race(stack, calls):
+    """Run each `call(client, headers)` in its own thread, released together: [(status, code)]."""
+    barrier = threading.Barrier(len(calls))
+    out: list[tuple[int, str | None]] = []
+    lock = threading.Lock()
+
+    def worker(call) -> None:
+        client = TestClient(stack.app, raise_server_exceptions=False)
+        headers = stack.auth()
+        barrier.wait()
+        r = call(client, headers)
+        with lock:
+            out.append((r.status_code, r.json().get("code") if r.content else None))
+
+    threads = [threading.Thread(target=worker, args=(c,)) for c in calls]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    return out
+
+
+def make_loans(stack, n):
+    return [
+        stack.client.post("/api/loans", json=new_loan(), headers=stack.auth()).json()[
+            "reference_id"
+        ]
+        for _ in range(n)
+    ]
+
+
+def paid_off_call(ref):
+    body = {"paidoff_date": "2026-05-20", "interest_rate": "12"}
+    return lambda client, headers: client.post(
+        f"/api/loans/{ref}/paid-off", json=body, headers=headers
+    )
+
+
+def pending_paid_off_for(stack, ref) -> int:
+    return sum(
+        1
+        for rep in pending_reports(stack)
+        if rep.report_mode == CalculationMode.PAIDOFF
+        for rec in rep.records
+        if rec.reference_id == ref
+    )
+
+
+def test_two_paid_offs_for_one_loan_at_once_give_one_201_and_one_409_and_never_a_500(stack):
+    for ref in make_loans(stack, 6):
+        out = race(stack, [paid_off_call(ref), paid_off_call(ref)])
+
+        assert sorted(out, key=str) == [(201, None), (409, "paidoff_already_pending")]
+        assert pending_paid_off_for(stack, ref) == 1
+
+
+def test_report_makers_at_once_all_get_their_own_report(stack):
+    """Bulk delete, bulk extend and paid-off share the report counter: none is a 500."""
+    refs = make_loans(stack, 4)
+    for _ in range(3):
+        calls = [
+            lambda c, h, r=ref: c.post(
+                "/api/loans/bulk-delete", json={"reference_ids": [r]}, headers=h
+            )
+            for ref in refs[:2]
+        ] + [
+            lambda c, h: c.post(
+                "/api/loans/extend",
+                json={"reference_ids": refs[2:], "extension_period": 1, "interest_rate": "12"},
+                headers=h,
+            ),
+            paid_off_call(refs[3]),
+        ]
+        before = len(pending_reports(stack))
+
+        out = race(stack, calls)
+
+        assert [code for code, _ in out if code >= 500] == []
+        assert len(pending_reports(stack)) - before == len([1 for code, _ in out if code < 300])
+        # the paid-off for refs[3] is refused from the second round on: 409, never a 500
+        assert {code for code, _ in out} <= {201, 202, 409}
+
+
+def _pause_after(monkeypatch, owner, name, thread_name, reached, release, wait=10):
+    """Hold the thread called `thread_name` right after its first call to `owner.name`."""
+    real = getattr(owner, name)
+
+    def wrapper(self, *args, **kwargs):
+        out = real(self, *args, **kwargs)
+        if threading.current_thread().name == thread_name and not reached.is_set():
+            reached.set()
+            release.wait(wait)
+        return out
+
+    monkeypatch.setattr(owner, name, wrapper)
+
+
+def _lagging_ledger(stack, keep):
+    """Only `keep` stay in May 2026, the month's counter never raised (as an old import left it)."""
+    with stack.container.get_uow() as uow:
+        for row in ledger(stack):
+            if row[0] not in keep:
+                uow.loans.delete(row[0])
+        uow.commit()
+        assert uow.loan_meta.get_last_order("2026_05") is None
+
+
+def _create_use_case(stack):
+    return CreateLoan(
+        stack.container.get_uow,
+        ReferenceIdService(),
+        stack.container.event_bus,
+        stack.container.clock,
+    )
+
+
+@pytest.mark.parametrize(
+    "keep",
+    [{A, B, D}, {A, B, C, D}],
+    ids=["the create walks on to a free id below the deleted one", "the create walks onto it"],
+)
+def test_a_create_racing_a_delete_never_mints_the_deleted_id(stack, monkeypatch, keep):
+    """S3, R4.1, real threads. A create has read the month's counter (empty); a DELETE of 004
+    then runs; the create goes on. The delete waits for the create's write lock, or the create
+    finishes first: either way 004 is never handed out again, by this create or the next."""
+    from loan_manager.infrastructure.repositories import sqlalchemy_meta_repo
+
+    _lagging_ledger(stack, keep)
+    reached, release = threading.Event(), threading.Event()
+    _pause_after(
+        monkeypatch,
+        sqlalchemy_meta_repo.SqlAlchemyLoanMetaRepository,
+        "get_last_order",
+        "creator",
+        reached,
+        release,
+        wait=3,
+    )
+    minted: list[str] = []
+    creator = threading.Thread(
+        target=lambda: minted.append(
+            str(_create_use_case(stack).execute(LoanCreateDTO(**new_loan())).reference_id)
+        ),
+        name="creator",
+    )
+    deleter = threading.Thread(
+        target=lambda: DeleteLoan(stack.container.get_uow).execute(D, 1, allow_pending=True),
+        name="deleter",
+    )
+    creator.start()
+    assert reached.wait(10)
+    deleter.start()
+    deleter.join(0.5)  # unlocked, the delete is done by now; locked, it waits for the create
+    release.set()
+    creator.join(30)
+    deleter.join(30)
+
+    minted.append(str(_create_use_case(stack).execute(LoanCreateDTO(**new_loan())).reference_id))
+    assert len(minted) == 2 and D not in minted
+    assert D not in [row[0] for row in ledger(stack)]
+    with stack.container.get_uow() as uow:
+        assert uow.loan_meta.get_last_order("2026_05") >= 4
+
+
+@pytest.mark.parametrize("ref", [B, C], ids=["past due date", "no due date"])
+def test_patch_refuses_active_when_the_same_request_moves_the_giving_date_into_the_future(
+    stack, ref
+):
+    """S2, R3.6: a future giving date made the engine say Pending and hid the past (or empty)
+    due date. Judged as the loan would be after the patch, it is still not Active."""
+    before = ledger(stack)
+
+    r = stack.client.patch(
+        f"/api/loans/{ref}",
+        json={"status": "Active", "giving_date": "2026-06-01"},
+        headers={**stack.auth(), **v(1)},
+    )
+
+    assert r.status_code == 422
+    assert r.json()["errors"] == [{"loc": ["body", "due_date"], "code": "future_due_date_required"}]
+    assert ledger(stack) == before
+
+
+def test_patch_allows_active_with_a_future_giving_date_when_the_due_date_is_in_the_future(stack):
+    r = stack.client.patch(
+        f"/api/loans/{B}",
+        json={"status": "Active", "giving_date": "2026-06-01", "due_date": "2026-12-01"},
+        headers={**stack.auth(), **v(1)},
+    )
+
+    assert r.status_code == 200 and r.json()["status"] == "Active"
+
+
+def test_delete_of_an_archived_loan_is_409_loan_not_active_and_keeps_it(stack):
+    """S4 (Q50, accepted 2026-12-04): the API never removes a paid-off record."""
+    before = ledger(stack)
+
+    r = stack.client.delete(f"/api/loans/{ARCHIVED}", headers={**stack.auth(), **v(1)})
+
+    assert r.status_code == 409 and r.json()["code"] == "loan_not_active"
+    assert ledger(stack) == before
+
+
+def test_bulk_delete_naming_an_archived_loan_is_409_and_makes_no_report(stack):
+    r = bulk_delete(stack, [A, ARCHIVED])
+
+    assert r.status_code == 409 and r.json()["code"] == "loan_not_active"
+    assert pending_reports(stack) == []
+
+
+def test_the_refusal_of_archived_deletes_is_one_flag_in_the_router(stack, monkeypatch):
+    from loan_manager.api.routers import loans as loans_router
+
+    monkeypatch.setattr(loans_router, "REFUSE_ARCHIVED_DELETES", False)
+
+    deleted = stack.client.delete(f"/api/loans/{ARCHIVED}", headers={**stack.auth(), **v(1)})
+    proposed = bulk_delete(stack, [A])
+
+    assert deleted.status_code == 204 and proposed.status_code == 202
+
+
+def test_the_openapi_document_names_the_409_of_an_archived_delete(stack):
+    paths = stack.client.get("/api/openapi.json").json()["paths"]
+
+    assert "409" in paths["/api/loans/bulk-delete"]["post"]["responses"]
+
+
+@pytest.mark.parametrize("write", ["patch", "extend"])
+def test_a_write_that_loses_a_race_to_a_delete_is_409_edit_conflict_never_a_500(
+    stack, monkeypatch, write
+):
+    """S5. The loan is read, a DELETE commits, then the write lands on nothing. The client
+    named a version, so this is a conflict (current version 0, as a second DELETE gives): it
+    reloads and finds the loan gone. A 404 is what a read of a loan that was never there gives."""
+    from loan_manager.infrastructure.repositories import sqlalchemy_loan_repo
+
+    real = sqlalchemy_loan_repo.SqlAlchemyLoanRepository.get_by_reference_id
+    armed = {"on": True}
+
+    def read_then_lose(self, ref):
+        loan = real(self, ref)
+        if armed["on"] and ref == A:
+            armed["on"] = False
+            with stack.container.get_uow() as rival:
+                rival.loans.delete(A)
+                rival.commit()
+        return loan
+
+    monkeypatch.setattr(
+        sqlalchemy_loan_repo.SqlAlchemyLoanRepository, "get_by_reference_id", read_then_lose
+    )
+    headers = {**stack.auth(), **v(1)}
+
+    if write == "patch":
+        r = stack.client.patch(f"/api/loans/{A}", json={"amount": 5}, headers=headers)
+    else:
+        r = stack.client.post(
+            "/api/loans/extend", json={"reference_ids": [A], "extension_period": 1}, headers=headers
+        )
+
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+    assert r.json()["current_version"] == 0
+    assert A not in [row[0] for row in ledger(stack)]
+
+
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("/api/loans", new_loan(giving_date="9990-01-01", due_period=999)),
+        ("/api/loans", new_loan(due_period=None, due_date="9999-12-31")),
+        ("/api/loans", new_loan(giving_date="1800-01-01")),
+        (f"/api/loans/{A}/paid-off", {"paidoff_date": "9999-12-31", "interest_rate": "12"}),
+        ("/api/loans/extend", {"reference_ids": [C], "extension_period": 1, "new_due_date": "9999-12-31"}),
+    ],
+    ids=["create 9990 + 999 months", "create due 9999", "create 1800", "paid-off 9999", "extend date"],
+)
+def test_a_far_away_date_is_422_not_a_500(stack, path, body):
+    headers = stack.auth()
+    if path == "/api/loans/extend":
+        headers = {**headers, **v(1)}
+
+    r = stack.client.post(path, json=body, headers=headers)
+
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "validation_failed"
+
+
+def test_date_arithmetic_that_leaves_the_calendar_is_422_not_a_500(stack):
+    """A loan already in the ledger with a date near the end of the calendar (an old import)."""
+    with stack.container.get_uow() as uow:
+        uow.loans.add(
+            _loan(("2026_05_201", "far borrower", "fg", "far depositor", None, 1, date(9999, 1, 1), date(9999, 12, 31), LoanStatus.ACTIVE))
+        )
+        uow.commit()
+    far = "2026_05_201"
+
+    one = stack.client.post(
+        "/api/loans/extend",
+        json={"reference_ids": [far], "extension_period": 3650},
+        headers={**stack.auth(), **v(1)},
+    )
+    many = extend(stack, [far, A], interest_rate="12", extension_period=3650)
+    patch = stack.client.patch(
+        f"/api/loans/{far}", json={"due_period": 999}, headers={**stack.auth(), **v(1)}
+    )
+
+    assert (one.status_code, many.status_code, patch.status_code) == (422, 422, 422)
+
+
+def test_extend_of_one_loan_says_so_when_a_paid_off_report_waits_for_it(stack):
+    """N6: the response agrees with GET."""
+    assert paid_off(stack, ref=A).status_code == 201
+
+    r = extend(stack, [A], v(1))
+
+    assert r.status_code == 200
+    assert r.json()["paidoff_pending"] is True
+    assert get(stack, A)["paidoff_pending"] is True
+    assert r.headers["etag"] == '"v2"'
+
+
+def test_a_loan_staged_without_the_write_lock_never_lowers_the_counter_below_a_deleted_id(
+    stack, monkeypatch
+):
+    """S3, the approval's path: `ApproveReport` stages a CREATE loan on its own unit of work, with
+    no write lock of its own. A DELETE that commits while it walks holds 004 in the counter; the
+    stage may not set the counter back below it."""
+    from loan_manager.infrastructure.repositories import sqlalchemy_meta_repo
+
+    _lagging_ledger(stack, {A, B, D})
+    reached, release = threading.Event(), threading.Event()
+    _pause_after(
+        monkeypatch,
+        sqlalchemy_meta_repo.SqlAlchemyLoanMetaRepository,
+        "get_last_order",
+        "stager",
+        reached,
+        release,
+        wait=3,
+    )
+
+    def stage_one() -> None:
+        with stack.container.get_uow() as uow:
+            _create_use_case(stack).stage(uow, LoanCreateDTO(**new_loan()))
+            uow.commit()
+
+    stager = threading.Thread(target=stage_one, name="stager")
+    stager.start()
+    assert reached.wait(10)
+    DeleteLoan(stack.container.get_uow).execute(D, 1, allow_pending=True)  # commits at once
+    release.set()
+    stager.join(30)
+
+    minted = str(_create_use_case(stack).execute(LoanCreateDTO(**new_loan())).reference_id)
+    assert minted != D and minted > D

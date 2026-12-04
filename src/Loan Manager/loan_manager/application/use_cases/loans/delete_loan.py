@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Callable
 
-from loan_manager.application.loan_errors import LoanInPendingReport, LoanNotFound
+from loan_manager.application.errors import StaleVersionError
+from loan_manager.application.loan_errors import LoanInPendingReport, LoanNotActive, LoanNotFound
+from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 
 
@@ -12,7 +14,11 @@ class DeleteLoan:
     The desktop's call (`execute(ref)`) refuses a loan that a pending report names. The API
     passes `expected_version` (If-Match: a stale version is `StaleVersionError`) and
     `allow_pending=True`: a loan in a pending report can still be deleted, and the approval
-    warns later (R4.3, R5.10).
+    warns later (R4.3, R5.10). The API also passes `refuse_archived=True` (Q50): an archived
+    (paid-off) loan is `LoanNotActive`, like every other write; the desktop never sees one.
+
+    The write lock is taken first, so a delete and a create (which walks the counter to find a
+    free id) never interleave.
 
     A deleted loan's reference id is never minted again (R4.1): the counter for its month is
     raised to at least the deleted loan's order, so a ledger whose counter lagged (an import
@@ -28,11 +34,19 @@ class DeleteLoan:
         expected_version: int | None = None,
         *,
         allow_pending: bool = False,
+        refuse_archived: bool = False,
     ) -> None:
         with self._uow_factory() as uow:
+            lock_for_write(uow)
             loan = uow.loans.get_by_reference_id(reference_id)
             if loan is None:
                 raise LoanNotFound(reference_id)
+
+            if expected_version is not None and loan.row_version != expected_version:
+                raise StaleVersionError(loan.row_version)  # a stale client is told so first
+
+            if refuse_archived and not loan.is_active:
+                raise LoanNotActive(reference_id)
 
             if not allow_pending and reference_id in uow.reports.get_pending_reference_ids():
                 raise LoanInPendingReport(reference_id)
@@ -52,6 +66,4 @@ def hold_reference_id(uow, reference_id: str) -> None:
     except ValueError:  # not a minted-style id: no counter to hold
         return
     key = ReferenceIdService.year_month_key(year, month)
-    last = uow.loan_meta.get_last_order(key)
-    if last is None or last < order:
-        uow.loan_meta.set_last_order(key, order)
+    uow.loan_meta.raise_last_order(key, order)  # only ever up: a stale read cannot lower it

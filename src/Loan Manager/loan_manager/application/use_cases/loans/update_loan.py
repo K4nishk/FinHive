@@ -3,11 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from dateutil.relativedelta import relativedelta
-
 from loan_manager.application.dtos.loan_dto import LoanUpdateDTO, LoanDTO
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.interfaces.clock import Clock, SystemClock
+from loan_manager.application.loan_dates import add_months
 from loan_manager.application.loan_errors import (
     DueDateMismatch,
     FutureDueDateRequired,
@@ -39,8 +38,8 @@ class UpdateLoan:
         `expected_version` (Q43): a stale one raises `StaleVersionError` and writes nothing.
         `strict` is the API's PATCH (R3.2, R3.6, R4.2); the desktop leaves it off and keeps its
         old behaviour. Strict refuses an archived loan, `Paidoff` as a requested status, `Active`
-        on a loan that would be overdue (no due date, or one that has passed), and a due period
-        that disagrees with the due date; a due period alone gives the due date.
+        unless the loan, as it will be after the edit, has a due date in the future (R3.6), and a
+        due period that disagrees with the due date; a due period alone gives the due date.
         """
         with self._uow_factory() as uow:
             loan = uow.loans.get_by_reference_id(reference_id)
@@ -118,7 +117,7 @@ class UpdateLoan:
         """R1.2 on an edit: due date = giving date + due period (months)."""
         if dto.due_period is None:
             return
-        derived = loan.giving_date + relativedelta(months=dto.due_period)
+        derived = add_months(loan.giving_date, dto.due_period)
         if dto.due_date is None:
             loan.due_date = derived
         elif dto.due_date != derived:
@@ -127,8 +126,10 @@ class UpdateLoan:
     def _check_status_change(self, loan: Loan, requested: LoanStatus) -> None:
         if requested == LoanStatus.PAIDOFF:
             raise StatusChangeRefused()
-        if requested == LoanStatus.ACTIVE:
-            # `loan` already holds the edited dates, so a due date in this same request counts.
-            computed = StatusEngine.compute(loan.giving_date, loan.due_date, self._clock.today())
-            if computed == LoanStatus.OVERDUE:
-                raise FutureDueDateRequired()
+        # Judged on the loan as it will be after this edit (`loan` holds the new dates). A future
+        # giving date must not hide a due date that is past or missing: the engine would say
+        # Pending, and the loan would be Active with nothing to be Active until.
+        if requested == LoanStatus.ACTIVE and (
+            loan.due_date is None or loan.due_date <= self._clock.today()
+        ):
+            raise FutureDueDateRequired()

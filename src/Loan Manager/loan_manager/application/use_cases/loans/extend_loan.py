@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable
-
-from dateutil.relativedelta import relativedelta
 
 from loan_manager.application.dtos.loan_dto import ExtendLoanDTO, LoanDTO
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
+from loan_manager.application.loan_dates import add_to_date
 from loan_manager.application.loan_errors import (
     LoanNotActive,
     LoanNotFound,
@@ -57,10 +56,7 @@ class ExtendLoan:
 
             if loan.due_date is not None:
                 new_giving_date = loan.due_date
-                if unit == ExtensionPeriodUnit.MONTHS:
-                    new_due_date = loan.due_date + relativedelta(months=dto.extension_period)
-                else:
-                    new_due_date = loan.due_date + timedelta(days=dto.extension_period)
+                new_due_date = add_to_date(loan.due_date, dto.extension_period, unit)
             else:
                 # No-due-date case
                 new_giving_date = today

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from dateutil.relativedelta import relativedelta
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -92,6 +93,18 @@ RupeeAmount = Annotated[StrictInt, Field(ge=0, le=10**12)]
 DuePeriodMonths = Annotated[StrictInt, Field(ge=1, le=999)]
 RatePercent = Annotated[Decimal, Field(ge=0, le=100, decimal_places=4)]
 BULK_LIMIT = 500  # reference ids in one bulk request
+# A date a person could mean. The cap keeps date arithmetic (a due period of 999 months, an
+# extension of 3650 months) far from the end of the calendar, where it would fail (N3).
+FIRST_DATE, LAST_DATE = date(1900, 1, 1), date(2200, 12, 31)
+
+
+def _within_calendar(value: date) -> date:
+    if not FIRST_DATE <= value <= LAST_DATE:
+        raise ValueError("the date is outside 1900 to 2200")
+    return value
+
+
+LoanDate = Annotated[date, AfterValidator(_within_calendar)]
 
 
 class _WriteBody(BaseModel):
@@ -108,9 +121,9 @@ class LoanCreateRequest(_WriteBody):
     depositor_name: LoanText
     depositor_group: LoanText | None = None
     amount: RupeeAmount
-    giving_date: date
+    giving_date: LoanDate
     due_period: DuePeriodMonths | None = None
-    due_date: date | None = None
+    due_date: LoanDate | None = None
 
     @field_validator("due_date")
     @classmethod
@@ -140,9 +153,9 @@ class LoanPatchRequest(_WriteBody):
     depositor_name: LoanText | None = None
     depositor_group: LoanText | None = None
     amount: RupeeAmount | None = None
-    giving_date: date | None = None
+    giving_date: LoanDate | None = None
     due_period: DuePeriodMonths | None = None
-    due_date: date | None = None
+    due_date: LoanDate | None = None
     status: LoanStatus | None = None
 
     @model_validator(mode="before")
@@ -179,7 +192,7 @@ class ExtendRequest(_WriteBody):
     reference_ids: list[ReferenceIdText] = Field(min_length=1, max_length=BULK_LIMIT)
     extension_period: Annotated[StrictInt, Field(ge=1, le=3650)]
     extension_period_unit: ExtensionPeriodUnit = ExtensionPeriodUnit.MONTHS
-    new_due_date: date | None = None
+    new_due_date: LoanDate | None = None
     interest_rate: RatePercent | None = Field(default=None, validate_default=True)
     commission_rate: RatePercent = Decimal("0")
     tds_flag: bool = False
@@ -207,7 +220,7 @@ class ExtendRequest(_WriteBody):
 
 
 class PaidOffRequest(_WriteBody):
-    paidoff_date: date
+    paidoff_date: LoanDate
     interest_rate: RatePercent
     commission_rate: RatePercent = Decimal("0")
     tds_flag: bool = False

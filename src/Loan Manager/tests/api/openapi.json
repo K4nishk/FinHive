@@ -672,7 +672,7 @@
           "loans"
         ],
         "summary": "Bulk Delete Loans",
-        "description": "Delete several loans: nothing is deleted yet, a report waits for the owner (Q33).",
+        "description": "Delete several loans: nothing is deleted yet, a report waits for the owner (Q33). An\narchived loan cannot be named (409).",
         "operationId": "bulk_delete_loans_api_loans_bulk_delete_post",
         "parameters": [
           {
@@ -753,6 +753,16 @@
           },
           "404": {
             "description": "No loan with this reference id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A loan is archived (paid off)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1155,7 +1165,7 @@
           "loans"
         ],
         "summary": "Delete Loan",
-        "description": "Delete one loan (R4.3, Q44). A loan in a pending report can still be deleted; the\napproval warns later (R5.10). Deleting several loans: `POST /api/loans/bulk-delete`.",
+        "description": "Delete one loan (R4.3, Q44). A loan in a pending report can still be deleted; the\napproval warns later (R5.10). An archived loan is refused (409 `loan_not_active`).\nDeleting several loans: `POST /api/loans/bulk-delete`.",
         "operationId": "delete_loan_api_loans__reference_id__delete",
         "parameters": [
           {

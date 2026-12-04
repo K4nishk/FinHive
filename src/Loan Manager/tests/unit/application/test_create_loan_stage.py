@@ -41,6 +41,11 @@ class _SpyLoanMetaRepo:
         self.set_calls.append((year_month, order))
         self.last_order = order
 
+    def raise_last_order(self, year_month, order):
+        # The stage only ever raises the counter; the spy records it as a counter write.
+        if self.last_order is None or order > self.last_order:
+            self.set_last_order(year_month, order)
+
 
 class _SpyLoanRepo:
     def __init__(self) -> None:

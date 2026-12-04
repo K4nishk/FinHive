@@ -299,7 +299,7 @@ class ImportLoans:
         while uow.loans.get_by_reference_id(str(ref_id)) is not None:
             order += 1
             ref_id = ReferenceId.build(today.year, today.month, order)
-        uow.loan_meta.set_last_order(key, order)
+        uow.loan_meta.raise_last_order(key, order)
         return str(ref_id)
 
     def _advance_counter(self, uow, ref_id: str) -> None:
@@ -307,9 +307,7 @@ class ImportLoans:
         minted id in that month starts after it."""
         year, month, order = self._ref_id_service.parse(ref_id)
         key = self._ref_id_service.year_month_key(year, month)
-        last = uow.loan_meta.get_last_order(key)
-        if last is None or order > last:
-            uow.loan_meta.set_last_order(key, order)
+        uow.loan_meta.raise_last_order(key, order)
 
     @staticmethod
     def _loan(values: dict, ref_id: str, existing, today: date, now: datetime) -> Loan:

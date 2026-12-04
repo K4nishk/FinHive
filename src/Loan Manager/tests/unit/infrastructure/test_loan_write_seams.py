@@ -38,7 +38,12 @@ from loan_manager.domain.value_objects.status import (
     ExtensionPeriodUnit,
     LoanStatus,
 )
-from loan_manager.infrastructure.database.models import Base, LoanMetaModel, LoanModel
+from loan_manager.infrastructure.database.models import (
+    Base,
+    LoanMetaModel,
+    LoanModel,
+    ReportMetaModel,
+)
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.database.versioning import compare_and_delete
@@ -409,3 +414,252 @@ def test_a_bulk_extend_proposal_refuses_a_loan_with_no_due_date_and_writes_no_re
 
     with uow_factory() as uow:
         assert uow.reports.get_all_pending() == []
+
+
+# ---- review of 201119a ------------------------------------------------------------------------
+
+
+def test_the_hold_raises_a_counter_that_is_behind_but_not_empty(factory, uow_factory):
+    """N1: the month's counter lags (2) and the ledger runs ahead of it (3 to 5). Deleting the
+    last loan holds its order, so the id is not minted again."""
+    with uow_factory() as uow:
+        uow.loan_meta.set_last_order("2026_03", 2)
+        uow.commit()
+    seed(uow_factory, _loan("2026_03_003"), _loan("2026_03_004"), _loan("2026_03_005"))
+
+    DeleteLoan(uow_factory).execute("2026_03_005")
+
+    assert counter(factory) == 5
+
+
+def test_the_counter_only_ever_goes_up(factory, uow_factory):
+    """S3: `raise_last_order` makes a missing counter, raises a lower one and leaves a higher
+    or an equal one alone."""
+    with uow_factory() as uow:
+        uow.loan_meta.raise_last_order("2026_03", 4)
+        uow.commit()
+    assert counter(factory) == 4
+
+    for order, expected in ((3, 4), (4, 4), (9, 9)):
+        with uow_factory() as uow:
+            uow.loan_meta.raise_last_order("2026_03", order)
+            uow.commit()
+        assert counter(factory) == expected
+
+
+def _racing_delete(uow_factory):
+    """Units of work that lose a race to a DELETE: right after the loan is read, a rival
+    deletes it. The use case's version check passes; the write finds the row gone."""
+
+    def make():
+        uow = uow_factory()
+        real_read = uow.loans.get_by_reference_id
+
+        def read(ref):
+            loan = real_read(ref)
+            with uow_factory() as rival:
+                rival.loans.delete(ref)
+                rival.commit()
+            return loan
+
+        uow.loans.get_by_reference_id = read
+        return uow
+
+    return make
+
+
+def test_an_edit_that_loses_a_race_to_a_delete_is_a_stale_version_naming_zero(
+    factory, uow_factory
+):
+    """S5: the PATCH finds its loan gone at the write. With a version named that is a conflict
+    (current version 0), the same answer a DELETE gives, not `LoanNotFoundError`."""
+    seed(uow_factory, _loan())
+
+    with pytest.raises(StaleVersionError) as stale:
+        UpdateLoan(_racing_delete(uow_factory), FixedClock(TODAY)).execute(
+            REF, LoanUpdateDTO(amount=5), 1, strict=True
+        )
+
+    assert stale.value.current_version == 0
+    assert stored_refs(factory) == []
+
+
+def test_an_extend_that_loses_a_race_to_a_delete_is_a_stale_version_naming_zero(
+    factory, uow_factory
+):
+    seed(uow_factory, _loan())
+
+    with pytest.raises(StaleVersionError) as stale:
+        ExtendLoan(_racing_delete(uow_factory), EventBus(), FixedClock(TODAY)).execute(
+            REF, ExtendLoanDTO(extension_period=1), 1
+        )
+
+    assert stale.value.current_version == 0
+
+
+def test_an_unversioned_edit_that_loses_a_race_to_a_delete_is_still_loan_not_found(
+    uow_factory,
+):
+    """The desktop names no version: its old 'changed or removed' answer is unchanged."""
+    from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
+
+    seed(uow_factory, _loan())
+
+    with pytest.raises(LoanNotFoundError):
+        UpdateLoan(_racing_delete(uow_factory), FixedClock(TODAY)).execute(
+            REF, LoanUpdateDTO(amount=5)
+        )
+
+
+def test_the_desktops_delete_still_takes_an_archived_loan(factory, uow_factory):
+    """S4 (Q50): only the API refuses an archived loan; the desktop's call is as before."""
+    seed(uow_factory, _loan(active=False, status=LoanStatus.PAIDOFF))
+
+    DeleteLoan(uow_factory).execute(REF)
+
+    assert stored_refs(factory) == []
+
+
+def test_a_delete_refusing_archived_loans_refuses_one_and_removes_nothing(factory, uow_factory):
+    seed(uow_factory, _loan(active=False, status=LoanStatus.PAIDOFF))
+
+    with pytest.raises(LoanNotActive):
+        DeleteLoan(uow_factory).execute(REF, 1, allow_pending=True, refuse_archived=True)
+
+    assert stored_refs(factory) == [REF]
+
+
+def test_a_deletion_proposal_refusing_archived_loans_writes_no_report(uow_factory):
+    seed(uow_factory, _loan(), _loan(ref="2026_03_008", active=False, status=LoanStatus.PAIDOFF))
+
+    with pytest.raises(LoanNotActive):
+        ProposeLoanDeletion(uow_factory, EventBus()).execute(
+            [REF, "2026_03_008"], refuse_archived=True
+        )
+
+    with uow_factory() as uow:
+        assert uow.reports.get_all_pending() == []
+
+
+def _bypass_pending_check(uow_factory, ref=REF):
+    """A second paid-off report for `ref`, made the way the old API could (two requests at once)."""
+    from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportRecordDTO
+    from loan_manager.application.use_cases.reports.generate_report import GenerateReport
+    from loan_manager.domain.value_objects.status import ReportActor
+
+    rec = ReportRecordDTO(
+        id=None, report_id="", reference_id=ref, borrower_name="borrower",
+        depositor_name="depositor", depositor_group="dg1", amount=120000,
+        giving_date=date(2026, 3, 1), due_date=date(2026, 9, 1), extension_period=-10,
+        extension_period_unit=ExtensionPeriodUnit.DAYS, interest_rate=Decimal("12"),
+        commission_rate=Decimal("0"), tds_flag=False, interest_amount=Decimal("1"),
+        commission_amount=Decimal("0"), tds_amount=Decimal("0"), chq_amount=Decimal("1"),
+        post_extension_giving_date=None, post_extension_due_date=None,
+        paidoff_date=date(2026, 8, 22),
+    )  # fmt: skip
+    return GenerateReport(uow_factory, EventBus()).execute(
+        GenerateReportDTO(mode=CalculationMode.PAIDOFF, records=[rec], actor=ReportActor.FORM)
+    )
+
+
+def test_approving_a_second_paid_off_report_for_an_archived_loan_writes_no_second_history_row(
+    factory, uow_factory
+):
+    """S1: even when two paid-off reports name one loan, the loan is archived once."""
+    from loan_manager.application.use_cases.reports.approve_report import ApproveReport
+    from loan_manager.infrastructure.database.models import LoanHistoryModel
+    from loan_manager.infrastructure.recovery.backup_service import BackupService
+    from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+
+    seed(uow_factory, _loan())
+    first = _bypass_pending_check(uow_factory)
+    second = _bypass_pending_check(uow_factory)
+    recovery, backup = RecoveryService(), BackupService()
+    recovery.write = lambda op, data: None
+    recovery.clear = lambda: None
+    backup.create_backup = lambda: None
+    approve = ApproveReport(uow_factory, recovery, backup, EventBus(), clock=FixedClock(TODAY))
+
+    approve.execute(first.report_id, force=True)
+    approve.execute(second.report_id, force=True)
+
+    with factory() as session:
+        rows = session.query(LoanHistoryModel).filter_by(reference_id=REF).count()
+    assert rows == 1
+
+
+def test_a_report_id_that_collides_is_retried_with_the_next_one(factory, uow_factory):
+    """S1 (Postgres path): a report id minted from a stale counter is a unique violation; the
+    request tries again from a fresh unit of work and takes the next id."""
+    from loan_manager.application.dtos.report_dto import GenerateReportDTO
+    from loan_manager.application.use_cases.reports.generate_report import GenerateReport
+    from loan_manager.domain.value_objects.status import ReportActor
+
+    seed(uow_factory, _loan())
+    taken = _bypass_pending_check(uow_factory)  # report 001 of today, counter set to 1
+    with factory() as session:  # the counter lags: another writer's commit is not seen yet
+        session.query(ReportMetaModel).delete()
+        session.commit()
+    rec = taken.records[0]
+
+    out = GenerateReport(uow_factory, EventBus()).execute(
+        GenerateReportDTO(
+            mode=CalculationMode.PAIDOFF, records=[rec], actor=ReportActor.FORM
+        )
+    )
+
+    assert out.report_id != taken.report_id and out.report_id > taken.report_id
+
+
+def test_two_paid_offs_for_one_loan_at_once_make_one_report(factory, uow_factory):
+    """S1: the pending check and the report id run under the write lock. Request 1 is held
+    after its check; request 2 starts. Request 2 must wait for request 1 and then be refused."""
+    import threading
+
+    from loan_manager.application.loan_errors import PaidoffAlreadyPending
+    from loan_manager.infrastructure.repositories import sqlalchemy_report_repo as report_repo
+
+    seed(uow_factory, _loan())
+    real = report_repo.SqlAlchemyReportRepository.get_all_pending
+    reached, release = threading.Event(), threading.Event()
+
+    def pending_then_wait(self):
+        out = real(self)
+        if threading.current_thread().name == "first" and not reached.is_set():
+            reached.set()
+            release.wait(10)
+        return out
+
+    report_repo.SqlAlchemyReportRepository.get_all_pending = pending_then_wait
+    results: dict[str, object] = {}
+
+    def run(name):
+        try:
+            MarkPaidOff(uow_factory, EventBus()).execute(
+                REF,
+                PaidOffRequestDTO(
+                    paidoff_date=date(2026, 8, 22),
+                    interest_rate=Decimal("12"),
+                    commission_rate=Decimal("0"),
+                ),
+            )
+            results[name] = "made"
+        except PaidoffAlreadyPending:
+            results[name] = "refused"
+
+    try:
+        first = threading.Thread(target=run, args=("first",), name="first")
+        second = threading.Thread(target=run, args=("second",), name="second")
+        first.start()
+        assert reached.wait(10)
+        second.start()
+        second.join(0.5)  # unlocked, the second finishes here and makes a duplicate report
+        release.set()
+        first.join(20)
+        second.join(20)
+    finally:
+        report_repo.SqlAlchemyReportRepository.get_all_pending = real
+
+    assert results == {"first": "made", "second": "refused"}
+    with uow_factory() as uow:
+        assert len(uow.reports.get_all_pending()) == 1

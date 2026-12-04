@@ -192,7 +192,7 @@ class ApproveReport:
                     if rec.reference_id in deleted:
                         continue  # Skip missing loans
                     loan = uow.loans.get_by_reference_id(rec.reference_id)
-                    if loan:
+                    if loan and loan.is_active:  # an archived loan is not archived twice
                         uow.history.archive(loan, rec.paidoff_date)
                         uow.loans.set_inactive(rec.reference_id)
             elif report.report_mode == CalculationMode.UPDATE:

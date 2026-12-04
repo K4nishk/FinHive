@@ -93,6 +93,15 @@ class DueDateMismatch(LoanWriteRefused):
         super().__init__("The due date is not the giving date plus the due period")
 
 
+class DateOutOfRange(LoanWriteRefused):
+    """A new date would leave the calendar (a loan near year 9999 and a long period)."""
+
+    code = "date_out_of_range"
+
+    def __init__(self) -> None:
+        super().__init__("That period takes the date out of the calendar")
+
+
 class NoDueDateToExtend(LoanWriteRefused):
     """A bulk extend moves every loan's own due date, so each needs one. (A single extend of an
     undated loan names its new due date.) Nothing is dropped silently: the whole request fails."""

@@ -82,6 +82,11 @@ _LIST_ERRORS = {
 }
 _NOT_FOUND = {404: {"model": Problem, "description": "No loan with this reference id"}}
 
+# Q50 (accepted 2026-12-04): DELETE and bulk delete refuse an archived (paid-off) loan, 409
+# `loan_not_active`, as every other write does. The desktop's own delete is a different call and
+# is unchanged. This is the ONE switch: False lets the API delete an archived loan again.
+REFUSE_ARCHIVED_DELETES = True
+
 LimitQuery = Annotated[int, Query(ge=1, le=500)]
 CursorQuery = Annotated[str | None, Query(max_length=512)]
 
@@ -272,6 +277,16 @@ def _with_etag(dto: LoanDTO, response: Response) -> LoanDetail:
     return LoanDetail(**dto.model_dump(exclude={"id"}), paidoff_pending=False)
 
 
+def _read_back(container, saved: LoanDTO, response: Response) -> LoanDetail:
+    """The edit is committed; read the loan back so `paidoff_pending` is the current answer (as
+    `GET` gives it), not a guess."""
+    detail = GetLoan(container.get_uow).execute(saved.reference_id)
+    if detail is None:  # deleted by someone else in the instant between the two calls
+        return _with_etag(saved, response)
+    response.headers["ETag"] = etag_for(detail.row_version)
+    return LoanDetail(**detail.model_dump(exclude={"id"}))
+
+
 @router.post(
     "",
     response_model=LoanDetail,
@@ -312,13 +327,19 @@ def create_loan(
     "/bulk-delete",
     response_model=PendingApproval,
     status_code=202,
-    responses={**_ERRORS, **ACCEPTED_RESPONSES, 404: _REFUSED[404]},
+    responses={
+        **_ERRORS,
+        **ACCEPTED_RESPONSES,
+        404: _REFUSED[404],
+        409: {"model": Problem, "description": "A loan is archived (paid off)"},
+    },
 )
 def bulk_delete_loans(principal: BookkeeperDep, body: BulkDeleteRequest, container: ContainerDep):
-    """Delete several loans: nothing is deleted yet, a report waits for the owner (Q33)."""
+    """Delete several loans: nothing is deleted yet, a report waits for the owner (Q33). An
+    archived loan cannot be named (409)."""
     try:
         report = ProposeLoanDeletion(container.get_uow, container.event_bus).execute(
-            body.reference_ids
+            body.reference_ids, refuse_archived=REFUSE_ARCHIVED_DELETES
         )
     except LoanWriteRefused as exc:
         return _refused(exc)
@@ -362,7 +383,7 @@ def extend_loans(
                 version,
                 strict=True,
             )
-            return _with_etag(extended, response)
+            return _read_back(container, extended, response)
         report = ProposeBulkExtend(container.get_uow, container.event_bus).execute(
             body.reference_ids,
             extension_period=body.extension_period,
@@ -432,12 +453,7 @@ def patch_loan(
         )
     except LoanWriteRefused as exc:
         return _refused(exc)
-    # The edit is committed; read the detail back so `paidoff_pending` is the current answer.
-    detail = GetLoan(container.get_uow).execute(reference_id)
-    if detail is None:  # deleted by someone else in the instant between the two calls
-        return _with_etag(saved, response)
-    response.headers["ETag"] = etag_for(detail.row_version)
-    return LoanDetail(**detail.model_dump(exclude={"id"}))
+    return _read_back(container, saved, response)
 
 
 @router.delete(
@@ -453,9 +469,15 @@ def delete_loan(
     container: ContainerDep,
 ) -> Response:
     """Delete one loan (R4.3, Q44). A loan in a pending report can still be deleted; the
-    approval warns later (R5.10). Deleting several loans: `POST /api/loans/bulk-delete`."""
+    approval warns later (R5.10). An archived loan is refused (409 `loan_not_active`).
+    Deleting several loans: `POST /api/loans/bulk-delete`."""
     try:
-        DeleteLoan(container.get_uow).execute(reference_id, version, allow_pending=True)
+        DeleteLoan(container.get_uow).execute(
+            reference_id,
+            version,
+            allow_pending=True,
+            refuse_archived=REFUSE_ARCHIVED_DELETES,
+        )
     except LoanWriteRefused as exc:
         return _refused(exc)
     return Response(status_code=204)
