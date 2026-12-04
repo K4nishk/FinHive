@@ -47,7 +47,7 @@ from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 
-GROUNDING_VERSION = "1"
+GROUNDING_VERSION = "2"  # 2: a day and month with no year is a date (Q42)
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
@@ -95,12 +95,33 @@ _REF_ID_RE = re.compile(r"(?<![\w])\d{4}_\d{2}_\d+(?![\w])")
 _ISO_DATE_RE = re.compile(r"(?<![\w])(\d{4})-(\d{2})-(\d{2})(?![\w])")
 _DMY_DATE_RE = re.compile(r"(?<![\w.,/-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?![\w])")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-_LONG_DATE_RE = re.compile(
-    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?\s+"
+_MONTH_SRC = (
     r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?,?\s+(\d{4})(?![\w])",
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_LONG_DATE_RE = re.compile(
+    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?\s+" + _MONTH_SRC + r"\.?,?\s+(\d{4})(?![\w])",
     re.IGNORECASE,
 )
+# "July 1, 2026": month first, with a year. Matched before the no-year forms so a year is
+# never dropped (a full date keeps the exact-date rule) and its day is never read as a count.
+_MONTH_FIRST_DATE_RE = re.compile(
+    r"(?<![\w])" + _MONTH_SRC + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\w])",
+    re.IGNORECASE,
+)
+# A day and month with NO year ("1 July", "1st of July", "July 1", "Jul 1st"): a DATE fact
+# whose value is "--MM-DD" (ISO 8601's year-less form). Matched after every dated form and
+# before the count pass, so its digits are never read as a count (Q42).
+_DAY_MONTH_RE = re.compile(
+    r"(?<![\w.,/-])(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH_SRC + r"(?![\w])",
+    re.IGNORECASE,
+)
+_MONTH_DAY_RE = re.compile(
+    r"(?<![\w])" + _MONTH_SRC + r"(?![\w])\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?![\w%]|[.,]\d)",
+    re.IGNORECASE,
+)
+_PARTIAL = "--"  # a year-less DATE fact reads "--07-01"
+_LEAP_YEAR = 2000  # a day and month is valid when SOME year has it: 29 February is
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -121,9 +142,31 @@ def _date_fact(year: str, month: int, day: str, raw: str) -> Fact:
         return Fact(FactKind.DATE, _INVALID + raw)
 
 
+def _month_number(word: str) -> int:
+    return _MONTHS.index(word[:3].lower()) + 1
+
+
+def _partial_date_fact(month_word: str, day: str, raw: str) -> Fact | None:
+    """The "--MM-DD" fact for a day and month with no year, an invalid one when no year
+    has that day ("31 June"), or None for the verb "may" (a lowercase "may" is a word,
+    not a month, unless a year follows it)."""
+    if month_word == "may":
+        return None
+    month = _month_number(month_word)
+    try:
+        date(_LEAP_YEAR, month, int(day))
+    except ValueError:
+        return Fact(FactKind.DATE, _INVALID + raw)
+    return Fact(FactKind.DATE, f"{_PARTIAL}{month:02d}-{int(day):02d}")
+
+
 def _blank(rx: re.Pattern[str], text: str, on_match: Any) -> str:
+    """Blank every span `on_match` consumed; a callback that returns False leaves its
+    span for the passes that follow."""
+
     def repl(m: re.Match[str]) -> str:
-        on_match(m)
+        if on_match(m) is False:
+            return m.group()
         return " " * len(m.group())
 
     return rx.sub(repl, text)
@@ -154,9 +197,25 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
     text = _blank(
         _LONG_DATE_RE, text,
         lambda m: facts.append(
-            _date_fact(m[3], _MONTHS.index(m[2][:3].lower()) + 1, m[1], m.group())
+            _date_fact(m[3], _month_number(m[2]), m[1], m.group())
         ),
     )
+    text = _blank(
+        _MONTH_FIRST_DATE_RE, text,
+        lambda m: facts.append(
+            _date_fact(m[3], _month_number(m[1]), m[2], m.group())
+        ),
+    )
+
+    def partial(month_word: str, day: str, m: re.Match[str]) -> bool:
+        fact = _partial_date_fact(month_word, day, m.group())
+        if fact is None:
+            return False
+        facts.append(fact)
+        return True
+
+    text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[2], m[1], m))
+    text = _blank(_MONTH_DAY_RE, text, lambda m: partial(m[1], m[2], m))
 
     leak = MONEY_RE.search(text) is not None
     text = MONEY_RE.sub(lambda m: " " * len(m.group()), text)
@@ -194,10 +253,16 @@ def _leaves(node: Any) -> Iterable[Any]:
         yield node
 
 
+def _is_full_date(value: str) -> bool:
+    return not value.startswith((_INVALID, _PARTIAL))
+
+
 def context_facts(context: Iterable[Any]) -> frozenset[Fact]:
     """Every fact in the tool context, over every string leaf. int/Decimal
     leaves and pure-numeric strings are COUNTs. COUNT and RATE are compared by
-    numeric value, so a numeric fact is stored under both kinds."""
+    numeric value, so a numeric fact is stored under both kinds. A DATE is also
+    stored as its day and month alone ("--07-01"), which is what a year-less date
+    in an answer is checked against."""
     out: set[Fact] = set()
     for leaf in _leaves(list(context)):
         if isinstance(leaf, bool) or leaf is None:
@@ -211,6 +276,9 @@ def context_facts(context: Iterable[Any]) -> frozenset[Fact]:
                 out.update(_scan(leaf)[0])
     for fact in [f for f in out if f.kind in _NUMERIC_KINDS]:
         out.update(Fact(k, fact.value) for k in _NUMERIC_KINDS)
+    # A date with a year also supports the same day and month in any year (Q42).
+    for fact in [f for f in out if f.kind is FactKind.DATE and _is_full_date(f.value)]:
+        out.add(Fact(FactKind.DATE, _PARTIAL + fact.value[5:]))
     return frozenset(out)
 
 
@@ -226,7 +294,9 @@ class Faithfulness:
 
 def faithfulness_proxy(raw_answer: str, context: Iterable[Any]) -> Faithfulness:
     """Supported facts / facts in `raw_answer`. An invalid date is never
-    supported, whatever the context says."""
+    supported, whatever the context says. A day and month with no year is
+    supported by a context date with that day and month in any year; a date
+    with a year only by that exact date."""
     facts, leak = _scan(raw_answer)
     unique = tuple(dict.fromkeys(facts))
     ctx = context_facts(context)

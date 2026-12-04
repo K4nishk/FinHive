@@ -96,6 +96,113 @@ def test_date_supported_across_formats() -> None:
     assert f.ratio == Ratio(1, 1)
 
 
+# --- a day and month with no year (Q42) -------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "from 1 July", "from 1st July", "from July 1", "from Jul 1", "from July 1st",
+    "from 01 July", "from 1 Jul.", "from 1st of July", "from JULY 1",
+])
+def test_day_and_month_without_a_year_is_one_date_fact_not_a_count(text) -> None:
+    assert _kinds(text) == [("date", "--07-01")]
+
+
+def test_day_and_month_without_a_year_reads_each_month() -> None:
+    assert _kinds("on 30 September") == [("date", "--09-30")]
+    assert _kinds("on 30 sept") == [("date", "--09-30")]
+    assert _kinds("on Dec 25") == [("date", "--12-25")]
+    assert _kinds("on 29 February") == [("date", "--02-29")]
+
+
+def test_g_ctx_02_answer_is_supported_by_the_period_bounds_of_that_day() -> None:
+    from datetime import date as d
+
+    from loan_manager.application.agent.tools.read_context import period_bounds
+
+    answer = "We are in Q2 of FY2026-27 (1 July to 30 September 2026)."
+    f = g.faithfulness_proxy(answer, [period_bounds(d(2026, 9, 25)), "which quarter are we in?"])
+    assert f.unsupported == ()
+    assert f.ratio == Ratio(f.ratio.total, f.ratio.total) and f.ratio.total >= 2
+
+
+def test_day_and_month_is_supported_by_the_question_or_a_tool_result_in_any_year() -> None:
+    assert g.faithfulness_proxy("from 1 July", [{"d": "2025-07-01"}]).unsupported == ()
+    assert g.faithfulness_proxy("from 1 July", ["when did 1st July start?"]).unsupported == ()
+    assert g.faithfulness_proxy("from July 1", [{"note": "due 1 July"}]).unsupported == ()
+    assert g.faithfulness_proxy("from 1 July", [{"d": "01/07/2024"}]).unsupported == ()
+
+
+def test_day_and_month_with_no_matching_date_in_the_context_is_unsupported() -> None:
+    f = g.faithfulness_proxy("from 1 July", [{"d": "2026-07-02", "n": 1}, "which quarter?"])
+    assert f.unsupported == (Fact(FactKind.DATE, "--07-01"),)
+    assert f.ratio == Ratio(0, 1)
+    # The day is not a count either: a context count of 1 does not stand in for it.
+    assert g.faithfulness_proxy("from 1 July", [{"count": 1}]).ratio == Ratio(0, 1)
+    # Same day, different month.
+    assert g.faithfulness_proxy("from 1 July", [{"d": "2026-08-01"}]).ratio == Ratio(0, 1)
+
+
+@pytest.mark.parametrize("text", ["on 31 June", "on June 31", "on 30 February", "on Feb 30"])
+def test_an_impossible_day_and_month_is_never_supported(text) -> None:
+    f = g.faithfulness_proxy(
+        text, [{"d": "2026-06-30", "e": "31 June", "f": "2026-02-28", "h": "30 February"}]
+    )
+    assert f.ratio == Ratio(0, 1)
+    assert [u.kind for u in f.unsupported] == [FactKind.DATE]
+    assert f.unsupported[0].value.startswith("invalid:")
+
+
+def test_29_february_is_possible_because_a_leap_year_has_one() -> None:
+    assert g.faithfulness_proxy("on 29 February", [{"d": "2024-02-29"}]).unsupported == ()
+
+
+def test_a_full_date_with_a_year_keeps_the_exact_rule() -> None:
+    assert g.faithfulness_proxy("on 1 July 2026", [{"d": "2025-07-01"}]).ratio == Ratio(0, 1)
+    assert g.faithfulness_proxy("on 1 July 2026", [{"d": "2026-07-01"}]).ratio == Ratio(1, 1)
+    # The same holds month first: the year is not dropped and the day is not a count.
+    assert _kinds("on July 1, 2026") == [("date", "2026-07-01")]
+    assert _kinds("on Jul 1st 2026") == [("date", "2026-07-01")]
+    assert g.faithfulness_proxy("on July 1, 2026", [{"d": "2025-07-01"}]).ratio == Ratio(0, 1)
+    assert g.faithfulness_proxy("on July 1, 2026", [{"d": "2026-07-01"}]).ratio == Ratio(1, 1)
+    assert _kinds("on 31 June 2026") == [("date", "invalid:31 June 2026")]
+
+
+def test_a_number_the_model_works_out_itself_stays_unsupported() -> None:
+    f = g.faithfulness_proxy(
+        "5 days left in the quarter, which ends on 30 September",
+        [{"quarter_end": "2026-09-30", "today": "2026-09-25"}],
+    )
+    assert f.unsupported == (Fact(FactKind.COUNT, "5"),)
+    assert _kinds("5 days left") == [("count", "5")]
+
+
+def test_the_verb_may_is_not_a_month_but_a_capital_May_is() -> None:
+    assert _kinds("5 may be overdue") == [("count", "5")]
+    assert _kinds("it may 5 times") == [("count", "5")]
+    assert _kinds("due 5 May") == [("date", "--05-05")]
+    assert _kinds("due May 5") == [("date", "--05-05")]
+
+
+def test_a_month_word_inside_a_longer_word_is_not_a_month() -> None:
+    assert _kinds("2 markets and 3 decreases and 4 mayors") == [
+        ("count", "2"), ("count", "3"), ("count", "4"),
+    ]
+
+
+def test_day_and_month_does_not_swallow_money_ids_or_counts() -> None:
+    assert sorted(_kinds("3 loans from 1 July at 12%")) == [
+        ("count", "3"), ("date", "--07-01"), ("rate", "12"),
+    ]
+    assert g.raw_money_leak("from 1 July") is False
+    assert _kinds("2026_07_001 from 1 July") == [("ref_id", "2026_07_001"), ("date", "--07-01")]
+
+
+def test_a_day_and_month_in_the_context_is_found_inside_a_longer_string() -> None:
+    ctx = g.context_facts([{"note": "the quarter began on 1 July and ends 30 Sep"}])
+    assert Fact(FactKind.DATE, "--07-01") in ctx and Fact(FactKind.DATE, "--09-30") in ctx
+    iso = g.context_facts([{"d": "2026-07-01"}])
+    assert Fact(FactKind.DATE, "2026-07-01") in iso and Fact(FactKind.DATE, "--07-01") in iso
+
+
 # --- reference ids ----------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["2026_09_001.", "(2026_09_001)", "ids: 2026_09_001, x"])
@@ -310,7 +417,7 @@ def test_production_scores_shape_and_string_scores() -> None:
     scores = g.production_scores(
         events, [_completion("3 loans, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
     assert scores == {
-        "grounding_version": "1", "faithfulness_proxy": "0.6000", "facts_total": 5,
+        "grounding_version": "2", "faithfulness_proxy": "0.6000", "facts_total": 5,
         "facts_unsupported": 2, "unsupported_kinds": ["rate", "ref_id"],
         "raw_money_leak": False, "context_precision_proxy": None, "trace_relevancy_proxy": None,
     }

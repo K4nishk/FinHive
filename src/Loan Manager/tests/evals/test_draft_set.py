@@ -421,14 +421,41 @@ def _scripted(final_text, finish_reason="stop"):
     return Scripted()
 
 
-def test_a_day_and_month_without_a_year_ends_the_turn_and_the_reply_is_kept():
+def test_a_day_and_month_the_context_holds_passes_the_ground_step():
+    """Q42: g-ctx-02's answer was rejected because "1 July" was read as a count with no
+    source. The tool result holds the quarter start (2026-07-01), so it is a supported date."""
     text = "We are in Q2 of FY2026-27 (1 July to 30 September 2026)."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "answered"
+    assert record.model_reply is None
+
+
+def test_a_day_and_month_no_context_date_holds_ends_the_turn_and_the_reply_is_kept():
+    text = "We are in Q2 of FY2026-27 (1 June to 30 September 2026)."
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
     assert record.turn_outcome == "incomplete_answer"
     assert record.model_reply == {
         "content": text,
         "finish_reason": "stop",
-        "unsupported": ["count 1"],
+        "unsupported": ["date --06-01"],
+    }
+
+
+def test_an_impossible_day_and_month_ends_the_turn():
+    text = "We are in Q2 of FY2026-27 (1 July to 31 June)."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == ["date invalid:31 June"]
+
+
+def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept():
+    text = "Q2 of FY2026-27, with 5 days left in the quarter."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply == {
+        "content": text,
+        "finish_reason": "stop",
+        "unsupported": ["count 5"],
     }
 
 
@@ -442,9 +469,9 @@ def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
 def test_an_answered_turn_keeps_no_extra_reply_and_the_recording_round_trips(tmp_path):
     ok = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q2 of FY2026-27."))
     assert ok.turn_outcome == "answered" and ok.model_reply is None
-    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 (1 July to 30 September 2026)."))
+    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 days left."))
     path = tmp_path / "part.json"
     ds.write_recording(path, {"model": "m", "settings": {}}, {"g-ctx-02": bad, "g-ctx-01": ok})
     saved = json.loads(path.read_text())["answers"]
     assert "model_reply" not in saved["g-ctx-01"]
-    assert saved["g-ctx-02"]["model_reply"]["unsupported"] == ["count 1"]
+    assert saved["g-ctx-02"]["model_reply"]["unsupported"] == ["count 5"]

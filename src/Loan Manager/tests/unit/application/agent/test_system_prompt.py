@@ -37,7 +37,7 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "5c83cfe6e59d"
+    assert PROMPT_VERSION == "aaa4b1674bb2"
 
 
 def test_prompt_states_the_loan_only_scope_and_change_on_request_rules() -> None:
@@ -100,6 +100,19 @@ def test_prompt_pins_the_amount_token_rule() -> None:
 def test_prompt_pins_the_q_confirm_and_n_ordinary_word_rules() -> None:
     assert "call resolve_entity with the text Qnnn and ask the user to confirm" in SYSTEM_PROMPT
     assert "Treat it as an ordinary word unless it is clearly a new person's name" in SYSTEM_PROMPT
+
+
+def test_prompt_asks_every_answer_to_name_its_subject_and_add_nothing_unasked() -> None:
+    """Q39 and Q41: a thumbs up or down is given on the answer alone, so the answer says
+    what it is about. Pins the wording; whether a model obeys it is the live set's job."""
+    assert "Name what the answer is about next to its figures" in SYSTEM_PROMPT
+    assert "the loan's reference id" in SYSTEM_PROMPT
+    assert "the borrower, depositor or group as the token you were given (Bnnn, Dnnn or Gnnn)" \
+        in SYSTEM_PROMPT
+    assert "the period, with its dates, when the question is about one" in SYSTEM_PROMPT
+    # Eval fix #117 dropped unasked counts: naming the subject must not invite new facts.
+    assert "Take each from the question or a tool result" in SYSTEM_PROMPT
+    assert "add no fact the question did not ask for" in SYSTEM_PROMPT
 
 
 def test_prompt_pins_the_untrusted_delimiter_and_the_step_cap() -> None:
