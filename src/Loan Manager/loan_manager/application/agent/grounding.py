@@ -100,28 +100,43 @@ _MONTH_SRC = (
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 )
 _LONG_DATE_RE = re.compile(
-    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?\s+" + _MONTH_SRC + r"\.?,?\s+(\d{4})(?![\w])",
+    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH_SRC + r"\.?,?\s+(\d{4})(?![\w])",
     re.IGNORECASE,
 )
 # "July 1, 2026": month first, with a year. Matched before the no-year forms so a year is
 # never dropped (a full date keeps the exact-date rule) and its day is never read as a count.
 _MONTH_FIRST_DATE_RE = re.compile(
-    r"(?<![\w])" + _MONTH_SRC + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\w])",
+    r"(?<![\w])" + _MONTH_SRC + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?,?\s+(\d{4})(?![\w])",
     re.IGNORECASE,
 )
 # A day and month with NO year ("1 July", "1st of July", "July 1", "Jul 1st"): a DATE fact
-# whose value is "--MM-DD" (ISO 8601's year-less form). Matched after every dated form and
-# before the count pass, so its digits are never read as a count (Q42).
+# whose value is "--MM-DD" (ISO 8601's year-less form). Matched after every dated form, after
+# the money and rate passes and before the count pass, so its digits are never read as a count
+# (Q42). Review fix B2: "In September 30 loans" holds a COUNT next to a month word, so a bare
+# day is a date only where the date ENDS (end of text, punctuation, a dash, or a function word);
+# an ordinal ("1st", "30th") marks a date by itself, and "of" is allowed only after one. Any
+# other phrasing reads as a count, which the ground step checks: it fails closed.
+_DATE_END = (
+    r"(?=\s*(?:$|[,.;:!?)\]\u2013\u2014-]|(?:to|and|or|at|for|on|in|by|from|is|was|will"
+    r"|when|with|till|until|through|onwards?|the)\b))"
+)
 _DAY_MONTH_RE = re.compile(
-    r"(?<![\w.,/-])(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH_SRC + r"(?![\w])",
+    r"(?<![\w.,/])(?<!\d-)(\d{1,2})(?:(st|nd|rd|th)(?:\sof)?)?\s" + _MONTH_SRC + r"(?![\w])"
+    r"(?(2)|" + _DATE_END + r")",
     re.IGNORECASE,
 )
 _MONTH_DAY_RE = re.compile(
-    r"(?<![\w])" + _MONTH_SRC + r"(?![\w])\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?![\w%]|[.,]\d)",
+    r"(?<![\w])" + _MONTH_SRC + r"(?![\w])\.?\s(\d{1,2})(st|nd|rd|th)?(?![\w%]|[.,]\d|\s?%)"
+    r"(?(3)|" + _DATE_END + r")",
     re.IGNORECASE,
 )
 _PARTIAL = "--"  # a year-less DATE fact reads "--07-01"
-_LEAP_YEAR = 2000  # a day and month is valid when SOME year has it: 29 February is
+# A day and month is valid when SOME year has it, so 29 February is valid (a leap year has
+# one) and 31 June is not.
+_LEAP_YEAR = 2000
+# What a consumed span becomes. Not whitespace, so a blanked token, id or amount cannot let
+# the words on either side of it join into one date ("5 G002 July" is not 5 July).
+_GAP = "\x00"
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -167,7 +182,7 @@ def _blank(rx: re.Pattern[str], text: str, on_match: Any) -> str:
     def repl(m: re.Match[str]) -> str:
         if on_match(m) is False:
             return m.group()
-        return " " * len(m.group())
+        return _GAP * len(m.group())
 
     return rx.sub(repl, text)
 
@@ -207,6 +222,13 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
         ),
     )
 
+    # Money and rates come BEFORE the year-less dates, so "July 5 lakh", "Rs 25 March" and
+    # "July 12 %" stay an amount and a rate and never become a date (review fix B1).
+    leak = MONEY_RE.search(text) is not None
+    text = MONEY_RE.sub(lambda m: _GAP * len(m.group()), text)
+
+    text = _blank(_RATE_RE, text, lambda m: facts.append(Fact(FactKind.RATE, _num(m[1]))))
+
     def partial(month_word: str, day: str, m: re.Match[str]) -> bool:
         fact = _partial_date_fact(month_word, day, m.group())
         if fact is None:
@@ -214,13 +236,8 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
         facts.append(fact)
         return True
 
-    text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[2], m[1], m))
+    text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[3], m[1], m))
     text = _blank(_MONTH_DAY_RE, text, lambda m: partial(m[1], m[2], m))
-
-    leak = MONEY_RE.search(text) is not None
-    text = MONEY_RE.sub(lambda m: " " * len(m.group()), text)
-
-    text = _blank(_RATE_RE, text, lambda m: facts.append(Fact(FactKind.RATE, _num(m[1]))))
 
     def count(m: re.Match[str]) -> None:
         v = m.group()

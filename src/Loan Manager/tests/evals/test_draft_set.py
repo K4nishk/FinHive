@@ -448,6 +448,28 @@ def test_an_impossible_day_and_month_ends_the_turn():
     assert record.model_reply["unsupported"] == ["date invalid:31 June"]
 
 
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("In September 30 loans are overdue.", "30"),
+        ("30 September loans are overdue.", "30"),
+        ("In July 1 loan fell due.", "1"),
+    ],
+)
+def test_a_count_next_to_a_month_word_ends_the_turn(text, count):
+    """B2: Q42 must not hide a count that sits next to a month word."""
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == [f"count {count}"]
+
+
+def test_the_g_ctx_02_period_with_years_still_passes_and_a_count_next_to_it_does_not():
+    ok = "Q2 of FY2026-27 runs from 1 July 2026 to 30 September 2026."
+    assert ds.run_live_case(BY_ID["g-ctx-02"], _scripted(ok)).turn_outcome == "answered"
+    bad = "Q2 of FY2026-27 runs from 1 July 2026 to 30 September 2026, with 30 loans due."
+    assert ds.run_live_case(BY_ID["g-ctx-02"], _scripted(bad)).turn_outcome == "incomplete_answer"
+
+
 def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept():
     text = "Q2 of FY2026-27, with 5 days left in the quarter."
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))

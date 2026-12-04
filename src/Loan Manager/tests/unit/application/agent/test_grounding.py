@@ -175,6 +175,12 @@ def test_a_number_the_model_works_out_itself_stays_unsupported() -> None:
     assert _kinds("5 days left") == [("count", "5")]
 
 
+def test_a_lowercase_may_at_the_end_of_a_date_is_still_the_verb() -> None:
+    assert _kinds("loans due on 5 may.") == [("count", "5")]
+    assert _kinds("it may 5") == [("count", "5")]
+    assert _kinds("loans due on 5 May.") == [("date", "--05-05")]
+
+
 def test_the_verb_may_is_not_a_month_but_a_capital_May_is() -> None:
     assert _kinds("5 may be overdue") == [("count", "5")]
     assert _kinds("it may 5 times") == [("count", "5")]
@@ -201,6 +207,98 @@ def test_a_day_and_month_in_the_context_is_found_inside_a_longer_string() -> Non
     assert Fact(FactKind.DATE, "--07-01") in ctx and Fact(FactKind.DATE, "--09-30") in ctx
     iso = g.context_facts([{"d": "2026-07-01"}])
     assert Fact(FactKind.DATE, "2026-07-01") in iso and Fact(FactKind.DATE, "--07-01") in iso
+
+
+# --- review fix cycle: the year-less passes must not hide money, rates or counts ------
+
+_MONEY_NEXT_TO_A_MONTH = [
+    "In July 5 lakh was disbursed to B001.", "In May 2 crore was repaid.", "Rs 25 March",
+    "\u20b925 May", "On July 25/- was paid.",
+]
+
+
+@pytest.mark.parametrize("text", _MONEY_NEXT_TO_A_MONTH)
+def test_a_raw_amount_next_to_a_month_word_is_still_a_leak(text) -> None:
+    """B1: the year-less passes ran before the money pass and blanked the amount."""
+    from loan_manager.application.agent.llm_router import MaskingViolation, RawMoneyGate
+
+    assert g.raw_money_leak(text) is True
+    assert all(f.kind is not FactKind.DATE for f in g.extract_facts(text))
+    with pytest.raises(MaskingViolation):
+        RawMoneyGate().check([{"role": "user", "content": text}])
+
+
+def test_a_rate_next_to_a_month_word_is_a_rate_not_a_date() -> None:
+    assert _kinds("In July 12 % p.a.") == [("rate", "12")]
+    f = g.faithfulness_proxy("In July 12 % p.a.", [{"due": "2024-07-12"}])
+    assert f.ratio == Ratio(0, 1) and f.unsupported == (Fact(FactKind.RATE, "12"),)
+
+
+_COUNTS_NEXT_TO_A_MONTH = [
+    ("In September 30 loans are overdue.", "30"),
+    ("30 September loans are overdue.", "30"),
+    ("In July 1 loan fell due.", "1"),
+    ("In May 5 loans fell due.", "5"),
+    ("12 July loans are overdue.", "12"),
+    ("5 of May loans are overdue.", "5"),
+    ("By mid-July 12 loans were overdue.", "12"),
+]
+
+
+@pytest.mark.parametrize(("text", "count"), _COUNTS_NEXT_TO_A_MONTH)
+def test_a_count_next_to_a_month_word_stays_a_count(text, count) -> None:
+    """B2: "In September 30 loans" is a count of 30, not 30 September. Q42 must not hide counts."""
+    assert _kinds(text) == [("count", count)]
+    ctx = [{"quarter_end": "2026-09-30", "a": "2025-05-05", "b": "2024-07-12", "c": "2026-07-01"}]
+    assert g.faithfulness_proxy(text, ctx).unsupported == (Fact(FactKind.COUNT, count),)
+
+
+@pytest.mark.parametrize("text", [
+    "due on 5 May for B001", "from 1 July at 12%", "1 July the quarter began", "on 1 July.",
+    "(1 July)", "from 1 July, and", "between 1 July and 30 September", "1 July to 30 September",
+    "since July 1 and until August 5", "July 1 to August 5", "due 1st July loans", "on 1 July",
+    "1 July is the start", "the 1st of July", "on July 1st of the year",
+])
+def test_a_day_and_month_where_a_date_ends_is_still_a_date(text) -> None:
+    kinds = [k for k, _ in _kinds(text)]
+    assert "count" not in kinds and "date" in kinds, _kinds(text)
+
+
+@pytest.mark.parametrize("text", [
+    "due on the 1st of July 2026", "due on the 1st of July, 2026", "due on 1 of July 2026",
+    "due on July 1st of 2026", "due on July 1 of 2026", "due on 1st July 2026",
+])
+def test_a_full_date_written_with_of_keeps_its_year_and_the_exact_rule(text) -> None:
+    """S1: the year-less pass must not take "1st of July" and leave the year behind."""
+    assert _kinds(text) == [("date", "2026-07-01")]
+    assert g.faithfulness_proxy(text, [{"d": "2025-07-01"}]).ratio == Ratio(0, 1)
+    assert g.faithfulness_proxy(text, [{"d": "2026-07-01"}]).ratio == Ratio(1, 1)
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("July B001 5 loans", ["2025-07-05", "B001"]),
+    ("5 G002 July instalments", ["2025-07-05", "G002"]),
+    ("In July AMOUNT_1 12 times", ["2024-07-12", "AMOUNT_1"]),
+    ("5 G002 July 2026", ["2026-07-05", "G002"]),
+])
+def test_a_blanked_token_does_not_join_a_number_to_a_month_word(text, ctx) -> None:
+    """S2: a blanked span must keep the words on either side apart."""
+    f = g.faithfulness_proxy(text, ctx)
+    assert [u.kind for u in f.unsupported] == [FactKind.COUNT], _kinds(text)
+
+
+def test_of_marks_a_day_and_month_only_after_an_ordinal() -> None:
+    assert _kinds("due on the 5th of May.") == [("date", "--05-05")]
+    # "5 of May." is not a date form we trust: it reads as a count, which the ground step checks.
+    assert _kinds("due on 5 of May.") == [("count", "5")]
+
+
+def test_a_range_with_a_plain_hyphen_reads_as_two_dates() -> None:
+    assert _kinds("1 Jul-30 Sep") == [("date", "--07-01"), ("date", "--09-30")]
+    assert _kinds("1 Jul\u201330 Sep") == [("date", "--07-01"), ("date", "--09-30")]
+    # A number inside a range or a label is not the day of the month after it.
+    assert [k for k, _ in _kinds("12-15 July loans")] == ["count", "count"]
+    assert [k for k, _ in _kinds("FY2026-27 July")] == ["count"]
 
 
 # --- reference ids ----------------------------------------------------------
