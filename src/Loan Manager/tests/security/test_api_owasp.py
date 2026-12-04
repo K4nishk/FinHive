@@ -567,13 +567,20 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     takes a body, an upload or changes state this really sends an oversized body and a
     burst, and fails until the app answers 413 and 429. Declaring two constants is not
     a limit, so the check does not look for constants."""
-    # The name and group filters go in a body, never a URL (Q36); the owner's three approval
-    # actions change state (wave 3, lane W-A).
-    assert g.body_routes(_real_app(stack)) == [
+    # The name and group filters go in a body, never a URL (Q36). Wave 3: W-C adds the
+    # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
+    # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
+    # owner's three approval actions. Every one was sent the 8 MB body and the burst.
+    assert sorted(g.body_routes(_real_app(stack))) == [
+        "PATCH /api/reports/{report_id}/records/{record_id}",
+        "POST /api/admin/statuses/recompute",
         "POST /api/approvals/{report_id}/approve",
         "POST /api/approvals/{report_id}/reject",
         "POST /api/approvals/{report_id}/revert",
+        "POST /api/calculations",
         "POST /api/loans/search",
+        "POST /api/reports",
+        "PUT /api/me/preferences",
     ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
@@ -591,7 +598,10 @@ def test_the_limit_guard_flags_a_post_route_without_limits(stack, monkeypatch):
         def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
             return {}
 
-    assert g.body_routes(stack.client(_probe(build)).app) == [f"POST {PROBE}/upload"]
+    assert g.body_routes(stack.client(_probe(build)).app) == [
+        "POST /api/admin/statuses/recompute",
+        f"POST {PROBE}/upload",
+    ]
     found = "\n".join(limit_violations(stack, _probe(build)))
     assert "an 8 MB body got" in found and "never met a 429" in found
 

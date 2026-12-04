@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Callable
 
@@ -10,6 +10,10 @@ from loan_manager.application.dtos.report_dto import (
     ReportDTO,
     ReportRecordDTO,
     ReportRecordUpdateDTO,
+)
+from loan_manager.application.use_cases.reports.report_errors import (
+    RecordNotFoundError,
+    ReportNotPendingError,
 )
 from loan_manager.domain.services.interest_calculator import InterestCalculator
 from loan_manager.domain.value_objects.status import ExtensionPeriodUnit, ReportStatus
@@ -100,14 +104,41 @@ class UpdateReportRecord:
     def __init__(self, uow_factory: Callable) -> None:
         self._uow_factory = uow_factory
 
-    def execute(self, report_id: str, record_id: int, dto: ReportRecordUpdateDTO) -> ReportRecordDTO:
+    def execute(
+        self,
+        report_id: str,
+        record_id: int,
+        dto: ReportRecordUpdateDTO,
+        expected_version: int | None = None,
+        require_pending: bool = False,
+    ) -> ReportRecordDTO:
+        """Edit one record of a PENDING report; the amounts and post-extension dates are
+        recomputed and the report's `updated_at` moves.
+
+        `expected_version` (Q43): the record's `row_version` the caller read. A stale one raises
+        `StaleVersionError`; the write is then refused whole. The parent report's own
+        `row_version` goes up in the same transaction (through `checked_update`), so an approval
+        that read the report before this edit is stale too. With no version named (the desktop)
+        the write is unguarded, as it always was.
+
+        `require_pending` (the API): refuse a report that is no longer Pending with
+        `ReportNotPendingError`. The desktop never edits a decided report, so it leaves this off."""
+        from loan_manager.infrastructure.database.blind_index_sync import checked_update
+        from loan_manager.infrastructure.database.models import ReportModel
+        from loan_manager.infrastructure.database.versioning import compare_and_swap
+
         with self._uow_factory() as uow:
             record_model = uow.reports.get_record_by_id(record_id)
-            if record_model is None:
-                raise ValueError(f"Report record not found: {record_id}")
-
-            if record_model.report_id != report_id:
-                raise ValueError(f"Record {record_id} does not belong to report {report_id}")
+            if record_model is None or record_model.report_id != report_id:
+                raise RecordNotFoundError
+            if require_pending:
+                stored = (
+                    uow.session.query(ReportModel.status)
+                    .filter(ReportModel.report_id == report_id)
+                    .scalar()
+                )
+                if stored != ReportStatus.PENDING.value:
+                    raise ReportNotPendingError
 
             before = (
                 record_model.extension_period,
@@ -117,57 +148,63 @@ class UpdateReportRecord:
                 record_model.tds_flag,
             )
 
-            # Apply updates
-            if dto.extension_period is not None:
-                record_model.extension_period = dto.extension_period
-            if dto.extension_period_unit is not None:
-                record_model.extension_period_unit = dto.extension_period_unit.value
-            if dto.interest_rate is not None:
-                record_model.interest_rate = dto.interest_rate
-            if dto.commission_rate is not None:
-                record_model.commission_rate = dto.commission_rate
-            if dto.tds_flag is not None:
-                record_model.tds_flag = dto.tds_flag
+            def apply() -> None:
+                if dto.extension_period is not None:
+                    record_model.extension_period = dto.extension_period
+                if dto.extension_period_unit is not None:
+                    record_model.extension_period_unit = dto.extension_period_unit.value
+                if dto.interest_rate is not None:
+                    record_model.interest_rate = dto.interest_rate
+                if dto.commission_rate is not None:
+                    record_model.commission_rate = dto.commission_rate
+                if dto.tds_flag is not None:
+                    record_model.tds_flag = dto.tds_flag
 
-            # Recalculate
-            unit = ExtensionPeriodUnit(record_model.extension_period_unit)
-            interest_amount = InterestCalculator.calculate(
-                record_model.amount,
-                record_model.interest_rate,
-                record_model.extension_period,
-                unit,
-            )
-            commission_amount = InterestCalculator.calculate(
-                record_model.amount,
-                record_model.commission_rate,
-                record_model.extension_period,
-                unit,
-            )
-            tds_amount = (
-                InterestCalculator.calculate_tds(interest_amount) if record_model.tds_flag else Decimal("0.00")
-            )
-            chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
+                # Recalculate
+                unit = ExtensionPeriodUnit(record_model.extension_period_unit)
+                interest_amount = InterestCalculator.calculate(
+                    record_model.amount,
+                    record_model.interest_rate,
+                    record_model.extension_period,
+                    unit,
+                )
+                commission_amount = InterestCalculator.calculate(
+                    record_model.amount,
+                    record_model.commission_rate,
+                    record_model.extension_period,
+                    unit,
+                )
+                tds_amount = (
+                    InterestCalculator.calculate_tds(interest_amount)
+                    if record_model.tds_flag
+                    else Decimal("0.00")
+                )
+                record_model.interest_amount = interest_amount
+                record_model.commission_amount = commission_amount
+                record_model.tds_amount = tds_amount
+                record_model.chq_amount = InterestCalculator.calculate_chq(
+                    interest_amount, tds_amount
+                )
 
-            record_model.interest_amount = interest_amount
-            record_model.commission_amount = commission_amount
-            record_model.tds_amount = tds_amount
-            record_model.chq_amount = chq_amount
+                # Recalculate post-extension dates when period or unit changes
+                if record_model.due_date is not None:
+                    record_model.post_extension_giving_date = record_model.due_date
+                    if unit == ExtensionPeriodUnit.MONTHS:
+                        record_model.post_extension_due_date = (
+                            record_model.due_date
+                            + relativedelta(months=record_model.extension_period)
+                        )
+                    else:
+                        record_model.post_extension_due_date = (
+                            record_model.due_date
+                            + timedelta(days=record_model.extension_period)
+                        )
 
-            # Recalculate post-extension dates when period or unit changes
-            if record_model.due_date is not None:
-                record_model.post_extension_giving_date = record_model.due_date
-                if unit == ExtensionPeriodUnit.MONTHS:
-                    record_model.post_extension_due_date = (
-                        record_model.due_date
-                        + relativedelta(months=record_model.extension_period)
-                    )
-                else:
-                    record_model.post_extension_due_date = (
-                        record_model.due_date
-                        + timedelta(days=record_model.extension_period)
-                    )
-
-            uow.session.flush()
+            if expected_version is None:
+                apply()
+                uow.session.flush()
+            else:
+                compare_and_swap(uow.session, record_model, expected_version, apply)
 
             after = (
                 record_model.extension_period,
@@ -180,9 +217,6 @@ class UpdateReportRecord:
             # Update report.updated_at
             # Through `checked_update` like every bulk update, so the report's own
             # `row_version` goes up with it (Q43).
-            from datetime import datetime
-            from loan_manager.infrastructure.database.blind_index_sync import checked_update
-            from loan_manager.infrastructure.database.models import ReportModel
             checked_update(
                 uow.session.query(ReportModel).filter(ReportModel.report_id == report_id),
                 {"updated_at": datetime.now()},
