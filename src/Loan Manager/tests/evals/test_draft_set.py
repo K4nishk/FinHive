@@ -471,7 +471,7 @@ def test_the_g_ctx_02_period_with_years_still_passes_and_a_count_next_to_it_does
 
 
 def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept():
-    text = "Q2 of FY2026-27, with 5 loans left in the quarter."
+    text = "Q2 of FY2026-27, with 5 days left in the quarter."
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
     assert record.turn_outcome == "incomplete_answer"
     assert record.model_reply == {
@@ -507,6 +507,21 @@ def test_a_count_beside_a_duration_still_ends_the_turn(text, unsupported):
     assert record.model_reply["unsupported"] == unsupported
 
 
+@pytest.mark.parametrize(
+    ("text", "unsupported"),
+    [
+        ("I can\u2019t say. It may take 17 months.", ["count 17"]),
+        ("I can\u2019t say. It is 45 days away.", ["count 45"]),
+        ("I can\u2019t say. Q2 has 5 loans left.", ["count 5"]),
+    ],
+)
+def test_a_duration_that_is_no_standard_span_and_has_no_source_ends_the_turn(text, unsupported):
+    """Q54: only a standard calendar span passes with no source."""
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == unsupported
+
+
 def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q", "length"))
     assert record.turn_outcome == "incomplete_answer"
@@ -517,7 +532,7 @@ def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
 def test_an_answered_turn_keeps_no_extra_reply_and_the_recording_round_trips(tmp_path):
     ok = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q2 of FY2026-27."))
     assert ok.turn_outcome == "answered" and ok.model_reply is None
-    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 loans left."))
+    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 days left."))
     path = tmp_path / "part.json"
     ds.write_recording(path, {"model": "m", "settings": {}}, {"g-ctx-02": bad, "g-ctx-01": ok})
     saved = json.loads(path.read_text())["answers"]

@@ -47,7 +47,7 @@ from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 
-GROUNDING_VERSION = "3"  # 3: a duration is not a count (Q53); 2: day and month, no year (Q42)
+GROUNDING_VERSION = "4"  # 4: only a standard span is no fact (Q54); 3: spans (Q53); 2: dates (Q42)
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
@@ -138,14 +138,22 @@ _LEAP_YEAR = 2000
 # the words on either side of it join into one date ("5 G002 July" is not 5 July).
 _GAP = "\x00"
 # A span of time ("12 months", "30 days", "2 weeks", "5 years", "12-month", "a 3-month
-# extension") is not a count claim (Q53): it counts nothing in the ledger. It is consumed after
-# the money, rate and date passes, so "Rs 5 months" is still money, "12 % for 3 months" still a
-# rate and "1 July for 3 months" still a date, and before the count pass. Only the number
-# glued to the unit is consumed: "12 loans in the next 12 months" keeps its "12 loans", and
-# "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly reports") is not a unit.
+# extension") is consumed after the money, rate and date passes and before the count pass, so
+# "Rs 5 months" is still money, "12 % for 3 months" still a rate and "1 July for 3 months" still
+# a date. Only the number glued to the unit is consumed: "12 loans in the next 12 months" keeps
+# its "12 loans", and "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly
+# reports") is not a unit. Owner decision Q54: a duration is supported ONLY when it is a
+# standard calendar span (`_STANDARD_SPANS`, any whole number of years) and then it is no fact;
+# any other duration ("5 days left", "17 months") becomes a COUNT fact, so it is supported only
+# when its number is in the question or a tool result, like any count.
 _DURATION_RE = re.compile(
-    r"(?<![\w.,])\d+(?:\.\d+)?[\s-](?:day|week|month|year)s?(?![\w%])", re.IGNORECASE
+    r"(?<![\w.,])(\d+(?:\.\d+)?)[\s-](day|week|month|year)s?(?![\w%])", re.IGNORECASE
 )
+_STANDARD_SPANS = {
+    "day": frozenset({"7", "14", "30"}),
+    "week": frozenset({"1", "2", "3", "4"}),
+    "month": frozenset({"1", "3", "6", "12"}),
+}
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -157,6 +165,14 @@ _INVALID = "invalid:"
 def _num(text: str) -> str:
     """Canonical fixed-point text: "12.00" -> "12", "100" -> "100" (never 1E+2)."""
     return format(Decimal(text).normalize(), "f")
+
+
+def _is_standard_span(number: str, unit: str) -> bool:
+    """A standard calendar span (Q54): 7, 14 or 30 days; 1 to 4 weeks; 1, 3, 6 or 12
+    months; any whole number of years."""
+    if unit == "year":
+        return "." not in number
+    return number in _STANDARD_SPANS[unit]
 
 
 def _date_fact(year: str, month: int, day: str, raw: str) -> Fact:
@@ -247,7 +263,13 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
 
     text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[3], m[1], m))
     text = _blank(_MONTH_DAY_RE, text, lambda m: partial(m[1], m[2], m))
-    text = _blank(_DURATION_RE, text, lambda m: None)
+
+    def duration(m: re.Match[str]) -> None:
+        number = _num(m[1])
+        if not _is_standard_span(number, m[2].lower()):
+            facts.append(Fact(FactKind.COUNT, number))
+
+    text = _blank(_DURATION_RE, text, duration)
 
     def count(m: re.Match[str]) -> None:
         v = m.group()
