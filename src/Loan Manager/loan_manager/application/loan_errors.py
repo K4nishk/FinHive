@@ -1,0 +1,103 @@
+"""Refusals the loan write use cases raise and the API maps (wave 3, lane W-L).
+
+Every class is a `ValueError`, so the desktop (which has always caught `ValueError` from
+these use cases) keeps working. Each has a stable `code`. The messages are fixed sentences
+that hold at most a reference id, never a name, a group or an amount (rule 9), and the API
+never echoes them anyway: it answers with the code.
+"""
+
+from __future__ import annotations
+
+
+class LoanWriteRefused(ValueError):
+    code = "refused"
+
+
+class LoanNotFound(LoanWriteRefused):
+    code = "not_found"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Loan not found: {reference_id}")
+
+
+class LoanNotActive(LoanWriteRefused):
+    """The loan is archived (paid off): it cannot be edited, extended or paid off again."""
+
+    code = "loan_not_active"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Loan {reference_id} is not active")
+
+
+class StatusChangeRefused(LoanWriteRefused):
+    """`Paidoff` is reached through a paid-off report only (R3.3), never an edit (R3.2)."""
+
+    code = "status_change_refused"
+
+    def __init__(self) -> None:
+        super().__init__("A loan is marked Paidoff through a paid-off report, not an edit")
+
+
+class FutureDueDateRequired(LoanWriteRefused):
+    """`Active` on an overdue loan needs a new due date in the future (R3.6)."""
+
+    code = "future_due_date_required"
+
+    def __init__(self) -> None:
+        super().__init__("An overdue loan needs a due date in the future to become Active")
+
+
+class NewDueDateRequired(LoanWriteRefused):
+    code = "new_due_date_required"
+
+    def __init__(self) -> None:
+        super().__init__("new_due_date must be provided for loans with no due_date")
+
+
+class NewDueDateNotAllowed(LoanWriteRefused):
+    code = "new_due_date_not_allowed"
+
+    def __init__(self) -> None:
+        super().__init__("new_due_date must be omitted for a loan that has a due_date")
+
+
+class NoDueDate(LoanWriteRefused):
+    code = "no_due_date"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Cannot mark paidoff: loan {reference_id} has no due_date")
+
+
+class PaidoffAlreadyPending(LoanWriteRefused):
+    code = "paidoff_already_pending"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"A pending Paidoff report already exists for loan {reference_id}")
+
+
+class LoanInPendingReport(LoanWriteRefused):
+    """The desktop's delete refuses a loan a pending report names. The API does not (R4.3)."""
+
+    code = "loan_in_pending_report"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Cannot delete loan {reference_id}: it is part of a pending report")
+
+
+class DueDateMismatch(LoanWriteRefused):
+    """A due period and a due date that do not agree (R1.2: due date = giving date + period)."""
+
+    code = "due_date_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__("The due date is not the giving date plus the due period")
+
+
+class NoDueDateToExtend(LoanWriteRefused):
+    """A bulk extend moves every loan's own due date, so each needs one. (A single extend of an
+    undated loan names its new due date.) Nothing is dropped silently: the whole request fails."""
+
+    code = "no_due_date"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Loan {reference_id} has no due_date to extend from")

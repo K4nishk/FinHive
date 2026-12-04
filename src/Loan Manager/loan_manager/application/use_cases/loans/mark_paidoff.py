@@ -7,6 +7,12 @@ from typing import Callable
 from loan_manager.application.dtos.loan_dto import PaidOffRequestDTO
 from loan_manager.application.dtos.report_dto import ReportDTO, ReportRecordDTO
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.loan_errors import (
+    LoanNotActive,
+    LoanNotFound,
+    NoDueDate,
+    PaidoffAlreadyPending,
+)
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.loan_events import LoanPaidOffRequested
 from loan_manager.domain.services.interest_calculator import InterestCalculator
@@ -27,10 +33,13 @@ class MarkPaidOff:
         with self._uow_factory() as uow:
             loan = uow.loans.get_by_reference_id(reference_id)
             if loan is None:
-                raise ValueError(f"Loan not found: {reference_id}")
+                raise LoanNotFound(reference_id)
+
+            if not loan.is_active:
+                raise LoanNotActive(reference_id)
 
             if loan.due_date is None:
-                raise ValueError(f"Cannot mark paidoff: loan {reference_id} has no due_date")
+                raise NoDueDate(reference_id)
 
             # Check no existing pending Paidoff report for this loan
             pending_reports = uow.reports.get_all_pending()
@@ -38,9 +47,7 @@ class MarkPaidOff:
                 if report.report_mode == CalculationMode.PAIDOFF:
                     for rec in report.records:
                         if rec.reference_id == reference_id:
-                            raise ValueError(
-                                f"A pending Paidoff report already exists for loan {reference_id}"
-                            )
+                            raise PaidoffAlreadyPending(reference_id)
 
             # Calculate extension_period as days between paidoff_date and due_date
             extension_period = (dto.paidoff_date - loan.due_date).days

@@ -567,8 +567,17 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     takes a body, an upload or changes state this really sends an oversized body and a
     burst, and fails until the app answers 413 and 429. Declaring two constants is not
     a limit, so the check does not look for constants."""
-    # The one body route so far: the name and group filters go in a body, never a URL (Q36).
-    assert g.body_routes(_real_app(stack)) == ["POST /api/loans/search"]
+    # The search takes its name and group filters in a body, never a URL (Q36). The rest are the
+    # loan writes of wave 3 (lane W-L), in the order the router declares them.
+    assert g.body_routes(_real_app(stack)) == [
+        "POST /api/loans/search",
+        "POST /api/loans",
+        "POST /api/loans/bulk-delete",
+        "POST /api/loans/extend",
+        "PATCH /api/loans/{reference_id}",
+        "DELETE /api/loans/{reference_id}",
+        "POST /api/loans/{reference_id}/paid-off",
+    ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
 

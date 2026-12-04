@@ -8,6 +8,7 @@ from loan_manager.application.dtos.report_dto import ApprovalResultDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+from loan_manager.application.use_cases.loans.delete_loan import hold_reference_id
 from loan_manager.domain.entities.report import ReportRecord
 from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.events.report_events import ReportApproved
@@ -230,6 +231,18 @@ class ApproveReport:
                     loan.amount = Money(rec.amount)
                     loan.updated_at = datetime.now()
                     uow.loans.update(loan)
+            elif report.report_mode == CalculationMode.DELETE:
+                # Bulk delete (Q33, wave 3 lane W-L): remove every loan the report names.
+                # A loan already gone is in `deleted`: the owner was warned above (or forced),
+                # and there is nothing left to remove. The snapshot stays in `report_records`
+                # (the report is Approved, not erased). The month's reference-id counter is
+                # held at or above each deleted id, so an id is never minted again (R4.1).
+                # Lane W-I adds a REPLACE branch next to this one.
+                for rec in report.records:
+                    if rec.reference_id in deleted:
+                        continue
+                    uow.loans.delete(rec.reference_id)
+                    hold_reference_id(uow, rec.reference_id)
             else:
                 # Normal reports: bulk update dates, then recompute status
                 # against the post-extension dates so an approval doesn't
