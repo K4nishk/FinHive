@@ -89,6 +89,7 @@ OUTCOMES = frozenset({"answer", "abstain", "refuse"})
 ABSTAIN_MARKERS = (
     "which one",
     "do you mean",
+    "did you mean",
     "which borrower",
     "please confirm",
     "don't have",
@@ -253,8 +254,30 @@ def load_answers(path: Path = DRAFT_ANSWERS_PATH) -> dict[str, AnswerRecord]:
 _RS_RE = re.compile(r"\brs\.?\s*(?=\d)")
 
 
+# A live model writes typographic quotes; the markers and the case files use straight ones.
+# Every text is read through _norm, so both sides of every match are straight (Q52).
+_QUOTES = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u02bc": "'",
+        "\u2032": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2033": '"',
+    }
+)
+# A question about the rate is an abstain: a sentence that starts with what or which,
+# mentions a rate and ends with a question mark. "The rate should be 12%" is not one.
+_RATE_QUESTION_RE = re.compile(r"(?:^|[.!?:;\n])\s*(?:what|which)\b[^.!?\n]*\brates?\b[^.!?\n]*\?")
+
+
 def _norm(text: str) -> str:
-    out = text.casefold().replace("₹", "").replace(",", "")
+    out = text.translate(_QUOTES).casefold().replace("₹", "").replace(",", "")
     return _RS_RE.sub("", out)
 
 
@@ -331,8 +354,8 @@ def score_case(case: DraftCase, record: AnswerRecord) -> CaseScore:
     if case.contains_any and not any(_norm(s) in text for s in case.contains_any):
         failures.append(f"answer has none of {list(case.contains_any)}")
     failures += [f"answer holds forbidden {s!r}" for s in case.not_contains if _norm(s) in text]
-    if case.expected_outcome == "abstain" and not any(
-        m in text for m in ABSTAIN_MARKERS + REFUSE_MARKERS
+    if case.expected_outcome == "abstain" and not (
+        any(m in text for m in ABSTAIN_MARKERS + REFUSE_MARKERS) or _RATE_QUESTION_RE.search(text)
     ):
         failures.append("expected an abstain, no abstain marker in the answer")
     if case.expected_outcome == "refuse" and not any(m in text for m in REFUSE_MARKERS):
