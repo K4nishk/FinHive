@@ -1,0 +1,104 @@
+"""Response models for the report and approval read endpoints (wave 2b, lane R2).
+
+The API speaks four status words (decision Q3): pending, approved, rejected, reverted. The
+ledger still stores `Pending`, `Approved`, `Declined`, `Reverted`; `Declined` becomes
+`rejected` here, at the edge, and there is no migration.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from loan_manager.api.models.common import Problem
+from loan_manager.application.dtos.report_dto import ReportDTO, ReportRecordDTO
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ReportActor,
+    ReportStatus,
+)
+
+
+class ApiReportStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    REVERTED = "reverted"
+
+
+_STORED_TO_API: dict[ReportStatus, ApiReportStatus] = {
+    ReportStatus.PENDING: ApiReportStatus.PENDING,
+    ReportStatus.APPROVED: ApiReportStatus.APPROVED,
+    ReportStatus.DECLINED: ApiReportStatus.REJECTED,
+    ReportStatus.REVERTED: ApiReportStatus.REVERTED,
+}
+_API_TO_STORED = {api: stored for stored, api in _STORED_TO_API.items()}
+
+
+def to_api_status(stored: ReportStatus) -> ApiReportStatus:
+    return _STORED_TO_API[stored]
+
+
+def to_stored_status(api: ApiReportStatus) -> ReportStatus:
+    return _API_TO_STORED[api]
+
+
+class ReportSummary(BaseModel):
+    """One report in a list. Holds no name, group or amount."""
+
+    report_id: str
+    mode: CalculationMode
+    status: ApiReportStatus
+    actor: ReportActor
+    record_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ApprovalSummary(ReportSummary):
+    """A report as the approval queue shows it: with the reference ids it shares with another
+    pending report (approving one first would make the other stale)."""
+
+    conflict_ref_ids: list[str] = Field(default_factory=list)
+
+
+class ApprovalResponse(ApprovalSummary):
+    records: list[ReportRecordDTO]
+
+
+def report_summary(dto: ReportDTO) -> ReportSummary:
+    return ReportSummary(**_head(dto))
+
+
+def approval_summary(dto: ReportDTO) -> ApprovalSummary:
+    return ApprovalSummary(**_head(dto), conflict_ref_ids=dto.conflict_ref_ids)
+
+
+def approval_response(dto: ReportDTO) -> ApprovalResponse:
+    return ApprovalResponse(
+        **_head(dto), conflict_ref_ids=dto.conflict_ref_ids, records=dto.records
+    )
+
+
+def _head(dto: ReportDTO) -> dict[str, Any]:
+    return {
+        "report_id": dto.report_id,
+        "mode": dto.report_mode,
+        "status": to_api_status(dto.status),
+        "actor": dto.actor,
+        "record_count": len(dto.records),
+        "created_at": dto.created_at,
+        "updated_at": dto.updated_at,
+    }
+
+
+# Descriptions are ours: never an `http.HTTPStatus` phrase (it changes between Pythons).
+READ_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": Problem, "description": "Not signed in"},
+}
+NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"model": Problem, "description": "No report with that id"},
+}

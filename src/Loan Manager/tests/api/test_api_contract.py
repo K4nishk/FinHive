@@ -49,7 +49,7 @@ def _client(extra=()) -> TestClient:
     container = SimpleNamespace(
         identity_provider=lambda: _Provider(), memberships=lambda: _Members()
     )
-    app = create_app(container, extra_routers=service_routers() + tuple(extra))
+    app = create_app(container, extra_routers=(*service_routers(), *extra))
     return TestClient(app, raise_server_exceptions=False)
 
 

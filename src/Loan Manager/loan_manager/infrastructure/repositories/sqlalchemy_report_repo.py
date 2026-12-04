@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
-from typing import Optional
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from loan_manager.domain.entities.report import Report, ReportRecord
@@ -96,7 +95,7 @@ class SqlAlchemyReportRepository(IReportRepository):
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def get_by_report_id(self, report_id: str) -> Optional[Report]:
+    def get_by_report_id(self, report_id: str) -> Report | None:
         model = (
             self._session.query(ReportModel)
             .options(joinedload(ReportModel.records))
@@ -136,6 +135,31 @@ class SqlAlchemyReportRepository(IReportRepository):
             .options(selectinload(ReportModel.records))
             .filter(ReportModel.status == ReportStatus.APPROVED.value)
             .order_by(ReportModel.updated_at.desc(), ReportModel.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return [report_model_to_entity(m) for m in models]
+
+    def get_page_by_status(
+        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+    ) -> list[Report]:
+        """One page of reports in `status`, newest first. Two queries however many rows
+        (reports, then one `IN` query for their records), never one per report."""
+        query = (
+            self._session.query(ReportModel)
+            .options(selectinload(ReportModel.records))
+            .filter(ReportModel.status == status.value)
+        )
+        if after is not None:
+            when, row_id = after
+            query = query.filter(
+                or_(
+                    ReportModel.updated_at < when,
+                    and_(ReportModel.updated_at == when, ReportModel.id < row_id),
+                )
+            )
+        models = (
+            query.order_by(ReportModel.updated_at.desc(), ReportModel.id.desc())
             .limit(limit)
             .all()
         )
@@ -242,7 +266,7 @@ class SqlAlchemyReportRepository(IReportRepository):
         record.reference_id = ref_id
         self._session.flush()
 
-    def update_record(self, record_id: int, updates: dict) -> Optional[ReportRecordModel]:
+    def update_record(self, record_id: int, updates: dict) -> ReportRecordModel | None:
         """Update a specific report record by its primary key."""
         record = self._session.query(ReportRecordModel).get(record_id)
         if record is None:
@@ -252,5 +276,5 @@ class SqlAlchemyReportRepository(IReportRepository):
         self._session.flush()
         return record
 
-    def get_record_by_id(self, record_id: int) -> Optional[ReportRecordModel]:
+    def get_record_by_id(self, record_id: int) -> ReportRecordModel | None:
         return self._session.query(ReportRecordModel).get(record_id)
