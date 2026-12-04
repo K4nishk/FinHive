@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError, StarletteHTTPException
 from fastapi.responses import JSONResponse
 
 from loan_manager.api.models.common import FieldProblem, Problem
+from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.interfaces.identity import (
     ForbiddenError,
     IdentityError,
@@ -63,12 +64,21 @@ def problem_response(
     detail: str | None = None,
     *,
     errors: list[FieldProblem] | None = None,
+    current_version: int | None = None,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
-    body = Problem(title=title, status=status, code=code, detail=detail, errors=errors)
+    body = Problem(
+        title=title,
+        status=status,
+        code=code,
+        detail=detail,
+        errors=errors,
+        current_version=current_version,
+    )
     content = body.model_dump()
-    if content.get("errors") is None:
-        content.pop("errors", None)
+    for optional in ("errors", "current_version"):
+        if content.get(optional) is None:
+            content.pop(optional, None)
     return JSONResponse(
         status_code=status,
         content=content,
@@ -80,6 +90,18 @@ def problem_response(
 def unhandled_problem(exc: BaseException) -> JSONResponse:
     # Type name only: str(exc) can carry names or amounts (FinHive data rule).
     return problem_response(500, "internal_error", "Something went wrong", type(exc).__name__)
+
+
+def _stale_version_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """409 `edit_conflict` (KCH-121, Q43): the row changed after the client read it. The body
+    carries the CURRENT version and nothing else about the row (rule 9); the client reloads."""
+    assert isinstance(exc, StaleVersionError)
+    return problem_response(
+        409,
+        "edit_conflict",
+        "This record changed since you read it",
+        current_version=exc.current_version,
+    )
 
 
 def _identity_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -179,6 +201,7 @@ def _cursor_handler(_request: Request, _exc: Exception) -> JSONResponse:
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IdentityError, _identity_handler)
     app.add_exception_handler(InvalidCursorError, _cursor_handler)
+    app.add_exception_handler(StaleVersionError, _stale_version_handler)
     app.add_exception_handler(StarletteHTTPException, _http_handler)
     app.add_exception_handler(RequestValidationError, _validation_handler)
     # Backstop for a failure the platform middleware cannot answer (a response already

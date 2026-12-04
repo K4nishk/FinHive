@@ -22,6 +22,8 @@ class LoanSummary(BaseModel):
     due_period: int | None
     due_date: date | None
     status: LoanStatus
+    # KCH-121, Q43: the loan's version. The detail route also sends it as the `ETag` header.
+    row_version: int
 
 
 class LoanDetail(LoanSummary):

@@ -35,6 +35,8 @@ class ReportRecordDTO(BaseModel):
     paidoff_date: Optional[date]
     borrower_group: Optional[str] = None
     due_period: Optional[int] = None
+    # Q43 / KCH-121: the record's version, for the API's `row_version` and its ETag.
+    row_version: int = 1
 
     model_config = {"from_attributes": True}
 
@@ -61,6 +63,8 @@ class ReportDTO(BaseModel):
     # Defaulted, not required: every existing call site that builds a
     # ReportDTO without this issue's conflict computation still works.
     conflict_ref_ids: list[str] = []
+    # Q43 / KCH-121: the report's own version (the approval actions of wave 3b take it).
+    row_version: int = 1
 
     model_config = {"from_attributes": True}
 

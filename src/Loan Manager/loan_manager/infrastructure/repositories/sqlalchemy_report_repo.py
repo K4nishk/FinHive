@@ -16,6 +16,7 @@ from loan_manager.domain.value_objects.status import (
 )
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
+from loan_manager.infrastructure.database.versioning import compare_and_swap
 
 
 def report_model_to_entity(model: ReportModel) -> Report:
@@ -45,6 +46,7 @@ def report_model_to_entity(model: ReportModel) -> Report:
             paidoff_date=r.paidoff_date,
             borrower_group=r.borrower_group,
             due_period=r.due_period,
+            row_version=r.row_version,
         )
         for r in model.records
     ]
@@ -60,6 +62,7 @@ def report_model_to_entity(model: ReportModel) -> Report:
         actor=ReportActor(model.actor),
         user_request=model.user_request,
         turn_id=model.turn_id,
+        row_version=model.row_version,
     )
 
 
@@ -266,14 +269,26 @@ class SqlAlchemyReportRepository(IReportRepository):
         record.reference_id = ref_id
         self._session.flush()
 
-    def update_record(self, record_id: int, updates: dict) -> ReportRecordModel | None:
-        """Update a specific report record by its primary key."""
+    def update_record(
+        self, record_id: int, updates: dict, expected_version: int | None = None
+    ) -> ReportRecordModel | None:
+        """Update a specific report record by its primary key.
+
+        `expected_version` (Q43): when given, the write lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the current one."""
         record = self._session.query(ReportRecordModel).get(record_id)
         if record is None:
             return None
-        for key, value in updates.items():
-            setattr(record, key, value)
-        self._session.flush()
+
+        def apply() -> None:
+            for key, value in updates.items():
+                setattr(record, key, value)
+
+        if expected_version is None:
+            apply()
+            self._session.flush()
+        else:
+            compare_and_swap(self._session, record, expected_version, apply)
         return record
 
     def get_record_by_id(self, record_id: int) -> ReportRecordModel | None:

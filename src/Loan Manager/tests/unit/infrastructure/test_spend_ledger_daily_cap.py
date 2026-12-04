@@ -13,7 +13,12 @@ from loan_manager.application.agent.llm_router import (
     DailyCapReachedError,
     SpendCapReachedError,
 )
-from loan_manager.infrastructure.database.models import Base, MetricsEventModel, SpendLedgerModel
+from loan_manager.infrastructure.database.models import (
+    Base,
+    MetricsEventModel,
+    SpendBase,
+    SpendLedgerModel,
+)
 from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
     SqlAlchemyMetricsStore,
@@ -34,6 +39,7 @@ def factory():
         create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     )
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     yield sessionmaker(bind=engine, expire_on_commit=False)
     engine.dispose()
 

@@ -28,6 +28,12 @@ def upgrade_to_head(engine: Engine) -> None:
         command.upgrade(_config(connection), "head")
 
 
+def upgrade_to(engine: Engine, revision: str) -> None:
+    """Upgrade to `revision` and no further (a migration's own test starts from the one before)."""
+    with engine.begin() as connection:
+        command.upgrade(_config(connection), revision)
+
+
 def downgrade_to(engine: Engine, revision: str) -> None:
     with engine.begin() as connection:
         command.downgrade(_config(connection), revision)

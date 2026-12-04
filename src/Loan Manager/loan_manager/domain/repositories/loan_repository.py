@@ -49,7 +49,7 @@ class ILoanRepository(ABC):
         ...
 
     @abstractmethod
-    def update(self, loan: Loan) -> Loan:
+    def update(self, loan: Loan, expected_version: int | None = None) -> Loan:
         """Update the loan stored under `loan.id` and `loan.reference_id`.
 
         The reference id is the loan's name and update never changes it. It
@@ -57,11 +57,17 @@ class ILoanRepository(ABC):
         was freed and reused for another loan cannot be written onto. Raises
         LoanNotFoundError when `loan.id` is None, names no row, or names a row
         with a different reference id.
+
+        `expected_version` (Q43, KCH-121): when given, the write lands only if the loan's
+        stored `row_version` equals it; otherwise nothing is written and a
+        `StaleVersionError` (application layer) carries the stored version.
         """
         ...
 
     @abstractmethod
-    def replace(self, reference_id: str, loan: Loan) -> Loan:
+    def replace(
+        self, reference_id: str, loan: Loan, expected_version: int | None = None
+    ) -> Loan:
         """Overwrite the loan holding `reference_id` with `loan`'s details.
 
         The import's owner-approved overwrite. Raises LoanNotFoundError when

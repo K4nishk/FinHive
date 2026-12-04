@@ -72,6 +72,8 @@ class LoanDTO(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # Q43 / KCH-121: what the API sends as `row_version` and as the ETag.
+    row_version: int = 1
 
     model_config = {"from_attributes": True}
 

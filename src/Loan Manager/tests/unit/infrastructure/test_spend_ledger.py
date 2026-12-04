@@ -18,7 +18,7 @@ from loan_manager.application.agent.llm_router import (
     SpendCapReachedError,
     SpendLedgerUnavailableError,
 )
-from loan_manager.infrastructure.database.models import Base, SpendLedgerModel
+from loan_manager.infrastructure.database.models import Base, SpendBase, SpendLedgerModel
 from loan_manager.infrastructure.database.session import (
     configure_sqlite_transactions,
     create_sqlite_engine,
@@ -38,6 +38,7 @@ def factory():
         create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     )
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     yield sessionmaker(bind=engine, expire_on_commit=False)
     engine.dispose()
 
@@ -121,6 +122,7 @@ def test_ending_a_turn_changes_nothing_in_the_shared_ledger(meter) -> None:
 def test_threads_with_their_own_connections_cannot_pass_the_cap(tmp_path: Path) -> None:
     engine = create_sqlite_engine(tmp_path / "ledger.db")
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     meter = SqlAlchemySpendMeter(factory)
     meter.settle(meter.reserve("seed", Decimal("4.90"), CAP), Decimal("4.90"))
@@ -164,8 +166,10 @@ def test_a_ledger_that_cannot_be_written_refuses_the_call_and_never_says_nothing
     engine.dispose()
 
 
-def test_the_app_leaves_the_ledger_table_to_alembic_and_start_up_makes_it(tmp_path: Path) -> None:
-    """`create_all` must not race Alembic for it when two processes start at once."""
+def test_a_ledger_never_has_a_spend_ledger_table_since_alembic_0007(tmp_path: Path) -> None:
+    """Q38 (wave 3): the count lives in the spend file. Neither `create_all` (the ledger's
+    metadata no longer holds the table) nor start-up (0004 makes it, 0007 drops it) leaves one
+    in a ledger."""
     from loan_manager.container import Container
     from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -177,7 +181,7 @@ def test_the_app_leaves_the_ledger_table_to_alembic_and_start_up_makes_it(tmp_pa
 
     Container().upgrade_ledger()
 
-    assert "spend_ledger" in inspect(engine).get_table_names()
+    assert "spend_ledger" not in inspect(engine).get_table_names()
 
 
 # ── #85 review fix B2: the write lock comes from the engine, not from raw SQL ─
@@ -199,6 +203,7 @@ def test_an_engine_without_the_write_lock_hook_refuses_the_call(tmp_path: Path) 
     reserve at all (fail towards spending less), never reserve unlocked."""
     engine = create_engine(f"sqlite:///{tmp_path / 'plain.db'}")  # no configure_sqlite_transactions
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     plain = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
 
     with pytest.raises(SpendLedgerUnavailableError):
@@ -214,6 +219,7 @@ def test_only_the_ledger_asks_for_the_write_lock(tmp_path: Path) -> None:
 
     engine = create_sqlite_engine(tmp_path / "hook.db")
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     seen: list[str] = []
 
     @event.listens_for(engine, "before_cursor_execute")

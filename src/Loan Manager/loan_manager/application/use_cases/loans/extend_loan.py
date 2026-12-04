@@ -75,4 +75,5 @@ class ExtendLoan:
             is_active=saved.is_active,
             created_at=saved.created_at,
             updated_at=saved.updated_at,
+            row_version=saved.row_version,
         )

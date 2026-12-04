@@ -11,8 +11,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
+from loan_manager.api.concurrency import etag_for
 from loan_manager.api.deps import ContainerDep, CursorsDep, PrincipalDep
 from loan_manager.api.models.common import Page, Problem
 from loan_manager.api.models.loans import (
@@ -187,13 +188,32 @@ def loan_facets(
     return FacetsResponse(**dto.model_dump())
 
 
-@router.get("/{reference_id}", response_model=LoanDetail, responses={**_ERRORS, **_NOT_FOUND})
+_ETAG_HEADER = {
+    200: {
+        "description": "The loan",
+        "headers": {
+            "ETag": {
+                "description": 'The loan\'s version as `"v<n>"`: the `If-Match` of a later write',
+                "schema": {"type": "string"},
+            }
+        },
+    }
+}
+
+
+@router.get(
+    "/{reference_id}",
+    response_model=LoanDetail,
+    responses={**_ERRORS, **_NOT_FOUND, **_ETAG_HEADER},
+)
 def read_loan(
     reference_id: Annotated[str, Path(max_length=40)],
     container: ContainerDep,
     principal: PrincipalDep,
+    response: Response,
 ) -> LoanDetail:
     dto = GetLoan(container.get_uow).execute(reference_id)
     if dto is None:
         raise HTTPException(status_code=404)
+    response.headers["ETag"] = etag_for(dto.row_version)  # the If-Match of a later write
     return LoanDetail(**dto.model_dump(exclude={"id"}))

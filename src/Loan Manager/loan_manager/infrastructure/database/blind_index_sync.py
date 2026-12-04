@@ -24,7 +24,8 @@ Bulk updates (`Query.update()`, used by `bulk_update_status`,
 fire mapper events and so do NOT go through this module -- but none of them
 ever assigns an identity column, only status/date/is_active fields, so their
 rows' `_bidx` values (set correctly at the original instance-level insert or
-`save()` update) never go stale.
+`save()` update) never go stale. They do raise `row_version` (Q43), which
+`checked_update` adds to every bulk payload (`versioning.with_version_bump`).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from loan_manager.infrastructure.database.models import (
     LoanModel,
     ReportRecordModel,
 )
+from loan_manager.infrastructure.database.versioning import with_version_bump
 from loan_manager.infrastructure.security.key_provider import (
     active_key_index,
     active_key_version,
@@ -135,5 +137,7 @@ def assert_no_identity_columns(values: dict) -> dict:
 
 
 def checked_update(query: Any, values: dict, **kwargs: Any) -> Any:
-    """`Query.update(values)` with the identity-column guard applied."""
-    return query.update(assert_no_identity_columns(values), **kwargs)
+    """`Query.update(values)` with the identity-column guard applied, and `row_version`
+    raised by 1 on a model that has one (Q43: every write path bumps it; a bulk update
+    skips the mapper's own bump, so it is added here, in the one gate they all pass)."""
+    return query.update(with_version_bump(query, assert_no_identity_columns(values)), **kwargs)

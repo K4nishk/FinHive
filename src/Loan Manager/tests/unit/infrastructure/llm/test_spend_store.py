@@ -72,12 +72,11 @@ def test_a_ledger_is_never_written_by_the_count(tmp_path: Path, monkeypatch) -> 
     container, meter = _meter_on_ledger(tmp_path / "ledger.db")
     try:
         meter.reserve("turn-1", Decimal("0.40"), CAP, daily_cap=50)
-        from loan_manager.infrastructure.database.models import SpendLedgerModel
-        from sqlalchemy import func, select
+        from sqlalchemy import inspect
 
-        with DatabaseSession.get_session() as session:
-            rows = session.execute(select(func.count()).select_from(SpendLedgerModel)).scalar_one()
-        assert rows == 0  # the ledger's own spend_ledger table (Alembic 0004) stays unused
+        # Alembic 0007 (wave 3) dropped the ledger's own spend_ledger table: the count lives
+        # in the spend file only, and nothing a reservation does can make the table again.
+        assert "spend_ledger" not in inspect(DatabaseSession.get_engine()).get_table_names()
     finally:
         container.shutdown()
 

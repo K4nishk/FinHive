@@ -17,7 +17,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.models import Base, SpendBase
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.repositories.sqlalchemy_spend_meter import SqlAlchemySpendMeter
 from sqlalchemy.orm import sessionmaker
@@ -30,6 +30,7 @@ CAP = Decimal("5")
 def _seed(db: Path, spent: str) -> SqlAlchemySpendMeter:
     engine = create_sqlite_engine(db)
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     meter = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
     meter.settle(meter.reserve("seed", Decimal(spent), CAP), Decimal(spent))
     return meter

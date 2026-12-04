@@ -6,8 +6,9 @@ Moved here from `app.py` (wave 2, lane P); `app.py` re-exports every name, so
 
 from __future__ import annotations
 
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from loan_manager.application.interfaces.identity import Role
@@ -36,6 +37,45 @@ class Problem(BaseModel):
     code: str
     detail: str | None = None
     errors: list[FieldProblem] | None = None
+    # Extension member of a 409 `edit_conflict` (KCH-121, Q43): the row's CURRENT version, so
+    # the client can reload. A number only, never row data. Left out of every other body.
+    current_version: int | None = None
+
+
+class PendingApproval(BaseModel):
+    """The body of every 202: the change was not made, it waits in the approval queue (an
+    owner decides). `report_id` is the approval's id (`reports` is the one queue, decision Q2);
+    its URL is the `Location` header. Holds no name, group or amount."""
+
+    report_id: str
+    status: Literal["pending"] = "pending"
+
+
+APPROVAL_PATH = "/api/approvals"
+ACCEPTED_RESPONSES: dict[int | str, dict] = {
+    202: {
+        "model": PendingApproval,
+        "description": "Waiting for the owner's approval; `Location` is the approval's URL",
+        "headers": {
+            "Location": {
+                "description": "The approval: /api/approvals/{report_id}",
+                "schema": {"type": "string"},
+            }
+        },
+    }
+}
+"""Pass as `responses=ACCEPTED_RESPONSES` (with `status_code=202`) on a route that queues."""
+
+
+def accepted_for_approval(report_id: str) -> JSONResponse:
+    """The one 202 every queueing route returns: a `PendingApproval` body and a `Location`
+    header to `/api/approvals/{report_id}`. A route returns this directly."""
+    body = PendingApproval(report_id=report_id)
+    return JSONResponse(
+        status_code=202,
+        content=body.model_dump(),
+        headers={"Location": f"{APPROVAL_PATH}/{report_id}"},
+    )
 
 
 class MeResponse(BaseModel):

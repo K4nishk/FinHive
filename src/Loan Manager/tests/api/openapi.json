@@ -601,11 +601,19 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The loan",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LoanDetail"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The loan's version as `\"v<n>\"`: the `If-Match` of a later write",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1564,6 +1572,10 @@
           "status": {
             "$ref": "#/components/schemas/LoanStatus"
           },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
@@ -1595,6 +1607,7 @@
           "due_period",
           "due_date",
           "status",
+          "row_version",
           "is_active",
           "created_at",
           "updated_at",
@@ -1830,6 +1843,10 @@
           },
           "status": {
             "$ref": "#/components/schemas/LoanStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
           }
         },
         "type": "object",
@@ -1843,7 +1860,8 @@
           "giving_date",
           "due_period",
           "due_date",
-          "status"
+          "status",
+          "row_version"
         ],
         "title": "LoanSummary"
       },
@@ -2205,6 +2223,17 @@
               }
             ],
             "title": "Errors"
+          },
+          "current_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Version"
           }
         },
         "type": "object",
@@ -2420,6 +2449,11 @@
               }
             ],
             "title": "Due Period"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version",
+            "default": 1
           }
         },
         "type": "object",
