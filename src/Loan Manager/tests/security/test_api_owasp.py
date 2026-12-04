@@ -568,7 +568,13 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     burst, and fails until the app answers 413 and 429. Declaring two constants is not
     a limit, so the check does not look for constants."""
     # The one body route so far: the name and group filters go in a body, never a URL (Q36).
-    assert g.body_routes(_real_app(stack)) == ["POST /api/loans/search"]
+    # Wave 3 (W-C) adds the calculator, report generation and the record edit.
+    assert sorted(g.body_routes(_real_app(stack))) == [
+        "PATCH /api/reports/{report_id}/records/{record_id}",
+        "POST /api/calculations",
+        "POST /api/loans/search",
+        "POST /api/reports",
+    ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
 

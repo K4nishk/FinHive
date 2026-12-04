@@ -29,9 +29,10 @@ class ListReports:
         self._uow_factory = uow_factory
 
     def execute(
-        self, status: ReportStatus, limit: int, after: ReportKey | None = None
+        self, status: ReportStatus | None, limit: int, after: ReportKey | None = None
     ) -> list[ReportDTO]:
-        """Up to `limit` reports, newest first, strictly after the (updated_at, id) key."""
+        """Up to `limit` reports, newest first, strictly after the (updated_at, id) key.
+        `status=None` lists every status."""
         if status is ReportStatus.PENDING:
             rows = sorted(GetPendingReports(self._uow_factory).execute(), key=_key, reverse=True)
             if after is not None:
