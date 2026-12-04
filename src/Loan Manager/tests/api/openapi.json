@@ -1675,7 +1675,7 @@
           "approvals"
         ],
         "summary": "Reject",
-        "description": "Reject a pending report: its calculated values go and the loans do not change (R5.11).\nThe ledger keeps the word `Declined`; the API says `rejected` (Q3).",
+        "description": "Reject a pending report: its status becomes `rejected` and the loans do not change\n(R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word\n`Declined`; the API says `rejected` (Q3).",
         "operationId": "reject_api_approvals__report_id__reject_post",
         "parameters": [
           {

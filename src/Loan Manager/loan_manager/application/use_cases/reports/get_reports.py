@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Callable
 
 from dateutil.relativedelta import relativedelta
 
@@ -122,7 +122,11 @@ class UpdateReportRecord:
         the write is unguarded, as it always was.
 
         `require_pending` (the API): refuse a report that is no longer Pending with
-        `ReportNotPendingError`. The desktop never edits a decided report, so it leaves this off."""
+        `ReportNotPendingError`. It also claims the parent report against the version read with
+        that check (`compare_and_swap`, in this transaction, before the record is written), so
+        an approval or a rejection that commits after the check makes the edit fail with
+        `StaleVersionError` and change nothing, instead of landing on a decided report. The
+        desktop never edits a decided report, so it leaves this off and keeps the plain bump."""
         from loan_manager.infrastructure.database.blind_index_sync import checked_update
         from loan_manager.infrastructure.database.models import ReportModel
         from loan_manager.infrastructure.database.versioning import compare_and_swap
@@ -131,14 +135,17 @@ class UpdateReportRecord:
             record_model = uow.reports.get_record_by_id(record_id)
             if record_model is None or record_model.report_id != report_id:
                 raise RecordNotFoundError
+            parent = None
+            parent_version = 0
             if require_pending:
-                stored = (
-                    uow.session.query(ReportModel.status)
+                parent = (
+                    uow.session.query(ReportModel)
                     .filter(ReportModel.report_id == report_id)
-                    .scalar()
+                    .first()
                 )
-                if stored != ReportStatus.PENDING.value:
+                if parent is None or parent.status != ReportStatus.PENDING.value:
                     raise ReportNotPendingError
+                parent_version = parent.row_version
 
             before = (
                 record_model.extension_period,
@@ -200,6 +207,14 @@ class UpdateReportRecord:
                             + timedelta(days=record_model.extension_period)
                         )
 
+            if parent is not None:
+                # The claim (W-A review of afdda98): the parent has to be the report this edit
+                # saw as Pending. It also raises the parent's version, as the bump below does.
+                def claim() -> None:
+                    parent.updated_at = datetime.now()
+
+                compare_and_swap(uow.session, parent, parent_version, claim)
+
             if expected_version is None:
                 apply()
                 uow.session.flush()
@@ -216,12 +231,13 @@ class UpdateReportRecord:
 
             # Update report.updated_at
             # Through `checked_update` like every bulk update, so the report's own
-            # `row_version` goes up with it (Q43).
-            checked_update(
-                uow.session.query(ReportModel).filter(ReportModel.report_id == report_id),
-                {"updated_at": datetime.now()},
-                synchronize_session="fetch",
-            )
+            # `row_version` goes up with it (Q43). The API's claim above did that already.
+            if parent is None:
+                checked_update(
+                    uow.session.query(ReportModel).filter(ReportModel.report_id == report_id),
+                    {"updated_at": datetime.now()},
+                    synchronize_session="fetch",
+                )
 
             # D-19 item 21: a value of an AGENT proposal changed, so the owner
             # edited it. A flag only (no values); an edit that changes nothing

@@ -9,7 +9,9 @@ every mode (A5).
 from __future__ import annotations
 
 import itertools
+import logging
 import secrets
+import threading
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -21,10 +23,15 @@ from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.agent.tools import args as tool_args
 from loan_manager.application.agent.tools.propose_tools import build_propose_registry
 from loan_manager.application.dtos.loan_dto import PaidOffRequestDTO
+from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
-from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+from loan_manager.application.use_cases.reports.approve_report import ApproveReport
+from loan_manager.application.use_cases.reports.get_reports import (
+    GetPendingReports,
+    UpdateReportRecord,
+)
 from loan_manager.container import Container
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.entities.report import Report, ReportRecord
@@ -40,6 +47,7 @@ from loan_manager.domain.value_objects.status import (
 )
 from loan_manager.infrastructure.database.models import LoanModel, ReportModel
 from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
     SqlAlchemyLoanRepository,
 )
@@ -343,17 +351,32 @@ def test_a_stale_version_is_409_edit_conflict_with_the_current_version_only(stac
     assert snapshot(stack) == before
 
 
-def test_a_record_edit_between_the_owners_read_and_his_approve_gives_409(stack):
-    """The coordinator's test: the owner approves what he saw. W-C's record edit raises the
-    parent report's version; here the version is raised directly."""
+def _edit_a_record(stack, rid: str, via: str) -> None:
+    """Edit the report's one record through W-C's real record edit: the desktop's use case, or
+    the PATCH route. Nothing here touches the parent report's version by hand."""
+    rec = report(stack, rid).records[0]
+    if via == "desktop":
+        UpdateReportRecord(stack.container.get_uow).execute(
+            rid, rec.id, ReportRecordUpdateDTO(extension_period=6)
+        )
+        return
+    response = stack.client.patch(
+        f"/api/reports/{rid}/records/{rec.id}",
+        headers={**stack.auth(), "If-Match": '"v1"'},
+        json={"extension_period": 6},
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("via", ["desktop", "patch"])
+def test_a_record_edit_between_the_owners_read_and_his_approve_gives_409(stack, via):
+    """The owner approves what he saw: a record edit (W-C's, not a hand-made bump) raises the
+    parent report's version, so an approve that names the old version is refused."""
     add_loans(stack, REF_A)
     rid = add_report(stack)
     seen = etag(stack, rid)
-    with stack.container.get_uow() as uow:  # a record of the report is edited (and the report)
-        rec = uow.reports.get_by_report_id(rid).records[0]
-        uow.reports.update_record(rec.id, {"extension_period": 6})
-        uow.commit()
-    bump_report(stack, rid)
+    _edit_a_record(stack, rid, via)
+    assert etag(stack, rid) != seen  # the edit itself moved the report's version
 
     stale = act(stack, rid, "approve", version=seen)
 
@@ -711,8 +734,7 @@ def test_rejecting_marks_the_report_rejected_and_leaves_the_loans(stack, mode):
     assert response.status_code == 200
     assert response.json()["status"] == "rejected"
     assert snapshot(stack)["loans"] == loans_before
-    # Whether the declined report keeps its records is lane W-C's call (INSIGHTS, 2026-12-04):
-    # this test holds for either.
+    # Q49: the declined report keeps its calculated rows (its own test is further down).
     assert report(stack, rid).status is ReportStatus.DECLINED  # the stored word stays "Declined"
     shown = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
     assert shown["status"] == "rejected"
@@ -856,7 +878,7 @@ def test_a_create_approval_that_stops_after_minting_leaves_no_loan(stack, monkey
     assert report(stack, rid).records[0].reference_id is None
 
 
-def test_a_rejection_that_stops_after_the_records_went_keeps_them(stack, monkeypatch):
+def test_a_rejection_that_stops_halfway_leaves_the_report_pending(stack, monkeypatch):
     add_loans(stack, REF_A)
     rid = add_report(stack)
     before = snapshot(stack)
@@ -866,6 +888,7 @@ def test_a_rejection_that_stops_after_the_records_went_keeps_them(stack, monkeyp
 
     assert response.status_code == 500
     assert snapshot(stack) == before
+    assert report(stack, rid).status is ReportStatus.PENDING
     assert len(report(stack, rid).records) == 1
 
 
@@ -908,3 +931,247 @@ def test_the_detail_documents_its_etag(stack):
     ok = doc["paths"]["/api/approvals/{report_id}"]["get"]["responses"]["200"]
 
     assert "ETag" in ok["headers"]
+
+
+# ---- review fix cycle (afdda98) -------------------------------------------------------------
+
+
+def _create_proposal(stack) -> str:
+    return agent(
+        stack,
+        "create_loan",
+        tool_args.CreateLoan(
+            borrower_name="Fresh Borrower",
+            borrower_group=GROUP,
+            depositor_name="Fresh Depositor",
+            amount=150000,
+        ),
+    )
+
+
+def _wait_for(event: threading.Event) -> None:
+    assert event.wait(10), "a thread never got to the point the test holds it at"
+
+
+def test_no_action_puts_a_name_a_group_or_an_amount_in_a_log_or_a_body(
+    stack, monkeypatch, caplog
+):
+    """S1: the raw server-log scan. Every refusal, every success and a 500 on each of the three
+    actions, then the log records, the log file, the recovery marker and every body are
+    searched for the fake names, group and amount."""
+    caplog.set_level(logging.DEBUG)
+    bodies: list[str] = []
+
+    def keep(response):
+        bodies.append(response.text)
+        return response
+
+    add_loans(stack, REF_A, REF_B)
+    mine = add_report(stack, refs=(REF_A, REF_B))
+    other = add_report(stack, refs=(REF_A,))
+    keep(act(stack, mine, "approve", role=Role.VIEWER))  # 403
+    keep(act(stack, mine, "approve", role=None))  # 401
+    keep(act(stack, mine, "approve", version=None))  # 428
+    keep(act(stack, mine, "approve", version='"v99"'))  # stale 409
+    keep(act(stack, mine, "approve"))  # approval_conflicts 409
+    keep(act(stack, mine, "approve", json={"force": True}))  # 200 past the shared loan
+    keep(act(stack, mine, "revert"))  # 200
+    keep(act(stack, mine, "revert"))  # not_approved 409
+    keep(act(stack, other, "reject"))  # 200
+    keep(act(stack, other, "reject"))  # not_pending 409
+    keep(act(stack, other, "approve"))  # not_pending 409
+    keep(act(stack, other, "revert", version='"v99"'))  # stale 409
+    upd = agent(stack, "update_loan", tool_args.UpdateLoan(ref_id=REF_B, amount=111))
+    with stack.container.get_uow() as uow:
+        uow.loans.set_inactive(REF_B)
+        uow.commit()
+    keep(act(stack, upd, "approve", json={"force": True}))  # loans_not_active 409
+
+    def boom(self, *a, **k):
+        raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP} to {DEPOSITOR}")
+
+    pending = {
+        "approve": (SqlAlchemyLoanRepository, "bulk_update_dates"),
+        "reject": (SqlAlchemyReportRepository, "mark_declined"),
+        "revert": (SqlAlchemyReportRepository, "mark_reverted"),
+    }
+    for action, (cls, method) in pending.items():  # a 500 whose message holds the secrets
+        add_loans(stack, f"2026_06_{len(bodies):03d}")
+        rid = add_report(stack, refs=(f"2026_06_{len(bodies):03d}",))
+        if action == "revert":
+            assert act(stack, rid, "approve").status_code == 200
+        with monkeypatch.context() as patched:
+            patched.setattr(cls, method, boom)
+            assert keep(act(stack, rid, action)).status_code == 500
+
+    secrets_ = (NAME, DEPOSITOR, GROUP, str(AMOUNT), "7,654,321", "76,54,321")
+    log_file = config.LOG_FILE.read_text() if config.LOG_FILE.exists() else ""
+    marker = config.RECOVERY_FILE.read_text() if config.RECOVERY_FILE.exists() else ""
+    assert len(caplog.records) > 0  # the scan is not vacuous
+    for secret in secrets_:
+        assert secret not in caplog.text, ("log records", secret)
+        assert secret not in log_file, ("log file", secret)
+        assert secret not in marker, ("recovery marker", secret)
+        for body in bodies:
+            assert secret not in body, ("response body", secret)
+
+
+def test_a_rejected_report_keeps_its_rows_and_no_action_can_touch_it_again(stack):
+    """S3 (Q49): rejecting leaves the calculated rows readable; approve, reject and revert of
+    that report are all 409 and write nothing."""
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A, REF_B))
+    assert act(stack, rid, "reject").status_code == 200
+
+    def rows() -> list[str]:
+        response = stack.client.get(f"/api/reports/{rid}/records", headers=stack.auth())
+        assert response.status_code == 200
+        return [r["reference_id"] for r in response.json()["items"]]
+
+    assert rows() == [REF_A, REF_B]
+    before = snapshot(stack)
+    for action, code, body in (
+        ("approve", "not_pending", None),
+        ("approve", "not_pending", {"force": True}),
+        ("reject", "not_pending", None),
+        ("revert", "not_approved", None),
+    ):
+        response = act(stack, rid, action, json=body)
+        assert (response.status_code, response.json()["code"]) == (409, code), (action, body)
+    assert snapshot(stack) == before
+    assert rows() == [REF_A, REF_B]
+
+
+def test_the_reject_text_says_the_report_keeps_its_rows(stack):
+    doc = stack.client.get("/api/openapi.json").json()
+    text = doc["paths"]["/api/approvals/{report_id}/reject"]["post"]["description"]
+
+    assert "values go" not in text and "keeps its rows" in text
+
+
+@pytest.mark.parametrize("mode", [CalculationMode.CREATE, CalculationMode.PAIDOFF])
+def test_rejecting_a_create_or_a_paidoff_report_leaves_the_loans_and_keeps_the_rows(stack, mode):
+    """N3: every mode the queue holds, not only the three form modes and an agent update."""
+    add_loans(stack, REF_A, REF_C)
+    rid = _create_proposal(stack) if mode is CalculationMode.CREATE else add_report(
+        stack, mode=mode
+    )
+    loans_before = snapshot(stack)["loans"]
+
+    response = act(stack, rid, "reject")
+
+    assert response.status_code == 200 and response.json()["status"] == "rejected"
+    assert snapshot(stack)["loans"] == loans_before  # no loan minted, none paid off
+    assert len(report(stack, rid).records) == 1
+    again = act(stack, rid, "approve", json={"force": True})
+    assert (again.status_code, again.json()["code"]) == (409, "not_pending")
+    assert snapshot(stack)["loans"] == loans_before
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+def test_a_refused_guard_hands_its_unit_of_work_back(stack, monkeypatch, action):
+    """N2: every unit of work the route opens is closed, also when the guard refuses (a stale
+    version, a report that is not pending, one that is not there)."""
+    add_loans(stack, REF_A)
+    rid = add_report(stack)
+    opened, closed = [], []
+    real_enter, real_exit = SqlAlchemyUnitOfWork.__enter__, SqlAlchemyUnitOfWork.__exit__
+
+    def enter(self):
+        opened.append(self)
+        return real_enter(self)
+
+    def leave(self, *exc):
+        closed.append(self)
+        return real_exit(self, *exc)
+
+    monkeypatch.setattr(SqlAlchemyUnitOfWork, "__enter__", enter)
+    monkeypatch.setattr(SqlAlchemyUnitOfWork, "__exit__", leave)
+
+    assert act(stack, rid, action, version='"v99"').status_code == 409  # stale
+    assert act(stack, "RPT_20260501_999", action, version='"v1"').status_code == 404
+    assert len(opened) >= 2 and {id(u) for u in opened} == {id(u) for u in closed}
+
+
+def test_the_conflict_list_is_the_one_read_in_the_use_cases_transaction(stack, monkeypatch):
+    """N4: the other report that shares the loan is named as the use case saw it. It is not
+    read again after the transaction, so a decision that lands in between changes nothing."""
+    add_loans(stack, REF_A)
+    mine = add_report(stack)
+    other = add_report(stack)
+    real = ApproveReport.execute
+
+    def execute_then_decide_the_other(self, report_id, force=False):
+        result = real(self, report_id, force=force)
+        with stack.container.get_uow() as uow:  # the other report is decided right after
+            uow.reports.mark_declined(other)
+            uow.commit()
+        return result
+
+    monkeypatch.setattr(ApproveReport, "execute", execute_then_decide_the_other)
+
+    response = act(stack, mine, "approve")
+
+    assert response.status_code == 409 and response.json()["code"] == "approval_conflicts"
+    assert response.json()["conflicts"]["shared_with_pending"] == [
+        {"reference_id": REF_A, "report_ids": [other]}
+    ]
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_a_record_edit_that_loses_to_a_decision_in_between_is_409_and_changes_nothing(
+    stack, monkeypatch, action
+):
+    """W-C's record edit read the report as Pending; an approval (or a reject) commits before
+    the edit writes. Real threads: the edit is held at its first guarded write until the
+    decision has committed. The edit must fail with 409 and leave the record as it was."""
+    from loan_manager.infrastructure.database import versioning
+
+    add_loans(stack, REF_A)
+    rid = add_report(stack)
+    rec = report(stack, rid).records[0]
+    reached, decided = threading.Event(), threading.Event()
+    real = versioning.compare_and_swap
+
+    def held(session, model, expected, apply):
+        # Before the decision starts, the only writer is the edit (its route runs in a worker
+        # thread of its own): hold its first guarded write.
+        if not decided.is_set() and not reached.is_set():
+            reached.set()
+            _wait_for(decided)
+        return real(session, model, expected, apply)
+
+    monkeypatch.setattr(versioning, "compare_and_swap", held)
+    out: dict[str, object] = {}
+
+    def edit() -> None:
+        out["response"] = stack.client.patch(
+            f"/api/reports/{rid}/records/{rec.id}",
+            headers={**stack.auth(), "If-Match": '"v1"'},
+            json={"extension_period": 6},
+        )
+
+    thread = threading.Thread(target=edit)
+    thread.start()
+    try:
+        _wait_for(reached)
+        decision = act(stack, rid, action)
+        assert decision.status_code == 200
+        after_decision = snapshot(stack)
+    finally:
+        decided.set()
+        thread.join(30)
+    assert not thread.is_alive()
+
+    edited = out["response"]
+    assert edited.status_code == 409, edited.text
+    assert edited.json()["code"] == "edit_conflict"
+    assert snapshot(stack) == after_decision  # the edit changed no report, no loan, no version
+    kept = report(stack, rid).records[0]
+    assert (kept.extension_period, kept.interest_amount) == (3, rec.interest_amount)
+    assert kept.post_extension_due_date == rec.post_extension_due_date
+    with stack.container.get_uow() as uow:
+        from loan_manager.infrastructure.database.models import ReportRecordModel
+
+        stored = uow.session.query(ReportRecordModel).filter_by(id=rec.id).one()
+        assert stored.row_version == 1  # the record's own version did not move either

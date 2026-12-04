@@ -51,7 +51,6 @@ from loan_manager.api.routers.reports import ReportIdPath, fetch_report_page
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
-from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
 from loan_manager.application.use_cases.reports.read_reports import GetReportById
 from loan_manager.application.use_cases.reports.undo_approved_report import (
     UndoApprovedReport,
@@ -118,14 +117,23 @@ class _Refused(Exception):
         self.code = code
 
 
-def _expect(report_id: str, version: int, *, pending: bool) -> Callable[[Any], None]:
+def _expect(
+    report_id: str,
+    version: int,
+    *,
+    pending: bool,
+    holders: dict[str, set[str]] | None = None,
+) -> Callable[[Any], None]:
     """A check for the start of the use case's own transaction: the report exists (404), is at
     `version` (409 `edit_conflict`), and, when `pending`, is pending (409 `not_pending`).
 
     It then claims the row with a guarded write (`compare_and_swap`), so a writer that gets in
     after this read loses: two approvals of one report cannot both go on, and an edit that lands
     after the owner's read is refused, not approved over. The claim is part of the use case's
-    transaction; if the action is refused or fails, it is rolled back with the rest."""
+    transaction; if the action is refused or fails, it is rolled back with the rest.
+
+    `holders`, when given, is filled here with the OTHER pending reports that hold each of this
+    report's reference ids (see `_pending_holders`), read in the same transaction as the claim."""
 
     def check(uow: Any) -> None:
         from loan_manager.infrastructure.database.models import ReportModel
@@ -143,6 +151,8 @@ def _expect(report_id: str, version: int, *, pending: bool) -> Callable[[Any], N
             model.updated_at = datetime.now()
 
         compare_and_swap(uow.session, model, version, claim)
+        if holders is not None:
+            holders.update(_pending_holders(uow.session, report_id))
 
     return check
 
@@ -172,17 +182,43 @@ def _guarded(container: Any, check: Callable[[Any], None]) -> Callable[[], _Guar
     return lambda: _Guarded(container.get_uow(), check)
 
 
-def _shared_loans(container: Any, report_id: str, ref_ids: list[str]) -> list[SharedLoan]:
-    """For each reference id, the OTHER pending reports that hold it."""
-    wanted = set(ref_ids)
-    holders: dict[str, set[str]] = {ref: set() for ref in wanted}
-    for other in GetPendingReports(container.get_uow).execute():
-        if other.report_id == report_id:
-            continue
-        for rec in other.records:
-            if rec.reference_id in wanted:
-                holders[rec.reference_id].add(other.report_id)
-    return [SharedLoan(reference_id=ref, report_ids=sorted(holders[ref])) for ref in sorted(wanted)]
+def _pending_holders(session: Any, report_id: str) -> dict[str, set[str]]:
+    """For each reference id of this report's records, the OTHER pending reports that hold it.
+
+    Two column reads of `report_records`, no row is loaded, so no name is decrypted. It runs
+    inside the use case's transaction, after the claim, so the 409 names the reports the use
+    case itself saw: a report decided a moment later does not change the answer."""
+    from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
+
+    mine = {
+        ref
+        for (ref,) in session.query(ReportRecordModel.reference_id).filter(
+            ReportRecordModel.report_id == report_id, ReportRecordModel.reference_id.isnot(None)
+        )
+    }
+    holders: dict[str, set[str]] = {ref: set() for ref in mine}
+    if not mine:
+        return holders
+    rows = (
+        session.query(ReportRecordModel.reference_id, ReportRecordModel.report_id)
+        .join(ReportModel, ReportRecordModel.report_id == ReportModel.report_id)
+        .filter(
+            ReportModel.status == ReportStatus.PENDING.value,
+            ReportModel.report_id != report_id,
+            ReportRecordModel.reference_id.in_(mine),
+        )
+    )
+    for ref, other in rows:
+        holders[ref].add(other)
+    return holders
+
+
+def _shared_loans(holders: dict[str, set[str]], ref_ids: list[str]) -> list[SharedLoan]:
+    """The conflict list: for each reference id, the OTHER pending reports that hold it."""
+    return [
+        SharedLoan(reference_id=ref, report_ids=sorted(holders.get(ref, ())))
+        for ref in sorted(set(ref_ids))
+    ]
 
 
 def _outcome(container: Any, report_id: str, response: Response) -> dict[str, Any]:
@@ -236,8 +272,9 @@ def approve(
     report that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`
     approves anyway."""
     force = body.force if body is not None else False
+    holders: dict[str, set[str]] = {}
     use_case = ApproveReport(
-        _guarded(container, _expect(report_id, version, pending=True)),
+        _guarded(container, _expect(report_id, version, pending=True, holders=holders)),
         container.recovery_service,
         container.backup_service,
         container.event_bus,
@@ -248,7 +285,7 @@ def approve(
     except _Refused as refused:
         return refusal_response(refused.code)
     shared = (
-        _shared_loans(container, report_id, result.duplicate_ref_ids)
+        _shared_loans(holders, result.duplicate_ref_ids)
         if result.duplicate_ref_ids
         else []
     )
@@ -281,8 +318,9 @@ def reject(
     container: ContainerDep,
     response: Response,
 ) -> Any:
-    """Reject a pending report: its calculated values go and the loans do not change (R5.11).
-    The ledger keeps the word `Declined`; the API says `rejected` (Q3)."""
+    """Reject a pending report: its status becomes `rejected` and the loans do not change
+    (R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word
+    `Declined`; the API says `rejected` (Q3)."""
     use_case = DeclineReport(
         _guarded(container, _expect(report_id, version, pending=True)), container.event_bus
     )
