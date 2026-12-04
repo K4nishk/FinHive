@@ -87,3 +87,11 @@ class ILoanRepository(ABC):
 
     @abstractmethod
     def set_inactive(self, reference_id: str) -> None: ...
+
+    @abstractmethod
+    def get_value_group_pairs(
+        self, field: str, group_field: str | None, active_only: bool = True
+    ) -> list[tuple[str, str | None]]:
+        """Distinct (value, group) pairs of two columns, in one read. `group_field` None
+        gives `(value, None)` pairs. A value under two groups is two pairs."""
+        ...

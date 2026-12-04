@@ -19,10 +19,11 @@ import logging
 import os
 import time
 import traceback
+from collections import deque
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
-from loan_manager.api.errors import unhandled_problem
+from loan_manager.api.errors import problem_response, unhandled_problem
 from loan_manager.application.interfaces.metrics import (
     OUTCOME_ERROR,
     OUTCOME_OK,
@@ -47,6 +48,19 @@ SECURITY_HEADERS = {
 KNOWN_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 UNMATCHED = "<unmatched>"  # a request no route matched: its path is attacker text, so unkeyed
 OTHER_METHOD = "OTHER"
+
+# OWASP API4 (added by lane R1, the first route with a body): a request that can carry a body
+# is refused above MAX_BODY_BYTES (413), and a client that sends more than MAX_BODY_REQUESTS
+# of them in BODY_WINDOW_SECONDS meets 429. Local phase: the key is the peer address, so it is
+# one bucket on 127.0.0.1. Hosted-phase debt: key it by user and organisation.
+BODY_FREE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+MAX_BODY_BYTES = 256 * 1024
+MAX_BODY_REQUESTS = 120
+BODY_WINDOW_SECONDS = 60.0
+
+
+class _BodyTooLarge(Exception):
+    """Raised from `receive` when a streamed body passes MAX_BODY_BYTES."""
 
 
 def endpoint_key(scope: Scope) -> str:
@@ -84,9 +98,37 @@ def _frames(exc: BaseException, limit: int = 4) -> str:
     return "; ".join(f"{os.path.basename(f.filename)}:{f.lineno} in {f.name}" for f in frames)
 
 
+def _capped(receive: Receive) -> Receive:
+    seen = 0
+
+    async def capped() -> Message:
+        nonlocal seen
+        message = await receive()
+        if message["type"] == "http.request":
+            seen += len(message.get("body", b""))
+            if seen > MAX_BODY_BYTES:
+                raise _BodyTooLarge
+        return message
+
+    return capped
+
+
 class ApiPlatformMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        self._recent: dict[str, deque[float]] = {}
+
+    def _rate_limited(self, scope: Scope) -> bool:
+        client = scope.get("client")
+        key = client[0] if client else ""
+        now = time.monotonic()
+        window = self._recent.setdefault(key, deque())
+        while window and now - window[0] > BODY_WINDOW_SECONDS:
+            window.popleft()
+        if len(window) >= MAX_BODY_REQUESTS:
+            return True
+        window.append(now)
+        return False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -106,8 +148,31 @@ class ApiPlatformMiddleware:
                 message["headers"] = _with_security_headers(message.get("headers", ()))
             await send(message)
 
+        refusal = None
+        if scope.get("method") not in BODY_FREE_METHODS:
+            declared = dict(scope.get("headers", ())).get(b"content-length", b"")
+            if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+                refusal = problem_response(413, "payload_too_large", "Request too large")
+            elif self._rate_limited(scope):
+                refusal = problem_response(
+                    429, "rate_limited", "Too many requests", headers={"Retry-After": "60"}
+                )
+            else:
+                receive = _capped(receive)
+        if refusal is not None:
+            await refusal(scope, receive, send_with_headers)
+            self._record(scope, status, None, started_at)
+            return
+
         try:
             await self.app(scope, receive, send_with_headers)
+        except _BodyTooLarge:
+            if response_started:
+                self._record(scope, status, "BodyTooLarge", started_at)
+                return
+            await problem_response(413, "payload_too_large", "Request too large")(
+                scope, receive, send_with_headers
+            )
         except Exception as exc:  # noqa: BLE001 - answered below, never shown to the client
             error_type = type(exc).__name__
             logger.error("unhandled %s in %s (%s)", error_type, endpoint_key(scope), _frames(exc))
