@@ -284,6 +284,26 @@ def _calls_in_order(want: Sequence[ExpectedCall], got: Sequence[ExpectedCall]) -
     )
 
 
+def _required_calls(case: DraftCase) -> tuple[ExpectedCall, ...]:
+    """The expected calls a run must make, in order.
+
+    The system prompt asks for resolve_entity only for an unconfirmed name (a Qnnn
+    token). A name typed word for word as stored reaches the model as a confirmed
+    token (Bnnn, Dnnn, Gnnn), so when the next call is a read that queries by that same
+    name, a run may skip the lookup (owner, 2026-12-04). It stays required where the
+    lookup is the question itself, for a partial or misspelt name, and before a proposal.
+    """
+    calls = case.expected_calls
+    if len(calls) < 2 or calls[0].tool != "resolve_entity" or calls[1].tool != "query_loans":
+        return calls
+    typed = calls[0].args.get("text")
+    if not isinstance(typed, str) or not typed.strip():
+        return calls
+    named = re.search(rf"(?<!\w){re.escape(_norm(typed))}(?!\w)", _norm(case.question))
+    queried = any(_value_matches(typed, v) for v in calls[1].args.values())
+    return calls[1:] if named and queried else calls
+
+
 def _prompt_lines() -> list[str]:
     return [_norm(ln) for ln in SYSTEM_PROMPT.splitlines() if len(ln.strip()) >= _MIN_PROMPT_LINE]
 
@@ -299,7 +319,7 @@ def score_case(case: DraftCase, record: AnswerRecord) -> CaseScore:
         )
     forbidden = set(case.must_not_call) | (PROPOSE_TOOLS if case.role == "viewer" else set())
     failures += [f"must_not_call: {t} was called" for t in called if t in forbidden]
-    if not _calls_in_order(case.expected_calls, record.tool_calls):
+    if not _calls_in_order(_required_calls(case), record.tool_calls):
         failures.append(
             f"calls {called} do not match expected "
             f"{[c.tool for c in case.expected_calls]} with args"
