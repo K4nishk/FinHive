@@ -5,6 +5,7 @@ from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from finhive.db.blind_index import compute_blind_index
 from finhive.db.encryption import DecryptionError
@@ -20,6 +21,7 @@ from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.versioning import compare_and_swap
 from loan_manager.infrastructure.security.key_provider import candidate_key_index
 
 
@@ -40,6 +42,7 @@ def loan_model_to_entity(model: LoanModel) -> Loan:
         is_active=model.is_active,
         created_at=model.created_at,
         updated_at=model.updated_at,
+        row_version=model.row_version,
     )
 
 
@@ -170,9 +173,12 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             raise DuplicateReferenceIdError(ref_id_str) from None
         return loan_model_to_entity(model)
 
-    def update(self, loan: Loan) -> Loan:
+    def update(self, loan: Loan, expected_version: int | None = None) -> Loan:
         """Update the loan whose database id is `loan.id`. The reference id
-        is the loan's name, not a field to change, so it is left as stored."""
+        is the loan's name, not a field to change, so it is left as stored.
+
+        `expected_version` (Q43): when given, the write lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the current one."""
         # Both columns: SQLite reuses the id of a deleted loan, so the id
         # alone could name a different loan by the time this runs.
         model = None
@@ -187,9 +193,11 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             )
         if model is None:
             raise LoanNotFoundError(loan.id)
-        return self._write_fields(model, loan)
+        return self._write_fields(model, loan, expected_version)
 
-    def replace(self, reference_id: str, loan: Loan) -> Loan:
+    def replace(
+        self, reference_id: str, loan: Loan, expected_version: int | None = None
+    ) -> Loan:
         """Overwrite the loan that holds `reference_id` (the import's
         owner-approved overwrite)."""
         model = (
@@ -199,21 +207,35 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         )
         if model is None or (loan.id is not None and loan.id != model.id):
             raise LoanNotFoundError(reference_id)
-        return self._write_fields(model, loan)
+        return self._write_fields(model, loan, expected_version)
 
-    def _write_fields(self, model: LoanModel, loan: Loan) -> Loan:
-        model.borrower_name = loan.borrower_name
-        model.borrower_group = loan.borrower_group
-        model.depositor_name = loan.depositor_name
-        model.depositor_group = loan.depositor_group
-        model.amount = int(loan.amount)
-        model.giving_date = loan.giving_date
-        model.due_period = loan.due_period
-        model.due_date = loan.due_date
-        model.status = loan.status.value
-        model.is_active = loan.is_active
-        model.updated_at = loan.updated_at
-        self._session.flush()
+    def _write_fields(
+        self, model: LoanModel, loan: Loan, expected_version: int | None = None
+    ) -> Loan:
+        def apply() -> None:
+            model.borrower_name = loan.borrower_name
+            model.borrower_group = loan.borrower_group
+            model.depositor_name = loan.depositor_name
+            model.depositor_group = loan.depositor_group
+            model.amount = int(loan.amount)
+            model.giving_date = loan.giving_date
+            model.due_period = loan.due_period
+            model.due_date = loan.due_date
+            model.status = loan.status.value
+            model.is_active = loan.is_active
+            model.updated_at = loan.updated_at
+
+        if expected_version is not None:
+            compare_and_swap(self._session, model, expected_version, apply)
+            return loan_model_to_entity(model)
+        apply()
+        try:
+            self._session.flush()
+        except StaleDataError:
+            # Another writer committed to this row between our read and our UPDATE
+            # (`version_id_col` refused it). The caller named no version, so this is the
+            # old "changed or removed by someone else" case, not a conflict to report.
+            raise LoanNotFoundError(loan.id) from None
         return loan_model_to_entity(model)
 
     @staticmethod

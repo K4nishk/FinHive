@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary,
+    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary,
     Numeric, SmallInteger, String, UniqueConstraint, Index
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -42,6 +42,16 @@ class Base(DeclarativeBase):
     pass
 
 
+class SpendBase(DeclarativeBase):
+    """The metadata of the per-key spend FILE (Q38), apart from the ledger's own `Base`.
+
+    The ledger and the spend file are different databases. `spend_ledger` belonged to the
+    ledger until Alembic 0007 dropped it (wave 3, Q38 debt); it lives on its own base now so
+    that `Base.metadata.create_all` (the demo seed, tests, any ledger opened by hand) can
+    never make it in a ledger again. Only `spend_store.py` creates it, in the spend file.
+    """
+
+
 class LoanModel(Base):
     __tablename__ = "loans"
 
@@ -77,6 +87,12 @@ class LoanModel(Base):
     # ARB D-15). Lets rotation migrate rows incrementally rather than in one
     # big-bang re-encrypt -- see finhive/db/keys.py rotate_field.
     key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
+    # `Query.update()` goes through `checked_update`, which adds the bump). The API's ETag is
+    # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class LoanMetaModel(Base):
@@ -138,6 +154,12 @@ class ReportModel(Base):
     owner_edited: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
+    # `Query.update()` goes through `checked_update`, which adds the bump). The API's ETag is
+    # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    __mapper_args__ = {"version_id_col": row_version}
 
     records: Mapped[list[ReportRecordModel]] = relationship(
         "ReportRecordModel", back_populates="report", cascade="all, delete-orphan"
@@ -195,6 +217,12 @@ class ReportRecordModel(Base):
     post_extension_due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     paidoff_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
+    # `Query.update()` goes through `checked_update`, which adds the bump). The API's ETag is
+    # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    __mapper_args__ = {"version_id_col": row_version}
 
     report: Mapped[ReportModel] = relationship("ReportModel", back_populates="records")
 
@@ -243,13 +271,19 @@ class AgentTurnModel(Base):
     # `cost_usd` is the sum of the KNOWN costs only. NULL on a turn recorded
     # before the flag existed (unknown, never False).
     partly_unpriced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Alembic 0006 (Q40): the optional "What's missing?" text a user gives with a thumbs down.
+    # NPI (it is free text), so it is encrypted like `user_message_ct`. NULL until lane W-F's
+    # use case writes one; never a plaintext twin.
+    feedback_note: Mapped[str | None] = mapped_column(
+        "feedback_note_ct", EncryptedString(), nullable=True
+    )
 
     __table_args__ = (
         CheckConstraint("feedback IN ('up','down')", name="agent_turns_feedback_ck"),
     )
 
 
-class SpendLedgerModel(Base):
+class SpendLedgerModel(SpendBase):
     """One model call's claim on the monthly spending cap (#85, ARB D-19 item 17).
 
     Written BEFORE the call is sent (`reserved_usd`, the estimate) and updated
@@ -259,7 +293,11 @@ class SpendLedgerModel(Base):
     turn that has ledger rows is counted from the ledger, never twice.
 
     NPI rule: ids, a timestamp and two cost strings. No name, amount, text or
-    model reply. Created by Alembic 0004 only (see `ALEMBIC_ONLY_TABLES`).
+    model reply.
+
+    Since wave 3 (Q38) this table lives ONLY in the per-key spend file, made by
+    `spend_store.py`. It is on `SpendBase`, not `Base`, so no ledger metadata knows it;
+    Alembic 0004 made it in ledgers and Alembic 0007 drops it again.
     """
 
     __tablename__ = "spend_ledger"
@@ -269,6 +307,25 @@ class SpendLedgerModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # UTC, naive
     reserved_usd: Mapped[str] = mapped_column(String(24), nullable=False)
     settled_usd: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+
+class UserPreferencesModel(Base):
+    """One person's display preferences (wave 3, lane W-P; Alembic 0008). The row is the
+    person's own: `user_id` is the key, and the API only ever reads or writes the caller's row.
+
+    NPI rule: a theme name and a map of status to colour. No name, group or amount, so there
+    is deliberately no encrypted column.
+    """
+
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    theme: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    status_colours: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class MetricsEventModel(Base):

@@ -38,5 +38,6 @@ class GetLoan:
             is_active=loan.is_active,
             created_at=loan.created_at,
             updated_at=loan.updated_at,
+            row_version=loan.row_version,
             paidoff_pending=pending,
         )

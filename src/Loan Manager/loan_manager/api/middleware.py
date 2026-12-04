@@ -50,17 +50,31 @@ UNMATCHED = "<unmatched>"  # a request no route matched: its path is attacker te
 OTHER_METHOD = "OTHER"
 
 # OWASP API4 (added by lane R1, the first route with a body): a request that can carry a body
-# is refused above MAX_BODY_BYTES (413), and a client that sends more than MAX_BODY_REQUESTS
-# of them in BODY_WINDOW_SECONDS meets 429. Local phase: the key is the peer address, so it is
-# one bucket on 127.0.0.1. Hosted-phase debt: key it by user and organisation.
+# is refused above its route's cap (413: MAX_BODY_BYTES unless ROUTE_BODY_CAPS names the route),
+# and a client that sends more than MAX_BODY_REQUESTS of them in BODY_WINDOW_SECONDS meets 429.
+# Local phase: the key is the peer address, so it is one bucket on 127.0.0.1. Hosted-phase debt:
+# key it by user and organisation.
 BODY_FREE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-MAX_BODY_BYTES = 256 * 1024
+MAX_BODY_BYTES = 256 * 1024  # the default cap of every route
+# A per-route cap (wave 3, lane W0): the exact path -> bytes. A route not named here has the
+# default above. The middleware runs before routing, so a cap is keyed by the PATH, not by a
+# route template; a route with a path parameter would need a pattern, and none has a body cap yet.
+ROUTE_BODY_CAPS: dict[str, int] = {
+    "/api/imports": 5 * 1024 * 1024,  # a CSV or XLSX upload (R6.3)
+}
 MAX_BODY_REQUESTS = 120
 BODY_WINDOW_SECONDS = 60.0
 
 
 class _BodyTooLarge(Exception):
-    """Raised from `receive` when a streamed body passes MAX_BODY_BYTES."""
+    """Raised from `receive` when a streamed body passes the route's cap."""
+
+
+def body_cap_for(path: str, caps: dict[str, int] | None = None) -> int:
+    """The most bytes a request to `path` may carry: its entry in `ROUTE_BODY_CAPS` (a
+    trailing slash does not matter), else MAX_BODY_BYTES. Both are read at call time."""
+    table = ROUTE_BODY_CAPS if caps is None else caps
+    return table.get(path.rstrip("/") or "/", MAX_BODY_BYTES)
 
 
 def endpoint_key(scope: Scope) -> str:
@@ -98,7 +112,7 @@ def _frames(exc: BaseException, limit: int = 4) -> str:
     return "; ".join(f"{os.path.basename(f.filename)}:{f.lineno} in {f.name}" for f in frames)
 
 
-def _capped(receive: Receive) -> Receive:
+def _capped(receive: Receive, limit: int) -> Receive:
     seen = 0
 
     async def capped() -> Message:
@@ -106,7 +120,7 @@ def _capped(receive: Receive) -> Receive:
         message = await receive()
         if message["type"] == "http.request":
             seen += len(message.get("body", b""))
-            if seen > MAX_BODY_BYTES:
+            if seen > limit:
                 raise _BodyTooLarge
         return message
 
@@ -150,15 +164,16 @@ class ApiPlatformMiddleware:
 
         refusal = None
         if scope.get("method") not in BODY_FREE_METHODS:
+            limit = body_cap_for(str(scope.get("path", "")))
             declared = dict(scope.get("headers", ())).get(b"content-length", b"")
-            if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            if declared.isdigit() and int(declared) > limit:
                 refusal = problem_response(413, "payload_too_large", "Request too large")
             elif self._rate_limited(scope):
                 refusal = problem_response(
                     429, "rate_limited", "Too many requests", headers={"Retry-After": "60"}
                 )
             else:
-                receive = _capped(receive)
+                receive = _capped(receive, limit)
         if refusal is not None:
             await refusal(scope, receive, send_with_headers)
             self._record(scope, status, None, started_at)

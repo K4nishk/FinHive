@@ -6,9 +6,13 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from loan_manager.infrastructure.alembic_migrations import downgrade_to, upgrade_to_head
+from loan_manager.infrastructure.alembic_migrations import downgrade_to, upgrade_to
 from loan_manager.infrastructure.database.models import Base
 from sqlalchemy import create_engine, inspect
+
+# This module tests 0004 itself. Alembic 0007 (wave 3) drops the table 0004 makes, so the
+# head no longer has it: every upgrade here stops at 0004.
+REV_0004 = "0004_spend_ledger_and_unpriced_flag"
 
 LEGACY_AGENT_TURNS = (
     "CREATE TABLE agent_turns (id VARCHAR(36) PRIMARY KEY, conversation_id VARCHAR(36) NOT NULL, "
@@ -44,7 +48,7 @@ def test_upgrade_adds_the_flag_and_the_ledger_and_keeps_every_existing_row(legac
         before = c.execute("select * from agent_turns").fetchall()
     engine = create_engine(f"sqlite:///{legacy_db}")
 
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     assert "partly_unpriced" in _cols(legacy_db, "agent_turns")
     assert "spend_ledger" in inspect(engine).get_table_names()
@@ -57,7 +61,7 @@ def test_upgrade_adds_the_flag_and_the_ledger_and_keeps_every_existing_row(legac
 
 def test_the_ledger_table_has_the_columns_and_indexes_the_meter_reads(legacy_db) -> None:
     engine = create_engine(f"sqlite:///{legacy_db}")
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     assert _cols(legacy_db, "spend_ledger") == [
         "id", "turn_id", "created_at", "reserved_usd", "settled_usd",
@@ -69,12 +73,12 @@ def test_the_ledger_table_has_the_columns_and_indexes_the_meter_reads(legacy_db)
 
 def test_upgrade_twice_is_a_no_op(legacy_db) -> None:
     engine = create_engine(f"sqlite:///{legacy_db}")
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
     snapshot = _cols(legacy_db, "agent_turns")
     with sqlite3.connect(legacy_db) as c:  # forget the stamp: every step must check first
         c.execute("DROP TABLE alembic_version")
 
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     assert _cols(legacy_db, "agent_turns") == snapshot
     assert _cols(legacy_db, "agent_turns").count("partly_unpriced") == 1
@@ -83,9 +87,9 @@ def test_upgrade_twice_is_a_no_op(legacy_db) -> None:
 
 def test_upgrade_after_create_all_leaves_a_fresh_ledger_alone(tmp_path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
-    Base.metadata.create_all(engine)  # tests do this; the app leaves spend_ledger to Alembic
+    Base.metadata.create_all(engine)  # a ledger the demo seed or a test made
 
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     assert _cols(tmp_path / "fresh.db", "agent_turns").count("partly_unpriced") == 1
     engine.dispose()
@@ -100,7 +104,7 @@ def test_a_table_made_without_its_indexes_gets_them(legacy_db) -> None:
         )
     engine = create_engine(f"sqlite:///{legacy_db}")
 
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     indexed = {i["name"] for i in inspect(engine).get_indexes("spend_ledger")}
     assert "ix_spend_ledger_turn_id" in indexed
@@ -109,7 +113,7 @@ def test_a_table_made_without_its_indexes_gets_them(legacy_db) -> None:
 
 def test_downgrade_removes_only_what_the_migration_added(legacy_db) -> None:
     engine = create_engine(f"sqlite:///{legacy_db}")
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
 
     downgrade_to(engine, "0003_metrics_and_owner_edits")
 
@@ -119,7 +123,7 @@ def test_downgrade_removes_only_what_the_migration_added(legacy_db) -> None:
         assert c.execute("select id, user_message_ct, cost_usd from agent_turns").fetchall() == [
             ("t1", b"\x01\x02", None)
         ]
-    upgrade_to_head(engine)  # and it can go up again
+    upgrade_to(engine, REV_0004)  # and it can go up again
     assert "partly_unpriced" in _cols(legacy_db, "agent_turns")
     engine.dispose()
 
@@ -127,7 +131,7 @@ def test_downgrade_removes_only_what_the_migration_added(legacy_db) -> None:
 def test_a_ledger_with_no_agent_turns_table_upgrades_and_downgrades(tmp_path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
 
-    upgrade_to_head(engine)
+    upgrade_to(engine, REV_0004)
     assert "spend_ledger" in inspect(engine).get_table_names()
     downgrade_to(engine, "0003_metrics_and_owner_edits")
 

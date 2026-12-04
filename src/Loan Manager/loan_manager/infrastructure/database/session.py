@@ -11,7 +11,9 @@ from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_D
 from loan_manager.infrastructure.database.models import Base
 
 
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "spend_ledger"})
+# `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
+# metadata no longer holds it and `create_all` cannot make it.
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:

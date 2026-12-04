@@ -51,6 +51,7 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
                 paidoff_date=rec.paidoff_date,
                 borrower_group=rec.borrower_group,
                 due_period=rec.due_period,
+                row_version=rec.row_version,
             )
             for rec in r.records
         ],
@@ -60,6 +61,7 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
         user_request=r.user_request,
         turn_id=r.turn_id,
         conflict_ref_ids=sorted(conflict_ref_ids),
+        row_version=r.row_version,
     )
 
 
@@ -176,24 +178,33 @@ class UpdateReportRecord:
             )
 
             # Update report.updated_at
+            # Through `checked_update` like every bulk update, so the report's own
+            # `row_version` goes up with it (Q43).
             from datetime import datetime
+            from loan_manager.infrastructure.database.blind_index_sync import checked_update
             from loan_manager.infrastructure.database.models import ReportModel
-            uow.session.query(ReportModel).filter(
-                ReportModel.report_id == report_id
-            ).update({"updated_at": datetime.now()}, synchronize_session="fetch")
+            checked_update(
+                uow.session.query(ReportModel).filter(ReportModel.report_id == report_id),
+                {"updated_at": datetime.now()},
+                synchronize_session="fetch",
+            )
 
             # D-19 item 21: a value of an AGENT proposal changed, so the owner
             # edited it. A flag only (no values); an edit that changes nothing
             # does not count. Same transaction as the edit itself.
             if after != before:
-                uow.session.query(ReportModel).filter(
-                    ReportModel.report_id == report_id,
-                    ReportModel.actor == "AGENT",
-                    # tracked reports only (NULL stays unknown), and only
-                    # while the owner has not decided yet
-                    ReportModel.owner_edited.is_not(None),
-                    ReportModel.status == ReportStatus.PENDING.value,
-                ).update({"owner_edited": True}, synchronize_session="fetch")
+                checked_update(
+                    uow.session.query(ReportModel).filter(
+                        ReportModel.report_id == report_id,
+                        ReportModel.actor == "AGENT",
+                        # tracked reports only (NULL stays unknown), and only
+                        # while the owner has not decided yet
+                        ReportModel.owner_edited.is_not(None),
+                        ReportModel.status == ReportStatus.PENDING.value,
+                    ),
+                    {"owner_edited": True},
+                    synchronize_session="fetch",
+                )
 
             uow.commit()
 
@@ -221,4 +232,5 @@ class UpdateReportRecord:
                 paidoff_date=record_model.paidoff_date,
                 borrower_group=record_model.borrower_group,
                 due_period=record_model.due_period,
+                row_version=record_model.row_version,
             )

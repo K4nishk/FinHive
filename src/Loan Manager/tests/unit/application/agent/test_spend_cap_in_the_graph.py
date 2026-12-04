@@ -274,7 +274,7 @@ def test_a_real_turn_is_one_entry_across_its_ledger_rows_and_its_recorded_row(
     the same id, and the month counts the call once, at its real cost."""
     from loan_manager.application.agent.llm_router import ModelRoute, RouteTier, RoutingLLM
     from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
-    from loan_manager.infrastructure.database.models import Base, SpendLedgerModel
+    from loan_manager.infrastructure.database.models import Base, SpendBase, SpendLedgerModel
     from loan_manager.infrastructure.database.session import configure_sqlite_transactions
     from loan_manager.infrastructure.llm.fake import RecordedFakeLLM
     from loan_manager.infrastructure.llm.router_factory import PriceTableEstimator
@@ -291,7 +291,8 @@ def test_a_real_turn_is_one_entry_across_its_ledger_rows_and_its_recorded_row(
 
     engine = configure_sqlite_transactions(create_engine(f"sqlite:///{tmp_path / 'turn.db'}"))
     Base.metadata.create_all(engine)
-    upgrade_to_head(engine)
+    upgrade_to_head(engine)  # 0007 drops the ledger's own spend table, so make it after
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     meter = SqlAlchemySpendMeter(factory)
     port = RecordedFakeLLM([{**_rec("Done."), "model": "openai/gpt-6-luna"}], _settings())

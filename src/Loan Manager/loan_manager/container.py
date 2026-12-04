@@ -48,6 +48,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from finhive.db.keys import KeyRing
 
 
+class LedgerBackupError(RuntimeError):
+    """The copy taken before a ledger upgrade failed, so the upgrade did not run."""
+
+    def __init__(self) -> None:
+        super().__init__("the ledger could not be backed up before its upgrade")
+
+
 class Container:
     def __init__(self) -> None:
         self.recovery_service = RecoveryService()
@@ -223,9 +230,29 @@ class Container:
         the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
         a refusal to start, because every read of `reports` names the new column.
         Call after `DatabaseSession.initialize`."""
-        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+        from loan_manager.infrastructure.alembic_migrations import (
+            pending_upgrade,
+            upgrade_to_head,
+        )
 
-        upgrade_to_head(DatabaseSession.get_engine())
+        engine = DatabaseSession.get_engine()
+        span = pending_upgrade(engine)
+        if span is not None:
+            self._backup_before_upgrade(engine, span)
+        upgrade_to_head(engine)
+
+    def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
+        """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
+        drop a table). A failed copy stops the upgrade: it raises `LedgerBackupError`, a fixed
+        sentence with no path and no cause, which start-up reports as a failed upgrade."""
+        from datetime import datetime
+        from pathlib import Path
+
+        name = f"pre-migration-{span[0]}-to-{span[1]}-{datetime.now():%Y%m%d_%H%M%S}"
+        try:
+            self.backup_service.create_backup(Path(str(engine.url.database)), name=name)
+        except Exception:  # noqa: BLE001 - replaced by a message that carries nothing from it
+            raise LedgerBackupError from None
 
     def start_metrics(self) -> None:
         """Run once at app start, after `upgrade_ledger`: fold raw events older
