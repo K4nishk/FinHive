@@ -23,10 +23,12 @@ Exit codes: 0 done, 2 refused or bad arguments, 1 the ledger could not be read.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -47,6 +49,7 @@ REFUSED_INSIDE_REPO = (
     "Refused: the output path is inside a git repository. Choose a folder outside it."
 )
 NOT_READABLE = "The feedback could not be read from the ledger."
+NOT_WRITTEN = "The output file could not be written."
 
 
 class RefusedPathError(Exception):
@@ -67,23 +70,13 @@ def month_bounds(month: str) -> tuple[datetime, datetime]:
 # ---- the output path -------------------------------------------------------------------
 
 
-def _repo_root_of_this_source() -> Path | None:
-    for parent in Path(__file__).resolve().parents:
-        if (parent / ".git").exists():
-            return parent
-    return None
-
-
 def refuse_path_inside_a_repo(out: Path) -> Path:
     """The resolved output path, or `RefusedPathError` when it is inside a git repository.
 
     Resolved first (symlinks followed, `..` removed), so a link out of a repo into it does not
-    slip through. Inside means: some folder above it holds `.git` (any repository, this one
-    included), or it is under the repository this source lives in."""
+    slip through. Inside means: some folder above it holds `.git`, whichever repository it is
+    (this one included: git cannot commit a folder that has no `.git`)."""
     target = out.expanduser().resolve()
-    here = _repo_root_of_this_source()
-    if here is not None and target.is_relative_to(here):
-        raise RefusedPathError(REFUSED_INSIDE_REPO)
     for parent in target.parents:
         if (parent / ".git").exists():
             raise RefusedPathError(REFUSED_INSIDE_REPO)
@@ -91,11 +84,24 @@ def refuse_path_inside_a_repo(out: Path) -> Path:
 
 
 def _write_private(path: Path, text: str) -> None:
+    """Write `text` to a new private file next to `path`, then swap it into place.
+
+    The temporary file is 0600 from the moment it exists (`mkstemp`), so the text is never in
+    a file another user can read, and the swap (`os.replace`) puts a new file where the old
+    one was: an old file at 0644, or a second name (hard link) for some other file, is
+    replaced and never written through."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    os.chmod(path, 0o600)  # a file that already existed keeps its old mode otherwise
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".feedback-review-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
 
 
 # ---- the review ------------------------------------------------------------------------
@@ -241,7 +247,8 @@ def _block_json(text: str) -> str:
 
 
 def _default_store() -> TurnFeedbackStore:
-    """The real ledger, opened read-only in effect: only `rated_between` is called."""
+    """The real ledger, opened read-only in effect: only `rated_between` and `rated_by_ids`
+    are called."""
     from loan_manager.container import Container
     from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -294,10 +301,11 @@ def main(
         print(str(bad), file=say)  # the fixed month sentence
         return 2
     try:
-        items = store_factory().rated_between(start, end)
-        _write_private(target, render_review(args.month, items))
+        text = render_review(args.month, store_factory().rated_between(start, end))
     except Exception as exc:  # noqa: BLE001 - the type only: str(exc) can carry client text
         print(f"{NOT_READABLE} ({type(exc).__name__})", file=say)
+        return 1
+    if not _write(target, text, say):
         return 1
     print(f"Wrote {target.name}", file=say)
     return 0
@@ -323,15 +331,28 @@ def _draft_cases(
         print("That does not look like a review file written by --month.", file=say)
         return 2
     try:
-        start, end = month_bounds(month)
-        by_id = {i.turn_id: i for i in store_factory().rated_between(start, end)}
+        month_bounds(month)  # a month that is not real is refused, as before
+        # Only the ticked turns, and only their question and note (S3): the month is not read.
+        by_id = {i.turn_id: i for i in store_factory().rated_by_ids(ids)} if ids else {}
         picked = [by_id[t] for t in ids if t in by_id]
-        _write_private(target, render_cases(month, picked))
+        text = render_cases(month, picked)
     except Exception as exc:  # noqa: BLE001 - the type only
         print(f"{NOT_READABLE} ({type(exc).__name__})", file=say)
         return 1
+    if not _write(target, text, say):
+        return 1
     print(f"Wrote {target.name}", file=say)
     return 0
+
+
+def _write(target: Path, text: str, say) -> bool:
+    """Write the file. On failure say so (the error type only: its text can hold a path)."""
+    try:
+        _write_private(target, text)
+    except Exception as exc:  # noqa: BLE001 - the type only
+        print(f"{NOT_WRITTEN} ({type(exc).__name__})", file=say)
+        return False
+    return True
 
 
 def _month_of(review_text: str) -> str | None:

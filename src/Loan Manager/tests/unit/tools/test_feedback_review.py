@@ -6,6 +6,9 @@ is shown with paths that are never created.
 
 from __future__ import annotations
 
+import builtins
+import dataclasses
+import io
 import json
 import os
 import stat
@@ -34,10 +37,15 @@ class FakeStore:
     def __init__(self, items) -> None:
         self.items = list(items)
         self.asked: list[tuple[datetime, datetime]] = []
+        self.asked_ids: list[list[str]] = []
 
     def rated_between(self, start, end):
         self.asked.append((start, end))
         return [i for i in self.items if start <= i.created_at < end]
+
+    def rated_by_ids(self, turn_ids):
+        self.asked_ids.append(list(turn_ids))
+        return [dataclasses.replace(i, answer="") for i in self.items if i.turn_id in turn_ids]
 
     def rate(self, *a):  # pragma: no cover
         raise AssertionError("the review never writes")
@@ -173,6 +181,79 @@ def test_the_review_file_is_private_to_its_owner(tmp_path):
     assert "previous-content-xyz" not in out.read_text()
 
 
+def test_the_text_is_written_to_a_private_file_before_it_takes_the_place_of_the_old_one(
+    tmp_path, monkeypatch
+):
+    """N1: an existing file at 0644 never holds the client text, not even for an instant."""
+    out = tmp_path / "review.md"
+    out.write_text("previous-content-xyz")
+    os.chmod(out, 0o644)
+    at_the_swap: list[tuple[int, str, str]] = []
+    real_replace = os.replace
+
+    def watching_replace(src, dst, *args, **kwargs):
+        at_the_swap.append(
+            (stat.S_IMODE(os.stat(src).st_mode), Path(src).read_text(), Path(dst).read_text())
+        )
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", watching_replace)
+
+    _run(["--month", "2026-12", "--out", str(out)], FakeStore([_item(1, Rating.DOWN)]))
+
+    assert len(at_the_swap) == 1
+    mode, new_text, old_text = at_the_swap[0]
+    assert mode == 0o600 and "turn turn-001" in new_text
+    assert old_text == "previous-content-xyz"  # the old file was untouched until the swap
+
+
+def test_a_hard_link_is_swapped_out_never_written_through(tmp_path):
+    """N1: `--out` that is a second name for some other file must not change that file."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    precious = elsewhere / "notes.md"
+    precious.write_text("keep me exactly")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    out = folder / "review.md"
+    os.link(precious, out)
+
+    code = _run(["--month", "2026-12", "--out", str(out)], FakeStore([_item(1, Rating.DOWN)]))
+
+    assert code == 0
+    assert precious.read_text() == "keep me exactly"
+    assert "turn turn-001" in out.read_text()
+
+
+def test_no_half_written_file_is_left_when_the_swap_fails(tmp_path):
+    out = tmp_path / "a-folder"
+    out.mkdir()
+
+    _run(["--month", "2026-12", "--out", str(out)], FakeStore([_item(1, Rating.DOWN)]))
+
+    assert [p.name for p in tmp_path.iterdir()] == ["a-folder"]
+
+
+def test_a_failed_write_says_so_and_does_not_blame_the_ledger(tmp_path, capsys):
+    """N5: `--out` names a folder. The ledger read fine; the file could not be written."""
+    out = tmp_path / "a-folder"
+    out.mkdir()
+    marked = _reviewed(tmp_path, [_item(1, Rating.DOWN)], ["turn-001"])
+
+    month = _run(["--month", "2026-12", "--out", str(out)], FakeStore([_item(1, Rating.DOWN)]))
+    month_said = capsys.readouterr().out
+    draft = _run(
+        ["--draft-cases", str(marked), "--out", str(out)], FakeStore([_item(1, Rating.DOWN)])
+    )
+    draft_said = capsys.readouterr().out
+
+    assert (month, draft) == (1, 1)
+    for said in (month_said, draft_said):
+        assert review.NOT_WRITTEN in said
+        assert review.NOT_READABLE not in said
+        assert "OSError" in said or "Error" in said
+
+
 # ---- the output path -------------------------------------------------------------------
 
 
@@ -189,19 +270,6 @@ def test_a_path_inside_this_repository_is_refused_and_nothing_is_written(relativ
     assert review.REFUSED_INSIDE_REPO in capsys.readouterr().out
     assert not (REPO / "review.md").exists()
     assert not (REPO / "output" / "new-folder").exists()
-
-
-def test_this_repository_is_refused_by_its_location_even_with_no_dot_git_beside_it(
-    tmp_path, monkeypatch
-):
-    """An unpacked copy of the source has no `.git`: the folder this code lives in still counts."""
-    fake_root = tmp_path / "unpacked"
-    (fake_root / "src").mkdir(parents=True)
-    monkeypatch.setattr(review, "_repo_root_of_this_source", lambda: fake_root)
-    out = fake_root / "src" / "review.md"
-
-    assert _run(["--month", "2026-12", "--out", str(out)], FakeStore([])) == 2
-    assert not out.exists()
 
 
 def test_a_link_to_a_file_inside_a_repository_is_refused_and_the_file_is_not_made(tmp_path):
@@ -366,17 +434,118 @@ def test_a_file_that_is_not_a_review_or_cannot_be_read_is_refused(tmp_path):
     assert _run(missing, FakeStore([])) == 2
 
 
-def test_the_drafts_file_is_private_and_nothing_goes_into_the_evals_folder(tmp_path):
+def test_the_drafts_file_is_private(tmp_path):
     items = [_item(1, Rating.DOWN)]
     marked = _reviewed(tmp_path, items, ["turn-001"])
     cases = tmp_path / "cases.md"
-    evals = REPO / "src" / "Loan Manager" / "tests" / "evals" / "cases"
-    before = sorted(p.name for p in evals.rglob("*"))
 
     _run(["--draft-cases", str(marked), "--out", str(cases)], FakeStore(items))
 
     assert stat.S_IMODE(cases.stat().st_mode) == 0o600
-    assert sorted(p.name for p in evals.rglob("*")) == before
+
+
+class Writes:
+    """Every path the code under test opens for writing, creates, renames onto or links."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self.seen: list[Path] = []
+
+    def note(self, path) -> None:
+        if isinstance(path, int):  # an open file descriptor, not a path
+            return
+        self.seen.append(Path(os.path.realpath(os.fspath(path))))
+
+    @property
+    def outside(self) -> list[Path]:
+        return [p for p in self.seen if not p.is_relative_to(self.root)]
+
+
+@pytest.fixture()
+def writes(tmp_path, monkeypatch) -> Writes:
+    """S4: the real guard against a leak, wherever it goes (tests/evals, the rest of the repo,
+    any folder): it watches every write call, so what an earlier test left behind cannot hide
+    a new one the way a before-and-after listing of one folder did."""
+    seen = Writes(tmp_path)
+    real_os_open, real_open = os.open, builtins.open
+    write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+    def os_open(path, flags, *args, **kwargs):
+        if flags & write_flags:
+            seen.note(path)
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def text_open(file, mode="r", *args, **kwargs):
+        if any(c in str(mode) for c in "wax+"):
+            seen.note(file)
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", os_open)
+    monkeypatch.setattr(builtins, "open", text_open)
+    monkeypatch.setattr(io, "open", text_open)
+    for name, dst_index in (("replace", 1), ("rename", 1), ("link", 1), ("symlink", 1)):
+        real = getattr(os, name)
+
+        def wrapper(*args, _real=real, _at=dst_index, **kwargs):
+            seen.note(args[_at])
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(os, name, wrapper)
+    real_mkdir = os.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        seen.note(path)
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    return seen
+
+
+def test_the_tool_writes_only_the_one_file_it_was_given_and_nothing_in_the_repo(
+    tmp_path, writes
+):
+    """Nothing goes into tests/evals or anywhere else: both commands touch `--out` and nothing
+    outside the folder it is in."""
+    items = [_item(1, Rating.DOWN, note=NOTE), _item(2, Rating.UP)]
+    out = tmp_path / "out" / "review.md"
+    cases = tmp_path / "out" / "cases.md"
+
+    assert _run(["--month", "2026-12", "--out", str(out)], FakeStore(items)) == 0
+    marked = out.read_text().replace("- [ ] draft:turn-001", "- [x] draft:turn-001")
+    out.write_text(marked)
+    assert _run(["--draft-cases", str(out), "--out", str(cases)], FakeStore(items)) == 0
+
+    assert writes.seen  # the watcher saw the writes (a blind watcher would pass for nothing)
+    assert writes.outside == []
+
+
+def test_the_watcher_sees_a_write_outside_the_folder_however_it_is_made(
+    tmp_path_factory, writes
+):
+    """The watcher itself, so a blind one cannot pass for nothing: a leak into another folder
+    (standing in for tests/evals) is seen whether it uses open, Path.write_text or os.open."""
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    with open(elsewhere / "a.jsonl", "w") as handle:
+        handle.write("x")
+    (elsewhere / "b.jsonl").write_text("x")
+    os.close(os.open(elsewhere / "c.jsonl", os.O_WRONLY | os.O_CREAT, 0o600))
+    os.replace(elsewhere / "c.jsonl", elsewhere / "d.jsonl")
+
+    seen = sorted({p.name for p in writes.outside if p.suffix == ".jsonl"})
+    assert seen == ["a.jsonl", "b.jsonl", "c.jsonl", "d.jsonl"]
+
+
+def test_drafting_asks_the_ledger_only_for_the_ticked_turns_and_never_reads_the_month(tmp_path):
+    """S3: a draft needs the question and the note of what was ticked, not the whole month."""
+    items = [_item(n, Rating.DOWN, note=NOTE) for n in (1, 2, 3)]
+    marked = _reviewed(tmp_path, items, ["turn-001", "turn-003"])
+    store = FakeStore(items)
+
+    code = _run(["--draft-cases", str(marked), "--out", str(tmp_path / "c.md")], store)
+
+    assert code == 0
+    assert store.asked == []  # the month was never read
+    assert store.asked_ids == [["turn-001", "turn-003"]]
 
 
 # ---- failures and client text ----------------------------------------------------------

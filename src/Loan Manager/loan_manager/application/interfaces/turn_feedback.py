@@ -51,3 +51,9 @@ class TurnFeedbackStore(Protocol):
     def rated_between(self, start: datetime, end: datetime) -> Sequence[FeedbackItem]:
         """Rated turns made in [start, end), oldest first (UTC wall clock, like `created_at`)."""
         ...
+
+    def rated_by_ids(self, turn_ids: Sequence[str]) -> Sequence[FeedbackItem]:
+        """The rated turns among `turn_ids` (unknown and unrated ids are left out), with the
+        question and the note but NOT the answer (`answer` is empty): it is what a draft eval
+        case needs, and it keeps the rest of the month encrypted."""
+        ...

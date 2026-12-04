@@ -14,7 +14,9 @@ from loan_manager.application.use_cases.agent.record_answer_feedback import (
     RecordAnswerFeedback,
     TurnNotFoundError,
 )
+from loan_manager.infrastructure.database import encrypted_types
 from loan_manager.infrastructure.database.models import AgentTurnModel, Base
+from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
     SqlAlchemyMetricsStore,
 )
@@ -93,6 +95,24 @@ def test_the_recorder_keeps_who_asked_inside_the_encrypted_trace(recorder, facto
     with engine.connect() as conn:
         raw = conn.exec_driver_sql("SELECT react_trace_ct FROM agent_turns").scalar_one()
     assert b"user-1" not in raw and b"asked_by" not in raw
+
+
+def test_the_asker_id_is_in_no_plaintext_column(recorder, engine) -> None:
+    """N3: the id is kept inside the encrypted trace and nowhere else. The recorder's promise
+    ("never in a plaintext column") held only by reading the code until this test."""
+    recorder.record(_record("t1", "user-1"))
+
+    with engine.connect() as conn:
+        result = conn.exec_driver_sql("SELECT * FROM agent_turns")
+        names, row = list(result.keys()), result.one()
+    assert "react_trace_ct" in names
+    leaks = [
+        name
+        for name, value in zip(names, row, strict=True)
+        if not name.endswith("_ct")
+        and "user-1" in (value.decode("latin-1") if isinstance(value, bytes) else str(value))
+    ]
+    assert leaks == []
 
 
 # ---- rating ----------------------------------------------------------------------------
@@ -185,6 +205,50 @@ def test_a_turn_recorded_before_asked_by_existed_cannot_be_rated(store, factory)
     assert store.rate("old", "user-1", Rating.UP, None) is False
 
 
+def test_a_failed_bind_of_the_note_leaves_the_note_out_of_the_error_text(
+    tmp_path, monkeypatch
+) -> None:
+    """N4: SQLAlchemy puts the bound parameters in a StatementError's text. The note is NPI,
+    so the engine the app builds must hide them: the type-only logging rule must not be the
+    only guard."""
+    engine = create_sqlite_engine(tmp_path / "ledger.db")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    SqlAlchemyTurnRecorder(factory, now=lambda: T0).record(_record("t1", "user-1"))
+    real_encrypt = encrypted_types.encrypt_field
+
+    def failing(value, key):
+        if "zorbaxquill" in value:
+            raise RuntimeError("the cipher failed")
+        return real_encrypt(value, key)
+
+    monkeypatch.setattr(encrypted_types, "encrypt_field", failing)
+
+    with pytest.raises(Exception) as caught:  # noqa: PT011 - the wrapper type is the point
+        SqlAlchemyTurnFeedbackStore(factory).rate("t1", "user-1", Rating.DOWN, NOTE)
+
+    engine.dispose()
+    for needle in ("zorbaxquill", "7654321", "left out"):
+        assert needle not in str(caught.value)
+
+
+# ---- only an answer can be rated (S2) -------------------------------------------------
+
+NOT_ANSWERS = [o for o in TurnOutcome if o is not TurnOutcome.ANSWERED]
+
+
+@pytest.mark.parametrize("outcome", NOT_ANSWERS, ids=lambda o: o.value)
+def test_a_turn_that_did_not_end_as_an_answer_cannot_be_rated(
+    recorder, store, factory, outcome
+) -> None:
+    recorder.record(_record("t1", "user-1", outcome=outcome))
+
+    assert store.rate("t1", "user-1", Rating.DOWN, NOTE) is False
+
+    row = _row(factory, "t1")
+    assert (row.feedback, row.feedback_note) == (None, None)
+
+
 # ---- through the use case, and the Health counts ---------------------------------------
 
 
@@ -248,3 +312,95 @@ def test_rated_between_returns_rated_turns_of_the_range_with_their_text(
         Rating.DOWN, NOTE, QUESTION, ANSWER,
     )
     assert (down.prompt_version, down.outcome, down.model) == ("pv-7", "answered", None)
+
+
+# ---- what the review decrypts (S3) -----------------------------------------------------
+
+
+@pytest.fixture()
+def decrypts(monkeypatch):
+    """Counts the non-empty values each encrypted column type decrypts."""
+    counts = {"text": 0, "json": 0}
+
+    def counting(name, original):
+        def wrapper(self, value, dialect):
+            if value is not None:
+                counts[name] += 1
+            return original(self, value, dialect)
+
+        return wrapper
+
+    for name, cls in (("text", encrypted_types.EncryptedString),
+                      ("json", encrypted_types.EncryptedJSON)):
+        monkeypatch.setattr(cls, "process_result_value", counting(name, cls.process_result_value))
+    return counts
+
+
+def _twenty_rated(recorder, store, engine, factory) -> None:
+    for n in range(20):
+        recorder.record(_record(f"t{n:02d}", "user-1"))
+        store.rate(f"t{n:02d}", "user-1", Rating.DOWN, f"{NOTE} {n}")
+    with factory() as session:  # a scored turn: the review must never decrypt the scores
+        for row in session.query(AgentTurnModel).all():
+            row.eval_scores = {"faithfulness": "1"}
+        session.commit()
+    with engine.connect() as conn:  # the precondition: these turns do carry eval scores
+        scored = conn.exec_driver_sql(
+            "SELECT count(*) FROM agent_turns WHERE eval_scores_ct IS NOT NULL"
+        ).scalar_one()
+    assert scored == 20
+
+
+def test_rated_by_ids_returns_only_the_asked_turns_with_the_text_a_draft_needs(
+    recorder, store, engine, factory
+) -> None:
+    _twenty_rated(recorder, store, engine, factory)
+    recorder.record(_record("unrated", "user-1"))
+
+    items = store.rated_by_ids(["t03", "unrated", "nope"])
+
+    assert [i.turn_id for i in items] == ["t03"]  # unrated and unknown are left out
+    assert (items[0].rating, items[0].question, items[0].note) == (
+        Rating.DOWN, QUESTION, f"{NOTE} 3",
+    )
+    assert items[0].created_at == T0.replace(tzinfo=None)
+
+
+def test_drafting_one_ticked_turn_decrypts_only_that_turns_question_and_note(
+    recorder, store, engine, factory, decrypts
+) -> None:
+    _twenty_rated(recorder, store, engine, factory)
+    for key in decrypts:
+        decrypts[key] = 0
+
+    store.rated_by_ids(["t03"])
+
+    assert decrypts == {"text": 2, "json": 0}  # the question and the note; no trace, no scores
+
+
+def test_the_month_read_decrypts_each_trace_once_and_never_the_eval_scores(
+    recorder, store, engine, factory, decrypts
+) -> None:
+    _twenty_rated(recorder, store, engine, factory)
+    for key in decrypts:
+        decrypts[key] = 0
+
+    items = store.rated_between(datetime(2026, 12, 1), datetime(2027, 1, 1))
+
+    assert len(items) == 20 and items[0].answer == ANSWER
+    assert decrypts == {"text": 40, "json": 20}  # question + note, and the trace for the answer
+
+
+def test_rated_by_ids_reads_a_long_list_in_several_queries_and_misses_none(
+    recorder, store, monkeypatch
+) -> None:
+    from loan_manager.infrastructure.repositories import sqlalchemy_turn_feedback_store as module
+
+    for n in range(7):
+        recorder.record(_record(f"t{n}", "user-1"))
+        store.rate(f"t{n}", "user-1", Rating.UP, None)
+    monkeypatch.setattr(module, "_IDS_PER_QUERY", 3)
+
+    items = store.rated_by_ids([f"t{n}" for n in range(7)] + ["t0", "t0"])  # repeats are fine
+
+    assert sorted(i.turn_id for i in items) == [f"t{n}" for n in range(7)]

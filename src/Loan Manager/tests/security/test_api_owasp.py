@@ -562,11 +562,9 @@ def limit_violations(stack, *routers) -> list[str]:
 
 
 def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
-    """API4. Today the API has only two GET routes with no body, so there is nothing to
-    send (docs/SECURITY_AND_LEARNINGS.md gives the reason and the wave). The day a route
-    takes a body, an upload or changes state this really sends an oversized body and a
-    burst, and fails until the app answers 413 and 429. Declaring two constants is not
-    a limit, so the check does not look for constants."""
+    """API4. Every route that takes a body is listed below. This really sends each one an
+    oversized body and a burst, and fails until the app answers 413 and 429. Declaring two
+    constants is not a limit, so the check does not look for constants."""
     # The body routes so far: the name and group filters go in a body, never a URL (Q36), and
     # the thumbs note is a body, never a URL (AF4, wave 3 lane W-F: it is NPI).
     assert g.body_routes(_real_app(stack)) == [

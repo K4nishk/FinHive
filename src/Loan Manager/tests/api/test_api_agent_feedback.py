@@ -50,13 +50,16 @@ def stack():
         "Authorization": f"Bearer {provider.sign_in(EMAILS[role], passwords[role]).access_token}"
     }
 
-    def turn(turn_id: str, role: Role | None) -> str:
-        """Record an answered turn that `role` asked (None: a turn with no known asker)."""
-        final = TraceEvent(TraceKind.FINAL, 1, 6, text="an answer", outcome=TurnOutcome.ANSWERED)
+    def turn(
+        turn_id: str, role: Role | None, outcome: TurnOutcome = TurnOutcome.ANSWERED
+    ) -> str:
+        """Record a turn that `role` asked (None: a turn with no known asker); by default an
+        answered one."""
+        final = TraceEvent(TraceKind.FINAL, 1, 6, text="an answer", outcome=outcome)
         container.turn_recorder.record(
             TurnRecord(
                 conversation_id="c", turn_id=turn_id, prompt_version="pv", user_text="a question",
-                outcome=TurnOutcome.ANSWERED, step_count=1, events=(final,), completions=(),
+                outcome=outcome, step_count=1, events=(final,), completions=(),
                 latency_ms=1, asked_by=user_ids[role] if role else None,
             )
         )
@@ -133,6 +136,26 @@ def test_a_turn_with_no_recorded_asker_is_404_for_everyone(stack):
         )
         assert response.status_code == 404
     assert stack.stored("t-legacy") == (None, None)
+
+
+@pytest.mark.parametrize(
+    "outcome", [o for o in TurnOutcome if o is not TurnOutcome.ANSWERED], ids=lambda o: o.value
+)
+def test_a_turn_that_did_not_end_as_an_answer_is_404_like_a_missing_one(stack, outcome):
+    """S2: the thumbs are for answers (Q40). A viewer's own llm_error, blocked or capped turn is
+    refused with the very 404 a missing turn gets, so it adds no way to tell them apart."""
+    turn_id = stack.turn("t-not-an-answer", Role.VIEWER, outcome)
+
+    mine = stack.client.post(
+        URL.format(turn_id), json={"rating": "down", "note": NOTE}, headers=stack.auth(Role.VIEWER)
+    )
+    missing = stack.client.post(
+        URL.format("t-missing"), json={"rating": "down"}, headers=stack.auth(Role.VIEWER)
+    )
+
+    assert mine.status_code == missing.status_code == 404
+    assert mine.json() == missing.json()
+    assert stack.stored(turn_id) == (None, None)
 
 
 def test_no_sign_in_is_401_and_nothing_is_written(stack):
