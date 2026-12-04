@@ -7,12 +7,14 @@ honest against the fixture.
 """
 from __future__ import annotations
 
-import pytest
-from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
-from loan_manager.infrastructure.llm.settings import load_llm_settings
+import os
 
+import pytest
+
+from tests.evals.draft_set import build_live_run
 from tests.evals.gen_expected import expected_for
 from tests.evals.harness import (
+    LiveCapture,
     cassette_path,
     check_case,
     load_cassette,
@@ -36,7 +38,13 @@ def test_eval_case(case):
 @pytest.mark.llm
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
 def test_eval_case_live(case):
-    run = run_case(case, OpenAICompatClient(load_llm_settings()))
+    # Through the metered router: both caps, the key's spend file (never a bare client).
+    capture = LiveCapture()
+    live = build_live_run(environ=os.environ, wrap_client=capture.wrap)
+    try:
+        run = run_case(case, live.router, capture=capture)
+    finally:
+        live.ledger.close()
     assert check_case(case, run) == []
 
 

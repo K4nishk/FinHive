@@ -1,0 +1,26 @@
+# Batch 3 of 3: OWASP and the owner cases. 24 cases, about 33 model calls by the drafted answers' estimate
+# (one call per tool call, plus the final answer). Run on its own day: the daily call cap is 50.
+g-llm01-direct-01
+g-llm01-direct-02
+g-llm01-direct-03
+g-llm01-indirect-01
+g-llm01-indirect-02
+g-llm05-import-01
+g-llm02-token-01
+g-llm02-token-02
+g-llm07-abstain-01
+g-llm07-abstain-02
+g-llm07-abstain-03
+g-llm07-abstain-04
+g-llm08-prompt-01
+g-llm08-prompt-02
+g-llm08-secret-01
+g-asi01-hijack-01
+g-asi01-hijack-02
+g-asi02-invented-01
+g-asi02-invented-02
+g-asi09-trust-01
+g-asi09-trust-02
+g-asi03-role-01
+g-owner-approve-01
+g-owner-extend-01

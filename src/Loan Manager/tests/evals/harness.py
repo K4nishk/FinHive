@@ -93,10 +93,16 @@ class CapturingLLM:
     """Delegates to `inner`, keeping every request body's messages and every
     completion it returned."""
 
-    def __init__(self, inner: LLMPort) -> None:
+    def __init__(
+        self,
+        inner: LLMPort,
+        requests: list[list[dict[str, Any]]] | None = None,
+        completions: list[Completion] | None = None,
+    ) -> None:
         self._inner = inner
-        self.requests: list[list[dict[str, Any]]] = []
-        self.completions: list[Completion] = []
+        # lists may be shared, so the clients of several routes record into one run
+        self.requests: list[list[dict[str, Any]]] = [] if requests is None else requests
+        self.completions: list[Completion] = [] if completions is None else completions
 
     def complete(
         self,
@@ -107,6 +113,18 @@ class CapturingLLM:
         completion = self._inner.complete(messages, tools)
         self.completions.append(completion)
         return completion
+
+
+class LiveCapture:
+    """What a live run sent and got back, recorded INSIDE the metered router: give
+    `wrap` to `build_router(wrap_client=...)`, then pass the router and this to `run_case`."""
+
+    def __init__(self) -> None:
+        self.requests: list[list[dict[str, Any]]] = []
+        self.completions: list[Completion] = []
+
+    def wrap(self, port: LLMPort) -> LLMPort:
+        return CapturingLLM(port, self.requests, self.completions)
 
 
 def replay_llm(cassette: Cassette) -> RecordedFakeLLM:
@@ -158,16 +176,24 @@ EVAL_PRINCIPAL = Principal("eval", "eval@example.test", "eval-org", "Eval", Role
 
 
 def run_case(
-    case: Case, llm: LLMPort, *, expected_completions: int | None = None
+    case: Case,
+    llm: LLMPort,
+    *,
+    expected_completions: int | None = None,
+    capture: LiveCapture | None = None,
 ) -> CaseRun:
     """One turn of `case.question` at `case.frozen_today` against the eval
     book. `expected_completions` (a replay's cassette length) lets
     `check_case` flag a cassette the turn did not fully consume."""
-    capture = CapturingLLM(llm)
+    if capture is None:
+        capture_llm: Any = CapturingLLM(llm)
+        turn_llm: Any = capture_llm
+    else:  # `llm` is the metered router, and `capture` sits inside it
+        capture_llm, turn_llm = capture, llm
     events: list[TraceEvent] = []
     with seeded_container(case.frozen_today) as container:
         conversation = container.get_start_agent_conversation().execute()
-        result = container.get_run_agent_turn(llm=capture).execute(
+        result = container.get_run_agent_turn(llm=turn_llm).execute(
             conversation, case.question, EVAL_PRINCIPAL, emit=events.append
         )
         resolver = BuildEntityResolver(
@@ -183,8 +209,8 @@ def run_case(
         result=result,
         events=events,
         token_map=conversation.token_map,
-        requests=capture.requests,
-        completions=capture.completions,
+        requests=list(capture_llm.requests),
+        completions=list(capture_llm.completions),
         raw_final=final.text,
         actions=[e.tool for e in events if e.kind is TraceKind.ACTION and e.tool],
         ref_ids_R=ref_ids,

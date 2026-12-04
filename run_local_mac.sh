@@ -48,14 +48,14 @@ echo
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
-# --- Python version check (3.10 minimum, mirrors MVP1) ---
+# --- Python version check: 3.11 to 3.13, 3.13 preferred (decisions Q24, Q25) ---
 PYTHON_CMD=""
-for cmd in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+for cmd in python3.13 python3.12 python3.11 python3 python; do
     if command -v "$cmd" &>/dev/null; then
-        VERSION=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+        VERSION=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null) || continue
         MAJOR=$(echo "$VERSION" | cut -d. -f1)
         MINOR=$(echo "$VERSION" | cut -d. -f2)
-        if [ "$MAJOR" -ge 3 ] && [ "$MINOR" -ge 10 ]; then
+        if [ "$MAJOR" = "3" ] && [ "$MINOR" -ge 11 ] && [ "$MINOR" -le 13 ]; then
             PYTHON_CMD="$cmd"
             break
         fi
@@ -63,8 +63,8 @@ for cmd in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python
 done
 
 if [ -z "$PYTHON_CMD" ]; then
-    echo "ERROR: Python 3.10 or higher is required but was not found."
-    echo "Please install Python 3.10+ from https://www.python.org/downloads/"
+    echo "ERROR: Python 3.11 to 3.13 is required, and no usable one was found."
+    echo "Please install Python 3.13 (recommended) from https://www.python.org/downloads/"
     exit 1
 fi
 echo "Using: $($PYTHON_CMD --version)"
@@ -87,8 +87,8 @@ echo "Using: Node $(node --version)"
 VENV_DIR="$ROOT_DIR/.venv"
 if [ -d "$VENV_DIR" ]; then
     if ! "$VENV_DIR/bin/python" -c \
-        'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
-        echo "ERROR: .venv does not contain Python 3.10 or higher."
+        'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))'; then
+        echo "ERROR: .venv does not contain Python 3.11 to 3.13."
         echo "Remove .venv and run this script again."
         exit 1
     fi

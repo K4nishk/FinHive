@@ -50,8 +50,10 @@ presentation/        Layer 4: main_window, tabs/, dialogs/, widgets/, view_model
 
 ## Language and framework constraints
 
-- Python >= 3.10; target 3.10–3.13. (Local venvs may be 3.14; `asyncpg` has no
-  guaranteed cp314 wheel, so Postgres tooling uses a 3.13 venv.)
+- Python 3.11 to 3.13 (`requires-python = ">=3.11,<3.14"`, decisions Q24 and Q25). CI
+  runs MVP1 regression on all three and the rest on 3.13; the launchers prefer 3.13 and
+  refuse anything outside the range. 3.10 and 3.14 are not supported (`asyncpg` has no
+  cp314 wheel).
 - PySide6 >= 6.8.0 for the GUI.
 - SQLAlchemy >= 2.0 ORM, **sync**. The desktop app runs on **SQLite through MVP1.1**:
   ARB D-16 approved local Postgres but **deferred it to M1a** — SQLite carries the PoC

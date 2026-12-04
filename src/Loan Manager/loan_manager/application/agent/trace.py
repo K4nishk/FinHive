@@ -34,6 +34,7 @@ class TurnOutcome(str, Enum):
     INTERNAL_ERROR = "internal_error"
     LOOP_DETECTED = "loop_detected"  # lane F: the same tool and arguments twice
     SPEND_CAP_REACHED = "spend_cap_reached"  # lane F: the monthly cloud cap
+    DAILY_CAP_REACHED = "daily_cap_reached"  # Q21: the daily call cap (resets midnight IST)
 
 
 @dataclass(frozen=True)

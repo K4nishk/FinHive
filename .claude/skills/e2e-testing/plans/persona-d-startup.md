@@ -25,7 +25,7 @@ a finding — a startup failure is S1 for that user, however correct the code be
 
 ### D2 · Missing prerequisites, one at a time
 Run each with exactly one thing missing; the message must name the fix, never a traceback.
-- No Python 3.10+ · no venv · `finhive` package not installed
+- No Python 3.11 to 3.13 · no venv · `finhive` package not installed
 - No `FINHIVE_KEY_VERSION` / `FINHIVE_MASTER_KEY_V1` (Windows: set with `setx`, launched from an **old** window — `setx` does not reach it)
 - No `OPENROUTER_API_KEY` → app opens; Ask FinHive shows the "not configured" text
 - `data/settings.json` without the `"llm"` block (MVP1 file kept through a local edit) → same "not configured" text, not "Something went wrong"

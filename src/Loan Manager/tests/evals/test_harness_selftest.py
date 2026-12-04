@@ -219,7 +219,11 @@ def test_openai_client_blocked():
 def test_live_skip_reason():
     assert "OPENROUTER_API_KEY" in live_skip_reason(["eval", "llm"], {})
     assert live_skip_reason(["eval", "llm"], {"GROQ_API_KEY": "k"}) is not None
-    assert live_skip_reason(["eval", "llm"], {"OPENROUTER_API_KEY": "k"}) is None
+    key = {"OPENROUTER_API_KEY": "k"}
+    reason = live_skip_reason(["eval", "llm"], key)  # a key alone is not enough
+    assert reason is not None and "FINHIVE_LIVE_TESTS" in reason
+    assert live_skip_reason(["eval", "llm"], {**key, "FINHIVE_LIVE_TESTS": "0"}) is not None
+    assert live_skip_reason(["eval", "llm"], {**key, "FINHIVE_LIVE_TESTS": "1"}) is None
     assert live_skip_reason(["eval"], {}) is None
 
 

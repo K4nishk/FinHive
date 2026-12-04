@@ -11,7 +11,11 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from loan_manager.application.agent.llm_port import LLMConfigError
-from loan_manager.application.agent.llm_router import RESERVE_COMPLETION_TOKENS, RouteTier
+from loan_manager.application.agent.llm_router import (
+    DEFAULT_DAILY_CALL_CAP,
+    RESERVE_COMPLETION_TOKENS,
+    RouteTier,
+)
 from loan_manager.config import SETTINGS_FILE
 
 
@@ -81,7 +85,34 @@ class RouterSettings(BaseModel):
 
     allow_cloud: bool = True
     monthly_cap_usd: Decimal = Field(default=DEFAULT_CAP_USD, ge=0)
+    # Q21: every request sent to a cloud model counts one. Resets at midnight IST.
+    daily_call_cap: int = Field(default=DEFAULT_DAILY_CALL_CAP, ge=1)
     routes: tuple[RouteSettings, ...] = ()
+
+
+DEFAULT_KEY_ENV = "OPENROUTER_API_KEY"
+
+
+def cloud_key_env(router: RouterSettings) -> str | None:
+    """The one environment variable that holds the key of every enabled cloud route; None when
+    cloud is off or no cloud route is enabled (so no key is read and no spend file is opened).
+
+    Both caps count per API key (Q38), so every enabled cloud route must use the SAME key: a
+    route with a key of its own would be counted in another key's spend file. Mixed keys are a
+    configuration error (`LLMConfigError`), raised before any client is built (review S2)."""
+    if not router.allow_cloud:
+        return None
+    names = {
+        route.api_key_env or DEFAULT_KEY_ENV
+        for route in router.routes
+        if route.enabled and route.tier is not RouteTier.LOCAL
+    }
+    if len(names) > 1:
+        raise LLMConfigError(
+            "every enabled cloud route must use the same api_key_env: the two spending caps "
+            "count per API key"
+        )
+    return next(iter(names), None)
 
 
 def default_routes() -> tuple[RouteSettings, ...]:
@@ -114,5 +145,6 @@ def load_router_settings(path: Path = SETTINGS_FILE) -> RouterSettings:
     return RouterSettings(
         allow_cloud=block.get("allow_cloud", True),
         monthly_cap_usd=Decimal(str(block.get("monthly_cap_usd", DEFAULT_CAP_USD))),
+        daily_call_cap=block.get("daily_call_cap", DEFAULT_DAILY_CALL_CAP),
         routes=tuple(block.get("routes") or default_routes()),
     )

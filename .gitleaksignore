@@ -9,3 +9,9 @@ d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastruct
 d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:205
 d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:227
 d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastructure/tracing/test_masking_hardening.py:generic-api-key:259
+#
+# PR #115, commit 170eb3e: the fake keys KEY_A and KEY_B in the spend store tests.
+# The tests check that two keys get two spend files named by a SHA-256 prefix,
+# and that a key's text never appears in a file name or in the file.
+170eb3e37acf5e55c7a1a35df372bfe3d640af7a:src/Loan Manager/tests/unit/infrastructure/llm/test_spend_store.py:generic-api-key:23
+170eb3e37acf5e55c7a1a35df372bfe3d640af7a:src/Loan Manager/tests/unit/infrastructure/llm/test_spend_store.py:generic-api-key:24

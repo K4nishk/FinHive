@@ -33,11 +33,13 @@ from loan_manager.application.agent.metrics import (
 )
 from loan_manager.application.interfaces.metrics import (
     KIND_AGENT_TURN,
+    KIND_CAP_HIT,
     KIND_MODEL_CALL,
     KIND_TOOL_CALL,
     KIND_USE_CASE,
     OUTCOME_FALLBACK,
     OUTCOME_OK,
+    OUTCOME_REFUSED,
     FeedbackCounts,
     MetricEvent,
 )
@@ -136,6 +138,10 @@ class SqlAlchemyMetricsStore:
         self._add(
             [MetricEvent(self._naive_now(), KIND_USE_CASE, name, duration_ms, outcome, error_type)]
         )
+
+    def record_cap_hit(self, name: str) -> None:
+        """One event per refused call: the cap's name and a count of one. Nothing else."""
+        self._add([MetricEvent(self._naive_now(), KIND_CAP_HIT, _clip(name), 0, OUTCOME_REFUSED)])
 
     def record_agent_turn(self, record: TurnRecord) -> None:
         try:

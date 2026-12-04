@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Windows 10 or later
-- Python 3.10 or higher
+- Python 3.11 to 3.13 (3.13 recommended)
 
 ### Check your Python version
 Open Command Prompt and run:
@@ -29,7 +29,7 @@ run_windows.bat
 ```
 
 The script will:
-- Verify Python 3.10+
+- Verify Python 3.11 to 3.13
 - Create a virtual environment (`.venv\`)
 - Install all required packages
 - Launch the application
@@ -158,8 +158,8 @@ Do not delete `loans.db` — it contains all your loan records.
 ### "Python is not recognised as an internal or external command"
 Python is not on the system PATH. Re-install Python from python.org and check **"Add Python to PATH"** during installation, or add it manually in System Settings → Environment Variables.
 
-### "Python 3.10 or higher is required" message
-Your installed Python is too old. Download Python 3.10+ from python.org.
+### "Python 3.11 to 3.13 is required" message
+Your installed Python is too old or too new. Download Python 3.13 from python.org.
 
 ### App window opens then closes immediately
 Run `run_windows.bat` from Command Prompt so you can see the error message:

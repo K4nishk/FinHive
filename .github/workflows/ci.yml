@@ -24,9 +24,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # One supported Python range, 3.11 to 3.13 (decisions Q24, Q25). The MVP1 regression
+      # job below runs all three; this job and Postgres integration run on 3.13, the
+      # version the Postgres tooling is built for (asyncpg has no 3.14 wheel).
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
           cache: pip
 
       - name: Install Python lint/type-check deps
@@ -102,7 +105,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
           cache: pip
 
       - name: Install Python deps
@@ -150,15 +153,22 @@ jobs:
           DO_NOT_TRACK: "1"
         run: dbt build --profiles-dir .
 
-  mvp1-regression:
-    name: MVP1 regression
+  # The MVP1 regression suite runs on every Python the project supports. A matrix names
+  # its jobs "MVP1 regression (3.11)" and so on, which would orphan the required check
+  # "MVP1 regression" on main, so the matrix lives in `mvp1-regression-matrix` and
+  # `mvp1-regression` (below) is the gate that keeps the required name.
+  mvp1-regression-matrix:
+    name: MVP1 regression (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      # Let every version finish: one red version must not hide another.
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     # Business-continuity gate (KCH-88): the MVP1 desktop app under active real-world
     # use must never regress while MVP2 is built alongside it, so this job runs the
     # full MVP1 suite against src/Loan Manager on every PR -- regardless of which
-    # paths changed. A required check: since 2026-09-25 the repo ruleset on
-    # development and main requires it, with Fast gates and Postgres integration,
-    # so a red run here blocks the merge.
+    # paths changed. The required check is the gate job below, which needs all three.
     timeout-minutes: 10
     defaults:
       run:
@@ -168,7 +178,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: src/Loan Manager/requirements.txt
 
@@ -206,3 +216,22 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/e2e_desktop -m e2e -v -p no:cacheprovider
+
+  # The required check "MVP1 regression" (since 2026-09-25 the repo ruleset on development
+  # and main requires it, with Fast gates and Postgres integration). It needs every matrix
+  # job and fails if any of them did not succeed. `always()` is what makes it report: a
+  # job whose needs failed is otherwise SKIPPED, and GitHub counts a skipped required
+  # check as passing. It is not conditioned on changed paths, so it runs on every PR.
+  mvp1-regression:
+    name: MVP1 regression
+    needs: mvp1-regression-matrix
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every Python in the matrix must have passed
+        env:
+          MATRIX_RESULT: ${{ needs.mvp1-regression-matrix.result }}
+        run: |
+          echo "MVP1 regression matrix result: ${MATRIX_RESULT}"
+          test "${MATRIX_RESULT}" = "success"

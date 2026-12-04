@@ -101,6 +101,8 @@ class TurnResult:
     answered_by: str | None = None
     via_cloud: bool = False
     spend_fraction: Decimal | None = None
+    # set when the outcome is DAILY_CAP_REACHED: the tab names the cap
+    daily_call_cap: int | None = None
 
 
 def _noop(event: TraceEvent) -> None:
@@ -190,6 +192,11 @@ class RunAgentTurn:
             answered_by=by.get("model") if answered else None,
             via_cloud=bool(answered and by.get("from_cloud")),
             spend_fraction=self._spend_fraction(router),
+            daily_call_cap=(
+                getattr(router, "daily_call_cap", None)
+                if outcome is TurnOutcome.DAILY_CAP_REACHED
+                else None
+            ),
         )
 
     @staticmethod

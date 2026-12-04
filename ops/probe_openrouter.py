@@ -6,6 +6,11 @@ tool calling is NOT uniformly supported on OpenRouter's cheap/free tiers, and wh
 it is, fidelity varies by model. Seven tool schemas built against an endpoint that
 cannot call them is the expensive mistake this probe exists to prevent.
 
+RETIRED (wave 2b, review B1): D-4a is decided, and this probe sent requests outside the
+two spending caps (`llm.daily_call_cap` and the $5 monthly cap, which count in the key's
+spend file). `main()` now refuses to run. The pure verdict functions stay, because tests pin
+them. A new probe must send through `build_router`, like `python -m tests.evals.draft_set`.
+
 Deliberately frugal. Two stages, and stage 2 only runs for models that pass
 stage 1:
 
@@ -27,13 +32,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-import urllib.error
-import urllib.request
 from typing import NamedTuple
-
-URL = "https://openrouter.ai/api/v1/chat/completions"
 
 G, Y, R, D, RST = "\033[32m", "\033[33m", "\033[31m", "\033[2m", "\033[0m"
 
@@ -140,31 +140,6 @@ def full_tool_schemas() -> list[dict]:
     return out
 
 
-def call(key: str, model: str, prompt: str, tools: list[dict],
-         max_tokens: int = 200) -> dict:
-    body = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "temperature": 0.1,          # Groq converts 0 to 1e-8; be explicit everywhere
-        "messages": [{"role": "user", "content": prompt}],
-        "tools": tools,
-        "tool_choice": "auto",
-        "usage": {"include": True},  # OpenRouter's own cost accounting
-    }
-    req = urllib.request.Request(
-        URL, data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {key}",
-                 "X-Title": "FinHive D-4a probe"})
-    try:
-        with urllib.request.urlopen(req, timeout=90) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        return {"error": {"http": e.code, "body": e.read().decode()[:400]}}
-    except Exception as e:  # noqa: BLE001 — surface anything, never crash mid-probe
-        return {"error": {"exc": f"{type(e).__name__}: {e}"}}
-
-
 def tool_names(resp: dict) -> list[str]:
     try:
         tc = resp["choices"][0]["message"].get("tool_calls") or []
@@ -246,76 +221,12 @@ def main() -> int:
     ap.add_argument("--models", nargs="*", default=DEFAULT_MODELS)
     ap.add_argument("--max-usd", type=float, default=0.05,
                     help="hard stop once spend reaches this (default 0.05)")
-    a = ap.parse_args()
-
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if not key:
-        print(f"{R}OPENROUTER_API_KEY not set.{RST} Run: source ops/.env.local")
-        return 1
-
-    spent, calls = 0.0, 0
-    s2_spent, s2_calls = 0.0, 0  # 7-schema calls only; stage 1 sends one schema
-    passed: list[str] = []
-    print(f"\nD-4a PROBE · tool-calling fidelity   {D}budget cap ${a.max_usd:.3f}{RST}")
-    print("─" * 66)
-    print(f"{D}stage 1 — can the model emit a tool_call at all?{RST}")
-
-    for m in a.models:
-        if spent >= a.max_usd:
-            print(f"  {Y}budget cap reached — stopping{RST}")
-            break
-        r = call(key, m, "How many loans are overdue for the sharma group?",
-                 SIMPLE_TOOL, max_tokens=150)
-        if "error" in r:
-            print(f"  {R}ERR {RST} {m:<44} {str(r['error'])[:80]}")
-            continue
-        spent, calls = spent + cost_of(r), calls + 1
-        names = tool_names(r)
-        if names:
-            passed.append(m)
-            print(f"  {G}PASS{RST} {m:<44} -> {', '.join(names)}")
-        else:
-            txt = (r["choices"][0]["message"].get("content") or "")[:44]
-            print(f"  {R}FAIL{RST} {m:<44} prose: {txt!r}")
-
-    if not passed:
-        print(f"\n{R}No candidate emitted a tool call.{RST}")
-        print("D-4a cannot be closed on this provider. Options: pick a model "
-              "documented for tools, or reconsider D-17 (model emits SQL).")
-        print(f"spend: ${spent:.4f}")
-        return 1
-
-    print(f"\n{D}stage 2 — right tool, valid args, correct chaining?{RST}")
-    tools = full_tool_schemas()
-    for m in passed:
-        if spent >= a.max_usd:
-            print(f"  {Y}budget cap reached — stopping{RST}")
-            break
-        print(f"  {m}")
-        for case in STAGE2_CASES:
-            label, prompt = case.label, case.prompt
-            if spent >= a.max_usd:
-                break
-            r = call(key, m, prompt, tools, max_tokens=250)
-            if "error" in r:
-                print(f"    {R}ERR {RST} {label:<14} {str(r['error'])[:60]}")
-                continue
-            c = cost_of(r)
-            spent, calls, s2_spent, s2_calls = spent + c, calls + 1, s2_spent + c, s2_calls + 1
-            mark, note = verdict(case, r)
-            colour = G if mark == "OK" else Y if mark == "MISS" else R
-            print(f"    {colour}{mark:<8}{RST} {label:<14} {note}")
-
-    print("─" * 66)
-    print(f"spend: ${spent:.4f} of ${a.max_usd:.3f} cap over {calls} calls"
-          f"   {D}({spent/100*100:.3f}% of a $100 budget){RST}")
-    if s2_calls:
-        across = " (averaged across models)" if len(passed) > 1 else ""
-        print(f"stage 2 per call (7 tool schemas): ${s2_spent / s2_calls:.5f}"
-              f" over {s2_calls} calls{across}")
-    print(f"{D}Tool-capable: {', '.join(passed) or 'none'}{RST}")
-    print(f"{D}Put the winner in data/settings.json['llm']['model'].{RST}\n")
-    return 0
+    ap.parse_args()
+    print(f"{R}retired.{RST} This probe sent requests outside both spending caps (daily calls "
+          "and monthly dollars), and ARB D-4a is decided. Nothing was sent. Live checks go "
+          "through the app's router: python -m tests.evals.draft_set --live (see "
+          "docs/AskFinHive_instructions.md).")
+    return 2
 
 
 if __name__ == "__main__":

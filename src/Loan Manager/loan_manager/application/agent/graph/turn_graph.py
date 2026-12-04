@@ -48,6 +48,7 @@ from loan_manager.application.agent.llm_router import (
     STEP_UP_AFTER_STEPS,
     LLMRouter,
     MaskingViolation,
+    DailyCapReachedError,
     SpendCapReachedError,
 )
 from loan_manager.application.agent.system_prompt import (
@@ -134,6 +135,10 @@ OUTCOME_TEXT: Mapping[TurnOutcome, str] = {
     TurnOutcome.SPEND_CAP_REACHED: (
         "The monthly limit for the AI service is reached, so I cannot answer "
         "until next month. Nothing was sent."
+    ),
+    TurnOutcome.DAILY_CAP_REACHED: (
+        "The daily limit for the AI service is reached. It resets at midnight IST. "
+        "Nothing was sent."
     ),
 }
 
@@ -360,6 +365,8 @@ def _safe(node: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
             return _fail(TurnOutcome.BLOCKED_PLAINTEXT)
         except UnknownTokenError:
             return _fail(TurnOutcome.UNKNOWN_TOKEN)
+        except DailyCapReachedError:  # before its parent: a daily refusal is its own outcome
+            return _fail(TurnOutcome.DAILY_CAP_REACHED)
         except SpendCapReachedError:
             return _fail(TurnOutcome.SPEND_CAP_REACHED)
         except LLMError:

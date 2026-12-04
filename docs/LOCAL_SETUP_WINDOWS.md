@@ -16,8 +16,9 @@ names the step, and keeps the window open.
 
 1. Warns if the folder path is longer than 150 characters. Windows stops at 260, and
    Python packages nest deeply. Keep the repository in a short path such as `C:\FinHive`.
-2. Finds Python 3.10 or newer. It tries `py -3.13`, `py -3.12`, `py -3`, then `python`.
-   It rejects the Microsoft Store `python` stub and any version below 3.10.
+2. Finds Python 3.11 to 3.13. It tries `py -3.13`, `py -3.12`, `py -3.11`, then `py -3`
+   and `python`, and uses the last two only if their version is in range. It rejects the
+   Microsoft Store `python` stub and any version outside 3.11 to 3.13 (3.13 is recommended).
 3. Reads a `.env` file next to the launcher, if there is one (see below).
 4. Uses the existing `.venv`. If it does not run, the launcher deletes it and builds a new one.
 5. Installs `requirements.txt` and the `finhive` package. pip errors show in the window.
@@ -83,7 +84,7 @@ local database.
 
 ## Prerequisites
 
-- **Python 3.10+** (3.13+ recommended) — https://www.python.org/downloads/
+- **Python 3.11 to 3.13** (3.13 recommended) — https://www.python.org/downloads/
 - **Node.js 20+** — https://nodejs.org/
 - **Supabase CLI** (optional but recommended) — https://supabase.com/docs/guides/cli.
   Provides local Postgres + Auth via `supabase start`. If you'd rather point at a
@@ -182,8 +183,8 @@ them up automatically.
 
 ## Troubleshooting
 
-- **`ERROR: Python 3.10 or higher is required`** — install a supported Python
-  version and make sure it's on `PATH` (`python --version`).
+- **`ERROR: Python 3.11 to 3.13 is required`** — install Python 3.13 (3.11 and
+  3.12 also work; 3.10 and 3.14 do not) and make sure it's on `PATH` (`python --version`).
 - **`ERROR: Node.js 20 or higher is required`** — install Node 20+
   (`node --version` to check).
 - **`no DATABASE_URL is set and the Supabase CLI was not found`** — install

@@ -139,7 +139,7 @@ class TurnLedger:
 
     recorded_usd = month_to_date_usd
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap=None) -> str:
         self.reserved_for.append(turn_id)
         return f"r{len(self.reserved_for)}"
 

@@ -17,6 +17,7 @@
     ],
     "allow_cloud": true,
     "monthly_cap_usd": "5",
+    "daily_call_cap": 50,
     "routes": [
       {
         "name": "home-box",

@@ -102,3 +102,40 @@ class TestAgentWiring:
         from loan_manager.container import Container
 
         assert isinstance(Container().get_start_agent_conversation(), StartAgentConversation)
+
+
+def test_the_default_router_carries_the_daily_cap_and_reports_each_cap_hit(monkeypatch):
+    """Q21: the app's router counts calls against `llm.daily_call_cap`, and a cap hit goes
+    to the metrics store (looked up only at the hit, so building the router starts no writer)."""
+    from loan_manager.container import Container
+    from loan_manager.infrastructure.llm import settings as llm_settings
+
+    fake_settings = llm_settings.LLMSettings(
+        base_url="https://openrouter.ai/api/v1", model="m", api_key_env="KCH239_TEST_KEY",
+        temperature=0.1, max_steps=6, timeout_s=60,
+    )
+    monkeypatch.setattr(llm_settings, "load_llm_settings", lambda: fake_settings)
+    monkeypatch.setattr(
+        llm_settings,
+        "load_router_settings",
+        lambda: llm_settings.RouterSettings(
+            daily_call_cap=7, routes=llm_settings.default_routes()
+        ),
+    )
+    monkeypatch.setenv("KCH239_TEST_KEY", "not-a-real-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "not-a-real-key")
+    seen = []
+
+    class Store:
+        def record_cap_hit(self, name):
+            seen.append(name)
+
+    container = Container()
+    monkeypatch.setattr(container, "metrics_store", lambda: Store())
+
+    router = container.get_run_agent_turn()._llm
+
+    assert router.daily_call_cap == 7
+    assert seen == []  # nothing is looked up, or written, by building the router
+    router._cap_hit("daily_call_cap")
+    assert seen == ["daily_call_cap"]

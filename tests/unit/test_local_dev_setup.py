@@ -5,8 +5,8 @@ command on both operating systems" — not something most of these tests can
 drive directly (it needs a real Python/Node/Postgres environment). Most of
 what's checked here is structural: the two launchers and their setup guides
 exist, the shell script is syntactically valid and executable, both scripts
-mirror the MVP1 version-check convention (readable failure message, 3.10
-floor), and both at least mention every step the issue lists. That
+mirror the MVP1 version-check convention (readable failure message, one
+supported range, 3.11 to 3.13), and both at least mention every step the issue lists. That
 substring check is a floor, not KCH-90 acceptance evidence — it would pass
 just as happily if a step appeared only in a comment or a skip notice.
 The one test that actually exercises the launcher end-to-end,
@@ -88,12 +88,12 @@ def test_scripts_cover_every_required_step(script: Path) -> None:
 @pytest.mark.parametrize("script", [MAC_SCRIPT, WINDOWS_SCRIPT])
 def test_scripts_mirror_mvp1_version_check_convention(script: Path) -> None:
     """MVP1's launchers (src/Loan Manager/run_mac.sh, run_windows.bat) fail
-    with 'ERROR: Python 3.10 or higher is required' rather than a bare
+    with 'ERROR: Python 3.11 to 3.13 is required' rather than a bare
     traceback. The issue asks these scripts to mirror that convention.
     """
     text = script.read_text()
-    assert "3.10" in text
-    assert "Python 3.10 or higher is required" in text
+    assert "Python 3.11 to 3.13 is required" in text
+    assert "3.10" not in text and "3.14" not in text
 
 
 @pytest.mark.parametrize(
@@ -203,7 +203,7 @@ def _launch_and_verify_spa(
     reason=(
         "opt-in: set FINHIVE_LOCAL_SETUP_INTEGRATION=1 to actually "
         "launch run_local_mac.sh and verify the SPA serves real "
-        "traffic. Requires Python 3.10+, Node 20+, and either "
+        "traffic. Requires Python 3.11 to 3.13, Node 20+, and either "
         "DATABASE_URL or a running Supabase CLI plus a container "
         "runtime."
     ),

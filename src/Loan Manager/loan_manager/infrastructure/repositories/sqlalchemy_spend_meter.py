@@ -1,23 +1,27 @@
 """Month-to-date cloud spend, and the reservation that holds the cap (lane F #74,
 lane S #85).
 
-What counts toward the cap this month:
-- every `spend_ledger` row: the real cost once the call has settled, else the
-  estimate reserved before it was sent;
-- every recorded turn (`agent_turns.cost_usd`) that has NO ledger row, which is
-  all the turns recorded before the ledger existed. A turn that has ledger rows
-  is counted from them, so it is never counted twice.
+Since Q38 the meter works on the SPEND FILE of one API key (`infrastructure/llm/spend_store.py`),
+not on a ledger: the table is the same `spend_ledger` shape, but the file is outside every ledger
+and shared by every process that uses the key. What counts toward the cap this month: every
+`spend_ledger` row of that file, the real cost once the call has settled, else the estimate
+reserved before it was sent. (Turns recorded in a ledger's `agent_turns` before Q38 are no longer
+added: the spend file is the one count.)
+
+`reserve` is also where the daily call cap (Q21) is enforced: each reservation IS one
+request sent to a cloud model, so the day's requests are the day's ledger rows, counted
+under the same write lock and written in the same transaction. The day is the IST
+calendar day (midnight Asia/Kolkata), by the meter's own clock.
 
 `reserve` is the one place the cap is enforced. It takes a write lock on the
-shared ledger, adds up the month, and only then writes its reservation, so two
+spend file, adds up the month, and only then writes its reservation, so two
 turns in two processes (the desktop and the API) cannot both spend the same
 headroom. SQLite: `BEGIN IMMEDIATE`, issued by the engine's `begin` event when the
 session asks for it (`session.py`, no raw SQL here). PostgreSQL: a transaction-scoped
 advisory lock. Any failure to read or write the ledger refuses the call (fail towards
 spending less); it is never read as "nothing spent".
 
-Reads only plaintext columns (`cost_usd`, `created_at`, `id`), in their own
-sessions; it never touches an encrypted column or `agent_turns.partly_unpriced`.
+Reads only plaintext columns (`created_at`, `id`, the two cost strings), in their own sessions.
 """
 from __future__ import annotations
 
@@ -33,10 +37,12 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from loan_manager.application.agent.llm_router import (
+    DailyCapReachedError,
     SpendCapReachedError,
     SpendLedgerUnavailableError,
+    ist_day_window_utc,
 )
-from loan_manager.infrastructure.database.models import AgentTurnModel, SpendLedgerModel
+from loan_manager.infrastructure.database.models import SpendLedgerModel
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
 
 logger = logging.getLogger(__name__)
@@ -71,29 +77,22 @@ class SqlAlchemySpendMeter:
         self._now = now
 
     def _month_start(self) -> datetime:
-        return self._now().replace(
-            day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None
-        )
+        return self._now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    def _spent(self, session: Session, *, with_ledger: bool = True) -> Decimal:
-        month_start = self._month_start()
-        recorded = select(AgentTurnModel.cost_usd).where(
-            AgentTurnModel.created_at >= month_start,
-            AgentTurnModel.cost_usd.is_not(None),
+    def _now_utc(self) -> datetime:
+        """The clock's instant as naive UTC: what the rows store, and what the day and month
+        windows are measured in. A clock in any zone (IST, local) gives the same instant, so
+        the daily cap holds whatever clock the caller passes."""
+        return self._now().astimezone(timezone.utc).replace(tzinfo=None)
+
+    def _spent(self, session: Session) -> Decimal:
+        return _sum(
+            session.execute(
+                select(
+                    func.coalesce(SpendLedgerModel.settled_usd, SpendLedgerModel.reserved_usd)
+                ).where(SpendLedgerModel.created_at >= self._month_start())
+            ).scalars()
         )
-        total = Decimal(0)
-        if with_ledger:
-            recorded = recorded.where(
-                AgentTurnModel.id.not_in(select(SpendLedgerModel.turn_id))
-            )
-            total += _sum(
-                session.execute(
-                    select(
-                        func.coalesce(SpendLedgerModel.settled_usd, SpendLedgerModel.reserved_usd)
-                    ).where(SpendLedgerModel.created_at >= month_start)
-                ).scalars()
-            )
-        return total + _sum(session.execute(recorded).scalars())
 
     # -- SpendMeter ----------------------------------------------------------
 
@@ -103,18 +102,15 @@ class SqlAlchemySpendMeter:
             try:
                 return self._spent(session)
             except (OperationalError, ProgrammingError):
-                # The ledger table is not there yet (the ledger has not been
-                # migrated): the recorded turns are all there is to count. A
-                # reservation, below, still refuses.
+                # The table is not there: a reading shows nothing spent. A
+                # reservation, below, still refuses (fail towards spending less).
                 session.rollback()
-                return self._spent(session, with_ledger=False)
+                return Decimal(0)
         finally:
             with contextlib.suppress(Exception):
                 session.close()
 
     def recorded_usd(self) -> Decimal:
-        # A turn's ledger rows are the same spend as its recorded row, never an
-        # addition to it, so the one figure serves both.
         return self.month_to_date_usd()
 
     # -- SpendLedger ---------------------------------------------------------
@@ -136,11 +132,37 @@ class SqlAlchemySpendMeter:
         else:  # no lock we can name: refuse rather than reserve unlocked
             raise SpendLedgerUnavailableError("no write lock for this database")
 
-    def reserve(self, turn_id: str, estimate: Decimal, cap: Decimal) -> str:
+    def calls_today(self) -> int:
+        """Requests sent to a cloud model so far today (IST): the ledger rows since midnight."""
+        session = self._session_factory()
+        try:
+            return self._calls_today(session)
+        finally:
+            with contextlib.suppress(Exception):
+                session.close()
+
+    def _calls_today(self, session: Session) -> int:
+        # Rows since midnight IST, with no upper bound: a clock set back a day then counts the
+        # newer rows too, which fails towards fewer calls (review N4).
+        start, _end = ist_day_window_utc(self._now())
+        return int(
+            session.execute(
+                select(func.count())
+                .select_from(SpendLedgerModel)
+                .where(SpendLedgerModel.created_at >= start)
+            ).scalar_one()
+        )
+
+    def reserve(
+        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+    ) -> str:
         session: Session | None = None
         try:
             session = self._session_factory()
             self._take_write_lock(session)
+            if daily_cap is not None and self._calls_today(session) >= daily_cap:
+                session.rollback()
+                raise DailyCapReachedError("the daily call cap would be passed", daily_cap)
             if self._spent(session) + Decimal(estimate) > Decimal(cap):
                 session.rollback()
                 raise SpendCapReachedError("the monthly cloud spending cap would be passed")
@@ -149,7 +171,7 @@ class SqlAlchemySpendMeter:
                 SpendLedgerModel(
                     id=reservation,
                     turn_id=turn_id,
-                    created_at=self._now().replace(tzinfo=None),
+                    created_at=self._now_utc(),
                     reserved_usd=_amount_text(estimate),
                 )
             )

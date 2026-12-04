@@ -45,21 +45,21 @@ echo.
 set ROOT_DIR=%~dp0
 cd /d "%ROOT_DIR%"
 
-:: --- Python discovery: py -3.13, py -3.12, py -3, then python ---
+:: --- Python discovery: py -3.13, py -3.12, py -3.11, then py -3 and python (3.11 to 3.13 only) ---
 set "LOG_DIR=%ROOT_DIR%ops\logs"
 set "LOG_FILE=%LOG_DIR%\launcher.log"
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%" >nul 2>&1
 call :log "---- web launcher start"
 set "PYTHON_CMD="
-set "SAW_OLD=0"
+set "SAW_OUT=0"
 set "SAW_STUB=0"
-for %%c in ("py -3.13" "py -3.12" "py -3" "python") do call :try_python "%%~c"
+for %%c in ("py -3.13" "py -3.12" "py -3.11" "py -3" "python") do call :try_python "%%~c"
 if defined PYTHON_CMD goto :found_python
 
-echo ERROR: Python 3.10 or higher is required, and no usable one was found.
-if "%SAW_OLD%"=="1" echo        An older Python is installed, but this needs 3.10 or newer.
+echo ERROR: Python 3.11 to 3.13 is required, and no usable one was found.
+if "%SAW_OUT%"=="1" echo        A Python is installed, but its version is outside 3.11 to 3.13.
 if "%SAW_STUB%"=="1" echo        "python" here is the Microsoft Store stub, which does not run Python.
-echo        Install Python 3.13 from https://www.python.org/downloads/ and tick
+echo        Install Python 3.13, the recommended version, from https://www.python.org/downloads/ and tick
 echo        "Add python.exe to PATH" and "py launcher", then run this again.
 call :log "FAILED: no usable Python"
 pause
@@ -68,10 +68,10 @@ exit /b 1
 :try_python
 if defined PYTHON_CMD exit /b 0
 set "CAND=%~1"
-%CAND% -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 3)" >nul 2>&1
+%CAND% -c "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 3)" >nul 2>&1
 set "CAND_RC=%errorlevel%"
 if "%CAND_RC%"=="0" set "PYTHON_CMD=%CAND%"
-if "%CAND_RC%"=="3" set "SAW_OLD=1"
+if "%CAND_RC%"=="3" set "SAW_OUT=1"
 if not "%CAND_RC%"=="0" if "%CAND%"=="python" where python 2>nul | findstr /i "\\WindowsApps\\" >nul 2>&1 && set "SAW_STUB=1"
 exit /b 0
 
@@ -105,7 +105,7 @@ node --version
 :: --- Python virtual environment (recreated if it does not run) ---
 set VENV_DIR=%ROOT_DIR%.venv
 if not exist "!VENV_DIR!\Scripts\python.exe" goto :make_venv
-"!VENV_DIR!\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 10) else 1)" >nul 2>&1
+"!VENV_DIR!\Scripts\python.exe" -c "import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 1)" >nul 2>&1
 if !errorlevel! == 0 goto :venv_ok
 echo The existing .venv does not work. Recreating it.
 call :log "existing .venv unusable, recreating"

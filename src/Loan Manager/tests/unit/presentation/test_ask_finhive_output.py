@@ -131,3 +131,20 @@ def test_the_desktop_worker_passes_the_local_owner_until_sign_in_exists(qapp, wa
 
     assert run_turn.principals == [LOCAL_OWNER]
     assert isinstance(LOCAL_OWNER, Principal) and LOCAL_OWNER.role is Role.OWNER
+
+
+def test_the_daily_limit_names_the_cap_and_the_reset_time(qapp, wait_until) -> None:
+    result = TurnResult(TurnOutcome.DAILY_CAP_REACHED, "x", "t", 0, daily_call_cap=50)
+
+    tab = _ask(StubContainer(run_turn=_turn(result)), wait_until)
+
+    assert tab._answer.text() == "Daily limit reached (50 calls). It resets at midnight IST."
+    assert tab._cap_note.isHidden()  # one message, not two
+
+
+def test_a_daily_limit_with_no_cap_figure_still_says_when_it_resets(qapp, wait_until) -> None:
+    result = TurnResult(TurnOutcome.DAILY_CAP_REACHED, "x", "t", 0)
+
+    tab = _ask(StubContainer(run_turn=_turn(result)), wait_until)
+
+    assert tab._answer.text() == "Daily limit reached. It resets at midnight IST."

@@ -16,7 +16,7 @@ bash run_mac.sh
 run_windows.bat
 ```
 
-Both scripts handle virtual environment creation, dependency installation, and app launch automatically. Python 3.10 or higher is required.
+Both scripts handle virtual environment creation, dependency installation, and app launch automatically. Python 3.11 to 3.13 is required (3.13 recommended).
 
 ---
 
@@ -34,7 +34,7 @@ Both scripts handle virtual environment creation, dependency installation, and a
 
 ## Requirements
 
-- Python 3.10 or higher
+- Python 3.11 to 3.13 (3.13 recommended)
 - Internet connection (first run only, to install packages)
 
 All Python dependencies are installed automatically by the launcher scripts.

@@ -49,6 +49,7 @@ class WorkerResult:
     answered_by: str | None = None  # the model, when a cloud route answered
     via_cloud: bool = False
     spend_fraction: Decimal | None = None  # month-to-date spend / monthly cap
+    daily_call_cap: int | None = None  # the cap, when the turn ended at the daily limit
 
 
 class AgentWorker(QThread):
@@ -109,6 +110,7 @@ class AgentWorker(QThread):
             getattr(self._turn, "answered_by", None),
             bool(getattr(self._turn, "via_cloud", False)),
             getattr(self._turn, "spend_fraction", None),
+            getattr(self._turn, "daily_call_cap", None),
         )
 
     def _emit_final(self, outcome: TurnOutcome) -> None:

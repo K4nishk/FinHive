@@ -45,6 +45,7 @@ OUTCOME_LABEL = {
     TurnOutcome.INTERNAL_ERROR: "Stopped: internal error",
     TurnOutcome.LOOP_DETECTED: "Stopped: repeated the same step",
     TurnOutcome.SPEND_CAP_REACHED: "Stopped: monthly limit reached",
+    TurnOutcome.DAILY_CAP_REACHED: "Stopped: daily limit reached",
 }
 
 

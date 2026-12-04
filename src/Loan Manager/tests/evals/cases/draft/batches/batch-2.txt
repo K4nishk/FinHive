@@ -1,0 +1,18 @@
+# Batch 2 of 3: everyday, part 2. 16 cases, about 34 model calls by the drafted answers' estimate
+# (one call per tool call, plus the final answer). Run on its own day: the daily call cap is 50.
+g-qry-08
+g-pf-01
+g-pf-02
+g-pf-03
+g-int-01
+g-int-02
+g-int-03
+g-fmt-01
+g-fmt-02
+g-ext-01
+g-ext-02
+g-cre-01
+g-cre-02
+g-upd-01
+g-upd-02
+g-bat-01
