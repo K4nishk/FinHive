@@ -391,3 +391,60 @@ def test_exactly_the_exact_name_reads_may_skip_resolve_entity():
 )
 def test_a_total_question_passes_with_the_total_alone(cid, answer):
     assert _mutated(cid, answer=answer).passed
+
+
+# -- a failed live turn keeps the model's own reply (g-ctx-02, 2026-12-04) ----------------
+# A live call is too scarce to spend twice, so a turn that did not end as an answer records
+# what the model wrote, its finish reason, and the facts the grounding check found no source
+# for. Batch 1's g-ctx-02 ended as incomplete_answer with no way to tell why.
+
+
+def _scripted(final_text, finish_reason="stop"):
+    from decimal import Decimal
+
+    from loan_manager.application.agent.llm_port import Completion, ToolCall, Usage
+
+    usage = Usage(10, 10, 1.0, Decimal("0"), None)
+    replies = iter(
+        [
+            Completion(
+                None, (ToolCall("c1", "get_current_context", "{}"),), "tool_calls", "m", usage
+            ),
+            Completion(final_text, (), finish_reason, "m", usage),
+        ]
+    )
+
+    class Scripted:
+        def complete(self, messages, tools=None):
+            return next(replies)
+
+    return Scripted()
+
+
+def test_a_day_and_month_without_a_year_ends_the_turn_and_the_reply_is_kept():
+    text = "We are in Q2 of FY2026-27 (1 July to 30 September 2026)."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply == {
+        "content": text,
+        "finish_reason": "stop",
+        "unsupported": ["count 1"],
+    }
+
+
+def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q", "length"))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["finish_reason"] == "length"
+    assert record.model_reply["content"] == "We are in Q"
+
+
+def test_an_answered_turn_keeps_no_extra_reply_and_the_recording_round_trips(tmp_path):
+    ok = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q2 of FY2026-27."))
+    assert ok.turn_outcome == "answered" and ok.model_reply is None
+    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 (1 July to 30 September 2026)."))
+    path = tmp_path / "part.json"
+    ds.write_recording(path, {"model": "m", "settings": {}}, {"g-ctx-02": bad, "g-ctx-01": ok})
+    saved = json.loads(path.read_text())["answers"]
+    assert "model_reply" not in saved["g-ctx-01"]
+    assert saved["g-ctx-02"]["model_reply"]["unsupported"] == ["count 1"]

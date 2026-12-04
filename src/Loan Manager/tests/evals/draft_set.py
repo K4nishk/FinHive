@@ -162,6 +162,9 @@ class AnswerRecord:
     tool_calls: tuple[ExpectedCall, ...]
     answer: str
     turn_outcome: str = "answered"
+    # Live runs only, and only for a turn that did not end as an answer: what the model
+    # wrote, its finish reason, and the facts the grounding check found no source for.
+    model_reply: Mapping[str, Any] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -410,6 +413,8 @@ def run_live_case(case: DraftCase, llm: Any) -> AnswerRecord:
     loans = extend_fixture(EVAL_RAW + _plant_rows(case))
     events: list[Any] = []
     with seeded_container(case.frozen_today, loans) as container:
+        kept = _KeepTurnRecord(container.turn_recorder)
+        container.turn_recorder = kept
         conversation = container.get_start_agent_conversation().execute()
         result = container.get_run_agent_turn(llm=llm).execute(
             conversation, case.question, case_principal(case), emit=events.append
@@ -427,8 +432,48 @@ def run_live_case(case: DraftCase, llm: Any) -> AnswerRecord:
                         e.tool, {k: _canonical(v, conversation.token_map) for k, v in args.items()}
                     )
                 )
+        answered = result.outcome.value == "answered"
+        reply = None if answered else _model_reply(case, kept, conversation)
     final = next((e.text for e in reversed(events) if e.kind is TraceKind.FINAL), "")
-    return AnswerRecord(tuple(calls), final, result.outcome.value)
+    return AnswerRecord(tuple(calls), final, result.outcome.value, reply)
+
+
+class _KeepTurnRecord:
+    """Passes each turn record on, and keeps the last one for `_model_reply`."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.last: Any = None
+
+    def record(self, record: Any) -> None:
+        self.last = record
+        self._inner.record(record)
+
+
+def _model_reply(
+    case: DraftCase, kept: _KeepTurnRecord, conversation: Any
+) -> dict[str, Any] | None:
+    """The model's last reply in a turn that did not end as an answer, so a live failure
+    can be diagnosed offline. The facts are checked the way the graph's ground step checks
+    them: against this turn's tool results and the question."""
+    from loan_manager.application.agent.graph.turn_graph import _unsupported_worded_amount
+    from loan_manager.application.agent.grounding import faithfulness_proxy, turn_context
+
+    record = kept.last
+    if record is None or not record.completions:
+        return None
+    last = record.completions[-1]
+    text = last.content or ""
+    context = [*turn_context(record.events), case.question]
+    facts = faithfulness_proxy(text, context).unsupported
+    unsupported = [f"{f.kind.name.lower()} {f.value}" for f in facts]
+    if _unsupported_worded_amount(text, context):
+        unsupported.append("an amount in words")
+    try:
+        shown = conversation.token_map.rehydrate(text)
+    except Exception:  # noqa: BLE001 - keep the tokenised text
+        shown = text
+    return {"content": shown, "finish_reason": last.finish_reason, "unsupported": unsupported}
 
 
 def refusal_reason(environ: Mapping[str, str]) -> str | None:
@@ -562,6 +607,7 @@ def _answers_json(answers: Mapping[str, AnswerRecord]) -> dict[str, Any]:
             "tool_calls": [{"tool": c.tool, "args": dict(c.args)} for c in rec.tool_calls],
             "answer": rec.answer,
             "turn_outcome": rec.turn_outcome,
+            **({"model_reply": dict(rec.model_reply)} if rec.model_reply else {}),
         }
         for cid, rec in answers.items()
     }
