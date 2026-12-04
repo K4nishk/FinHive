@@ -188,6 +188,15 @@ class Container:
             self._memberships_instance = repo
         return repo
 
+    def preferences_store(self):
+        """The `user_preferences` store (wave 3, lane W-P). The ledger table comes from
+        `create_all` or Alembic 0008, which start-up has already run."""
+        from loan_manager.infrastructure.repositories.sqlalchemy_preferences_repo import (
+            SqlAlchemyPreferencesStore,
+        )
+
+        return SqlAlchemyPreferencesStore(DatabaseSession.get_session)
+
     def get_spend_meter(self):
         """The spend meter: both caps count in ONE file per API key, outside every ledger
         (Q38, `infrastructure/llm/spend_store.py`), so every process that uses the key shares

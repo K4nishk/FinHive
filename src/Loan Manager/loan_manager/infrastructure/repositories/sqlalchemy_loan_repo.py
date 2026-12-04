@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Optional
 
+from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -23,6 +24,10 @@ from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import LoanModel
 from loan_manager.infrastructure.database.versioning import compare_and_swap
 from loan_manager.infrastructure.security.key_provider import candidate_key_index
+
+# Two bound parameters per loan (the WHEN and the THEN) plus one for IN: 300 loans stay far
+# below SQLite's 999-parameter floor.
+_BULK_STATUS_CHUNK = 300
 
 
 def loan_model_to_entity(model: LoanModel) -> Loan:
@@ -280,13 +285,25 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             self._session.flush()
 
     def bulk_update_status(self, updates: list[tuple[str, LoanStatus]]) -> None:
-        """Efficient bulk update of statuses."""
-        for ref_id, new_status in updates:
+        """Set many loans' statuses in ONE UPDATE (R10.3): `SET status = CASE reference_id
+        WHEN ? THEN ? ... END WHERE reference_id IN (...)`, not one statement per loan.
+
+        A very long list is cut into chunks of `_BULK_STATUS_CHUNK` so no statement passes
+        SQLite's bound-parameter limit; each chunk is still one statement. A reference named
+        twice keeps the last status (what the old one-by-one loop did)."""
+        wanted = {str(ref_id): status.value for ref_id, status in updates}
+        refs = list(wanted)
+        for start in range(0, len(refs), _BULK_STATUS_CHUNK):
+            chunk = refs[start : start + _BULK_STATUS_CHUNK]
             checked_update(
-                self._session.query(LoanModel).filter(
-                    LoanModel.reference_id == ref_id
-                ),
-                {"status": new_status.value, "updated_at": datetime.now()},
+                self._session.query(LoanModel).filter(LoanModel.reference_id.in_(chunk)),
+                {
+                    "status": case(
+                        {ref: wanted[ref] for ref in chunk},
+                        value=LoanModel.reference_id,
+                    ),
+                    "updated_at": datetime.now(),
+                },
                 synchronize_session="fetch",
             )
         self._session.flush()

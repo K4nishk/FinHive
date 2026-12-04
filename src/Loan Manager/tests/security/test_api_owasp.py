@@ -568,7 +568,13 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     burst, and fails until the app answers 413 and 429. Declaring two constants is not
     a limit, so the check does not look for constants."""
     # The one body route so far: the name and group filters go in a body, never a URL (Q36).
-    assert g.body_routes(_real_app(stack)) == ["POST /api/loans/search"]
+    # Wave 3, lane W-P: PUT /api/me/preferences (a body) and POST /api/admin/statuses/recompute
+    # (changes state, no body) join it, and both were sent the 8 MB body and the burst.
+    assert g.body_routes(_real_app(stack)) == [
+        "POST /api/admin/statuses/recompute",
+        "POST /api/loans/search",
+        "PUT /api/me/preferences",
+    ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
 
@@ -585,7 +591,10 @@ def test_the_limit_guard_flags_a_post_route_without_limits(stack, monkeypatch):
         def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
             return {}
 
-    assert g.body_routes(stack.client(_probe(build)).app) == [f"POST {PROBE}/upload"]
+    assert g.body_routes(stack.client(_probe(build)).app) == [
+        "POST /api/admin/statuses/recompute",
+        f"POST {PROBE}/upload",
+    ]
     found = "\n".join(limit_violations(stack, _probe(build)))
     assert "an 8 MB body got" in found and "never met a 429" in found
 
