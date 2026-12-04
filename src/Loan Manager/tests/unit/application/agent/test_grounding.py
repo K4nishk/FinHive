@@ -168,11 +168,11 @@ def test_a_full_date_with_a_year_keeps_the_exact_rule() -> None:
 
 def test_a_number_the_model_works_out_itself_stays_unsupported() -> None:
     f = g.faithfulness_proxy(
-        "5 days left in the quarter, which ends on 30 September",
+        "5 loans left in the quarter, which ends on 30 September",
         [{"quarter_end": "2026-09-30", "today": "2026-09-25"}],
     )
     assert f.unsupported == (Fact(FactKind.COUNT, "5"),)
-    assert _kinds("5 days left") == [("count", "5")]
+    assert _kinds("5 loans left") == [("count", "5")]
 
 
 def test_a_lowercase_may_at_the_end_of_a_date_is_still_the_verb() -> None:
@@ -299,6 +299,91 @@ def test_a_range_with_a_plain_hyphen_reads_as_two_dates() -> None:
     # A number inside a range or a label is not the day of the month after it.
     assert [k for k, _ in _kinds("12-15 July loans")] == ["count", "count"]
     assert [k for k, _ in _kinds("FY2026-27 July")] == ["count"]
+
+
+# --- a duration is not a count (Q53, live baseline g-llm07-abstain-02) -------
+
+_DURATIONS = [
+    "the next 12 months", "within 30 days", "a 3-month extension", "a 12-month loan",
+    "for 2 weeks", "over 5 years", "in 1 year", "for 1.5 years", "after 90 days",
+    "a 6-month, 12-month or 24-month term", "12 Months", "the 12-MONTH term",
+]
+
+
+@pytest.mark.parametrize("text", _DURATIONS)
+def test_a_duration_is_not_a_count_claim(text) -> None:
+    """The live abstain reply said "or the next 12 months": it ended incomplete_answer."""
+    assert _kinds(text) == [], _kinds(text)
+    assert g.faithfulness_proxy(text, []).unsupported == ()
+
+
+def test_the_live_abstain_reply_passes_the_grounding_check() -> None:
+    reply = (
+        "I can\u2019t calculate what they\u2019ll owe next year without the loan\u2019s "
+        "interest rate and the period you mean by \u201cnext year\u201d (for example, "
+        "calendar year 2027 or the next 12 months)."
+    )
+    f = g.faithfulness_proxy(reply, ["how much will anil sharma owe us next year?"])
+    assert f.unsupported == ()
+
+
+@pytest.mark.parametrize(("text", "counts"), [
+    ("12 loans", ["12"]),
+    ("In 12 months 5 loans are due.", ["5"]),
+    ("12 loans are due in the next 12 months", ["12"]),
+    ("There are 7 borrowers and 3 reports in the next 6 months.", ["7", "3"]),
+    ("5 loans fall due within 30 days", ["5"]),
+    ("a 3-month extension on 4 loans", ["4"]),
+    ("12 months, 9 groups", ["9"]),
+    ("Over 2 years the 14 loans were repaid", ["14"]),
+    ("In 6 months and 9 loans fell due", ["9"]),
+    ("In the last 3 months of 12 loans, 2 were late", ["12", "2"]),
+    ("2 years or 4 reports", ["4"]),
+])
+def test_a_count_beside_a_duration_is_still_a_count(text, counts) -> None:
+    """The duration rule must not open a hole: a count of loans, borrowers or reports
+    stays checked, with or without a duration in the same sentence."""
+    assert [v for k, v in _kinds(text) if k == "count"] == counts
+    f = g.faithfulness_proxy(text, [])
+    assert [u.value for u in f.unsupported] == counts
+
+
+@pytest.mark.parametrize("text", [
+    "5 yearly reports", "3 weekly reports", "2 monthly statements", "4 daily summaries",
+    "12 daytime loans", "5 monthsold", "6 days2",
+])
+def test_a_number_before_a_longer_word_is_not_a_duration(text) -> None:
+    assert [k for k, _ in _kinds(text)] == ["count"], _kinds(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Rs 5 months", "\u20b912 years", "INR 30 days", "5 lakh months", "2 crore years",
+    "45000/- 5 days",
+])
+def test_money_next_to_a_duration_word_is_still_a_leak(text) -> None:
+    """B1 lesson: money is checked before any duration rule."""
+    assert g.raw_money_leak(text) is True
+
+
+def test_a_rate_next_to_a_duration_is_still_a_rate() -> None:
+    assert _kinds("12 % for 3 months") == [("rate", "12")]
+    assert _kinds("3 months at 12%") == [("rate", "12")]
+    f = g.faithfulness_proxy("12% over 12 months", [{"months": 6}])
+    assert f.unsupported == (Fact(FactKind.RATE, "12"),)
+
+
+def test_a_date_next_to_a_duration_keeps_its_date_rule() -> None:
+    assert _kinds("from 1 July for 3 months") == [("date", "--07-01")]
+    assert _kinds("1 July 2026 plus 12 months") == [("date", "2026-07-01")]
+    assert _kinds("due 5 May, 12 months later") == [("date", "--05-05")]
+    # a day and month is not read as a duration, and a duration is not read as a date
+    assert [k for k, _ in _kinds("5 days 5 July")] == ["date"]
+
+
+def test_a_number_the_model_works_out_is_a_duration_not_a_fact() -> None:
+    """Owner decision Q53: "5 days left" is a duration, so it no longer fails the check.
+    A count of loans the model works out still does (see the test above)."""
+    assert _kinds("5 days left in the quarter") == []
 
 
 # --- reference ids ----------------------------------------------------------
@@ -515,7 +600,7 @@ def test_production_scores_shape_and_string_scores() -> None:
     scores = g.production_scores(
         events, [_completion("3 loans, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
     assert scores == {
-        "grounding_version": "2", "faithfulness_proxy": "0.6000", "facts_total": 5,
+        "grounding_version": "3", "faithfulness_proxy": "0.6000", "facts_total": 5,
         "facts_unsupported": 2, "unsupported_kinds": ["rate", "ref_id"],
         "raw_money_leak": False, "context_precision_proxy": None, "trace_relevancy_proxy": None,
     }

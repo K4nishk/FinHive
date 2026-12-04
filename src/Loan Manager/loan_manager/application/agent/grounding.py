@@ -47,7 +47,7 @@ from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 
-GROUNDING_VERSION = "2"  # 2: a day and month with no year is a date (Q42)
+GROUNDING_VERSION = "3"  # 3: a duration is not a count (Q53); 2: day and month, no year (Q42)
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
@@ -137,6 +137,15 @@ _LEAP_YEAR = 2000
 # What a consumed span becomes. Not whitespace, so a blanked token, id or amount cannot let
 # the words on either side of it join into one date ("5 G002 July" is not 5 July).
 _GAP = "\x00"
+# A span of time ("12 months", "30 days", "2 weeks", "5 years", "12-month", "a 3-month
+# extension") is not a count claim (Q53): it counts nothing in the ledger. It is consumed after
+# the money, rate and date passes, so "Rs 5 months" is still money, "12 % for 3 months" still a
+# rate and "1 July for 3 months" still a date, and before the count pass. Only the number
+# glued to the unit is consumed: "12 loans in the next 12 months" keeps its "12 loans", and
+# "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly reports") is not a unit.
+_DURATION_RE = re.compile(
+    r"(?<![\w.,])\d+(?:\.\d+)?[\s-](?:day|week|month|year)s?(?![\w%])", re.IGNORECASE
+)
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -238,6 +247,7 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
 
     text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[3], m[1], m))
     text = _blank(_MONTH_DAY_RE, text, lambda m: partial(m[1], m[2], m))
+    text = _blank(_DURATION_RE, text, lambda m: None)
 
     def count(m: re.Match[str]) -> None:
         v = m.group()

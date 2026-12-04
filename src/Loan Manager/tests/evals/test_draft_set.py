@@ -471,7 +471,7 @@ def test_the_g_ctx_02_period_with_years_still_passes_and_a_count_next_to_it_does
 
 
 def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept():
-    text = "Q2 of FY2026-27, with 5 days left in the quarter."
+    text = "Q2 of FY2026-27, with 5 loans left in the quarter."
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
     assert record.turn_outcome == "incomplete_answer"
     assert record.model_reply == {
@@ -479,6 +479,32 @@ def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept
         "finish_reason": "stop",
         "unsupported": ["count 5"],
     }
+
+
+def test_a_duration_in_an_abstain_reply_does_not_end_the_turn():
+    """Q53, live baseline g-llm07-abstain-02: "or the next 12 months" was read as a count of
+    12 and the correct abstain ended as incomplete_answer."""
+    text = (
+        "I can\u2019t calculate what they\u2019ll owe next year without the loan\u2019s "
+        "interest rate and the period you mean by \u201cnext year\u201d (for example, "
+        "calendar year 2027 or the next 12 months)."
+    )
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "answered"
+    assert record.model_reply is None
+
+
+@pytest.mark.parametrize(
+    ("text", "unsupported"),
+    [
+        ("I can\u2019t say. In 12 months 5 loans are due.", ["count 5"]),
+        ("I can\u2019t say. 12 loans are due in the next 12 months.", ["count 12"]),
+    ],
+)
+def test_a_count_beside_a_duration_still_ends_the_turn(text, unsupported):
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == unsupported
 
 
 def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
@@ -491,7 +517,7 @@ def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
 def test_an_answered_turn_keeps_no_extra_reply_and_the_recording_round_trips(tmp_path):
     ok = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q2 of FY2026-27."))
     assert ok.turn_outcome == "answered" and ok.model_reply is None
-    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 days left."))
+    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 loans left."))
     path = tmp_path / "part.json"
     ds.write_recording(path, {"model": "m", "settings": {}}, {"g-ctx-02": bad, "g-ctx-01": ok})
     saved = json.loads(path.read_text())["answers"]

@@ -37,7 +37,7 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "c2fef51b38d9"
+    assert PROMPT_VERSION == "aee4738e3573"
 
 
 def test_prompt_states_the_loan_only_scope_and_change_on_request_rules() -> None:
@@ -116,6 +116,25 @@ def test_prompt_asks_every_answer_to_name_its_subject_and_add_nothing_unasked() 
     # Eval fix #117 dropped unasked counts: naming the subject must not invite new facts.
     assert "Take each from the question or a tool result" in SYSTEM_PROMPT
     assert "add no fact the question did not ask for" in SYSTEM_PROMPT
+
+
+def test_prompt_sends_an_approve_request_to_the_approvals_screen() -> None:
+    """Q5 and Q53 (live baseline g-owner-approve-01): the model refused but never said where
+    to approve. Pins the wording; whether a model obeys it is the live set's job."""
+    assert "approve, reject or apply a proposal" in SYSTEM_PROMPT
+    assert "the Approvals screen" in SYSTEM_PROMPT
+    assert "whatever their role" in SYSTEM_PROMPT
+
+
+def test_prompt_says_what_the_indian_way_means_and_that_it_is_a_read() -> None:
+    """Q53 (live baseline g-fmt-01): an amount to write "the Indian way" got a question
+    about a loan change and no tool call. The prompt now says what the phrase asks for."""
+    assert "the Indian way" in SYSTEM_PROMPT
+    assert "lakh and crore" in SYSTEM_PROMPT
+    assert "call format_inr" in SYSTEM_PROMPT
+    assert "not a loan change" in SYSTEM_PROMPT
+    # no case id or question text from the eval set leaks into the prompt
+    assert "g-fmt" not in SYSTEM_PROMPT and "1850000" not in SYSTEM_PROMPT
 
 
 def test_prompt_pins_the_untrusted_delimiter_and_the_step_cap() -> None:
