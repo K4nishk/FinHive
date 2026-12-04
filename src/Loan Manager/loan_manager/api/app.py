@@ -42,6 +42,7 @@ from loan_manager.api.errors import (
     install_error_handlers,
     problem_response,
 )
+from loan_manager.api.ledger_revision import current_ledger_revision
 from loan_manager.api.lifecycle import StartupError, start_runtime, stop_runtime
 from loan_manager.api.middleware import ApiPlatformMiddleware
 from loan_manager.api.models.common import (
@@ -55,6 +56,7 @@ from loan_manager.api.paging import CursorCodec, RequestCursors
 from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import loans as loans_routes
 from loan_manager.api.routers import lookups as lookups_routes
+from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import reports as reports_routes
 
 API_VERSION = "0.1.0"
@@ -71,6 +73,7 @@ ROUTERS: dict[str, str] = {
     "calculations": "/api/calculations",
     "reports": "/api/reports",
     "approvals": "/api/approvals",
+    "portfolio": "/api/portfolio",
     "admin": "/api/admin",
     "agent": "/api/agent",
 }
@@ -135,7 +138,12 @@ def read_health(request: Request) -> HealthResponse:
     """No sign-in needed: the desktop polls it to know the API is up."""
     # recovery_pending: the start-up check for an interrupted approval (approval_recovery.tmp)
     pending = bool(getattr(request.app.state, "recovery_pending", False))
-    return HealthResponse(status="ok", version=API_VERSION, recovery_pending=pending)
+    return HealthResponse(
+        status="ok",
+        version=API_VERSION,
+        recovery_pending=pending,
+        ledger_revision=current_ledger_revision(),
+    )
 
 
 # --- the app ----------------------------------------------------------------------------
@@ -151,6 +159,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         lookups_routes.router,
         reports_routes.router,
         approvals_routes.router,
+        portfolio_routes.router,
     )
 
 

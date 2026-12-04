@@ -59,3 +59,4 @@ class HealthResponse(BaseModel):
     status: str  # "ok"
     version: str
     recovery_pending: bool = False
+    ledger_revision: str | None = None  # Alembic head the ledger is stamped at; None if unreadable
