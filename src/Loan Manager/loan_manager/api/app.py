@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
+from pydantic import BaseModel, Field
 
 from loan_manager.api.deps import (
     BookkeeperDep,
@@ -58,6 +59,7 @@ from loan_manager.api.routers import calculations as calculations_routes
 from loan_manager.api.routers import loans as loans_routes
 from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
+from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 
 API_VERSION = "0.1.0"
@@ -68,6 +70,7 @@ LOCAL_PORT = 8765
 # loan_manager/api/routers/<name>.py, each exporting `router = APIRouter(...)`.
 ROUTERS: dict[str, str] = {
     "identity": "/api/me",
+    "preferences": "/api/me/preferences",
     "loans": "/api/loans",
     "lookups": "/api/lookups",
     "imports": "/api/imports",
@@ -147,6 +150,28 @@ def read_health(request: Request) -> HealthResponse:
     )
 
 
+class StatusRecomputeResponse(BaseModel):
+    """How many loans changed. Never a name, a reference id or an amount."""
+
+    changed: int = Field(ge=0)
+
+
+@admin_router.post(
+    "/statuses/recompute",
+    response_model=StatusRecomputeResponse,
+    responses=_AUTH_ERRORS,
+)
+def recompute_statuses(principal: OwnerDep, container: ContainerDep) -> StatusRecomputeResponse:
+    """Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a
+    second call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3)."""
+    from loan_manager.application.use_cases.loans.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
+
+    changed = RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
+    return StatusRecomputeResponse(changed=changed)
+
+
 # --- the app ----------------------------------------------------------------------------
 
 
@@ -162,6 +187,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         reports_routes.router,
         approvals_routes.router,
         portfolio_routes.router,
+        preferences_routes.router,
     )
 
 

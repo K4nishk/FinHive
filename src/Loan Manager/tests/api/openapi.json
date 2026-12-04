@@ -106,6 +106,76 @@
         }
       }
     },
+    "/api/admin/statuses/recompute": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Recompute Statuses",
+        "description": "Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a\nsecond call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3).",
+        "operationId": "recompute_statuses_api_admin_statuses_recompute_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusRecomputeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans": {
       "get": {
         "tags": [
@@ -1527,6 +1597,170 @@
           }
         }
       }
+    },
+    "/api/me/preferences": {
+      "get": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Read My Preferences",
+        "operationId": "read_my_preferences_api_me_preferences_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Replace My Preferences",
+        "operationId": "replace_my_preferences_api_me_preferences_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record changed since it was read; `current_version` says to what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2913,6 +3147,55 @@
         "title": "PortfolioSummaryResponse",
         "description": "Amounts are decimal strings (\"12500.00\"), never floats."
       },
+      "PreferencesBody": {
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ],
+            "title": "Theme"
+          },
+          "status_colours": {
+            "$ref": "#/components/schemas/StatusColours"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "theme"
+        ],
+        "title": "PreferencesBody",
+        "description": "The whole preference row."
+      },
+      "PreferencesResponse": {
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ],
+            "title": "Theme"
+          },
+          "status_colours": {
+            "$ref": "#/components/schemas/StatusColours"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version",
+            "description": "0 until the person has saved once"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "theme",
+          "row_version"
+        ],
+        "title": "PreferencesResponse"
+      },
       "Problem": {
         "properties": {
           "type": {
@@ -3448,6 +3731,94 @@
         ],
         "title": "RowOverride",
         "description": "One loan's own rates, period, unit or TDS flag. A field left out keeps the request's\nvalue. A unit counts in Both mode only (Monthly and Daily fix the unit)."
+      },
+      "StatusColour": {
+        "properties": {
+          "background": {
+            "type": "string",
+            "title": "Background"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "bold": {
+            "type": "boolean",
+            "title": "Bold",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "background",
+          "text"
+        ],
+        "title": "StatusColour",
+        "description": "The shape the desktop's `custom_colours` uses: `#rrggbb` only, no names or `rgb()`."
+      },
+      "StatusColours": {
+        "properties": {
+          "Active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Overdue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "Paidoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusColour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StatusColours",
+        "description": "One optional colour for each loan status, under the status's own name (\"Active\").\nA fixed set of keys, not a free-form object: a client cannot invent one. A status left out\nuses the theme's own colour."
+      },
+      "StatusRecomputeResponse": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "title": "StatusRecomputeResponse",
+        "description": "How many loans changed. Never a name, a reference id or an amount."
       }
     }
   }
