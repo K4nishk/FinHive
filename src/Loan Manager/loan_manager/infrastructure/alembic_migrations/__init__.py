@@ -7,6 +7,11 @@ The ledger's older tables still come from `Base.metadata.create_all` (see
 
 from __future__ import annotations
 
+import contextlib
+import sys
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from alembic import command
@@ -15,6 +20,97 @@ from alembic.script import ScriptDirectory
 from sqlalchemy.engine import Engine
 
 SCRIPT_LOCATION = Path(__file__).parent
+
+# How long a start-up waits for another process that is upgrading the same ledger (#111).
+UPGRADE_LOCK_WAIT_SECONDS = 60.0
+_LOCK_POLL_SECONDS = 0.05
+
+
+class LedgerUpgradeBusyError(RuntimeError):
+    """Another process held the upgrade lock for the whole wait. A fixed sentence: it names no
+    path and carries no cause, so it is safe to log and to show."""
+
+    def __init__(self) -> None:
+        super().__init__("another Loan Manager is still bringing the ledger up to date")
+
+
+_held = threading.local()  # the lock files THIS thread holds: a nested ask goes straight through
+
+
+def _try_lock(handle) -> None:
+    """Take the lock without waiting; raises OSError while another process holds it. The OS
+    drops the lock when the process ends, so a crash never leaves a stale one."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(handle) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> Iterator[None]:
+    """Hold an exclusive lock on the ledger's upgrade, across processes (#111).
+
+    Two copies of the desktop started together both used to upgrade the same ledger, and one
+    failed. Now one upgrades while the other waits, then finds the ledger at head and goes on.
+    The lock is a file next to the ledger (`<ledger>.upgrade-lock`), taken with the operating
+    system's own file lock. A process that waits `wait_seconds` (default
+    `UPGRADE_LOCK_WAIT_SECONDS`) without getting it raises `LedgerUpgradeBusyError`.
+
+    Asking again from the thread that holds it passes straight through, so `upgrade_ledger` can
+    hold the lock around "is anything pending, back up, upgrade" and call `upgrade_to_head`
+    inside. A ledger with no file (in memory) has nothing to race on and takes no lock.
+    """
+    database = engine.url.database
+    if not database or database == ":memory:":
+        yield
+        return
+    lock_path = Path(f"{database}.upgrade-lock")
+    if not hasattr(_held, "paths"):
+        _held.paths = {}
+    held: dict[str, int] = _held.paths
+    key = str(lock_path)
+    if held.get(key):
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    wait = UPGRADE_LOCK_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
+    with open(lock_path, "a+b") as handle:  # noqa: PTH123 - the handle is what is locked
+        while True:
+            try:
+                _try_lock(handle)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise LedgerUpgradeBusyError from None
+                time.sleep(_LOCK_POLL_SECONDS)
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
+            with contextlib.suppress(OSError):
+                _unlock(handle)
 
 
 def _config(connection) -> Config:
@@ -25,7 +121,9 @@ def _config(connection) -> Config:
 
 
 def upgrade_to_head(engine: Engine) -> None:
-    with engine.begin() as connection:
+    """Upgrade to the latest revision. Under `ledger_upgrade_lock`: a process that waited for
+    another to finish the upgrade finds the ledger at head, and Alembic then runs nothing."""
+    with ledger_upgrade_lock(engine), engine.begin() as connection:
         command.upgrade(_config(connection), "head")
 
 

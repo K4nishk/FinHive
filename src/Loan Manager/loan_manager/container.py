@@ -254,15 +254,19 @@ class Container:
         a refusal to start, because every read of `reports` names the new column.
         Call after `DatabaseSession.initialize`."""
         from loan_manager.infrastructure.alembic_migrations import (
+            ledger_upgrade_lock,
             pending_upgrade,
             upgrade_to_head,
         )
 
         engine = DatabaseSession.get_engine()
-        span = pending_upgrade(engine)
-        if span is not None:
-            self._backup_before_upgrade(engine, span)
-        upgrade_to_head(engine)
+        # #111: one process upgrades while another waits. What is pending is asked INSIDE the
+        # lock, so a process that waited finds the ledger at head, backs nothing up, and goes on.
+        with ledger_upgrade_lock(engine):
+            span = pending_upgrade(engine)
+            if span is not None:
+                self._backup_before_upgrade(engine, span)
+            upgrade_to_head(engine)
 
     def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
         """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
