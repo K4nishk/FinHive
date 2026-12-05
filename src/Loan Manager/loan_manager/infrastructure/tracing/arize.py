@@ -49,6 +49,21 @@ DEFAULT_PROJECT = "finhive-loan-manager"
 INSTRUMENTATION_NAME = "finhive.ask_finhive"
 
 
+# The OTel SDK (1.45+) adds a random `service.instance.id` to every resource.
+# FinHive does not set it. Its hex digits can read as an amount to the gate
+# ("5e05" is 5e5 = 500000), which dropped every span of about 1 start in 60.
+# It is exempt from the screen by this exact key AND a full match of a
+# canonical lower-case version-4 UUID; any other value stays screened.
+_SDK_INSTANCE_ID_KEY = "service.instance.id"
+_UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
+def _is_sdk_instance_id(key: str, value: Any) -> bool:
+    return (
+        key == _SDK_INSTANCE_ID_KEY and isinstance(value, str) and bool(_UUID4_RE.fullmatch(value))
+    )
+
+
 def _numeric_ok(key: str) -> bool:
     """Numbers are allowed under the base tracer's keys; an event or resource
     prefix is stripped first. Resource attributes are all strings or ints we set."""
@@ -82,7 +97,13 @@ class _MaskingSpanProcessor:
             attrs.update({f"event.{k}": v for k, v in (event.attributes or {}).items()})
         resource = getattr(span, "resource", None)
         if resource is not None:
-            attrs.update({f"resource.{k}": v for k, v in resource.attributes.items()})
+            attrs.update(
+                {
+                    f"resource.{k}": v
+                    for k, v in resource.attributes.items()
+                    if not _is_sdk_instance_id(k, v)
+                }
+            )
         if not screen_attributes(self._gate, attrs, names=names, numeric_ok=_numeric_ok):
             self._on_drop()
             return
