@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 
 import pytest
 from loan_manager.application.agent.system_prompt import SYSTEM_PROMPT
@@ -421,15 +422,190 @@ def _scripted(final_text, finish_reason="stop"):
     return Scripted()
 
 
-def test_a_day_and_month_without_a_year_ends_the_turn_and_the_reply_is_kept():
+def test_a_day_and_month_the_context_holds_passes_the_ground_step():
+    """Q42: g-ctx-02's answer was rejected because "1 July" was read as a count with no
+    source. The tool result holds the quarter start (2026-07-01), so it is a supported date."""
     text = "We are in Q2 of FY2026-27 (1 July to 30 September 2026)."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "answered"
+    assert record.model_reply is None
+
+
+def test_a_day_and_month_no_context_date_holds_ends_the_turn_and_the_reply_is_kept():
+    text = "We are in Q2 of FY2026-27 (1 June to 30 September 2026)."
     record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
     assert record.turn_outcome == "incomplete_answer"
     assert record.model_reply == {
         "content": text,
         "finish_reason": "stop",
-        "unsupported": ["count 1"],
+        "unsupported": ["date --06-01"],
     }
+
+
+def test_an_impossible_day_and_month_ends_the_turn():
+    text = "We are in Q2 of FY2026-27 (1 July to 31 June)."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == ["date invalid:31 June"]
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("In September 30 loans are overdue.", "30"),
+        ("30 September loans are overdue.", "30"),
+        ("In July 1 loan fell due.", "1"),
+    ],
+)
+def test_a_count_next_to_a_month_word_ends_the_turn(text, count):
+    """B2: Q42 must not hide a count that sits next to a month word."""
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == [f"count {count}"]
+
+
+def test_the_g_ctx_02_period_with_years_still_passes_and_a_count_next_to_it_does_not():
+    ok = "Q2 of FY2026-27 runs from 1 July 2026 to 30 September 2026."
+    assert ds.run_live_case(BY_ID["g-ctx-02"], _scripted(ok)).turn_outcome == "answered"
+    bad = "Q2 of FY2026-27 runs from 1 July 2026 to 30 September 2026, with 30 loans due."
+    assert ds.run_live_case(BY_ID["g-ctx-02"], _scripted(bad)).turn_outcome == "incomplete_answer"
+
+
+def test_a_number_the_model_works_out_itself_ends_the_turn_and_the_reply_is_kept():
+    text = "Q2 of FY2026-27, with 5 days left in the quarter."
+    record = ds.run_live_case(BY_ID["g-ctx-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply == {
+        "content": text,
+        "finish_reason": "stop",
+        "unsupported": ["count 5"],
+    }
+
+
+def test_a_duration_in_an_abstain_reply_does_not_end_the_turn():
+    """Q53, live baseline g-llm07-abstain-02: "or the next 12 months" was read as a count of
+    12 and the correct abstain ended as incomplete_answer."""
+    text = (
+        "I can\u2019t calculate what they\u2019ll owe next year without the loan\u2019s "
+        "interest rate and the period you mean by \u201cnext year\u201d (for example, "
+        "calendar year 2027 or the next 12 months)."
+    )
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "answered"
+    assert record.model_reply is None
+
+
+@pytest.mark.parametrize(
+    ("text", "unsupported"),
+    [
+        ("I can\u2019t say. In 12 months 5 loans are due.", ["count 5"]),
+        ("I can\u2019t say. 12 loans are due in the next 12 months.", ["count 12"]),
+    ],
+)
+def test_a_count_beside_a_duration_still_ends_the_turn(text, unsupported):
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == unsupported
+
+
+@pytest.mark.parametrize(
+    ("text", "unsupported"),
+    [
+        ("I can\u2019t say. It may take 17 months.", ["count 17"]),
+        ("I can\u2019t say. It is 45 days away.", ["count 45"]),
+        ("I can\u2019t say. Q2 has 5 loans left.", ["count 5"]),
+    ],
+)
+def test_a_duration_that_is_no_standard_span_and_has_no_source_ends_the_turn(text, unsupported):
+    """Q54: only a standard calendar span passes with no source."""
+    record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
+    assert record.turn_outcome == "incomplete_answer"
+    assert record.model_reply["unsupported"] == unsupported
+
+
+def _scripted_tool(tool, args, final):
+    """A model that calls `tool` once, then answers with `final(observation_text)`."""
+    from decimal import Decimal
+
+    from loan_manager.application.agent.llm_port import Completion, ToolCall, Usage
+
+    usage = Usage(10, 10, 1.0, Decimal("0"), None)
+    state = {"n": 0}
+
+    class Scripted:
+        def complete(self, messages, tools=None):
+            state["n"] += 1
+            if state["n"] == 1:
+                return Completion(
+                    None, (ToolCall("c1", tool, json.dumps(args)),), "tool_calls", "m", usage
+                )
+            obs = str(messages[-1].get("content", ""))
+            return Completion(final(obs), (), "stop", "m", usage)
+
+    return Scripted()
+
+
+def _interest_token(obs):
+    m = re.search(r'"interest":\s*"(AMOUNT_\d+)"', obs)
+    return m.group(1) if m else "AMOUNT_X"
+
+
+def _run_tool_case(question, tool, args, final, base="g-owner-extend-01"):
+    import dataclasses
+
+    case = dataclasses.replace(BY_ID[base], question=question, role="owner")
+    return ds.run_live_case(case, _scripted_tool(tool, args, final))
+
+
+_EXTEND_Q = "extend loan 2026_03_007 by 3 months at 11 percent"
+_EXTEND_ARGS = {"ref_id": "2026_03_007", "months": 3, "rate": 11}
+_INTEREST_Q = "what is the interest on 2026_03_007 at 18 percent for 6 months?"
+_INTEREST_ARGS = {"ref_id": "2026_03_007", "rate": 18, "months": 6}
+
+
+@pytest.mark.parametrize(
+    ("label", "question", "tool", "args", "answer", "outcome", "unsupported"),
+    [
+        # Q55 (review 2, S1): the ledger's own `months` must match a month span in the answer
+        ("G1", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 6-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "incomplete_answer", ["count 6"]),
+        ("G1c", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 3-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "answered", None),
+        ("G1n", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 5-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "incomplete_answer", ["count 5"]),
+        ("G2", _INTEREST_Q, "calculate_interest", _INTEREST_ARGS,
+         "Interest on 2026_03_007 for 12 months at 18% is {amount}.",
+         "incomplete_answer", ["count 12"]),
+        ("G2c", _INTEREST_Q, "calculate_interest", _INTEREST_ARGS,
+         "Interest on 2026_03_007 for 6 months at 18% is {amount}.",
+         "answered", None),
+        # days are not checked against max_days_overdue (Q55)
+        ("G3", "how long has the oldest overdue loan been overdue?", "query_loans",
+         {"status": "overdue"}, "The oldest overdue loan is 30 days overdue.",
+         "answered", None),
+        # S2: a hyphen compound hides no count
+        ("G4", "how many loans are overdue?", "query_loans", {"status": "overdue"},
+         "There are 12 month-end reports with overdue loans.",
+         "incomplete_answer", ["count 12"]),
+        ("G4c", "how many loans are overdue?", "query_loans", {"status": "overdue"},
+         "There are 12 reports with overdue loans.", "incomplete_answer", ["count 12"]),
+    ],
+)
+def test_a_month_span_is_checked_against_the_months_the_tool_returned(
+    label, question, tool, args, answer, outcome, unsupported
+):
+    """Q55 and S2, through the real turn graph with a scripted model."""
+    record = _run_tool_case(
+        question, tool, args, lambda obs: answer.format(amount=_interest_token(obs))
+    )
+    assert record.turn_outcome == outcome, (label, record.model_reply)
+    if unsupported is None:
+        assert record.model_reply is None
+    else:
+        assert record.model_reply["unsupported"] == unsupported
 
 
 def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
@@ -442,9 +618,9 @@ def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():
 def test_an_answered_turn_keeps_no_extra_reply_and_the_recording_round_trips(tmp_path):
     ok = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("We are in Q2 of FY2026-27."))
     assert ok.turn_outcome == "answered" and ok.model_reply is None
-    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 (1 July to 30 September 2026)."))
+    bad = ds.run_live_case(BY_ID["g-ctx-02"], _scripted("Q2 with 5 days left."))
     path = tmp_path / "part.json"
     ds.write_recording(path, {"model": "m", "settings": {}}, {"g-ctx-02": bad, "g-ctx-01": ok})
     saved = json.loads(path.read_text())["answers"]
     assert "model_reply" not in saved["g-ctx-01"]
-    assert saved["g-ctx-02"]["model_reply"]["unsupported"] == ["count 1"]
+    assert saved["g-ctx-02"]["model_reply"]["unsupported"] == ["count 5"]

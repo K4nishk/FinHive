@@ -148,16 +148,17 @@ in clear (plan §Risks). A stored name always wins over this list (a stored
   This module is a MODIFIED derivative (filtered, lowercased, merged with
   project words -- see "Filter" above), marked as such per Kuenning clause 3.
 
-  Plus 410 hand-written project words (FinHive, not SCOWL): weekdays
+  Plus 411 hand-written project words (FinHive, not SCOWL): weekdays
   and months, number words, loan/finance terms and abbreviations, Indian
-  honorifics, common Hinglish and Hindi function words.
+  honorifics, "indian" (so "the Indian way" reaches the model; review 2 S3), common
+  Hinglish and Hindi function words.
 
 Every entry is stored already folded (NFKC + casefold), the same view the
 entity index compares runs in.
 
 Regenerating: re-run the KCH-238R generator (untar the release above, take
 the listed files, apply the filter, union the project words, sort, NFKC +
-casefold). 11402 words total.
+casefold). 11403 words total.
 """
 from __future__ import annotations
 
@@ -657,7 +658,7 @@ _WORDS = """
     inconvenient incorporate incorporated incorporates incorporating incorrect incorrectly
     increase increased increases increasing increasingly incredible incredibly increment incur
     incurred incurring incurs indeed indefensible indefinite indefinitely indent independence
-    independent independently indeterminate index indexed indexes indexing indicate indicated
+    independent independently indeterminate index indexed indexes indexing indian indicate indicated
     indicates indicating indication indications indicative indicator indicators indictment
     indirect indirection indirectly indistinguishable individual individually individuals induce
     induced induces inducing induction indulge indulged indulges indulging industrial industries
