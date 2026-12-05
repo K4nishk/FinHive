@@ -320,9 +320,10 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
     }
     body = (_KEY_FILE_HEADER + "".join(f"{k}={v}\n" for k, v in values.items())).encode()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Windows ignores the mode above (#105, Q18): restrict the folder to this user BEFORE any key
-    # byte exists, so the key is born into a folder nobody else can read. A failure stops here.
-    _restrict_or_refuse(path.parent, directory=True, is_key_file=False)
+    # POSIX modes do not bind Windows on every Python and drive (#105, Q18): restrict the folder
+    # to this user BEFORE any key byte exists, so the key is born into a folder nobody else can
+    # read. A failure stops here.
+    _restrict_or_refuse(path.parent, directory=True)
 
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".master_key.", suffix=".tmp")
     tmp = Path(tmp_name)
@@ -331,6 +332,11 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
         os.fsync(fd)
         os.close(fd)
         fd = -1
+        # The access list belongs to the FILE, not to its name, so restricting the temporary
+        # file before `os.link` gives the published key its access list from the first instant.
+        # Nothing is restricted or removed after the link (review S6): a key that another
+        # launch has adopted is never touched by this launch's failure.
+        _restrict_or_refuse(tmp, directory=False)
         try:
             os.link(tmp, path)
         except FileExistsError:
@@ -341,34 +347,54 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
             except FileExistsError:
                 return _read_key_file(path), False
             try:
+                _restrict_or_refuse(path, directory=False)  # still empty: restrict, then write
                 os.write(out, body)
                 os.fsync(out)
-            finally:
+            except BaseException:
                 os.close(out)
+                path.unlink(missing_ok=True)  # ours (O_EXCL made it) and holds no key yet
+                raise
+            os.close(out)
     finally:
         if fd >= 0:
             os.close(fd)
         tmp.unlink(missing_ok=True)
-    _restrict_or_refuse(path, directory=False, is_key_file=True)
     _fsync_dir(path.parent)
     return values, True
 
 
-def _restrict_or_refuse(target: Path, *, directory: bool, is_key_file: bool) -> None:
-    """Restrict a key file or its folder to the current Windows user (a no-op elsewhere).
-    A failure never passes silently: a key file nobody restricted is removed, and the app
-    stops with a message that says what to do. The message holds no exception text."""
+_ACCESS_HELP = (
+    "Run Loan Manager from a folder inside your user profile on an NTFS drive (a drive "
+    "that cannot hold access rules, such as FAT or exFAT, cannot be used), or give your own "
+    "account full control of the data folder, then start it again."
+)
+
+
+def _restrict_or_refuse(target: Path, *, directory: bool) -> None:
+    """Restrict a NEW key file's temporary copy, or the folder it goes in, to the current
+    Windows user (a no-op elsewhere). A failure never passes silently: key creation stops
+    with a message that says what to do. It holds no exception text and no path."""
     try:
         windows_acl.restrict_to_current_user(target, directory=directory)
     except windows_acl.KeyAccessError as exc:
-        if is_key_file:
-            target.unlink(missing_ok=True)
-        what = "the master key file" if not directory else "the folder for the master key"
+        what = "the folder for the master key" if directory else "the new master key file"
         raise KeyConfigurationError(
             f"Could not restrict {what} to your Windows account, so no key was created.\n"
-            f"({exc})\n\n"
-            "Run Loan Manager from a folder inside your user profile, or give your own "
-            "account full control of the data folder, then start it again."
+            f"({exc})\n\n{_ACCESS_HELP}"
+        ) from None
+
+
+def _restrict_existing(target: Path, *, directory: bool) -> None:
+    """Restrict an EXISTING key file, or its folder, to the current Windows user, on every
+    launch (Q92). Safe to repeat. A failure refuses the key: the app does not run with a key
+    anyone else may read. It NEVER deletes the key, and it says so."""
+    try:
+        windows_acl.restrict_to_current_user(target, directory=directory)
+    except windows_acl.KeyAccessError as exc:
+        what = "the folder of the master key" if directory else "the master key file"
+        raise KeyConfigurationError(
+            f"Could not restrict {what} to your Windows account, so it was not used. "
+            f"Nothing was deleted.\n({exc})\n\n{_ACCESS_HELP}"
         ) from None
 
 
@@ -449,6 +475,11 @@ def load_or_create_keys(
     env = os.environ if env is None else env
     path = Path(config.KEY_FILE if key_file is None else key_file)
     dbs = [Path(p) for p in ((config.DB_PATH,) if db_paths is None else db_paths)]
+    if path.exists():
+        # Q92: a key file that already exists (made by an older version, on an older Python, or
+        # copied in) has the access list of its folder. Fix it on every launch, never delete it.
+        _restrict_existing(path.parent, directory=True)
+        _restrict_existing(path, directory=False)
     from_file = _read_key_file(path) if path.exists() else None
     env_vars = _key_vars(env)
 

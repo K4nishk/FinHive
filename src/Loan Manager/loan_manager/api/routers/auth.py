@@ -80,7 +80,7 @@ _SIGN_IN_ERRORS: dict[int | str, dict] = {
     401: {"model": Problem, "description": "Email or password is wrong"},
     429: {
         "model": Problem,
-        "description": "Too many failed sign-ins; wait for `Retry-After` seconds",
+        "description": "Too many sign-in attempts; wait for `Retry-After` seconds",
         "headers": {
             "Retry-After": {"description": "Seconds to wait", "schema": {"type": "integer"}}
         },
@@ -109,27 +109,47 @@ def _client_of(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+# At most this many password checks at once. Each argon2 verify holds 64 MiB, and an
+# unauthenticated caller must not be able to start dozens of them together (review S2).
+MAX_CONCURRENT_VERIFIES = 2
+_VERIFY_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_VERIFIES)
+BUSY_RETRY_AFTER_S = 1
+
+
+def _too_many(wait: int) -> JSONResponse:
+    """The one 429 for a locked-out attempt and for a full set of slots: the same body for
+    every account, so neither says whether the account exists."""
+    return problem_response(
+        429,
+        "rate_limited",
+        "Too many sign-in attempts. Try again later",
+        headers={"Retry-After": str(wait)},
+    )
+
+
 @router.post("/token", response_model=TokenResponse, responses=_SIGN_IN_ERRORS, summary="Sign in")
 def sign_in(
     body: SignInRequest, request: Request, container: ContainerDep
 ) -> TokenResponse | JSONResponse:
-    throttle = sign_in_throttle(request)
-    client = _client_of(request)
-    wait = throttle.retry_after(client, body.email)
-    if wait is not None:
-        return problem_response(
-            429,
-            "rate_limited",
-            "Too many failed sign-ins. Try again later",
-            headers={"Retry-After": str(wait)},
-        )
+    if not _VERIFY_SLOTS.acquire(blocking=False):
+        return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
-        tokens = container.identity_provider().sign_in(body.email, body.password)
-    except InvalidCredentialsError:
-        throttle.record_failure(client, body.email)
-        raise
-    throttle.record_success(body.email)
-    return TokenResponse.from_tokens(tokens)
+        throttle = sign_in_throttle(request)
+        client = _client_of(request)
+        wait, stamp = throttle.begin(client, body.email)
+        if stamp is None:
+            return _too_many(wait or BUSY_RETRY_AFTER_S)
+        try:
+            tokens = container.identity_provider().sign_in(body.email, body.password)
+        except InvalidCredentialsError:
+            raise  # the failure was counted by `begin`
+        except BaseException:
+            throttle.abandon(client, body.email, stamp)
+            raise
+        throttle.succeed(client, body.email, stamp)
+        return TokenResponse.from_tokens(tokens)
+    finally:
+        _VERIFY_SLOTS.release()
 
 
 @router.post(

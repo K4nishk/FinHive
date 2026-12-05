@@ -59,6 +59,9 @@ def _write_private(path: Path, data: str) -> None:
     try:
         with os.fdopen(fd, "w") as handle:
             handle.write(data)
+        # Restricted before it takes its name, so the accounts file (the argon2 hashes) is never
+        # readable by another Windows user, not even for an instant (#105, Q18).
+        windows_acl.restrict_to_current_user(Path(tmp), directory=False)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -95,17 +98,19 @@ class LocalIdentityProvider:
         return self._dir / "signing.key"
 
     def _ensure_dir(self) -> None:
+        """Make the folder and restrict it to the current Windows user, EVERY time (Q92): a
+        folder made by an older version, or copied in, keeps its inherited access until a start
+        fixes it. Only a folder made just now is removed when that fails (it is empty); an
+        existing one is left as it is and the error goes on up."""
         created = not self._dir.exists()
         self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if created:
-            # Windows ignores the mode above (#105, Q18). A folder that could not be restricted
-            # is removed again (it is empty), so the next call tries again instead of trusting it.
-            try:
-                windows_acl.restrict_to_current_user(self._dir, directory=True)
-            except windows_acl.KeyAccessError:
+        try:
+            windows_acl.restrict_to_current_user(self._dir, directory=True)
+        except windows_acl.KeyAccessError:
+            if created:
                 with contextlib.suppress(OSError):
                     self._dir.rmdir()
-                raise
+            raise
 
     def _load(self, path: Path, default):
         try:
@@ -122,30 +127,33 @@ class LocalIdentityProvider:
         with self._lock:
             if self._key is None:
                 try:
-                    self._ensure_dir()
+                    self._ensure_dir()  # restricts the folder before any key byte exists
                     if not self._key_file.exists():
-                        # Windows (#105, Q18): the folder first, so the key is born into a
-                        # folder nobody else can read, then the file itself. Either failing
-                        # stops key creation and leaves no unrestricted key behind.
-                        windows_acl.restrict_to_current_user(self._dir, directory=True)
                         fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
-                        with os.fdopen(fd, "w") as handle:
-                            handle.write(secrets.token_hex(32))
                         try:
-                            os.link(tmp, self._key_file)
-                        except FileExistsError:
-                            pass
+                            with os.fdopen(fd, "w") as handle:
+                                handle.write(secrets.token_hex(32))
+                            # Restricted BEFORE `os.link` publishes it: the access list belongs
+                            # to the file, so the key has it from its first instant. Nothing is
+                            # restricted or removed after the link, which may have found a key
+                            # another launch published (review S6).
+                            windows_acl.restrict_to_current_user(Path(tmp), directory=False)
+                            with contextlib.suppress(FileExistsError):
+                                os.link(tmp, self._key_file)
                         finally:
                             Path(tmp).unlink(missing_ok=True)
-                        try:
-                            windows_acl.restrict_to_current_user(self._key_file, directory=False)
-                        except windows_acl.KeyAccessError:
-                            self._key_file.unlink(missing_ok=True)
-                            raise
+                    else:
+                        # Q92: an existing key, and the accounts file beside it, are restricted
+                        # on every start. A failure refuses the key; it never deletes it.
+                        windows_acl.restrict_to_current_user(self._key_file, directory=False)
+                        if self.accounts_file.exists():
+                            windows_acl.restrict_to_current_user(
+                                self.accounts_file, directory=False
+                            )
                     key = bytes.fromhex(self._key_file.read_text(encoding="utf-8").strip())
                 except windows_acl.KeyAccessError:
                     # No path and no exception text on the line (rule 9).
-                    logger.error("signing key not created: its access could not be restricted")
+                    logger.error("signing key not used: its access could not be restricted")
                     raise InvalidTokenError("signing key unavailable") from None
                 except (OSError, ValueError):
                     raise InvalidTokenError("signing key unavailable") from None

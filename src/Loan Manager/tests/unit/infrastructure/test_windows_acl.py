@@ -9,6 +9,7 @@ key, file after) and that a failure stops key creation and leaves no key behind.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -28,18 +29,23 @@ NOT_WINDOWS = pytest.mark.skipif(ON_WINDOWS, reason="off-Windows behaviour")
 
 class Recorder:
     """Stands in for `windows_acl.restrict_to_current_user`. Notes what it was asked to
-    restrict and, at that moment, what a folder holds (a file: whether it exists), and can be
-    told to fail on a chosen call."""
+    restrict and, at that moment, what the folder holds (for a file: the folder it sits in),
+    and can be told to fail on a chosen call, after running `before_fail` (another launch
+    doing something at that moment)."""
 
-    def __init__(self, fail_on: str | None = None) -> None:
-        self.calls: list[tuple[str, bool, object]] = []  # (name, directory, contents or exists)
+    def __init__(self, fail_on: str | None = None, before_fail=None) -> None:
+        self.calls: list[tuple[str, bool, object]] = []  # (name, directory, folder contents)
         self.fail_on = fail_on  # "folder" or "file"
+        self.before_fail = before_fail
 
     def __call__(self, path, *, directory, backend=None):
         path = Path(path)
-        state = sorted(p.name for p in path.iterdir()) if directory else path.exists()
+        holder = path if directory else path.parent
+        state = sorted(p.name for p in holder.iterdir())
         self.calls.append((path.name, directory, state))
         if self.fail_on == ("folder" if directory else "file"):
+            if self.before_fail is not None:
+                self.before_fail()
             raise windows_acl.KeyAccessError(f"could not restrict access to {path.name} (test)")
         return True
 
@@ -96,16 +102,42 @@ def test_a_key_access_error_from_the_backend_passes_through(tmp_path):
 # --- the master key --------------------------------------------------------------------
 
 
-def test_the_master_key_folder_is_restricted_before_the_key_exists_and_the_file_after(
+def test_the_master_key_folder_then_the_temporary_file_are_restricted_before_the_key_is_published(
     tmp_path, recorder
 ):
+    """S6: the access list belongs to the file, so it is restricted BEFORE `os.link` gives
+    the file its final name. Nothing is restricted or removed after the key is published."""
     key_file = tmp_path / "encryption" / "master_key.key"
     load_or_create_keys(env={}, key_file=key_file, db_paths=[])
-    assert recorder.calls == [
-        ("encryption", True, []),  # the folder exists and holds no key yet
-        ("master_key.key", False, True),  # the key file was written, then restricted
-    ]
+    names = [(name, directory) for name, directory, _ in recorder.calls]
+    assert [d for _, d in names] == [True, False]
+    assert names[0][0] == "encryption" and names[1][0].startswith(".master_key.")
+    folder_call, file_call = recorder.calls
+    assert folder_call[2] == []  # the folder holds nothing yet
+    assert "master_key.key" not in file_call[2]  # the key is not yet published
     assert not [p for p in key_file.parent.iterdir() if p.name != "master_key.key"]
+
+
+def test_a_key_another_launch_published_is_never_removed_by_a_failed_restriction(
+    tmp_path, monkeypatch
+):
+    """S6: launch A fails to restrict while launch B has already adopted a key at the final
+    name. A must remove only its own temporary file."""
+    key_file = tmp_path / "encryption" / "master_key.key"
+
+    def other_launch_publishes():
+        if not key_file.exists():
+            key_file.write_bytes(b"FINHIVE_KEY_VERSION=1\n")
+
+    monkeypatch.setattr(
+        windows_acl,
+        "restrict_to_current_user",
+        Recorder(fail_on="file", before_fail=other_launch_publishes),
+    )
+    with pytest.raises(KeyConfigurationError):
+        load_or_create_keys(env={}, key_file=key_file, db_paths=[])
+    assert key_file.read_bytes() == b"FINHIVE_KEY_VERSION=1\n"
+    assert [p.name for p in key_file.parent.iterdir()] == ["master_key.key"]
 
 
 def test_a_folder_that_cannot_be_restricted_stops_key_creation_before_any_key_byte(
@@ -121,7 +153,9 @@ def test_a_folder_that_cannot_be_restricted_stops_key_creation_before_any_key_by
     assert list(key_file.parent.iterdir()) == []  # no temporary key file either
 
 
-def test_a_key_file_that_cannot_be_restricted_is_removed_and_stops_the_app(tmp_path, monkeypatch):
+def test_a_new_key_that_cannot_be_restricted_is_never_published_and_stops_the_app(
+    tmp_path, monkeypatch
+):
     rec = Recorder(fail_on="file")
     monkeypatch.setattr(windows_acl, "restrict_to_current_user", rec)
     key_file = tmp_path / "encryption" / "master_key.key"
@@ -139,12 +173,43 @@ def test_the_failure_message_holds_no_path_and_no_key_material(tmp_path, monkeyp
     assert str(tmp_path) not in str(caught.value)
 
 
-def test_an_existing_key_file_is_not_restricted_again_on_a_normal_launch(tmp_path, recorder):
+def test_an_existing_key_file_and_its_folder_are_restricted_on_every_launch(tmp_path, recorder):
+    """S5 (Q92): a key made by an older version, on an older Python, or copied in has the
+    access list of its folder. Each launch fixes that, folder first, then file."""
     key_file = tmp_path / "encryption" / "master_key.key"
     load_or_create_keys(env={}, key_file=key_file, db_paths=[])
     recorder.calls.clear()
     load_or_create_keys(env={}, key_file=key_file, db_paths=[])
-    assert recorder.calls == []
+    assert [(name, directory) for name, directory, _ in recorder.calls] == [
+        ("encryption", True),
+        ("master_key.key", False),
+    ]
+
+
+@pytest.mark.parametrize("fail_on", ["folder", "file"])
+def test_an_existing_key_that_cannot_be_restricted_is_refused_and_never_deleted(
+    tmp_path, monkeypatch, fail_on
+):
+    """S5 (Q92): refuse to use the key, say what to do, and leave the key byte for byte."""
+    key_file = tmp_path / "encryption" / "master_key.key"
+    first = load_or_create_keys(env={}, key_file=key_file, db_paths=[])
+    before = key_file.read_bytes()
+    monkeypatch.setattr(windows_acl, "restrict_to_current_user", Recorder(fail_on=fail_on))
+    with pytest.raises(KeyConfigurationError) as caught:
+        load_or_create_keys(env={}, key_file=key_file, db_paths=[])
+    assert key_file.read_bytes() == before
+    assert "Nothing was deleted" in str(caught.value)
+    assert str(tmp_path) not in str(caught.value) and first.key_data().hex() not in str(
+        caught.value
+    )
+
+
+def test_the_refusal_names_the_two_ways_out(tmp_path, monkeypatch):
+    """N6: a drive that cannot hold access rules (FAT, exFAT) lands here too."""
+    monkeypatch.setattr(windows_acl, "restrict_to_current_user", Recorder(fail_on="folder"))
+    with pytest.raises(KeyConfigurationError) as caught:
+        load_or_create_keys(env={}, key_file=tmp_path / "e" / "k.key", db_paths=[])
+    assert "NTFS" in str(caught.value) and "user profile" in str(caught.value)
 
 
 # --- the icacls output parser ----------------------------------------------------------
@@ -185,3 +250,19 @@ def test_windows_a_second_restriction_changes_nothing(tmp_path):
     first = probe.access_list(folder)
     windows_acl.restrict_to_current_user(folder, directory=True)
     assert probe.access_list(folder) == first
+
+
+@WINDOWS_ONLY
+def test_windows_an_existing_broad_key_file_is_restricted_on_load(tmp_path):
+    """S5 (Q92): give Everyone read access to the key and its folder, as an install under
+    C:\\FinHive would have, then start again."""
+    key_file = tmp_path / "encryption" / "master_key.key"
+    ring = load_or_create_keys(env={}, key_file=key_file, db_paths=[])
+    for target, grant in ((key_file.parent, "*S-1-1-0:(OI)(CI)R"), (key_file, "*S-1-1-0:R")):
+        command = ["icacls", str(target), "/grant", grant]  # noqa: S607
+        subprocess.run(command, check=True, capture_output=True)  # noqa: S603
+    assert len(probe.access_list(key_file)) > 1  # the loosening took
+    again = load_or_create_keys(env={}, key_file=key_file, db_paths=[])
+    assert again.key_data() == ring.key_data()  # the same key, not a new one
+    probe.assert_current_user_only(key_file, directory=False)
+    probe.assert_current_user_only(key_file.parent, directory=True)

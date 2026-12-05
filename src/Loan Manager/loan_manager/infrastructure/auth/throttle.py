@@ -9,9 +9,14 @@ whether or not the account exists. So the answer never depends on which accounts
 unknown email locks out after the same number of failures as a real one, and no email text is
 kept in memory or reaches a log line, a body or a metric (rule 9).
 
+A check and its count are one locked step (`begin`): the failure is recorded BEFORE the
+password is verified and given back if the password was right, so a burst of requests at once
+cannot all pass the check (review S1).
+
 Memory is bounded two ways. A locked client is refused before anything is recorded, so one
 address can create at most `max_failures` account keys per window. And a hard `max_keys` cap
-is a backstop that drops the oldest keys, never the whole table.
+is a backstop: it drops expired keys, then the oldest key that is not locked, and refuses a
+new key when every key is locked.
 
 Memory only: a restart forgets the counts. Hosted-phase debt: key the client counter by the
 real peer behind the proxy, and keep the counts where every worker sees them.
@@ -19,6 +24,7 @@ real peer behind the proxy, and keep the counts where every worker sees them.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 import threading
@@ -68,35 +74,67 @@ class SignInThrottle:
             return deque()
         return failures
 
-    def retry_after(self, client: str, email: str) -> int | None:
-        """Whole seconds until a new attempt is allowed, or None when it may go ahead.
-        Reads the counters only: it never looks the account up."""
+    def _make_room(self, now: float) -> bool:
+        """Free one slot for a new key. Expired keys go first, then the oldest key that is
+        NOT locked: a locked key is never evicted, or a flood of other keys would clear a
+        lock. False when every key is locked (the caller then refuses the new one)."""
+        for key in list(self._failures):
+            self._live(key, now)
+        if len(self._failures) < self._max_keys:
+            return True
+        for key, failures in self._failures.items():
+            if len(failures) < self._max:
+                del self._failures[key]
+                return True
+        return False
+
+    def begin(self, client: str, email: str) -> tuple[int | None, float | None]:
+        """Check and reserve in ONE locked step (review S1). Returns `(wait, None)` when the
+        attempt is locked out: whole seconds until a new one is allowed, nothing recorded.
+        Otherwise `(None, stamp)`: the attempt has ALREADY been counted as a failure, so
+        however many requests arrive at once, at most `max_failures` pass. The caller hands
+        `stamp` to `succeed` or `abandon`. Reads the counters only: it never looks the
+        account up."""
         now = self._now()
-        waits = []
+        keys = (client_key(client), account_key(email))
         with self._lock:
-            for key in (client_key(client), account_key(email)):
+            waits = []
+            for key in keys:
                 failures = self._live(key, now)
                 if len(failures) >= self._max:
                     waits.append(failures[0] + self._window - now)
-        if not waits:
-            return None
-        return max(1, math.ceil(max(waits)))
+            if waits:
+                return max(1, math.ceil(max(waits))), None
+            for key in keys:
+                if key not in self._failures:
+                    if len(self._failures) >= self._max_keys and not self._make_room(now):
+                        return max(1, math.ceil(self._window)), None
+                    self._failures[key] = deque()
+                self._failures[key].append(now)
+            return None, now
 
-    def record_failure(self, client: str, email: str) -> None:
-        now = self._now()
-        with self._lock:
-            for key in (client_key(client), account_key(email)):
-                failures = self._live(key, now)
-                failures.append(now)
-                self._failures[key] = failures
-            while len(self._failures) > self._max_keys:
-                del self._failures[next(iter(self._failures))]
+    def _release(self, key: str, stamp: float) -> None:
+        failures = self._failures.get(key)
+        if failures is None:
+            return
+        with contextlib.suppress(ValueError):
+            failures.remove(stamp)
+        if not failures:
+            del self._failures[key]
 
-    def record_success(self, email: str) -> None:
-        """A correct password clears that ACCOUNT's failures. The client's stay, so a person
-        who owns one account cannot reset the count of their guesses at another."""
+    def succeed(self, client: str, email: str, stamp: float) -> None:
+        """A correct password: the account's failures are cleared, and this attempt is taken
+        off the client's count. The client's OTHER failures stay, so a person who owns one
+        account cannot reset the count of their guesses at another."""
         with self._lock:
             self._failures.pop(account_key(email), None)
+            self._release(client_key(client), stamp)
+
+    def abandon(self, client: str, email: str, stamp: float) -> None:
+        """The attempt did not reach a verdict (the provider failed): give both counts back."""
+        with self._lock:
+            self._release(client_key(client), stamp)
+            self._release(account_key(email), stamp)
 
 
 __all__ = ["SignInThrottle", "MAX_FAILURES", "WINDOW_SECONDS", "account_key"]

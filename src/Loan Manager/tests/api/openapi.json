@@ -225,7 +225,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins; wait for `Retry-After` seconds",
+            "description": "Too many sign-in attempts; wait for `Retry-After` seconds",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait",
