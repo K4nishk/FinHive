@@ -169,7 +169,9 @@ jobs:
     # use must never regress while MVP2 is built alongside it, so this job runs the
     # full MVP1 suite against src/Loan Manager on every PR -- regardless of which
     # paths changed. The required check is the gate job below, which needs all three.
-    timeout-minutes: 10
+    # 20 minutes, raised from 10 on 2026-12-05: at W-L (#123) the suite alone took 9.5 minutes
+    # on 3.13 (6858 tests) and the job hit the limit; W-I and W-F add about 450 tests.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: src/Loan Manager
