@@ -339,7 +339,7 @@ def run_main(qapp, monkeypatch):
     monkeypatch.setattr(Container, "shutdown", shutdown)
 
     def run(argv):
-        def fake_loop(app):
+        def fake_loop(app, api=None):
             try:
                 answer = _get(port, "/api/admin/health")
                 events.append(("health", answer.status_code))
@@ -402,7 +402,9 @@ def test_the_desktop_refuses_with_a_clear_message_when_another_process_holds_the
         raise LedgerUpgradeBusyError
 
     monkeypatch.setattr(Container, "upgrade_ledger", busy)
-    monkeypatch.setattr(desktop, "_run_event_loop", lambda app: pytest.fail("must not start"))
+    monkeypatch.setattr(
+        desktop, "_run_event_loop", lambda app, api=None: pytest.fail("must not start")
+    )
 
     with pytest.raises(SystemExit) as left:
         desktop.main(["--no-api"])
@@ -431,3 +433,360 @@ def test_the_api_names_the_busy_upgrade_as_its_refusal(monkeypatch):
     assert str(refused.value) == (
         "another Loan Manager is still upgrading the ledger: start again soon"
     )
+
+
+# ---- fix cycle (Opus review of W4-0) ------------------------------------------------------------
+# S1: nothing in the API may stop the desktop. S3: a changing X-Forwarded-For must not defeat the
+# 429. S4: only loopback Host names are answered. S5: shared objects are built on the Qt thread.
+
+API_FAILED = "Web API not started. Details are in the log."
+
+
+def test_a_missing_uvicorn_leaves_start_failed_and_the_log_holds_the_error_type_only(
+    api, monkeypatch, caplog
+):
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    server = api()
+
+    with caplog.at_level(logging.DEBUG):
+        assert server.start() == "failed"
+
+    assert "ModuleNotFoundError" in caplog.text and "halted" not in caplog.text
+    assert server.port is None
+
+
+def test_an_error_importing_the_api_package_leaves_start_failed_not_raised(
+    api, monkeypatch, caplog
+):
+    monkeypatch.setitem(sys.modules, "loan_manager.api.app", None)
+    server = api(port=None)
+
+    with caplog.at_level(logging.DEBUG):
+        assert server.start() == "failed"
+
+    assert server.requested_port == 8765  # the fallback, with no import that can fail
+    assert "import failed (ModuleNotFoundError)" in caplog.text
+
+
+def test_an_error_building_the_app_leaves_start_failed_and_the_port_free(api, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("bad router for Ravi Sharma")
+
+    monkeypatch.setattr(api_app, "create_embedded_app", broken)
+    server = api()
+    port = server.requested_port
+
+    assert server.start() == "failed"
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))  # the socket was closed again
+
+
+def test_status_bar_says_details_are_in_the_log_for_a_failure_that_is_not_a_port_clash(
+    qtbot, desktop_container, monkeypatch, caplog
+):
+    from PySide6.QtWidgets import QLabel, QMainWindow
+
+    def boom(self):
+        raise RuntimeError("secret Ravi Sharma 100000")
+
+    monkeypatch.setattr(EmbeddedApi, "start", boom)
+    window = QMainWindow()
+    qtbot.addWidget(window)
+
+    with caplog.at_level(logging.DEBUG):
+        started = desktop.start_web_api(desktop_container, window)
+
+    assert started is None
+    labels = [w.text() for w in window.statusBar().findChildren(QLabel)]
+    assert labels == [API_FAILED]
+    assert "RuntimeError" in caplog.text and "Ravi" not in caplog.text
+
+
+def test_a_failed_start_shows_the_q91_line_not_the_port_sentence(
+    qtbot, desktop_container, monkeypatch
+):
+    from PySide6.QtWidgets import QLabel, QMainWindow
+
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    window = QMainWindow()
+    qtbot.addWidget(window)
+
+    assert desktop.start_web_api(desktop_container, window) is None
+
+    labels = [w.text() for w in window.statusBar().findChildren(QLabel)]
+    assert labels == [API_FAILED]
+
+
+@FULL_START
+def test_main_opens_the_window_and_shuts_down_once_when_uvicorn_cannot_be_imported(
+    run_main, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+
+    events, code, _ = run_main([])
+
+    assert code == 0
+    assert events[0][0] == "no api"  # the event loop was reached, nothing listens
+    assert events[1:] == ["container.shutdown"]  # and there was no API to stop
+
+
+def test_the_self_check_passes_while_uvicorn_is_blocked(tmp_path):
+    import os
+    import subprocess
+
+    code = (
+        "import sys; sys.modules['uvicorn'] = None\n"
+        "from loan_manager import selfcheck\n"
+        "sys.exit(selfcheck.run())\n"
+    )
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1"}
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(config.BASE_DIR), str(config.BASE_DIR.parents[1]), env.get("PYTHONPATH", "")]
+    )
+    done = subprocess.run(  # noqa: S603 - our own interpreter
+        [sys.executable, "-c", code],
+        cwd=config.BASE_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "SELFCHECK OK" in done.stdout
+
+
+def test_the_self_check_fails_when_the_api_started_but_does_not_answer(tmp_path):
+    import os
+    import subprocess
+
+    # What `selfcheck.run()` does, with one change: the data folder is set BEFORE `main` (and so
+    # `config`) is imported, and the answer check is made to fail.
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from loan_manager import selfcheck\n"
+        "selfcheck.prepare_environment(Path(sys.argv[1]))\n"
+        "from loan_manager import main\n"
+        "main._selfcheck_api_answers = lambda api: False\n"
+        "try:\n"
+        "    main.main()\n"
+        "except SystemExit as left:\n"
+        "    sys.exit(left.code)\n"
+    )
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1"}
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(config.BASE_DIR), str(config.BASE_DIR.parents[1]), env.get("PYTHONPATH", "")]
+    )
+    done = subprocess.run(  # noqa: S603 - our own interpreter
+        [sys.executable, "-c", code, str(tmp_path)],
+        cwd=config.BASE_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert done.returncode == 1
+    assert "the web API did not answer" in done.stderr
+
+
+def test_the_self_check_serves_on_a_free_port_never_the_real_one(
+    qtbot, desktop_container, monkeypatch
+):
+    from PySide6.QtWidgets import QMainWindow
+
+    monkeypatch.setenv("FINHIVE_SELFCHECK", "1")
+    monkeypatch.setenv("FINHIVE_DATA_DIR", str(config.DATA_DIR))
+    window = QMainWindow()
+    qtbot.addWidget(window)
+
+    started = desktop.start_web_api(desktop_container, window)
+    try:
+        assert started is not None and started.port not in (None, 8765)
+        assert desktop._selfcheck_api_answers(started) is True
+    finally:
+        if started is not None:
+            started.stop()
+
+
+# S3 ---------------------------------------------------------------------------------------------
+
+
+def test_uvicorn_is_told_to_ignore_proxy_headers(api):
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+
+    assert server._server.config.proxy_headers is False
+
+
+def test_a_changing_x_forwarded_for_still_meets_the_429(api):
+    from loan_manager.api.middleware import MAX_BODY_REQUESTS
+
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+    statuses: list[int] = []
+    with httpx.Client(base_url=f"http://127.0.0.1:{server.port}", timeout=10) as client:
+        for n in range(MAX_BODY_REQUESTS + 10):
+            sent = client.post("/api/nothing-here", headers={"X-Forwarded-For": f"10.1.{n}.9"})
+            statuses.append(sent.status_code)
+
+    assert statuses.count(429) == 10  # the ten past the limit, whatever the header said
+    assert set(statuses) == {404, 429}
+
+
+# S4 ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "localhost", "[::1]"])
+@pytest.mark.parametrize("with_port", [False, True])
+def test_the_loopback_host_names_are_answered_with_or_without_the_port(api, name, with_port):
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+    host = f"{name}:{server.port}" if with_port else name
+
+    got = httpx.get(
+        f"http://127.0.0.1:{server.port}/api/admin/health", headers={"Host": host}, timeout=10
+    )
+
+    assert got.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "attacker.example",
+        "attacker.example:8765",
+        "127.0.0.1.evil.example",
+        "localhost.evil.example",
+        "127.0.0.1:9",
+        "0.0.0.0",  # noqa: S104
+        "192.168.1.5",
+        "",
+    ],
+)
+def test_any_other_host_is_refused_with_400_before_routing(api, host):
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+
+    got = httpx.get(
+        f"http://127.0.0.1:{server.port}/api/admin/health", headers={"Host": host}, timeout=10
+    )
+
+    assert got.status_code == 400
+    assert got.headers["content-type"].startswith("application/problem+json")
+    assert got.json()["code"] == "bad_host"
+    assert "ledger_revision" not in got.text  # not even the health answer leaked
+    assert got.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_rebound_name_gets_400_on_a_sign_in_shaped_post_too(api):
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+
+    got = httpx.post(
+        f"http://127.0.0.1:{server.port}/api/auth/token",
+        headers={"Host": "attacker.example"},
+        json={"email": "a@b.c", "password": "x"},  # noqa: S106
+        timeout=10,
+    )
+
+    assert got.status_code == 400  # never 404/401/422: no route saw it
+
+
+def test_the_in_process_test_client_host_still_works_for_the_plain_app(desktop_container):
+    from fastapi.testclient import TestClient
+
+    plain = TestClient(api_app.create_app(desktop_container))  # Host: testserver
+    assert plain.get("/api/admin/health").status_code == 200
+
+    embedded = TestClient(create_embedded_app(desktop_container, port=8765))
+    assert embedded.get("/api/admin/health").status_code == 400  # `testserver` is not loopback
+    named_app = create_embedded_app(desktop_container, port=8765)
+    named = TestClient(named_app, base_url="http://localhost:8765")
+    assert named.get("/api/admin/health").status_code == 200
+
+
+# S5 ---------------------------------------------------------------------------------------------
+
+
+def test_create_embedded_app_builds_every_shared_object_before_any_request(
+    desktop_container,
+):
+    c = desktop_container
+    for name in ("_identity_provider_instance", "_memberships_instance", "_spend_meter_instance"):
+        assert not hasattr(c, name)  # a fresh Container builds them lazily
+
+    create_embedded_app(c)
+
+    for name in ("_identity_provider_instance", "_memberships_instance", "_spend_meter_instance"):
+        assert getattr(c, name, None) is not None, f"{name} is still left to the first request"
+
+
+def test_concurrent_first_requests_build_nothing_and_never_upgrade_from_a_request_thread(
+    api, desktop_container, monkeypatch
+):
+    import secrets
+
+    from loan_manager.application.interfaces.identity import Membership, Role
+    from loan_manager.infrastructure import alembic_migrations
+    from loan_manager.infrastructure.auth import settings as auth_settings
+
+    built: list[str] = []
+    upgrades: list[str] = []
+    real_build = auth_settings.build_identity_provider
+    real_upgrade = alembic_migrations.upgrade_to_head
+    monkeypatch.setattr(
+        auth_settings,
+        "build_identity_provider",
+        lambda *a, **k: built.append(threading.current_thread().name) or real_build(*a, **k),
+    )
+    monkeypatch.setattr(
+        alembic_migrations,
+        "upgrade_to_head",
+        lambda engine: upgrades.append(threading.current_thread().name) or real_upgrade(engine),
+    )
+    server = api()
+    assert server.start() == "started" and server.wait_started()
+    provider = desktop_container.identity_provider()
+    password = secrets.token_urlsafe(16)
+    uid = provider.add_account("owner@finhive.local", password)
+    desktop_container.memberships().add(Membership(uid, "org-1", "Test Org", Role.OWNER, True))
+    token = provider.sign_in("owner@finhive.local", password).access_token
+    before = (len(built), len(upgrades))
+    gate = threading.Barrier(8)
+    answers: list[int] = []
+
+    def first_request() -> None:
+        gate.wait()
+        got = httpx.get(
+            f"http://127.0.0.1:{server.port}/api/me",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20,
+        )
+        answers.append(got.status_code)
+
+    threads = [threading.Thread(target=first_request) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+
+    assert answers == [200] * 8
+    assert (len(built), len(upgrades)) == before  # the requests built and upgraded nothing
+    assert desktop_container.identity_provider() is provider  # one provider, as before
+
+
+def test_embedded_api_binds_and_listens_but_never_connects_out():
+    """Review N8: this module sits outside `loan_manager/api/`, where the SSRF guard
+    (`test_the_api_package_makes_no_outbound_call`) looks. It may open a listening socket; it must
+    not connect anywhere or import an HTTP client."""
+    import re
+    from pathlib import Path
+
+    source = Path(lifecycle.__file__).read_text(encoding="utf-8")
+
+    assert not re.search(r"\.connect(_ex)?\(|create_connection", source)
+    clients = r"^\s*(import|from)\s+(httpx|requests|urllib|aiohttp|http\.client)"
+    assert not re.search(clients, source, re.M)

@@ -3,6 +3,7 @@ it cannot be had. The two-process proof is `tests/integration/test_startup_upgra
 
 from __future__ import annotations
 
+import errno
 import threading
 import time
 
@@ -155,3 +156,49 @@ def test_upgrade_ledger_still_works_once_the_lock_is_free(engine, monkeypatch):
 
     Container().upgrade_ledger()
     Container().upgrade_ledger()  # a second start: nothing pending, nothing to wait for
+
+
+# ---- fix cycle (Opus review S2): only "held" counts as busy ------------------------------------
+
+
+@pytest.mark.parametrize("code", [errno.ENOLCK, errno.EOPNOTSUPP, errno.EBADF, errno.EIO])
+def test_a_lock_error_that_is_not_held_fails_at_once_and_is_not_called_busy(
+    engine, monkeypatch, code
+):
+    def broken(handle):
+        raise OSError(code, "no lock daemon at /Users/x/loans.db")
+
+    monkeypatch.setattr(alembic_migrations, "_try_lock", broken)
+    started = time.monotonic()
+
+    with pytest.raises(Exception) as raised, ledger_upgrade_lock(engine, wait_seconds=30):
+        pass  # pragma: no cover
+
+    assert not isinstance(raised.value, LedgerUpgradeBusyError), "called busy"
+    assert isinstance(raised.value, OSError) and raised.value.errno == code
+    assert time.monotonic() - started < 2  # not the 30 s wait
+
+
+@pytest.mark.parametrize("code", [errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES])
+def test_a_held_lock_error_is_waited_for_and_then_called_busy(engine, monkeypatch, code):
+    def held(handle):
+        raise OSError(code, "held")
+
+    monkeypatch.setattr(alembic_migrations, "_try_lock", held)
+
+    with pytest.raises(LedgerUpgradeBusyError), ledger_upgrade_lock(engine, wait_seconds=0.2):
+        pass  # pragma: no cover
+
+
+def test_the_first_wait_for_a_held_lock_is_logged_once(engine, monkeypatch, caplog):
+    def held(handle):
+        raise OSError(errno.EAGAIN, "held")
+
+    monkeypatch.setattr(alembic_migrations, "_try_lock", held)
+    with caplog.at_level("WARNING"), pytest.raises(LedgerUpgradeBusyError), ledger_upgrade_lock(
+        engine, wait_seconds=0.3
+    ):
+        pass  # pragma: no cover
+
+    waits = [r for r in caplog.records if "waiting up to" in r.getMessage()]
+    assert len(waits) == 1

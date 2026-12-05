@@ -38,22 +38,67 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return args
 
 
+# Owner-approved status-bar sentence (Q91) for any failure of the web API other than a port in use,
+# which has its own (`embedded_api.port_in_use_message`). The cause goes to the log, type only.
+API_FAILED_MESSAGE = "Web API not started. Details are in the log."
+
+
+def _selfcheck_run() -> bool:
+    import os
+
+    return os.environ.get("FINHIVE_SELFCHECK") == "1" and bool(os.environ.get("FINHIVE_DATA_DIR"))
+
+
 def start_web_api(container: Container, window, *, recovery_pending: bool = False):
     """Start the HTTP API inside this process (wave 4, Q84; decision Q9: 127.0.0.1 only) and
-    return it, or None when it did not start. The desktop opens either way. A port that is in
-    use gets one log line and one sentence in the status bar (owner-approved text)."""
-    from loan_manager.embedded_api import EmbeddedApi, port_in_use_message
+    return it, or None when it did not start. NOTHING here may stop the desktop: a missing
+    uvicorn, an error in `loan_manager.api`, a port in use all leave the window open. A port in
+    use gets one log line and one sentence in the status bar; any other failure gets one log
+    line (the error type only) and the Q91 sentence."""
+    message: str | None = None
+    api = None
+    try:
+        from loan_manager.embedded_api import EmbeddedApi, port_in_use_message
 
-    api = EmbeddedApi(container, recovery_pending=recovery_pending)
-    outcome = api.start()
-    if outcome == "port_in_use":
-        from PySide6.QtWidgets import QLabel
+        # A launcher self-check serves on any free port, never the real 8765.
+        api = EmbeddedApi(
+            container,
+            port=0 if _selfcheck_run() else None,
+            recovery_pending=recovery_pending,
+        )
+        outcome = api.start()
+        if outcome == "port_in_use":
+            message = port_in_use_message(api.requested_port)
+        elif outcome != "started":
+            message = API_FAILED_MESSAGE
+    except Exception as exc:  # noqa: BLE001 - the desktop opens without the API
+        logger.warning("Web API not started: %s", type(exc).__name__)
+        message = API_FAILED_MESSAGE
+    if message is not None:
+        try:
+            from PySide6.QtWidgets import QLabel
 
-        window.statusBar().addPermanentWidget(QLabel(port_in_use_message(api.requested_port)))
-    if outcome != "started":
+            window.statusBar().addPermanentWidget(QLabel(message))
+        except Exception as exc:  # noqa: BLE001 - no status line is no reason to stop
+            logger.warning("Web API status not shown: %s", type(exc).__name__)
         return None
     logger.info("Web API listening on 127.0.0.1:%s", api.port)
     return api
+
+
+def _selfcheck_api_answers(api) -> bool:
+    """The self-check's proof that the in-process API serves: /api/admin/health gives 200."""
+    import urllib.request
+
+    try:
+        if not api.wait_started(10):
+            return False
+        url = f"http://127.0.0.1:{api.port}/api/admin/health"
+        with urllib.request.urlopen(url, timeout=10) as answer:  # noqa: S310 - loopback http
+            return answer.status == 200
+    except Exception as exc:  # noqa: BLE001 - reported by the caller
+        logger.warning("self-check: the web API did not answer: %s", type(exc).__name__)
+        return False
 
 
 def recovery_commands(db_path: Path, app_dir: Path, windows: bool | None = None) -> tuple[str, str]:
@@ -75,16 +120,23 @@ def recovery_commands(db_path: Path, app_dir: Path, windows: bool | None = None)
     )
 
 
-def _run_event_loop(app) -> int:
+def _run_event_loop(app, api=None) -> int:
     """Run the Qt event loop. Under `loan_manager.selfcheck` (which sets
     FINHIVE_SELFCHECK and a throwaway FINHIVE_DATA_DIR) the loop quits itself
-    shortly after the window shows, so a launcher smoke run can exit 0."""
-    import os
-
-    if os.environ.get("FINHIVE_SELFCHECK") == "1" and os.environ.get("FINHIVE_DATA_DIR"):
+    shortly after the window shows, so a launcher smoke run can exit 0. If the web API
+    started, the self-check first asks it for /api/admin/health and exits 1 when it does not
+    answer; an API that did not start (`api` is None) never fails the self-check."""
+    if _selfcheck_run():
         from PySide6.QtCore import QTimer
 
-        QTimer.singleShot(500, app.quit)
+        def finish() -> None:
+            if api is not None and not _selfcheck_api_answers(api):
+                print("SELFCHECK FAILED: the web API did not answer", file=sys.stderr)
+                app.exit(1)
+                return
+            app.quit()
+
+        QTimer.singleShot(500, finish)
     return app.exec()
 
 
@@ -366,7 +418,7 @@ What to do:
         # Step 6 (wave 4, Q84): the web API, in this process, from the same Container.
         if not args.no_api:
             api = start_web_api(container, window, recovery_pending=recovery_pending)
-        exit_code = _run_event_loop(app)
+        exit_code = _run_event_loop(app, api)
     finally:
         # The API stops first (it joins within 5 s), then the Container is shut down once.
         if api is not None:

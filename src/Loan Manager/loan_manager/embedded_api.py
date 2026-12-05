@@ -27,6 +27,9 @@ if sys.platform == "win32":  # pragma: no cover - Windows only
     _IN_USE |= {errno.EACCES, errno.WSAEADDRINUSE, errno.WSAEACCES}
 
 
+DEFAULT_PORT = 8765  # api.app.LOCAL_PORT; repeated so a broken API package cannot stop this module
+
+
 def port_in_use_message(port: int) -> str:
     """The one sentence the desktop's status bar shows when the port is taken (owner-approved
     wording, wave 4): for the real port it reads "Web API not started: port 8765 is in use."."""
@@ -43,8 +46,10 @@ class EmbeddedApi:
     - The socket is bound here, in the calling thread, before the server thread starts, so "the
       port is in use" is known at once and answered without a traceback. It binds the loopback
       address only: any other host is refused when the object is built.
-    - `start()` never raises and never stops the desktop. It returns `"started"`,
-      `"port_in_use"` (one log line; the caller shows `port_in_use_message`) or `"failed"`.
+    - `start()` never raises and never stops the desktop, whatever fails: a missing uvicorn, an
+      error while importing `loan_manager.api`, a bad bind. It returns `"started"`,
+      `"port_in_use"` (one log line; the caller shows `port_in_use_message`) or `"failed"` (one
+      log line with the error TYPE only; the caller shows its "details are in the log" line).
     - `stop()` asks the server to exit and waits at most `STOP_WAIT_SECONDS`. The caller then
       runs `Container.shutdown()`, once, which joins the metrics writer before it disposes the
       engine (the wave 2 lesson). Safe to call twice, and when `start()` did not start anything.
@@ -76,9 +81,13 @@ class EmbeddedApi:
     @property
     def requested_port(self) -> int:
         """The port `start()` tries: the one asked for, else the API's own (8765)."""
-        from loan_manager.api.app import LOCAL_PORT
-
-        return LOCAL_PORT if self._port is None else self._port
+        if self._port is not None:
+            return self._port
+        try:
+            from loan_manager.api.app import LOCAL_PORT
+        except Exception:  # noqa: BLE001 - an API package that will not import: `start()` says so
+            return DEFAULT_PORT
+        return LOCAL_PORT
 
     def _bind(self, port: int) -> socket.socket:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -90,18 +99,22 @@ class EmbeddedApi:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a port in TIME_WAIT
             sock.bind((self._host, port))
             sock.listen(128)
-            sock.set_inheritable(True)
         except BaseException:
             sock.close()
             raise
         return sock
 
     def start(self) -> str:
-        import uvicorn
-
-        from loan_manager.api.app import create_embedded_app
-
         port = self.requested_port
+        try:
+            # Inside the guard: a missing uvicorn or an error in `loan_manager.api` must leave
+            # the desktop running (S1 of the review).
+            import uvicorn
+
+            from loan_manager.api.app import create_embedded_app
+        except Exception as exc:  # noqa: BLE001 - the desktop starts without the API
+            logger.warning("Web API not started: import failed (%s)", type(exc).__name__)
+            return "failed"
         try:
             self._socket = self._bind(port)
         except OSError as exc:
@@ -111,7 +124,13 @@ class EmbeddedApi:
             logger.warning("Web API not started: the socket failed (%s)", type(exc).__name__)
             return "failed"
         try:
-            app = create_embedded_app(self._container, recovery_pending=self._recovery_pending)
+            # Everything the app shares is built HERE, on the calling (Qt) thread, before the
+            # server thread exists (S5): `create_embedded_app` does it.
+            app = create_embedded_app(
+                self._container,
+                recovery_pending=self._recovery_pending,
+                port=self._socket.getsockname()[1],
+            )
             # log_config=None: uvicorn must not replace the app's logging. No access log: it
             # prints each URL with its query string, and a query can carry a borrower name.
             config = uvicorn.Config(
@@ -121,6 +140,10 @@ class EmbeddedApi:
                 access_log=False,
                 loop="asyncio",
                 ws="none",
+                # No proxy stands in front of the desktop. With the default (True) uvicorn takes
+                # the client address from X-Forwarded-For when the caller is 127.0.0.1, which is
+                # every local program: a changing header would defeat the per-client 429 (S3).
+                proxy_headers=False,
             )
             self._server = uvicorn.Server(config)
             self._thread = threading.Thread(
