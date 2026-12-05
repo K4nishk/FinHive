@@ -97,9 +97,10 @@ def test_the_recorder_keeps_who_asked_inside_the_encrypted_trace(recorder, facto
     assert b"user-1" not in raw and b"asked_by" not in raw
 
 
-def test_the_asker_id_is_in_no_plaintext_column(recorder, engine) -> None:
-    """N3: the id is kept inside the encrypted trace and nowhere else. The recorder's promise
-    ("never in a plaintext column") held only by reading the code until this test."""
+def test_the_asker_id_is_in_no_plaintext_column_but_asked_by(recorder, engine) -> None:
+    """N3, amended by Alembic 0009 (wave 4): the id is kept inside the encrypted trace and, as a
+    user id (never a name or an email), in `agent_turns.asked_by` for a per-user list. It is in no
+    OTHER plaintext column."""
     recorder.record(_record("t1", "user-1"))
 
     with engine.connect() as conn:
@@ -110,9 +111,11 @@ def test_the_asker_id_is_in_no_plaintext_column(recorder, engine) -> None:
         name
         for name, value in zip(names, row, strict=True)
         if not name.endswith("_ct")
+        and name != "asked_by"
         and "user-1" in (value.decode("latin-1") if isinstance(value, bytes) else str(value))
     ]
     assert leaks == []
+    assert row[names.index("asked_by")] == "user-1"  # the one column that holds it
 
 
 # ---- rating ----------------------------------------------------------------------------
