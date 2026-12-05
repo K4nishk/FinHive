@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 from loan_manager.application.dtos.loan_dto import LoanCreateDTO, LoanUpdateDTO
+from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
@@ -24,7 +25,6 @@ from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 TODAY = date(2026, 1, 20)
@@ -136,7 +136,7 @@ def _blocked_rival(factory):
         try:
             _create(factory).execute(_dto("taker", 111))
             outcome.append("committed")
-        except OperationalError:
+        except LedgerBusyError:
             outcome.append("blocked")
 
     return rival, outcome
@@ -329,3 +329,52 @@ def test_an_update_never_lands_on_a_loan_that_reused_the_database_id(two_writers
         )
 
     assert _ledger(factory_a) == {"2026_01_002": ("z-borrower", 777)}
+
+
+def _short_busy_timeout(factory, milliseconds: int) -> None:
+    """Make this factory's connections give up on a held write lock after `milliseconds`, so a
+    test of the time-out does not wait the app's 5 s."""
+    from sqlalchemy import event
+
+    engine = factory().session.get_bind()
+    event.listen(
+        engine, "checkout",
+        lambda dbapi, _record, _proxy: dbapi.execute(f"PRAGMA busy_timeout = {milliseconds}"),
+    )
+
+
+def test_a_desktop_import_that_cannot_get_the_lock_says_so_in_plain_words(two_writers):
+    """Q61: another writer holds the ledger past the time-out. The import writes nothing and
+    says so in one sentence, with none of the database's own text in it."""
+    factory_a, factory_b = two_writers
+    _short_busy_timeout(factory_a, 200)
+    holder = factory_b()
+    holder.lock_for_write()
+    try:
+        result = _import_uc(factory_a).commit(
+            SpreadsheetSource("in.csv", _HEAD + b"one,100,2026_01_001\n")
+        )
+    finally:
+        holder.rollback()
+
+    assert result.rolled_back is True and (result.inserted, result.updated) == (0, 0)
+    assert result.errors == [
+        "The ledger is busy with another change. Nothing was imported. Try again in a moment."
+    ]
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_BUSY
+    assert _ledger(factory_a) == {}
+
+
+def test_a_write_that_cannot_get_the_lock_raises_ledger_busy_not_a_database_error(two_writers):
+    factory_a, factory_b = two_writers
+    _short_busy_timeout(factory_a, 200)
+    holder = factory_b()
+    holder.lock_for_write()
+    try:
+        with pytest.raises(LedgerBusyError) as busy:
+            _create(factory_a).execute(_dto("blocked", 1))
+    finally:
+        holder.rollback()
+
+    assert "locked" not in str(busy.value) and busy.value.__cause__ is None
+    _create(factory_a).execute(_dto("after", 2))  # the lock is free again

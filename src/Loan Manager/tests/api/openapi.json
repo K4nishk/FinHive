@@ -1812,6 +1812,23 @@
               }
             }
           },
+          "503": {
+            "description": "The loan book is busy (`ledger_busy`): nothing was written and the preview is kept. Try again after `Retry-After` seconds",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "A row could not be saved: nothing was written",
             "content": {
@@ -4533,7 +4550,9 @@
           "file_unreadable",
           "file_too_large",
           "file_too_many_rows",
+          "file_too_many_columns",
           "row_save_failed",
+          "ledger_busy",
           "ledger_changed",
           "row_extra_cells",
           "required_blank",
@@ -4545,6 +4564,7 @@
           "reference_id_retired",
           "loan_not_active",
           "value_out_of_range",
+          "value_has_control_character",
           "giving_date_blank",
           "legacy_reference_id",
           "dates_read_month_first",
@@ -4630,18 +4650,21 @@
             "type": "string",
             "maxLength": 200,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
             "title": "Borrower Name"
           },
           "borrower_group": {
             "type": "string",
             "maxLength": 200,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
             "title": "Borrower Group"
           },
           "depositor_name": {
             "type": "string",
             "maxLength": 200,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
             "title": "Depositor Name"
           },
           "depositor_group": {
@@ -4649,7 +4672,8 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
               },
               {
                 "type": "null"
@@ -4820,7 +4844,8 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
               },
               {
                 "type": "null"
@@ -4833,7 +4858,8 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
               },
               {
                 "type": "null"
@@ -4846,7 +4872,8 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
               },
               {
                 "type": "null"
@@ -4859,7 +4886,8 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
               },
               {
                 "type": "null"

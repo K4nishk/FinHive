@@ -48,6 +48,16 @@ class SpreadsheetSource:
     data: bytes
 
 
+@dataclass(frozen=True)
+class ReadLimits:
+    """What a reader may read from one file (wave 3, W-I fix cycle, S1): the HTTP API bounds a
+    file from the network while it is read, not after. A reader that has no `bounded` method is
+    checked afterwards by the caller instead."""
+
+    max_rows: int  # lines below the header
+    max_columns: int
+
+
 class SpreadsheetReader(Protocol):
     def read(self, source: SpreadsheetSource) -> ParsedFile: ...
 
@@ -72,8 +82,11 @@ class ImportMessageCode(str, Enum):
     FILE_UNREADABLE = "file_unreadable"
     FILE_TOO_LARGE = "file_too_large"
     FILE_TOO_MANY_ROWS = "file_too_many_rows"
+    FILE_TOO_MANY_COLUMNS = "file_too_many_columns"  # too wide, or a header line too long to read
     # the whole import was undone because one row could not be saved
     ROW_SAVE_FAILED = "row_save_failed"
+    # the import could not start: another writer holds the ledger's write lock (nothing written)
+    LEDGER_BUSY = "ledger_busy"
     # the whole import was undone because the loan book changed after the preview
     LEDGER_CHANGED = "ledger_changed"
     # per row
@@ -88,6 +101,7 @@ class ImportMessageCode(str, Enum):
     REFERENCE_ID_RETIRED = "reference_id_retired"  # the id belonged to a loan that is gone
     LOAN_NOT_ACTIVE = "loan_not_active"  # the id names an archived (paid-off) loan
     VALUE_OUT_OF_RANGE = "value_out_of_range"  # a value no loan could hold (length, size, date)
+    VALUE_HAS_CONTROL_CHARACTER = "value_has_control_character"  # a name with a C0 control char
     # notes and warnings
     GIVING_DATE_BLANK = "giving_date_blank"
     LEGACY_REFERENCE_ID = "legacy_reference_id"

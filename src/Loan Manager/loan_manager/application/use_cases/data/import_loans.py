@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -7,6 +8,7 @@ from decimal import Decimal
 
 from loan_manager.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportRecordDTO
+from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.interfaces.spreadsheet import (
@@ -91,6 +93,7 @@ API_IMPORT_RULES = ImportRules(
 )
 
 MAX_TEXT_LENGTH = 200
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")  # C0: TAB, LF and CR too, in a one-line name
 MAX_AMOUNT = 10**12
 MAX_ORDER = 999_999_999
 FIRST_DATE, LAST_DATE = date(1900, 1, 1), date(2200, 12, 31)
@@ -204,7 +207,10 @@ class ImportLoans:
         report = None
 
         with self._uow_factory() as uow:
-            lock_for_write(uow)
+            try:
+                lock_for_write(uow)
+            except LedgerBusyError:
+                return self._ledger_busy(len(plans))
             # Every read the rules need happens now, before this import writes anything, so a
             # row is judged on the book as it was: the same verdict the preview gave.
             ledger = self._read_ledger(uow, plans)
@@ -323,6 +329,14 @@ class ImportLoans:
         for name in ("borrower_name", "borrower_group", "depositor_name", "depositor_group"):
             if len(values[name] or "") > MAX_TEXT_LENGTH:
                 plan.add_problem(out_of_range, f"{name} is too long", name)
+            if CONTROL_CHARACTER.search(values[name] or ""):
+                # A name is one line of text. A control character cannot be written to an XLSX
+                # cell (it broke every export, S4) and a line break splits a CSV row.
+                plan.add_problem(
+                    ImportMessageCode.VALUE_HAS_CONTROL_CHARACTER,
+                    f"{name} has a control character",
+                    name,
+                )
         if values["amount"] is not None and values["amount"] > MAX_AMOUNT:
             plan.add_problem(out_of_range, "amount is too large", "amount")
         for name in ("giving_date", "due_date"):
@@ -411,6 +425,19 @@ class ImportLoans:
         return ImportResultDTO(
             inserted=0, updated=0, skipped=row_count, errors=[message],
             error_items=[ImportMessage(ImportMessageCode.ROW_SAVE_FAILED, message)],
+            rolled_back=True,
+        )
+
+    @staticmethod
+    def _ledger_busy(row_count: int) -> ImportResultDTO:
+        """The lock was not free in time: nothing was read or written. No raw error text (Q61)."""
+        message = (
+            "The ledger is busy with another change. Nothing was imported. "
+            "Try again in a moment."
+        )
+        return ImportResultDTO(
+            inserted=0, updated=0, skipped=row_count, errors=[message],
+            error_items=[ImportMessage(ImportMessageCode.LEDGER_BUSY, message)],
             rolled_back=True,
         )
 

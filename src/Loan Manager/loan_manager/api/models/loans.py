@@ -86,7 +86,15 @@ class LookupResponse(BaseModel):
 # Every write body forbids unknown fields (a 422 that never echoes the field's name). Names and
 # groups are lower-cased and trimmed at write by the use case (R1.5); the models only bound them.
 
-LoanText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+# A name is one line of text: no C0 control character (U+0000 to U+001F, TAB, LF and CR too).
+# One such character in a name made every XLSX export fail (S4). Leading and trailing white space
+# is stripped first, so only a control character inside the text is refused.
+LoanText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f]+$"
+    ),
+]
 ReferenceIdText = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}_[0-9]{2}_[0-9]{1,9}$")]
 # Whole INR rupees. The cap (one lakh crore) only keeps a typo from becoming a ledger entry.
 RupeeAmount = Annotated[StrictInt, Field(ge=0, le=10**12)]

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import secrets
 import threading
 import time
@@ -24,6 +25,7 @@ from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.interfaces.spreadsheet import (
     ImportMessageCode,
     ParsedFile,
+    ReadLimits,
     SpreadsheetReader,
     SpreadsheetSource,
 )
@@ -37,6 +39,10 @@ MAX_PREVIEWS = 20
 # millions; a zip of a few MiB can unpack to gigabytes, so the unpacked size is checked first.
 MAX_UNPACKED_BYTES = 40 * 1024 * 1024
 MAX_ROWS = 10_000
+# Our loan sheet has 8 columns; a real one adds a few of its own. A file wider than this is not a
+# loan sheet, and a reader pads every row out to the file's width (S1, S2).
+MAX_COLUMNS = 64
+MAX_HEADER_LINE_BYTES = 16 * 1024
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,13 @@ class ImportStore:
             del self._items[import_id]
             return item
 
+    def restore(self, import_id: str, stored: StoredImport) -> None:
+        """Put back a preview that `take` removed, when its commit could not start (the ledger
+        was busy, S5). It keeps its own expiry, so waiting does not make it last longer. The
+        caps are not checked: it only returns a slot it already held."""
+        with self._lock:
+            self._items[import_id] = stored
+
     def discard(self, principal: Principal, import_id: str) -> bool:
         return self.take(principal, import_id) is not None
 
@@ -123,20 +136,50 @@ class GuardedReader:
             refusal = _check_zip(source.data)
             if refusal is not None:
                 return refusal
-        elif max(source.data.count(b"\n"), source.data.count(b"\r")) > 2 * MAX_ROWS:
-            return _refused(ImportMessageCode.FILE_TOO_MANY_ROWS, "The file has too many rows.")
+        else:
+            if max(source.data.count(b"\n"), source.data.count(b"\r")) > 2 * MAX_ROWS:
+                return _refused(
+                    ImportMessageCode.FILE_TOO_MANY_ROWS, "The file has too many rows."
+                )
+            refusal = _check_header_line(source.data)
+            if refusal is not None:
+                return refusal
+        inner = self._inner
+        bounded = getattr(inner, "bounded", None)
+        if bounded is not None:  # bound the read itself, so a hostile XLSX never gets big
+            inner = bounded(ReadLimits(max_rows=MAX_ROWS, max_columns=MAX_COLUMNS))
         try:
-            parsed = self._inner.read(source)
+            parsed = inner.read(source)
         except Exception as exc:  # noqa: BLE001 - a hostile file can break a parser any way it likes
             logger.warning("an uploaded spreadsheet could not be read (%s)", type(exc).__name__)
             return _refused(ImportMessageCode.FILE_UNREADABLE, "The file could not be read.")
-        if len(parsed.rows) > MAX_ROWS:
+        if len(parsed.rows) > MAX_ROWS:  # a reader that cannot bound itself is checked here
             return _refused(ImportMessageCode.FILE_TOO_MANY_ROWS, "The file has too many rows.")
         return parsed
 
 
 def _refused(code: ImportMessageCode, message: str) -> ParsedFile:
     return ParsedFile(file_error=message, file_error_code=code)
+
+
+_NON_BLANK = re.compile(rb"\S")
+_LINE_END = re.compile(rb"[\r\n]")
+
+
+def _check_header_line(data: bytes) -> ParsedFile | None:
+    """A CSV's first line is the header, and the reader works through every label of it (a
+    5 MiB header line cost 6 s of CPU, S2). Refuse one that is too long or has too many
+    delimiters before the parser sees it. The line is measured in place, never copied."""
+    first = _NON_BLANK.search(data)
+    if first is None:
+        return None
+    start = first.start()
+    end_match = _LINE_END.search(data, start)
+    end = end_match.start() if end_match else len(data)
+    columns = 1 + max(data.count(delimiter, start, end) for delimiter in (b",", b";", b"\t"))
+    if end - start > MAX_HEADER_LINE_BYTES or columns > MAX_COLUMNS:
+        return _refused(ImportMessageCode.FILE_TOO_MANY_COLUMNS, "The file has too many columns.")
+    return None
 
 
 def _check_zip(data: bytes) -> ParsedFile | None:

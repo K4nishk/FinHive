@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from loan_manager.api.deps import BookkeeperDep, ContainerDep
-from loan_manager.api.errors import problem_response
+from loan_manager.api.errors import ledger_busy_problem, problem_response
 from loan_manager.api.import_store import (
     PREVIEW_TTL_SECONDS,
     GuardedReader,
@@ -249,8 +249,11 @@ async def upload_import(
     """Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.
     A row that names a loan that exists will wait for the owner; a row naming a deleted loan's
     id, or an archived loan, is refused. Every message is a code, a line and a field."""
+    body = await request.body()
     try:
-        source = _file_part(request.headers.get("content-type"), await request.body())
+        # The parse is CPU work on up to 5 MiB (102,801 tiny parts held the loop for 0.5 s, N7),
+        # so it runs in the thread pool with the rest of the upload.
+        source = await run_in_threadpool(_file_part, request.headers.get("content-type"), body)
     except _BadUpload as exc:
         return _upload_refusal(exc)
     return await run_in_threadpool(
@@ -296,6 +299,14 @@ def _accepted(result: ImportResultDTO) -> Response:
             "description": "The loan book changed since the preview: nothing was written",
         },
         422: {"model": Problem, "description": "The file can no longer be read"},
+        503: {
+            "model": Problem,
+            "description": (
+                "The loan book is busy (`ledger_busy`): nothing was written and the preview is "
+                "kept. Try again after `Retry-After` seconds"
+            ),
+            "headers": {"Retry-After": {"schema": {"type": "string"}}},
+        },
         500: {"model": Problem, "description": "A row could not be saved: nothing was written"},
     },
 )
@@ -309,10 +320,16 @@ def commit_import(
     a loan are queued for the owner, together, in one report (202). The whole import is one
     transaction: if the loan book no longer matches the preview, or a row cannot be saved, nothing
     is written (409). A preview commits once."""
-    stored = request.app.state.import_store.take(principal, import_id)
+    store = request.app.state.import_store
+    stored = store.take(principal, import_id)
     if stored is None:
         raise HTTPException(status_code=404)
     result = _importer(container).commit(stored.source, approved_overwrites=stored.overwrite_ids)
+    if any(item.code == ImportMessageCode.LEDGER_BUSY for item in result.error_items):
+        # Another writer held the lock past the timeout. Nothing was written, so the preview
+        # waits for a second try (S5).
+        store.restore(import_id, stored)
+        return ledger_busy_problem()
 
     if result.rolled_back:
         changed = any(i.code == ImportMessageCode.LEDGER_CHANGED for i in result.error_items)

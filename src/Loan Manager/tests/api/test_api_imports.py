@@ -30,7 +30,7 @@ from loan_manager.application.dtos.loan_dto import LoanCreateDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
-from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
@@ -1341,13 +1341,20 @@ def test_import_commits_racing_creates_never_give_a_500_or_two_loans_one_id(stac
 def test_an_import_commit_racing_a_delete_of_the_loan_it_replaces_is_never_a_500(stack):
     for ref in (A, B, C, D):
         made = preview(stack, row(ref=ref, name="replacement"))["import_id"]
+        waiting_before = len(pending_reports(stack))
         out = race(stack, [
             lambda c, h, made=made: c.post(f"/api/imports/{made}/commit", headers=h),
             lambda c, h, ref=ref: c.delete(f"/api/loans/{ref}", headers={**h, "If-Match": '"v1"'}),
         ])
 
         assert [code for code, _ in out if code >= 500] == [], out
-        assert ref not in refs(stack) or loan_row(stack, ref)[2] != "replacement"
+        # A replacement is never applied at commit: it waits in a REPLACE report (the commit won,
+        # 202) or it is skipped / refused (the delete won, 200 or 409). Never both, never neither.
+        queued = len(pending_reports(stack)) - waiting_before
+        assert queued == (1 if 202 in {code for code, _ in out} else 0), out
+        assert (ref in refs(stack)) == (204 not in {code for code, _ in out}), out
+        if ref in refs(stack):
+            assert loan_row(stack, ref)[2] != "replacement"
 
 
 # ---- parity: the routes say what the use case says --------------------------------------------
@@ -1411,3 +1418,567 @@ def test_a_commit_that_queues_replacements_needs_an_event_bus(stack):
             stack.container.get_uow, stack.container.get_spreadsheet_reader(),
             rules=API_IMPORT_RULES,
         )
+
+
+# ======================================================================================
+# Fix cycle (review of 2a8a36a): S1, S2, S4 (write side), S5, N1, N7
+# ======================================================================================
+
+_CT = (
+    b'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/'
+    b'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.'
+    b'openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="'
+    b'application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.'
+    b'openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/'
+    b'worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+    b'spreadsheetml.worksheet+xml"/></Types>'
+)
+_RELS = (
+    b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.'
+    b'org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats'
+    b'.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+    b"</Relationships>"
+)
+_WB = (
+    b'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/'
+    b'spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+    b'relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>'
+)
+_WB_RELS = (
+    b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.'
+    b'org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats'
+    b'.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+    b"</Relationships>"
+)
+
+
+def raw_xlsx(row_xml: list[bytes]) -> bytes:
+    """An XLSX written by hand: `row_xml` are the `<row>` elements, so a test can put a cell
+    anywhere (openpyxl would not let a test write a million-cell-wide row cheaply)."""
+    sheet = (
+        b'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.'
+        b'org/spreadsheetml/2006/main"><sheetData>'
+        + b"".join(row_xml)
+        + b"</sheetData></worksheet>"
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", _CT)
+        z.writestr("_rels/.rels", _RELS)
+        z.writestr("xl/workbook.xml", _WB)
+        z.writestr("xl/_rels/workbook.xml.rels", _WB_RELS)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return out.getvalue()
+
+
+def _inline(ref: str, text: str) -> bytes:
+    return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'.encode()
+
+
+def far_column_xlsx(rows: int) -> bytes:
+    """The reviewer's file (S1): a header, then `rows` rows that each hold ONE cell, in the last
+    column (XFD). openpyxl pads a row out to its last cell: 16,384 values a row."""
+    body = [b'<row r="1">' + _inline("A1", "borrower_name") + _inline("B1", "amount") + b"</row>"]
+    body += [b'<row r="%d"><c r="XFD%d"><v>1</v></c></row>' % (n, n) for n in range(2, rows + 2)]
+    return raw_xlsx(body)
+
+
+def narrow_xlsx(rows: int) -> bytes:
+    body = [b'<row r="1">' + _inline("A1", "borrower_name") + _inline("B1", "amount") + b"</row>"]
+    body += [
+        b'<row r="%d">' % n + _inline(f"A{n}", f"n{n}") + b'<c r="B%d"><v>5</v></c></row>' % n
+        for n in range(2, rows + 2)
+    ]
+    return raw_xlsx(body)
+
+
+def peak_mib(call) -> tuple[object, float]:
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        result = call()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return result, peak / 2**20
+
+
+def guarded():
+    from loan_manager.infrastructure.csv.import_service import CsvImportService
+
+    return import_store_module.GuardedReader(CsvImportService())
+
+
+# ---- S1: an XLSX is read bounded, never padded --------------------------------------------
+
+
+def test_a_small_xlsx_with_a_cell_in_the_last_column_is_read_in_small_memory():
+    data = far_column_xlsx(2000)  # 12 KB of file; the unbounded read held 253 MiB of padding
+    assert len(data) < 20_000
+
+    parsed, peak = peak_mib(lambda: guarded().read(SpreadsheetSource("import.xlsx", data)))
+
+    assert peak < 8, f"peak {peak:.1f} MiB"
+    assert parsed.file_error is None  # the cell past our columns is not read; nothing to refuse
+
+
+def test_the_row_cap_stops_the_read_at_the_cap_and_does_not_read_the_whole_file(monkeypatch):
+    from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+
+    monkeypatch.setattr(import_store_module, "MAX_ROWS", 50)
+    seen: list[int] = []
+    real = ReadOnlyWorksheet.iter_rows
+
+    def counting(self, *args, **kwargs):
+        for one in real(self, *args, **kwargs):
+            seen.append(1)
+            yield one
+
+    monkeypatch.setattr(ReadOnlyWorksheet, "iter_rows", counting)
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", narrow_xlsx(3000)))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_ROWS
+    assert len(seen) <= 50 + 3, f"read {len(seen)} rows before refusing"
+
+
+def test_the_row_cap_refuses_blank_padding_rows_too_without_reading_them_all(monkeypatch):
+    monkeypatch.setattr(import_store_module, "MAX_ROWS", 20)
+    blank = [b'<row r="%d"><c r="XFD%d"><v>1</v></c></row>' % (n, n) for n in range(2, 400)]
+    data = raw_xlsx(
+        [b'<row r="1">' + _inline("A1", "borrower_name") + _inline("B1", "amount") + b"</row>"]
+        + blank
+    )
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", data))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_ROWS
+
+
+def test_an_xlsx_with_a_value_past_the_column_limit_is_refused_as_too_wide(monkeypatch):
+    monkeypatch.setattr(import_store_module, "MAX_COLUMNS", 10)
+    wide = b'<row r="2">' + _inline("A2", "x") + _inline("K2", "past the limit") + b"</row>"
+    header = b'<row r="1">' + _inline("A1", "borrower_name") + _inline("B1", "amount") + b"</row>"
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", raw_xlsx([header, wide])))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_COLUMNS
+
+
+def test_an_xlsx_at_the_column_limit_is_still_read(monkeypatch):
+    monkeypatch.setattr(import_store_module, "MAX_COLUMNS", 10)
+    cells = b"".join(_inline(f"{chr(65 + i)}1", "borrower_name" if i == 0 else f"c{i}")
+                     for i in range(10))
+
+    sheet = raw_xlsx([b'<row r="1">' + cells + b"</row>"])
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", sheet))
+
+    assert parsed.file_error_code is ImportMessageCode.HEADER_MISSING_REQUIRED  # read, not refused
+
+
+def test_the_far_column_xlsx_over_http_is_refused_or_previewed_never_a_500(stack):
+    r = upload(stack, far_column_xlsx(300), name="loans.xlsx")
+
+    assert r.status_code in (201, 422), r.text
+
+
+def test_the_desktops_reader_still_reads_a_wide_xlsx_unbounded():
+    from loan_manager.infrastructure.csv.import_service import CsvImportService
+
+    wb = Workbook()
+    wb.active.append(HEADER + [f"extra{i}" for i in range(100)])
+    wb.active.append(row() + ["x"] * 100)
+    out = io.BytesIO()
+    wb.save(out)
+
+    parsed = CsvImportService().read(SpreadsheetSource("a.xlsx", out.getvalue()))
+
+    assert parsed.file_error is None and len(parsed.rows) == 1
+    assert len(parsed.ignored_columns) == 100
+
+
+# ---- S2: a header line is judged before the parser works through it ---------------------------
+
+
+def test_a_5_mib_single_line_csv_header_is_refused_fast_and_never_parsed():
+    import time
+
+    data = b"a," * (4 * 1024 * 1024 // 2) + b"\n"
+
+    started = time.perf_counter()
+    parsed = guarded().read(SpreadsheetSource("import.csv", data))
+    took = time.perf_counter() - started
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_COLUMNS
+    assert took < 0.5, f"{took:.2f} s (the parse took 6 s)"
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t"])
+def test_a_header_with_more_than_the_column_limit_is_refused_for_any_delimiter(delimiter):
+    columns = import_store_module.MAX_COLUMNS + 1
+    data = (delimiter.join(["borrower_name", "amount"] + ["x"] * (columns - 2)) + "\n").encode()
+
+    parsed = guarded().read(SpreadsheetSource("import.csv", data))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_COLUMNS
+
+
+def test_a_header_at_the_column_limit_is_still_read():
+    columns = import_store_module.MAX_COLUMNS
+    data = (",".join(["borrower_name", "amount"] + ["x"] * (columns - 2)) + "\nann,5\n").encode()
+
+    parsed = guarded().read(SpreadsheetSource("import.csv", data))
+
+    assert parsed.file_error is None and len(parsed.rows) == 1
+
+
+def test_a_very_long_header_line_with_few_delimiters_is_refused():
+    data = b"borrower_name,amount," + b"x" * (import_store_module.MAX_HEADER_LINE_BYTES + 1) + b"\n"
+
+    parsed = guarded().read(SpreadsheetSource("import.csv", data))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_MANY_COLUMNS
+
+
+def test_blank_lines_before_the_header_do_not_hide_a_wide_header():
+    data = b"\r\n  \n" + b"a," * 500 + b"\n"
+
+    assert guarded().read(
+        SpreadsheetSource("import.csv", data)
+    ).file_error_code is ImportMessageCode.FILE_TOO_MANY_COLUMNS
+
+
+def test_a_wide_header_over_http_is_422_file_too_many_columns(stack):
+    r = upload(stack, b"a," * 300 + b"\n")
+
+    assert r.status_code == 422
+    assert r.json()["errors"] == [{"loc": ["body", "file"], "code": "file_too_many_columns"}]
+
+
+# ---- S4 (write side): a control character in a name is refused --------------------------------
+
+FOUR_TEXT_FIELDS = ["borrower_name", "borrower_group", "depositor_name", "depositor_group"]
+BAD_CHARS = ["\x01", "\x00", "\x1f", "\t", "\n", "\r"]
+
+
+@pytest.mark.parametrize("char", BAD_CHARS, ids=["x01", "nul", "x1f", "tab", "lf", "cr"])
+@pytest.mark.parametrize("field", FOUR_TEXT_FIELDS)
+def test_an_import_row_with_a_control_character_in_a_text_field_is_refused_per_row(
+    stack, field, char
+):
+    key = {"borrower_name": "name", "borrower_group": "group", "depositor_name": "depositor",
+           "depositor_group": "depositor_group"}[field]
+    kwargs = {key: f"zzq{char}zzq"}
+    made = preview(stack, row(**kwargs), row(name="a fine one"))
+
+    assert made["preview"]["total_new"] == 1 and made["preview"]["total_invalid"] == 1
+    (problem,) = made["preview"]["problems"]
+    assert (problem["code"], problem["field"]) == ("value_has_control_character", field)
+    before = refs(stack)
+
+    body = commit(stack, made["import_id"]).json()
+
+    assert body["inserted"] == 1 and body["skipped"] == 1
+    assert len(refs(stack)) == len(before) + 1
+    assert not [r_ for r_ in ledger(stack) if "zzq" in str(r_)]
+
+
+def test_an_import_row_with_only_leading_or_trailing_white_space_is_still_fine(stack):
+    made = preview(stack, row(name="  spaced name \t"))
+
+    assert made["preview"]["total_new"] == 1 and made["preview"]["total_invalid"] == 0
+
+
+def _create_body(**changes) -> dict:
+    body = {"borrower_name": "x", "borrower_group": "g", "depositor_name": "d", "amount": 1000,
+            "giving_date": "2026-05-01", "due_date": "2026-09-01"}
+    return {**body, **changes}
+
+
+@pytest.mark.parametrize("char", BAD_CHARS, ids=["x01", "nul", "x1f", "tab", "lf", "cr"])
+@pytest.mark.parametrize("field", FOUR_TEXT_FIELDS)
+def test_api_create_and_patch_refuse_a_control_character_in_a_text_field(stack, field, char):
+    before = ledger(stack)
+
+    created = stack.client.post(
+        "/api/loans", json=_create_body(**{field: f"zzq{char}zzq"}), headers=stack.auth()
+    )
+    patched = stack.client.patch(
+        f"/api/loans/{A}", json={field: f"zzq{char}zzq"},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+
+    assert created.status_code == 422 and patched.status_code == 422
+    assert created.json()["code"] == "validation_failed"
+    assert "zzq" not in created.text and "zzq" not in patched.text  # never echoed
+    assert ledger(stack) == before
+
+
+def test_api_create_and_patch_still_take_a_name_with_other_punctuation(stack):
+    created = stack.client.post(
+        "/api/loans", json=_create_body(borrower_name="o'brien & sons, ltd. (1) é中"),
+        headers=stack.auth(),
+    )
+    patched = stack.client.patch(
+        f"/api/loans/{A}", json={"borrower_group": "a\x7fb"},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+
+    assert created.status_code == 201 and patched.status_code == 200
+
+
+# ---- S5: a busy ledger is 503 and keeps the preview -------------------------------------------
+
+
+def _short_busy_timeout(milliseconds: int) -> None:
+    """Connections give up on a held write lock after `milliseconds` (the app's is 5 s; the
+    handler is the same whatever the length)."""
+    from loan_manager.infrastructure.database.session import DatabaseSession
+    from sqlalchemy import event
+
+    event.listen(
+        DatabaseSession.get_engine(), "checkout",
+        lambda dbapi, _record, _proxy: dbapi.execute(f"PRAGMA busy_timeout = {milliseconds}"),
+    )
+
+
+def _hold_the_lock(stack):
+    """Another writer takes the ledger's write lock and keeps it until `release()`."""
+    holder = stack.container.get_uow()
+    holder.lock_for_write()
+    return holder.rollback
+
+
+def test_a_commit_that_cannot_get_the_lock_is_503_ledger_busy_and_its_preview_is_kept(stack):
+    _short_busy_timeout(200)
+    made = preview(stack, row(name="waiting one"))
+    before = ledger(stack)
+    headers = stack.auth()  # a sign-in writes too, so it happens before the lock is held
+    release = _hold_the_lock(stack)
+    try:
+        busy = commit(stack, made["import_id"], headers=headers)
+    finally:
+        release()
+
+    assert busy.status_code == 503 and busy.json()["code"] == "ledger_busy"
+    assert busy.headers["retry-after"] == "5"
+    assert ledger(stack) == before and len(store(stack)) == 1
+    again = commit(stack, made["import_id"], headers=headers)
+    assert again.status_code == 200 and again.json()["inserted"] == 1
+    assert "waiting one" in {r_[2] for r_ in ledger(stack)}
+    assert commit(stack, made["import_id"], headers=headers).status_code == 404  # commits once
+
+
+def test_a_busy_commit_keeps_the_previews_original_expiry(stack):
+    _short_busy_timeout(200)
+    made = preview(stack, row())
+    (kept_id,) = list(store(stack)._items)
+    expires = store(stack)._items[kept_id].expires_at
+    headers = stack.auth()
+    release = _hold_the_lock(stack)
+    try:
+        commit(stack, made["import_id"], headers=headers)
+    finally:
+        release()
+
+    assert store(stack)._items[kept_id].expires_at == expires
+
+
+def test_a_create_that_meets_a_long_commit_is_503_not_500_and_the_commit_lands(stack, monkeypatch):
+    """Real threads: a commit holds the write lock longer than the (shortened) time-out, and a
+    create sent into it waits, gives up and gets 503 `ledger_busy` with `Retry-After`."""
+    from loan_manager.application.use_cases.data.import_loans import ImportLoans
+
+    _short_busy_timeout(300)
+    inside, done = threading.Event(), threading.Event()
+    real_save = ImportLoans._save
+
+    def slow_save(self, *args, **kwargs):
+        inside.set()
+        done.wait(10)  # hold the lock past the create's time-out
+        return real_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(ImportLoans, "_save", slow_save)
+    made = preview(stack, row(name="big one"))
+    headers = stack.auth()
+    outcome: list = []
+
+    def run_commit():
+        client = TestClient(stack.app, raise_server_exceptions=False)
+        outcome.append(client.post(f"/api/imports/{made['import_id']}/commit", headers=headers))
+
+    thread = threading.Thread(target=run_commit)
+    thread.start()
+    assert inside.wait(10)
+    try:
+        created = stack.client.post("/api/loans", json=_create_body(), headers=headers)
+    finally:
+        done.set()
+        thread.join(30)
+
+    assert created.status_code == 503 and created.json()["code"] == "ledger_busy"
+    assert created.headers["retry-after"] == "5"
+    assert outcome and outcome[0].status_code == 200 and outcome[0].json()["inserted"] == 1
+    assert "x" not in {r_[2] for r_ in ledger(stack)}  # the refused create wrote nothing
+
+
+def test_a_raw_database_is_locked_from_another_write_is_503_but_other_database_errors_are_500(
+    stack, monkeypatch, caplog
+):
+    import sqlite3
+
+    from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+    from sqlalchemy.exc import OperationalError
+
+    def failing(message):
+        def execute(self, *args, **kwargs):
+            raise OperationalError(
+                "INSERT secret statement", {"name": NAME}, sqlite3.OperationalError(message)
+            )
+
+        return execute
+
+    monkeypatch.setattr(CreateLoan, "execute", failing("database is locked"))
+    locked = stack.client.post("/api/loans", json=_create_body(), headers=stack.auth())
+    monkeypatch.setattr(CreateLoan, "execute", failing("no such table: secret_table"))
+    with caplog.at_level(logging.ERROR):
+        broken = stack.client.post("/api/loans", json=_create_body(), headers=stack.auth())
+
+    assert locked.status_code == 503 and locked.json()["code"] == "ledger_busy"
+    assert locked.headers["retry-after"] == "5"
+    assert broken.status_code == 500 and broken.json()["code"] == "internal_error"
+    for text in (locked.text, broken.text, caplog.text):
+        assert "secret" not in text and NAME not in text
+    assert "OperationalError" in caplog.text
+
+
+# ---- N1: tests for what the review's mutations left alive -------------------------------------
+
+
+def test_a_zip_with_more_than_a_thousand_entries_is_file_too_large():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for i in range(1001):
+            z.writestr(f"p{i}.txt", b"")
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", out.getvalue()))
+
+    assert parsed.file_error_code is ImportMessageCode.FILE_TOO_LARGE
+
+
+def test_a_zip_with_exactly_a_thousand_entries_is_not_refused_for_its_count():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for i in range(1000):
+            z.writestr(f"p{i}.txt", b"")
+
+    parsed = guarded().read(SpreadsheetSource("import.xlsx", out.getvalue()))
+
+    assert parsed.file_error_code is not ImportMessageCode.FILE_TOO_LARGE
+
+
+def test_a_reader_that_fails_in_any_way_gives_file_unreadable_never_an_exception():
+    class Breaks:
+        def __init__(self, exc):
+            self._exc = exc
+
+        def read(self, source):
+            raise self._exc
+
+    for exc in (RuntimeError("secret cell text"), KeyError("secret"), csv.Error("secret"),
+                zipfile.BadZipFile("secret"), MemoryError()):
+        parsed = import_store_module.GuardedReader(Breaks(exc)).read(
+            SpreadsheetSource("import.csv", b"x")
+        )
+        assert parsed.file_error_code is ImportMessageCode.FILE_UNREADABLE
+        assert "secret" not in str(parsed)
+
+
+def test_a_zip_that_holds_no_workbook_is_422_file_unreadable_not_a_500(stack):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("hello.txt", b"not a workbook")
+
+    r = upload(stack, out.getvalue(), name="loans.xlsx")
+
+    assert r.status_code == 422
+    assert r.json()["errors"] == [{"loc": ["body", "file"], "code": "file_unreadable"}]
+
+
+def test_a_replace_report_writes_every_field_of_the_row_when_it_is_approved(stack):
+    made = preview(
+        stack,
+        row(ref=A, name="new borrower", group="new bgroup", amount="777", giving="2026-04-01",
+            depositor="new depositor", depositor_group="new dgroup", due="2026-12-31"),
+    )
+    report_id = commit(stack, made["import_id"]).json()["report_id"]
+
+    approver(stack).execute(report_id)
+
+    a = loan_row(stack, A)
+    assert (a[2], a[3], a[4], a[5], a[6], a[7], a[8]) == (
+        "new borrower", "new bgroup", "new depositor", "new dgroup", 777,
+        date(2026, 4, 1), date(2026, 12, 31),
+    )
+
+
+def test_a_replacement_with_a_blank_giving_date_takes_the_import_day_like_the_desktop(stack):
+    made = preview(stack, row(ref=A, name="blank date", giving=""))
+    commit(stack, made["import_id"])
+
+    (report,) = pending_reports(stack)
+
+    assert report.records[0].giving_date == TODAY
+
+
+def test_a_preview_is_not_reachable_by_the_same_user_id_in_another_organisation():
+    from loan_manager.application.interfaces.identity import Principal
+
+    mine = Principal("u-1", "a@x", "org-1", "One", Role.OWNER)
+    other_org = Principal("u-1", "a@x", "org-2", "Two", Role.OWNER)
+    holder = ImportStore()
+    import_id = holder.add(mine, SpreadsheetSource("import.csv", b"x"), {})
+
+    assert holder.take(other_org, import_id) is None
+    assert holder.discard(other_org, import_id) is False
+    assert holder.take(mine, import_id) is not None
+
+
+# ---- N7: the multipart parse runs off the event loop ------------------------------------------
+
+
+def test_the_multipart_parse_runs_in_a_worker_thread_and_the_route_answers_as_before(
+    stack, monkeypatch
+):
+    import asyncio
+
+    from loan_manager.api.routers import imports as imports_router
+
+    on_loop: list[bool] = []
+    real = imports_router._file_part
+
+    def watching(content_type, body):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(content_type, body)
+
+    monkeypatch.setattr(imports_router, "_file_part", watching)
+
+    ok = upload(stack, csv_file(row()))
+    bad = stack.client.post(
+        "/api/imports", content=b"x",
+        headers={**stack.auth(), "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    wrong_type = stack.client.post(
+        "/api/imports", content=b"{}", headers={**stack.auth(), "Content-Type": "application/json"}
+    )
+
+    assert on_loop == [False, False, False]
+    assert ok.status_code == 201 and ok.json()["preview"]["total_new"] == 1
+    assert bad.status_code == 422
+    assert wrong_type.status_code == 415 and wrong_type.json()["code"] == "unsupported_media_type"

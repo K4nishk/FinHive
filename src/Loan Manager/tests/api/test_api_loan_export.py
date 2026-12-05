@@ -163,16 +163,23 @@ def test_a_cell_that_starts_with_a_formula_character_is_quoted_in_every_format_a
     stack.seed(make_loan("2026_05_001", name=f"{char}cmd", group=f"{char}grp",
                          depositor=f"{char}dep", dgroup=f"{char}dgrp"))
 
-    rows = cells(export_via(stack, path, fmt), fmt)
+    data = export_via(stack, path, fmt)
+    rows = cells(data, fmt)
 
     assert rows[0] == EXPECTED_HEADER
     (loan,) = rows[1:]
-    expected = [f"'{char}{tail}" for tail in ("cmd", "grp", "dep", "dgrp")]
+    tails = ("cmd", "grp", "dep", "dgrp")
+    if fmt == "csv":
+        assert loan[1:5] == [f"'{char}{tail}" for tail in tails]
+        return
+    # XLSX (Q60): an explicit text cell holding the text as it is, with no visible quote
     got = loan[1:5]
-    if fmt == "xlsx" and char == "\r":
-        # an XML reader turns a lone carriage return into a line feed; the quote is what counts
-        got = [c.replace("\n", "\r", 1) if c[1:2] == "\n" else c for c in got]
-    assert got == expected
+    if char == "\r":
+        # an XML reader turns a lone carriage return into a line feed
+        got = [c.replace("\n", "\r", 1) if c[:1] == "\n" else c for c in got]
+    assert got == [f"{char}{tail}" for tail in tails]
+    (row,) = list(read_xlsx(data).iter_rows(min_row=2))
+    assert [c.data_type for c in row[1:5]] == ["s"] * 4
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -229,7 +236,8 @@ def test_the_file_writers_that_take_a_path_guard_too(tmp_path, char):
     from_xlsx = [c.value for c in next(iter(sheet.iter_rows(min_row=2)))]
     assert from_csv[1:5] == [f"'{char}{t}" for t in ("b", "g", "d", "dg")]
     assert from_xlsx[5] == "5" and from_xlsx[7] in ("", None)
-    assert all(c.startswith("'") for c in from_xlsx[1:5])
+    plain = [c.replace("\n", "\r", 1) if c[:1] == "\n" else c for c in from_xlsx[1:5]]
+    assert plain == [f"{char}{t}" for t in ("b", "g", "d", "dg")]  # text as it is (Q60)
 
 
 @pytest.mark.parametrize("char", CHARS, ids=CHAR_IDS)
@@ -400,3 +408,178 @@ def test_the_server_log_and_the_error_bodies_of_the_export_hold_no_name_group_or
             if r.status_code >= 400:
                 assert banned.encode() not in r.content.lower()
     assert NAME.encode() in bodies[0].content  # the file is the one place the data goes
+
+
+# ======================================================================================
+# Fix cycle (review of 2a8a36a): S3 (Q58), S4 writer side (Q59), N2 (Q60)
+# ======================================================================================
+
+SEMICOLON_NAMES = [
+    "x;=cmd|' /C calc'!A0", "a;+1", "b;-1", "c;@sum", "d;\t1", "e\n=1+1", "f\r\n@x", "g;\r=y",
+]
+
+
+def _loans_with_names(names):
+    return [make_loan(f"2026_05_{i + 1:03d}", name=n) for i, n in enumerate(names)]
+
+
+def _every_piece(text: str) -> list[str]:
+    """What a reader whose list separator is `;` sees: it cuts at every `;` and line break and
+    ignores the quoting around it (a naive split, the strongest reading of a CSV)."""
+    return [piece.lstrip('"') for piece in re.split(r"[;\r\n]", text)]
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_semicolon_reader_finds_no_cell_that_starts_with_a_formula_character(stack, path):
+    stack.seed(*_loans_with_names(SEMICOLON_NAMES))
+
+    text = export_via(stack, path, "csv").decode("utf-8")
+
+    starts = [p for p in _every_piece(text) if p.startswith(FORMULA_PREFIXES)]
+    assert starts == []
+    # and a real `;`-delimited csv reader agrees
+    for cells_ in csv.reader(io.StringIO(text, newline=""), delimiter=";"):
+        assert [c for c in cells_ if c.startswith(FORMULA_PREFIXES)] == []
+
+
+def test_guard_cell_quotes_a_formula_character_after_a_semicolon_or_a_line_break():
+    assert guard_cell("x;=1") == "x;'=1"
+    assert guard_cell("x\n=1") == "x\n'=1"
+    assert guard_cell("x\r\n@y") == "x\r\n'@y"
+    assert guard_cell("a;b;-c") == "a;b;'-c"
+    assert guard_cell("a;b") == "a;b" and guard_cell("a;'=1") == "a;'=1"
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_every_csv_field_is_quoted_and_the_line_ending_and_encoding_are_unchanged(stack, path):
+    stack.seed(make_loan("2026_05_001"))
+
+    data = export_via(stack, path, "csv")
+
+    lines = data.split(b"\r\n")
+    assert lines[0].startswith(b'"reference_id","borrower_name"')
+    assert lines[1].startswith(b'"2026_05_001","ravi kumar"') and lines[2] == b""
+    assert all(f.startswith(b'"') and f.endswith(b'"') for f in lines[1].split(b","))
+    assert not data.startswith(b"\xef\xbb\xbf")  # UTF-8, no BOM
+    data.decode("utf-8")
+
+
+def test_the_report_csv_is_quoted_too(tmp_path):
+    record = SimpleNamespace(**{f: None for f in CsvExportService.REPORT_FIELDS})
+    record.borrower_name = "a;=b"
+    CsvExportService().write_report(SimpleNamespace(records=[record]), str(tmp_path / "r.csv"))
+
+    raw = (tmp_path / "r.csv").read_bytes()
+
+    assert raw.split(b"\r\n")[0].startswith(b'"reference_id","borrower_name"')
+    assert b'"a;\'=b"' in raw
+
+
+# ---- Q59: characters a spreadsheet file cannot hold are removed ---------------------------------
+
+ILLEGAL = [chr(c) for c in list(range(0, 9)) + [11, 12] + list(range(14, 32))]
+
+
+def test_the_illegal_character_pattern_is_openpyxls_own():
+    from loan_manager.infrastructure.csv.export_service import ILLEGAL_CHARACTERS
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    assert all(
+        bool(ILLEGAL_CHARACTERS.search(c)) == bool(ILLEGAL_CHARACTERS_RE.search(c))
+        for c in map(chr, range(0, 256))
+    )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("path", PATHS)
+def test_a_loan_whose_name_holds_a_control_character_still_exports(stack, path, fmt):
+    stack.seed(make_loan("2026_05_001", name="ab\x01cd", group="g\x00h", depositor="\x1fdep"))
+    stack.seed(make_loan("2026_05_002", name="fine"))
+
+    data = export_via(stack, path, fmt)  # the API asserts a 200; the desktop must not raise
+
+    rows = cells(data, fmt)
+    assert rows[1][1:4] == ["abcd", "gh", "dep"]
+    assert rows[2][1] == "fine"
+    if fmt == "csv":
+        assert not any(c in data.decode("utf-8") for c in ILLEGAL)
+
+
+@pytest.mark.parametrize("char", ILLEGAL, ids=[f"x{ord(c):02x}" for c in ILLEGAL])
+def test_every_character_openpyxl_refuses_is_removed_from_an_xlsx_cell(stack, char):
+    stack.seed(make_loan("2026_05_001", name=f"a{char}b"))
+
+    assert cells(export_via(stack, "api", "xlsx"), "xlsx")[1][1] == "ab"
+
+
+def test_tab_line_feed_and_carriage_return_inside_a_name_are_kept_by_the_writer(stack):
+    stack.seed(make_loan("2026_05_001", name="a\tb"))
+
+    assert cells(export_via(stack, "api", "csv"), "csv")[1][1] == "a\tb"
+
+
+# ---- Q60: an XLSX cell is explicit text; a CSV keeps the quote; both import back clean --------
+
+ROUND_TRIP = ["=x", "-", "+91 group", "@home", "a;=b", "plain name", "'quoted", "x=y"]
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_an_xlsx_guarded_cell_is_a_text_cell_with_no_visible_quote(stack, path):
+    stack.seed(make_loan("2026_05_001", name="=HYPERLINK(\"u\")", group="-", depositor="+91 g",
+                         dgroup="@home"))
+
+    (row,) = list(read_xlsx(export_via(stack, path, "xlsx")).iter_rows(min_row=2))
+
+    assert [c.value for c in row[1:5]] == ['=HYPERLINK("u")', "-", "+91 g", "@home"]
+    assert [c.data_type for c in row[1:5]] == ["s"] * 4
+
+
+def test_the_xlsx_text_cell_is_stored_as_a_string_in_the_file_not_a_formula(stack):
+    import zipfile
+
+    stack.seed(make_loan("2026_05_001", name="=1+1"))
+
+    data = export_via(stack, "api", "xlsx")
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in sheet and "<f " not in sheet
+
+
+def _import_back(data: bytes, fmt: str, api: bool) -> list[dict]:
+    from loan_manager.api.import_store import GuardedReader
+    from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+    from loan_manager.infrastructure.csv.import_service import CsvImportService
+
+    reader = GuardedReader(CsvImportService()) if api else CsvImportService()
+    parsed = reader.read(SpreadsheetSource(f"in.{fmt}", data))
+    assert parsed.file_error is None, parsed.file_error
+    return [dict(r.values) for r in parsed.rows]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("importer", ["desktop", "api"])
+@pytest.mark.parametrize("path", PATHS)
+def test_an_exported_file_imports_back_with_the_original_text(stack, path, fmt, importer):
+    names = [n for n in ROUND_TRIP if n != "'quoted"]
+    stack.seed(*[make_loan(f"2026_05_{i + 1:03d}", name=n, group=n, depositor=n, dgroup=n)
+                 for i, n in enumerate(names)])
+
+    back = _import_back(export_via(stack, path, fmt), fmt, importer == "api")
+
+    assert [r["borrower_name"] for r in back] == names
+    assert [r["borrower_group"] for r in back] == names
+    assert [r["depositor_name"] for r in back] == names
+    assert [r["depositor_group"] for r in back] == names
+
+
+def test_the_importer_drops_one_leading_quote_only_when_a_formula_character_follows():
+    from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+    from loan_manager.infrastructure.csv.import_service import CsvImportService
+
+    text = "borrower_name,amount\n'=x,1\n'-,1\n'+91 g,1\n'@h,1\nit's,1\n'quoted,1\n''=z,1\n"
+    parsed = CsvImportService().read(SpreadsheetSource("in.csv", text.encode()))
+
+    assert [r.values["borrower_name"] for r in parsed.rows] == [
+        "=x", "-", "+91 g", "@h", "it's", "'quoted", "''=z",
+    ]

@@ -23,6 +23,7 @@ from loan_manager.application.interfaces.spreadsheet import (
     ImportMessage,
     ParsedFile,
     ParsedRow,
+    ReadLimits,
     SpreadsheetSource,
 )
 from loan_manager.application.interfaces.spreadsheet import (
@@ -68,11 +69,31 @@ _CURRENCY_SUFFIX = re.compile(r"\s*(?:₹|rs\.?|inr)$")
 _PLAIN_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
+class _OverLimit(Exception):
+    """A file went past a `ReadLimits` bound while it was being read."""
+
+    def __init__(self, code: Code, message: str) -> None:
+        super().__init__(code.value)
+        self.code = code
+        self.message = message
+
+
 class CsvImportService:
+    def __init__(self, limits: ReadLimits | None = None) -> None:
+        self._limits = limits
+
+    def bounded(self, limits: ReadLimits) -> CsvImportService:
+        """The same reader, held to `limits` while it reads (the HTTP API's upload). The desktop
+        keeps the unbounded one."""
+        return CsvImportService(limits)
+
     def read(self, source: SpreadsheetSource) -> ParsedFile:
         """The SpreadsheetReader port: parse the bytes of one CSV or XLSX file."""
         if Path(source.file_name).suffix.lower() == ".xlsx":
-            table = self._xlsx_table(source.data)
+            try:
+                table = self._xlsx_table(source.data, self._limits)
+            except _OverLimit as over:
+                return _file_error(over.code, over.message)
         else:
             text = _decode(source.data)
             if text is None:
@@ -120,7 +141,7 @@ class CsvImportService:
         return [dict(row.values) for row in parsed.rows]
 
     @staticmethod
-    def _xlsx_table(data: bytes) -> list[tuple[int, list]]:
+    def _xlsx_table(data: bytes, limits: ReadLimits | None = None) -> list[tuple[int, list]]:
         try:
             from openpyxl import load_workbook
         except ImportError as exc:
@@ -129,12 +150,39 @@ class CsvImportService:
         # data_only: a formula cell yields its last computed value, not "=B2*12".
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
-            return [
-                (line, list(row))
-                for line, row in enumerate(wb.active.iter_rows(values_only=True), start=1)
-            ]
+            if limits is None:
+                return [
+                    (line, list(row))
+                    for line, row in enumerate(wb.active.iter_rows(values_only=True), start=1)
+                ]
+            return _bounded_xlsx_table(wb.active, limits)
         finally:
             wb.close()
+
+
+def _bounded_xlsx_table(sheet, limits: ReadLimits) -> list[tuple[int, list]]:
+    """The sheet's rows, read one at a time and never wider than `limits.max_columns`.
+
+    openpyxl pads every row out to the sheet's last used column, so one cell in column XFD makes
+    each row 16,384 values wide (S1: 12 KB of file cost 253 MiB). `max_col` stops that at the
+    source, and a value in the column just past the limit refuses the file as too wide. The read
+    stops at the first line past the row limit, so memory holds at most that many short rows."""
+    table: list[tuple[int, list]] = []
+    non_blank = 0
+    scanned_cap = 2 * limits.max_rows + 2  # blank rows cost time, not memory: cap them as well
+    rows = sheet.iter_rows(values_only=True, max_col=limits.max_columns + 1)
+    for line, row in enumerate(rows, start=1):
+        if any(cell is not None for cell in row[limits.max_columns :]):
+            raise _OverLimit(Code.FILE_TOO_MANY_COLUMNS, "The file has too many columns.")
+        cells = list(row[: limits.max_columns])
+        while cells and cells[-1] is None:  # the padding openpyxl adds out to max_col
+            cells.pop()
+        if cells:
+            non_blank += 1
+            table.append((line, cells))
+        if non_blank > limits.max_rows + 1 or line > scanned_cap:
+            raise _OverLimit(Code.FILE_TOO_MANY_ROWS, "The file has too many rows.")
+    return table
 
 
 # --- file shape ---------------------------------------------------------------
@@ -323,8 +371,12 @@ def _text(value: object) -> str:
     return str(value).strip()
 
 
+# A `'` the exporter put in front of a formula character (`'=x`, or `a;'=x`): not part of the name.
+_EXPORT_QUOTE = re.compile(r"(^|[;\r\n])'(?=[=+\-@\t\r])")
+
+
 def _clean_name(value: object) -> str | None:
-    text = _text(value)
+    text = _EXPORT_QUOTE.sub(r"\1", _text(value))
     return text.lower() if text else None
 
 
