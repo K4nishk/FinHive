@@ -12,12 +12,17 @@ import io
 import json
 import os
 import stat
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 from loan_manager.application.interfaces.turn_feedback import FeedbackItem, Rating
 from loan_manager.tools import feedback_review as review
+
+# Windows keeps no POSIX permission bits (st_mode reads 0o666), so the 0o600 checks run on
+# POSIX only, as in test_key_file.py. The checks on the file's content run everywhere.
+POSIX_BITS = sys.platform != "win32"
 
 NOTE = "zorbaxquill was left out, and 7654321 too"
 REPO = Path(review.__file__).resolve().parents[4]
@@ -177,7 +182,8 @@ def test_the_review_file_is_private_to_its_owner(tmp_path):
 
     _run(["--month", "2026-12", "--out", str(out)], FakeStore([_item(1, Rating.DOWN)]))
 
-    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    if POSIX_BITS:
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert "previous-content-xyz" not in out.read_text()
 
 
@@ -203,7 +209,9 @@ def test_the_text_is_written_to_a_private_file_before_it_takes_the_place_of_the_
 
     assert len(at_the_swap) == 1
     mode, new_text, old_text = at_the_swap[0]
-    assert mode == 0o600 and "turn turn-001" in new_text
+    assert "turn turn-001" in new_text
+    if POSIX_BITS:
+        assert mode == 0o600
     assert old_text == "previous-content-xyz"  # the old file was untouched until the swap
 
 
@@ -434,6 +442,7 @@ def test_a_file_that_is_not_a_review_or_cannot_be_read_is_refused(tmp_path):
     assert _run(missing, FakeStore([])) == 2
 
 
+@pytest.mark.skipif(not POSIX_BITS, reason="POSIX permission bits")
 def test_the_drafts_file_is_private(tmp_path):
     items = [_item(1, Rating.DOWN)]
     marked = _reviewed(tmp_path, items, ["turn-001"])
