@@ -17,9 +17,10 @@ class IReportRepository(ABC):
 
     @abstractmethod
     def get_page_by_status(
-        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+        self, status: ReportStatus | None, limit: int, after: tuple[datetime, int] | None = None
     ) -> list[Report]:
-        """Reports in one status, newest first (updated_at, then id), starting after the
+        """Reports in one status (every status when None), newest first (updated_at, then id),
+        starting after the
         (updated_at, id) key `after`. Read-only; used by the API list endpoints."""
         ...
 

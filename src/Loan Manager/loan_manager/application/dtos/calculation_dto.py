@@ -8,6 +8,17 @@ from loan_manager.application.dtos.loan_dto import LoanFilterDTO
 from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
 
 
+class RowOverrideDTO(BaseModel):
+    """Per-row override of the request's rates, period, unit or TDS flag (R5.3). A field left
+    None keeps the request's value."""
+
+    extension_period: Optional[int] = None
+    extension_period_unit: Optional[ExtensionPeriodUnit] = None
+    interest_rate: Optional[Decimal] = None
+    commission_rate: Optional[Decimal] = None
+    tds_flag: Optional[bool] = None
+
+
 class CalculationRequestDTO(BaseModel):
     mode: CalculationMode
     filters: LoanFilterDTO
@@ -16,6 +27,10 @@ class CalculationRequestDTO(BaseModel):
     extension_period: int
     extension_period_unit: ExtensionPeriodUnit
     tds_flag: bool = False
+    # Wave 3 (W-C): overrides by reference_id. A unit override counts in Both mode only.
+    overrides: dict[str, RowOverrideDTO] = {}
+    # Wave 3 (W-C): when set, only these loans are calculated (the rows the user kept).
+    reference_ids: Optional[list[str]] = None
 
 
 class CalculationLineDTO(BaseModel):
@@ -36,6 +51,10 @@ class CalculationLineDTO(BaseModel):
     chq_amount: Decimal
     post_extension_giving_date: Optional[date]
     post_extension_due_date: Optional[date]
+    # Wave 3 (W-C): carried so a report built from the line keeps them.
+    depositor_group: Optional[str] = None
+    borrower_group: Optional[str] = None
+    due_period: Optional[int] = None
 
 
 class CalculationResultDTO(BaseModel):

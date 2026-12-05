@@ -207,7 +207,7 @@ def test_each_status_word_filters_its_own_reports(stack, status):
     assert [i["status"] for i in items] == [status]
 
 
-@pytest.mark.parametrize("word", ["Declined", "declined", "Pending", "all"])
+@pytest.mark.parametrize("word", ["Declined", "declined", "Pending", "ALL"])
 def test_a_stored_or_unknown_status_word_is_422(stack, word):
     r = _get(stack, "/api/reports", params={"status": word})
     assert r.status_code == 422 and r.json()["code"] == "validation_failed"

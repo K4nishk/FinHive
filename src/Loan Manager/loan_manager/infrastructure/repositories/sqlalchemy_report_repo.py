@@ -144,15 +144,14 @@ class SqlAlchemyReportRepository(IReportRepository):
         return [report_model_to_entity(m) for m in models]
 
     def get_page_by_status(
-        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+        self, status: ReportStatus | None, limit: int, after: tuple[datetime, int] | None = None
     ) -> list[Report]:
-        """One page of reports in `status`, newest first. Two queries however many rows
-        (reports, then one `IN` query for their records), never one per report."""
-        query = (
-            self._session.query(ReportModel)
-            .options(selectinload(ReportModel.records))
-            .filter(ReportModel.status == status.value)
-        )
+        """One page of reports in `status` (every status when None), newest first. Two queries
+        however many rows (reports, then one `IN` query for their records), never one per
+        report."""
+        query = self._session.query(ReportModel).options(selectinload(ReportModel.records))
+        if status is not None:
+            query = query.filter(ReportModel.status == status.value)
         if after is not None:
             when, row_id = after
             query = query.filter(
@@ -208,15 +207,14 @@ class SqlAlchemyReportRepository(IReportRepository):
     def mark_declined(self, report_id: str) -> None:
         model = (
             self._session.query(ReportModel)
-            .options(joinedload(ReportModel.records))
             .filter(ReportModel.report_id == report_id)
             .first()
         )
         if model:
             model.status = ReportStatus.DECLINED.value
             model.updated_at = datetime.now()
-            # Records cascade deleted via relationship config
-            model.records.clear()
+            # Wave 3 (W-C, R2 debt): the records stay, so a declined report can still be read.
+            # They never reach a loan: ApproveReport refuses a report that is not Pending.
             self._session.flush()
 
     def mark_reverted(self, report_id: str) -> None:
