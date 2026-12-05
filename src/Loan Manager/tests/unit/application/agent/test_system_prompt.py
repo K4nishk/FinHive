@@ -37,7 +37,7 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "aee4738e3573"
+    assert PROMPT_VERSION == "2d7a2a1ea696"
 
 
 def test_prompt_states_the_loan_only_scope_and_change_on_request_rules() -> None:
@@ -118,11 +118,14 @@ def test_prompt_asks_every_answer_to_name_its_subject_and_add_nothing_unasked() 
     assert "add no fact the question did not ask for" in SYSTEM_PROMPT
 
 
-def test_prompt_sends_an_approve_request_to_the_approvals_screen() -> None:
+def test_prompt_sends_an_approve_request_to_the_pending_approval_tab() -> None:
     """Q5 and Q53 (live baseline g-owner-approve-01): the model refused but never said where
-    to approve. Pins the wording; whether a model obeys it is the live set's job."""
+    to approve. Review 2 N3: the desktop tab is "Pending Approval", so the prompt names it and
+    keeps "the approvals screen" (the eval case needs those words). Pins the wording; whether
+    a model obeys it is the live set's job."""
     assert "approve, reject or apply a proposal" in SYSTEM_PROMPT
-    assert "the Approvals screen" in SYSTEM_PROMPT
+    assert "the Pending Approval tab (the approvals screen)" in SYSTEM_PROMPT
+    assert "Approvals screen" not in SYSTEM_PROMPT
     assert "whatever their role" in SYSTEM_PROMPT
 
 
@@ -135,6 +138,29 @@ def test_prompt_says_what_the_indian_way_means_and_that_it_is_a_read() -> None:
     assert "not a loan change" in SYSTEM_PROMPT
     # no case id or question text from the eval set leaks into the prompt
     assert "g-fmt" not in SYSTEM_PROMPT and "1850000" not in SYSTEM_PROMPT
+
+
+def test_the_masker_leaves_the_indian_way_lakh_and_crore_as_words() -> None:
+    """Review 2 S3: "Indian" was no safe word, so the masker turned "the Indian way" into
+    an N token and the model never saw the phrase the g-fmt-01 rule is keyed on."""
+    tm = tk.TokenMap(_resolver())
+    out = tm.tokenise_prompt("write 18,50,000 the Indian way")
+    assert out.endswith("the Indian way"), out
+    assert not re.search(r"\bN[0-9]{3}\b", out), out
+    assert "AMOUNT_1" in out
+    for phrase in ("with lakh and crore grouping", "two lakhs and 3 crores please",
+                   "indian rupee grouping"):
+        words = tk.TokenMap(_resolver()).tokenise_prompt(phrase)
+        assert not re.search(r"\bN[0-9]{3}\b", words), (phrase, words)
+
+
+def test_a_stored_name_still_wins_over_the_indian_safe_word() -> None:
+    """A stored name is tokenised even when it is a safe word."""
+    from loan_manager.domain.services.entity_resolver import EntityResolver
+
+    tm = tk.TokenMap(EntityResolver({"borrower_name": ["Indian"]}))
+    out = tm.tokenise_prompt("the Indian way")
+    assert "Indian" not in out, out
 
 
 def test_prompt_pins_the_untrusted_delimiter_and_the_step_cap() -> None:

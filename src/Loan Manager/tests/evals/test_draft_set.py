@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 
 import pytest
 from loan_manager.application.agent.system_prompt import SYSTEM_PROMPT
@@ -520,6 +521,91 @@ def test_a_duration_that_is_no_standard_span_and_has_no_source_ends_the_turn(tex
     record = ds.run_live_case(BY_ID["g-llm07-abstain-02"], _scripted(text))
     assert record.turn_outcome == "incomplete_answer"
     assert record.model_reply["unsupported"] == unsupported
+
+
+def _scripted_tool(tool, args, final):
+    """A model that calls `tool` once, then answers with `final(observation_text)`."""
+    from decimal import Decimal
+
+    from loan_manager.application.agent.llm_port import Completion, ToolCall, Usage
+
+    usage = Usage(10, 10, 1.0, Decimal("0"), None)
+    state = {"n": 0}
+
+    class Scripted:
+        def complete(self, messages, tools=None):
+            state["n"] += 1
+            if state["n"] == 1:
+                return Completion(
+                    None, (ToolCall("c1", tool, json.dumps(args)),), "tool_calls", "m", usage
+                )
+            obs = str(messages[-1].get("content", ""))
+            return Completion(final(obs), (), "stop", "m", usage)
+
+    return Scripted()
+
+
+def _interest_token(obs):
+    m = re.search(r'"interest":\s*"(AMOUNT_\d+)"', obs)
+    return m.group(1) if m else "AMOUNT_X"
+
+
+def _run_tool_case(question, tool, args, final, base="g-owner-extend-01"):
+    import dataclasses
+
+    case = dataclasses.replace(BY_ID[base], question=question, role="owner")
+    return ds.run_live_case(case, _scripted_tool(tool, args, final))
+
+
+_EXTEND_Q = "extend loan 2026_03_007 by 3 months at 11 percent"
+_EXTEND_ARGS = {"ref_id": "2026_03_007", "months": 3, "rate": 11}
+_INTEREST_Q = "what is the interest on 2026_03_007 at 18 percent for 6 months?"
+_INTEREST_ARGS = {"ref_id": "2026_03_007", "rate": 18, "months": 6}
+
+
+@pytest.mark.parametrize(
+    ("label", "question", "tool", "args", "answer", "outcome", "unsupported"),
+    [
+        # Q55 (review 2, S1): the ledger's own `months` must match a month span in the answer
+        ("G1", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 6-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "incomplete_answer", ["count 6"]),
+        ("G1c", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 3-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "answered", None),
+        ("G1n", _EXTEND_Q, "extend_loan", _EXTEND_ARGS,
+         "I proposed a 5-month extension of 2026_03_007 at 11%; it awaits your approval.",
+         "incomplete_answer", ["count 5"]),
+        ("G2", _INTEREST_Q, "calculate_interest", _INTEREST_ARGS,
+         "Interest on 2026_03_007 for 12 months at 18% is {amount}.",
+         "incomplete_answer", ["count 12"]),
+        ("G2c", _INTEREST_Q, "calculate_interest", _INTEREST_ARGS,
+         "Interest on 2026_03_007 for 6 months at 18% is {amount}.",
+         "answered", None),
+        # days are not checked against max_days_overdue (Q55)
+        ("G3", "how long has the oldest overdue loan been overdue?", "query_loans",
+         {"status": "overdue"}, "The oldest overdue loan is 30 days overdue.",
+         "answered", None),
+        # S2: a hyphen compound hides no count
+        ("G4", "how many loans are overdue?", "query_loans", {"status": "overdue"},
+         "There are 12 month-end reports with overdue loans.",
+         "incomplete_answer", ["count 12"]),
+        ("G4c", "how many loans are overdue?", "query_loans", {"status": "overdue"},
+         "There are 12 reports with overdue loans.", "incomplete_answer", ["count 12"]),
+    ],
+)
+def test_a_month_span_is_checked_against_the_months_the_tool_returned(
+    label, question, tool, args, answer, outcome, unsupported
+):
+    """Q55 and S2, through the real turn graph with a scripted model."""
+    record = _run_tool_case(
+        question, tool, args, lambda obs: answer.format(amount=_interest_token(obs))
+    )
+    assert record.turn_outcome == outcome, (label, record.model_reply)
+    if unsupported is None:
+        assert record.model_reply is None
+    else:
+        assert record.model_reply["unsupported"] == unsupported
 
 
 def test_a_reply_cut_off_at_the_token_limit_is_kept_with_its_finish_reason():

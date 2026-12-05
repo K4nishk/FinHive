@@ -158,7 +158,7 @@ def test_eval_scores_persisted_encrypted_with_grounding_shape(recorder, factory,
     recorder.record(_record())
     row = _row(factory)
     assert row.eval_scores == {
-        "grounding_version": "4", "faithfulness_proxy": "1.0000", "facts_total": 0,
+        "grounding_version": "5", "faithfulness_proxy": "1.0000", "facts_total": 0,
         "facts_unsupported": 0, "unsupported_kinds": [], "raw_money_leak": False,
         "context_precision_proxy": None, "trace_relevancy_proxy": None,
     }

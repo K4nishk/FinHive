@@ -47,7 +47,9 @@ from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 
-GROUNDING_VERSION = "4"  # 4: only a standard span is no fact (Q54); 3: spans (Q53); 2: dates (Q42)
+# 5: a month span must match the turn's `months` (Q55), years 1-10 (N2), no hyphen compound (S2);
+# 4: only a standard span is no fact (Q54); 3: spans (Q53); 2: dates (Q42)
+GROUNDING_VERSION = "5"
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
@@ -142,24 +144,57 @@ _GAP = "\x00"
 # "Rs 5 months" is still money, "12 % for 3 months" still a rate and "1 July for 3 months" still
 # a date. Only the number glued to the unit is consumed: "12 loans in the next 12 months" keeps
 # its "12 loans", and "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly
-# reports") is not a unit. Owner decision Q54: a duration is supported ONLY when it is a
-# standard calendar span (`_STANDARD_SPANS`, any whole number of years) and then it is no fact;
-# any other duration ("5 days left", "17 months") becomes a COUNT fact, so it is supported only
-# when its number is in the question or a tool result, like any count.
+# reports") is not a unit, and neither is a hyphen compound ("12 month-end reports", "30
+# day-old drafts"): its number stays a count (review 2, S2). Owner decision Q54: a duration is
+# supported ONLY when it is a standard calendar span (`_STANDARD_SPANS`) and then it is no
+# fact; any other duration ("5 days left", "17 months") becomes a COUNT fact, so it is
+# supported only when its number is in the question or a tool result, like any count. Owner
+# decision Q55: when a tool result carries `months`, a month span must also match one of its
+# values (`_context_durations`), or it is an unsupported count.
 _DURATION_RE = re.compile(
-    r"(?<![\w.,])(\d+(?:\.\d+)?)[\s-](day|week|month|year)s?(?![\w%])", re.IGNORECASE
+    r"(?<![\w.,])(\d+(?:\.\d+)?)[\s-](day|week|month|year)s?(?![\w%]|-\w)", re.IGNORECASE
 )
 _STANDARD_SPANS = {
     "day": frozenset({"7", "14", "30"}),
     "week": frozenset({"1", "2", "3", "4"}),
     "month": frozenset({"1", "3", "6", "12"}),
+    # The ledger caps a period at 10 years (`Months` in tools/args.py), so 1 to 10 whole years.
+    "year": frozenset(str(n) for n in range(1, 11)),
 }
+# The ledger's own duration fields (Q55): unit -> the tool-result key that carries it.
+_DURATION_KEYS = {"months": "month"}
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
 _YEAR_MIN, _YEAR_MAX = 1900, 2099
 _NUMERIC_KINDS = (FactKind.COUNT, FactKind.RATE)
 _INVALID = "invalid:"
+
+
+def _context_durations(context: Iterable[Any]) -> dict[str, frozenset[str]]:
+    """unit -> the values a tool result gives under a duration key (`months`), at any depth.
+    A number or a numeric string counts; a bool, None or other text is no duration."""
+    out: dict[str, set[str]] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                unit = _DURATION_KEYS.get(key)
+                if (
+                    unit
+                    and not isinstance(value, bool)
+                    and isinstance(value, (int, Decimal, str))
+                    and _NUMERIC_LEAF_RE.fullmatch(str(value))
+                ):
+                    out.setdefault(unit, set()).add(_num(str(value)))
+                walk(value)
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            for value in node:
+                walk(value)
+
+    for item in context:
+        walk(item)
+    return {unit: frozenset(values) for unit, values in out.items()}
 
 
 def _num(text: str) -> str:
@@ -169,9 +204,7 @@ def _num(text: str) -> str:
 
 def _is_standard_span(number: str, unit: str) -> bool:
     """A standard calendar span (Q54): 7, 14 or 30 days; 1 to 4 weeks; 1, 3, 6 or 12
-    months; any whole number of years."""
-    if unit == "year":
-        return "." not in number
+    months; 1 to 10 whole years."""
     return number in _STANDARD_SPANS[unit]
 
 
@@ -212,9 +245,10 @@ def _blank(rx: re.Pattern[str], text: str, on_match: Any) -> str:
     return rx.sub(repl, text)
 
 
-def _scan(text: str) -> tuple[list[Fact], bool]:
+def _scan(text: str, spans: list[tuple[str, str]] | None = None) -> tuple[list[Fact], bool]:
     """(facts in first-seen order, raw_money_leak). Each pass blanks the spans
-    it consumed so a later pass cannot re-read them."""
+    it consumed so a later pass cannot re-read them. A standard span is no fact; when
+    `spans` is given it collects each one as (number, unit) for the Q55 check."""
     facts: list[Fact] = []
 
     def token(m: re.Match[str]) -> None:
@@ -268,6 +302,8 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
         number = _num(m[1])
         if not _is_standard_span(number, m[2].lower()):
             facts.append(Fact(FactKind.COUNT, number))
+        elif spans is not None:
+            spans.append((number, m[2].lower()))
 
     text = _blank(_DURATION_RE, text, duration)
 
@@ -345,12 +381,20 @@ def faithfulness_proxy(raw_answer: str, context: Iterable[Any]) -> Faithfulness:
     """Supported facts / facts in `raw_answer`. An invalid date is never
     supported, whatever the context says. A day and month with no year is
     supported by a context date with that day and month in any year; a date
-    with a year only by that exact date."""
-    facts, leak = _scan(raw_answer)
-    unique = tuple(dict.fromkeys(facts))
-    ctx = context_facts(context)
+    with a year only by that exact date. A month span ("a 6-month extension") is no
+    fact, unless a tool result carries `months`: then it must match one of those values,
+    or its number is an unsupported count (Q55)."""
+    spans: list[tuple[str, str]] = []
+    facts, leak = _scan(raw_answer, spans)
+    items = list(context)
+    known = _context_durations(items)
+    clash = tuple(dict.fromkeys(
+        Fact(FactKind.COUNT, n) for n, unit in spans if unit in known and n not in known[unit]
+    ))
+    unique = tuple(dict.fromkeys([*facts, *clash]))
+    ctx = context_facts(items)
     unsupported = tuple(
-        f for f in unique if f.value.startswith(_INVALID) or f not in ctx
+        f for f in unique if f.value.startswith(_INVALID) or f not in ctx or f in clash
     )
     return Faithfulness(Ratio(len(unique) - len(unsupported), len(unique)), unsupported, leak)
 

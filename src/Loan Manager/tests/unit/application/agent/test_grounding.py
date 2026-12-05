@@ -316,7 +316,7 @@ _DURATIONS = [
     "the next 12 months", "within 30 days", "a 3-month extension", "a 12-month loan",
     "for 2 weeks", "over 5 years", "in 1 year", "within 7 days", "after 14 days",
     "a 1-month, 6-month or 12-month term", "12 Months", "the 12-MONTH term",
-    "for 4 weeks", "in 40 years", "a 1-week grace",
+    "for 4 weeks", "in 10 years", "a 1-week grace",
 ]
 
 
@@ -378,7 +378,12 @@ def test_money_next_to_a_duration_word_is_still_a_leak(text) -> None:
 def test_a_rate_next_to_a_duration_is_still_a_rate() -> None:
     assert _kinds("12 % for 3 months") == [("rate", "12")]
     assert _kinds("3 months at 12%") == [("rate", "12")]
+    # Q55: with a `months` field in the turn the 12-month span is checked too, so the
+    # unsupported 12 is the rate and the span as a count.
     f = g.faithfulness_proxy("12% over 12 months", [{"months": 6}])
+    assert f.unsupported == (Fact(FactKind.RATE, "12"), Fact(FactKind.COUNT, "12"))
+    # With no `months` field, Q54 applies as written: only the rate is unsupported.
+    f = g.faithfulness_proxy("12% over 12 months", [{"term": 6}])
     assert f.unsupported == (Fact(FactKind.RATE, "12"),)
 
 
@@ -394,8 +399,8 @@ def test_a_date_next_to_a_duration_keeps_its_date_rule() -> None:
 
 _STANDARD_SPANS = [
     "7 days", "14 days", "30 days", "1 week", "2 weeks", "3 weeks", "4 weeks",
-    "1 month", "3 months", "6 months", "12 months", "1 year", "2 years", "10 years",
-    "99 years", "a 12-month loan", "a 3-month extension", "the next 12 months",
+    "1 month", "3 months", "6 months", "12 months", "1 year", "2 years", "5 years",
+    "10 years", "a 10-year plan", "a 12-month loan", "a 3-month extension", "the next 12 months",
 ]
 
 
@@ -410,6 +415,9 @@ _NON_STANDARD_SPANS = [
     ("5 days", "5"), ("45 days", "45"), ("12 days", "12"), ("1 day", "1"), ("8 days", "8"),
     ("5 weeks", "5"), ("a 13-month loan", "13"), ("a 2-month extension", "2"),
     ("1.5 years", "1.5"), ("2.5 years", "2.5"), ("30 months", "30"), ("0.5 weeks", "0.5"),
+    # N2: the ledger caps a period at 10 years, so only 1 to 10 whole years is standard.
+    ("11 years", "11"), ("40 years", "40"), ("99 years", "99"), ("0 years", "0"),
+    ("a 25-year loan", "25"),
 ]
 
 
@@ -417,7 +425,7 @@ _NON_STANDARD_SPANS = [
 def test_any_other_duration_is_checked_like_a_count(text, n) -> None:
     """Q54: a worked-out "5 days left" or "17 months" with no source is unsupported."""
     assert _kinds(text) == [("count", n)]
-    f = g.faithfulness_proxy(text, [{"today": "2026-09-25", "n": 99}])
+    f = g.faithfulness_proxy(text, [{"today": "2026-09-25", "n": 4242}])
     assert f.unsupported == (Fact(FactKind.COUNT, n),)
 
 
@@ -449,6 +457,104 @@ def test_a_non_standard_duration_ends_up_beside_a_count_and_a_date_as_each() -> 
     assert _kinds("from 1 July for 5 months") == [("date", "--07-01"), ("count", "5")]
     assert sorted(_kinds("5 days and 7 days")) == [("count", "5")]
     assert _kinds("Rs 5 months") == []
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("11 years", [{"term_years": 11}]),
+    ("40 years", ["will it run 40 years?"]),
+])
+def test_a_year_span_past_ten_is_supported_by_its_source(text, ctx) -> None:
+    assert g.faithfulness_proxy(text, ctx).unsupported == ()
+
+
+# --- S2: a hyphen compound after a span hides no count -------------------------------
+
+@pytest.mark.parametrize(("text", "n"), [
+    ("12 month-end reports", "12"), ("12 year-end closes", "12"),
+    ("30 day-old drafts", "30"), ("3 week-long holds", "3"), ("12 months-old loans", "12"),
+    ("a 3-month-old loan", "3"), ("2026 loans and 12 month-end reports", "12"),
+])
+def test_a_hyphen_compound_after_a_span_is_a_count_not_a_duration(text, n) -> None:
+    assert ("count", n) in _kinds(text), _kinds(text)
+    assert g.faithfulness_proxy(text, []).unsupported != ()
+
+
+@pytest.mark.parametrize("text", [
+    "a 3-month extension", "a 1-month, 6-month or 12-month term", "a 12-month-",
+    "a 12-month loan.", "the 12-month (standard) term", "12 months - then due",
+])
+def test_a_plain_span_with_a_hyphen_or_dash_around_it_is_still_a_span(text) -> None:
+    assert _kinds(text) == [], _kinds(text)
+
+
+# --- Q55: a month span must match the ledger's own `months` -------------------------
+
+def _unsupported(text, ctx):
+    return [(u.kind.value, u.value) for u in g.faithfulness_proxy(text, ctx).unsupported]
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("a 6-month extension", [{"proposal": {"months": 3}}]),
+    ("Interest for 12 months", [{"ref_id": "2026_03_007", "months": 6}]),
+    ("the next 12 months", [{"months": 3}]),
+    ("a 1-month extension", [{"rows": [{"months": 3}, {"months": 6}]}]),
+    ("a 3-month extension", [{"months": "12"}]),
+    ("a 6-month extension", [{"months": Decimal("3")}]),
+])
+def test_a_month_span_that_differs_from_the_turns_months_is_an_unsupported_count(text, ctx):
+    n = re.search(r"\d+", text)[0]
+    assert _unsupported(text, ctx) == [("count", n)]
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("a 3-month extension", [{"proposal": {"months": 3}}]),
+    ("Interest for 6 months", [{"months": 6}]),
+    ("a 3-month or 6-month extension", [{"rows": [{"months": 3}, {"months": 6}]}]),
+    ("a 3-month extension", [{"months": "3"}, {"months": 6}]),
+    ("a 3-month extension", [{"months": Decimal("3.0")}]),
+])
+def test_a_month_span_that_matches_the_turns_months_is_supported(text, ctx):
+    assert _unsupported(text, ctx) == []
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("the next 12 months", []),
+    ("the next 12 months", ["or the next 12 months?"]),
+    ("the next 12 months", [{"term": 3, "tenure_months": 3}]),
+    ("the next 12 months", [{"months": True}]),
+    ("the next 12 months", [{"months": "n/a"}]),
+    ("the next 12 months", [{"months": None}]),
+    ("the next 12 months", ["months 3"]),
+])
+def test_with_no_months_field_a_month_span_follows_q54(text, ctx):
+    assert _unsupported(text, ctx) == []
+
+
+@pytest.mark.parametrize(("text", "ctx"), [
+    ("30 days overdue", [{"months": 3, "max_days_overdue": 176}]),
+    ("due within 30 days", [{"months": 3}]),
+    ("a 1-year plan", [{"months": 3}]),
+    ("for 2 weeks", [{"months": 3}]),
+])
+def test_only_month_spans_are_checked_against_months(text, ctx):
+    """Q55: days are not checked against max_days_overdue; years and weeks are not months."""
+    assert _unsupported(text, ctx) == []
+
+
+def test_the_months_check_still_leaves_a_count_of_the_same_number_to_its_own_source():
+    ctx = [{"months": 6, "loans": 12}]
+    # a clashing span makes its number unsupported, even where a count of that number has a
+    # source (it fails closed); the count alone is fine
+    assert _unsupported("12 loans, 12 months", ctx) == [("count", "12")]
+    assert _unsupported("12 loans", ctx) == []
+    # a span that matches never adds a count, so a plain count next to it stays its own
+    assert _unsupported("6 months, 7 loans", ctx) == [("count", "7")]
+
+
+def test_a_span_clash_is_listed_once_and_scored_as_one_unsupported_fact():
+    f = g.faithfulness_proxy("12 months or a 12-month term", [{"months": 6}])
+    assert f.unsupported == (Fact(FactKind.COUNT, "12"),)
+    assert f.ratio == Ratio(0, 1)
 
 
 # --- reference ids ----------------------------------------------------------
@@ -665,7 +771,7 @@ def test_production_scores_shape_and_string_scores() -> None:
     scores = g.production_scores(
         events, [_completion("3 loans, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
     assert scores == {
-        "grounding_version": "4", "faithfulness_proxy": "0.6000", "facts_total": 5,
+        "grounding_version": "5", "faithfulness_proxy": "0.6000", "facts_total": 5,
         "facts_unsupported": 2, "unsupported_kinds": ["rate", "ref_id"],
         "raw_money_leak": False, "context_precision_proxy": None, "trace_relevancy_proxy": None,
     }
