@@ -3,10 +3,12 @@ from types import TracebackType
 from typing import Optional, Type
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
-from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
+from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK, is_lock_timeout
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import SqlAlchemyLoanMetaRepository, SqlAlchemyReportMetaRepository
@@ -48,7 +50,12 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         """
         name = self._session.get_bind().dialect.name
         if name == "sqlite":
-            self._session.connection(execution_options={SQLITE_WRITE_LOCK: True})
+            try:
+                self._session.connection(execution_options={SQLITE_WRITE_LOCK: True})
+            except OperationalError as exc:
+                if is_lock_timeout(exc):  # another writer kept the lock past the busy timeout
+                    raise LedgerBusyError from None
+                raise
         elif name == "postgresql":
             self._session.execute(select(func.pg_advisory_xact_lock(_LEDGER_WRITE_LOCK_KEY)))
 

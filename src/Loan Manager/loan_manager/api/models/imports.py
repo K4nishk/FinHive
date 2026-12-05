@@ -1,0 +1,73 @@
+"""Request and response models of the import routes (wave 3, lane W-I; R6.3 to R6.5).
+
+The preview and the commit answer with CODES, a line number and a field name. They never carry a
+cell's text, a name, a group or an amount, not even in an error: the file is client data and
+may hold anything, so the only words in a response are ours.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from loan_manager.api.models.common import PendingApproval
+from loan_manager.application.interfaces.spreadsheet import ImportMessage, ImportMessageCode
+
+# A file of thousands of bad rows must not make a response of thousands of lines: the counts
+# are exact, the lists show the first rows only (`*_truncated` says so).
+MAX_ITEMS = 200
+
+
+class ImportItem(BaseModel):
+    """One thing about one row (or the whole file): what, where, in which field."""
+
+    code: ImportMessageCode
+    line: int | None = Field(default=None, description="The line in the file (the header is 1)")
+    field: str | None = Field(default=None, description="One of our field names, never a header")
+
+
+def to_items(messages: list[ImportMessage]) -> list[ImportItem]:
+    return [ImportItem(code=m.code, line=m.line, field=m.field) for m in messages[:MAX_ITEMS]]
+
+
+class ImportPreview(BaseModel):
+    """What the file would do. Nothing has been written."""
+
+    total_new: int = Field(description="Rows that add a loan; applied at once on commit")
+    total_replace: int = Field(
+        description="Rows that name a loan that exists; on commit they wait for the owner"
+    )
+    replace_sample: list[str] = Field(description="Up to 10 reference ids the file would replace")
+    total_invalid: int = Field(
+        description="Rows that will be skipped, with the reason in `problems`"
+    )
+    problems: list[ImportItem]
+    problems_truncated: bool
+    notes: list[ImportItem]
+    columns_read: list[str] = Field(description="Our field names the file's columns were read as")
+    ignored_columns: int = Field(description="How many columns were not recognised")
+
+
+class ImportCreated(BaseModel):
+    import_id: str = Field(description="Hand it to `/commit` or `DELETE`; valid for `expires_in`")
+    expires_in: int = Field(description="Seconds the preview waits in memory before it is dropped")
+    preview: ImportPreview
+
+
+class ImportCommitApplied(BaseModel):
+    """The import is done: every row that passed was added."""
+
+    inserted: int
+    queued: int = 0
+    skipped: int
+    skipped_items: list[ImportItem]
+    skipped_truncated: bool
+
+
+class ImportCommitAccepted(PendingApproval):
+    """The new rows were added; the rows that replace a loan wait in the approval queue."""
+
+    inserted: int
+    queued: int
+    skipped: int
+    skipped_items: list[ImportItem]
+    skipped_truncated: bool

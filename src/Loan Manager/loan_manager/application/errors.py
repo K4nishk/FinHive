@@ -18,3 +18,13 @@ class StaleVersionError(Exception):
     def __init__(self, current_version: int) -> None:
         super().__init__("That record was changed by someone else. Reload and try again.")
         self.current_version = current_version
+
+
+class LedgerBusyError(Exception):
+    """Another writer holds the ledger's write lock and did not let go in time (wave 3, W-I fix
+    cycle, S5). Nothing was written; the caller may try again. Raised by
+    `IUnitOfWork.lock_for_write`; the API answers 503 `ledger_busy` with `Retry-After`. It
+    carries no data and a fixed sentence (rule 9), never the database's own message."""
+
+    def __init__(self) -> None:
+        super().__init__("The ledger is busy with another change. Try again in a moment.")

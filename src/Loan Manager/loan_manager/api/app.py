@@ -43,6 +43,7 @@ from loan_manager.api.errors import (
     install_error_handlers,
     problem_response,
 )
+from loan_manager.api.import_store import ImportStore
 from loan_manager.api.ledger_revision import current_ledger_revision
 from loan_manager.api.lifecycle import StartupError, start_runtime, stop_runtime
 from loan_manager.api.middleware import ApiPlatformMiddleware
@@ -56,6 +57,7 @@ from loan_manager.api.models.common import (
 from loan_manager.api.paging import CursorCodec, RequestCursors
 from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import calculations as calculations_routes
+from loan_manager.api.routers import imports as imports_routes
 from loan_manager.api.routers import loans as loans_routes
 from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
@@ -182,6 +184,7 @@ def service_routers() -> tuple[APIRouter, ...]:
     rule: no dynamic imports)."""
     return (
         loans_routes.router,
+        imports_routes.router,
         lookups_routes.router,
         calculations_routes.router,
         reports_routes.router,
@@ -230,6 +233,7 @@ def create_app(
     app.state.metrics = metrics
     app.state.recovery_pending = False
     app.state.cursor_codec = CursorCodec(cursor_key)
+    app.state.import_store = ImportStore()  # previews waiting for a commit: memory only (W-I)
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)
     app.include_router(identity_router)
