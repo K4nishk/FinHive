@@ -66,6 +66,13 @@ def _begin_before_first_savepoint(connection, name) -> None:
         connection.exec_driver_sql("BEGIN")
 
 
+def is_lock_timeout(exc: BaseException) -> bool:
+    """True for SQLite's "database is locked": another connection held the write lock for
+    longer than the engine's busy timeout. Reads the DBAPI message only to classify it; the
+    text is never shown or logged (it can carry bound values on other errors)."""
+    return "database is locked" in str(getattr(exc, "orig", exc)).lower()
+
+
 # A session that needs the database's write lock for its whole transaction
 # (the spend ledger, #85) asks for it with this execution option.
 SQLITE_WRITE_LOCK = "finhive_sqlite_write_lock"

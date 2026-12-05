@@ -177,7 +177,7 @@ def test_desktop_export_writes_the_returned_bytes_to_the_export_dir(uow_factory,
     )
     settings_tab.SettingsTab._on_export(fake, "csv")
     files = list(settings_tab.EXPORT_DIR.glob("loans_export_*.csv"))
-    assert len(files) == 1 and files[0].read_text().startswith("reference_id")
+    assert len(files) == 1 and files[0].read_text().startswith('"reference_id",')  # every field is quoted (Q58)
     assert shown
 
 

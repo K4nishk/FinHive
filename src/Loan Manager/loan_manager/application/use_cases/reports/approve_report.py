@@ -8,6 +8,7 @@ from loan_manager.application.dtos.report_dto import ApprovalResultDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+from loan_manager.application.use_cases.loans.delete_loan import hold_reference_id
 from loan_manager.domain.entities.report import ReportRecord
 from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.events.report_events import ReportApproved
@@ -136,7 +137,9 @@ class ApproveReport:
             # UPDATE alone, and cycle 1's own `report_ref_ids` emptiness
             # already keeps CREATE out of it.
             inactive_update: set[str] = set()
-            if report.report_mode == CalculationMode.UPDATE:
+            # REPLACE (an import row that replaces a loan, W-I) is refused the same way: an
+            # archived loan is never brought back by an approval.
+            if report.report_mode in (CalculationMode.UPDATE, CalculationMode.REPLACE):
                 inactive_update = {
                     ref_id for ref_id, loan in loans_by_ref_id.items() if not loan.is_active
                 }
@@ -191,7 +194,7 @@ class ApproveReport:
                     if rec.reference_id in deleted:
                         continue  # Skip missing loans
                     loan = uow.loans.get_by_reference_id(rec.reference_id)
-                    if loan:
+                    if loan and loan.is_active:  # an archived loan is not archived twice
                         uow.history.archive(loan, rec.paidoff_date)
                         uow.loans.set_inactive(rec.reference_id)
             elif report.report_mode == CalculationMode.UPDATE:
@@ -230,6 +233,40 @@ class ApproveReport:
                     loan.amount = Money(rec.amount)
                     loan.updated_at = datetime.now()
                     uow.loans.update(loan)
+            elif report.report_mode == CalculationMode.DELETE:
+                # Bulk delete (Q33, wave 3 lane W-L): remove every loan the report names.
+                # A loan already gone is in `deleted`: the owner was warned above (or forced),
+                # and there is nothing left to remove. The snapshot stays in `report_records`
+                # (the report is Approved, not erased). The month's reference-id counter is
+                # held at or above each deleted id, so an id is never minted again (R4.1).
+                for rec in report.records:
+                    if rec.reference_id in deleted:
+                        continue
+                    uow.loans.delete(rec.reference_id)
+                    hold_reference_id(uow, rec.reference_id)
+            elif report.report_mode == CalculationMode.REPLACE:
+                # An import row that replaces a loan (R6.4, wave 3 lane W-I): the record holds the
+                # PROPOSED row (names, groups, amount, dates), the loan is overwritten with it
+                # now, as the desktop's import overwrite does, and its status is worked out from
+                # the new dates. A loan already gone is in `deleted`: the owner was warned (or
+                # forced) and it is NOT created again, so a deleted id never comes back (Q51). An
+                # archived loan was refused above, `force` or not.
+                today = self._clock.today()
+                for rec in report.records:
+                    if rec.reference_id in deleted:
+                        continue
+                    loan = loans_by_ref_id[rec.reference_id]
+                    loan.borrower_name = rec.borrower_name
+                    loan.borrower_group = rec.borrower_group or ""
+                    loan.depositor_name = rec.depositor_name
+                    loan.depositor_group = rec.depositor_group
+                    loan.amount = Money(rec.amount)
+                    loan.giving_date = rec.giving_date
+                    loan.due_date = rec.due_date
+                    loan.due_period = None
+                    loan.status = StatusEngine.compute(rec.giving_date, rec.due_date, today)
+                    loan.updated_at = datetime.now()
+                    uow.loans.replace(rec.reference_id, loan)
             else:
                 # Normal reports: bulk update dates, then recompute status
                 # against the post-extension dates so an approval doesn't

@@ -75,3 +75,27 @@ def compare_and_swap(
             )
         ).scalar_one_or_none()
         raise StaleVersionError(ROW_GONE if fresh is None else fresh) from None
+
+
+def compare_and_delete(session: Session, model: Any, expected_version: int) -> None:
+    """Delete the loaded `model` and flush, only when its stored version equals
+    `expected_version`; else raise `StaleVersionError(current)`. The same two checks as
+    `compare_and_swap`: the loaded version first, then the DELETE itself, which the mapper
+    guards with `WHERE row_version = <loaded>`. A refused delete rolls the session back."""
+    current = getattr(model, VERSION_COLUMN)
+    if current != expected_version:
+        raise StaleVersionError(current)
+    key = inspect(model).identity
+    entity = type(model)
+    session.delete(model)
+    try:
+        session.flush()
+    except StaleDataError:
+        session.rollback()
+        columns = inspect(entity).primary_key
+        fresh = session.execute(
+            select(getattr(entity, VERSION_COLUMN)).where(
+                *(col == value for col, value in zip(columns, key or (), strict=True))
+            )
+        ).scalar_one_or_none()
+        raise StaleVersionError(ROW_GONE if fresh is None else fresh) from None

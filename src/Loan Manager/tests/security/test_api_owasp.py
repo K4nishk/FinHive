@@ -161,7 +161,8 @@ def _identity_neutral_violations(stack, *routers) -> list[str]:
         spoofed = client.get(
             route.path_format, params=params, headers={**stack.auth(Role.VIEWER), **headers}
         )
-        if (base.status_code, base.json()) != (spoofed.status_code, spoofed.json()):
+        # The bytes, not `.json()`: the export (W-I) answers a CSV file, not JSON.
+        if (base.status_code, base.content) != (spoofed.status_code, spoofed.content):
             problems.append(f"GET {route.path_format}: the answer changes with spoofed identity")
     return problems
 
@@ -371,7 +372,13 @@ def _bad_tokens(stack) -> dict[str, dict[str, str]]:
     }
 
 
-def test_every_protected_route_refuses_a_missing_malformed_expired_or_wrong_audience_token(stack):
+def test_every_protected_route_refuses_a_missing_malformed_expired_or_wrong_audience_token(
+    stack, monkeypatch
+):
+    # 13 bad tokens times every write route passes the per-client body-request limit (120 a
+    # minute, counted across routes) once wave 3 stacks its write lanes, and a 429 would hide
+    # the 401 this test is about. The limit has its own burst test (API4), so lift it here.
+    monkeypatch.setattr("loan_manager.api.middleware.MAX_BODY_REQUESTS", 10_000)
     client = stack.client(*g.extra_routers_from_package())
     routes = _protected_routes(client.app)
     assert ("GET", "/api/me") in routes
@@ -562,14 +569,36 @@ def limit_violations(stack, *routers) -> list[str]:
 
 
 def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
-    """API4. Every route that takes a body is listed below. This really sends each one an
-    oversized body and a burst, and fails until the app answers 413 and 429. Declaring two
-    constants is not a limit, so the check does not look for constants."""
-    # The body routes so far: the name and group filters go in a body, never a URL (Q36), and
-    # the thumbs note is a body, never a URL (AF4, wave 3 lane W-F: it is NPI).
-    assert g.body_routes(_real_app(stack)) == [
+    """API4. Every route that takes a body, an upload or changes state is listed below. This
+    really sends each one an oversized body and a burst, and fails until the app answers 413
+    and 429. Declaring two constants is not a limit, so the check does not look for
+    constants."""
+    # The name and group filters go in a body, never a URL (Q36). Wave 3: W-C adds the
+    # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
+    # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
+    # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
+    # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
+    # Every one was sent the 8 MB body and the burst.
+    assert sorted(g.body_routes(_real_app(stack))) == [
+        "DELETE /api/imports/{import_id}",
+        "DELETE /api/loans/{reference_id}",
+        "PATCH /api/loans/{reference_id}",
+        "PATCH /api/reports/{report_id}/records/{record_id}",
+        "POST /api/admin/statuses/recompute",
         "POST /api/agent/turns/{turn_id}/feedback",
+        "POST /api/approvals/{report_id}/approve",
+        "POST /api/approvals/{report_id}/reject",
+        "POST /api/approvals/{report_id}/revert",
+        "POST /api/calculations",
+        "POST /api/imports",
+        "POST /api/imports/{import_id}/commit",
+        "POST /api/loans",
+        "POST /api/loans/bulk-delete",
+        "POST /api/loans/extend",
         "POST /api/loans/search",
+        "POST /api/loans/{reference_id}/paid-off",
+        "POST /api/reports",
+        "PUT /api/me/preferences",
     ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 
@@ -587,7 +616,10 @@ def test_the_limit_guard_flags_a_post_route_without_limits(stack, monkeypatch):
         def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
             return {}
 
-    assert g.body_routes(stack.client(_probe(build)).app) == [f"POST {PROBE}/upload"]
+    assert g.body_routes(stack.client(_probe(build)).app) == [
+        "POST /api/admin/statuses/recompute",
+        f"POST {PROBE}/upload",
+    ]
     found = "\n".join(limit_violations(stack, _probe(build)))
     assert "an 8 MB body got" in found and "never met a 429" in found
 

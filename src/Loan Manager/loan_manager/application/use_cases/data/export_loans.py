@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import tempfile
 from datetime import datetime
-from pathlib import Path
 from typing import Callable
 
 from loan_manager.application.interfaces.spreadsheet import ExportFile
@@ -25,13 +23,11 @@ class ExportLoans:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         xlsx = format == "xlsx"
         name = f"loans_export_{timestamp}.{'xlsx' if xlsx else 'csv'}"
-        # The writers take a path, so the file is built in a scratch folder
-        # and read back; nothing is left on disk.
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / name
-            if xlsx:
-                self._export_service.write_loans_xlsx(loans, str(path))
-            else:
-                self._export_service.write_loans(loans, str(path))
-            data = path.read_bytes()
+        # Built in memory by the one writer that guards every cell (CWE-1236); the desktop and
+        # the API both come through here, so neither can skip the guard.
+        data = (
+            self._export_service.loans_xlsx(loans)
+            if xlsx
+            else self._export_service.loans_csv(loans)
+        )
         return ExportFile(name, XLSX_TYPE if xlsx else CSV_TYPE, data)

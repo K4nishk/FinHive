@@ -40,3 +40,7 @@ class ImportResultDTO(BaseModel):
     error_items: list[ImportMessage] = Field(default_factory=list)
     # True when a failed save undid the whole import, so nothing was written.
     rolled_back: bool = False
+    # The API's import (W-I, R6.4): rows that replace a loan are not applied. They wait in ONE
+    # REPLACE report for the owner: `queued` rows, in the report `report_id`.
+    queued: int = 0
+    report_id: Optional[str] = None

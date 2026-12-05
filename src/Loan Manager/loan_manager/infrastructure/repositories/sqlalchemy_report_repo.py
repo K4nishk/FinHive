@@ -3,10 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from loan_manager.domain.entities.report import Report, ReportRecord
-from loan_manager.domain.repositories.report_repository import IReportRepository
+from loan_manager.domain.repositories.report_repository import (
+    DuplicateReportIdError,
+    IReportRepository,
+)
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
@@ -144,15 +148,14 @@ class SqlAlchemyReportRepository(IReportRepository):
         return [report_model_to_entity(m) for m in models]
 
     def get_page_by_status(
-        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+        self, status: ReportStatus | None, limit: int, after: tuple[datetime, int] | None = None
     ) -> list[Report]:
-        """One page of reports in `status`, newest first. Two queries however many rows
-        (reports, then one `IN` query for their records), never one per report."""
-        query = (
-            self._session.query(ReportModel)
-            .options(selectinload(ReportModel.records))
-            .filter(ReportModel.status == status.value)
-        )
+        """One page of reports in `status` (every status when None), newest first. Two queries
+        however many rows (reports, then one `IN` query for their records), never one per
+        report."""
+        query = self._session.query(ReportModel).options(selectinload(ReportModel.records))
+        if status is not None:
+            query = query.filter(ReportModel.status == status.value)
         if after is not None:
             when, row_id = after
             query = query.filter(
@@ -187,8 +190,28 @@ class SqlAlchemyReportRepository(IReportRepository):
             model.records.append(report_record_to_model(record))
 
         self._session.add(model)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            if not self._is_report_id_clash(exc):
+                raise
+            raise DuplicateReportIdError(str(report.report_id)) from None
         return report_model_to_entity(model)
+
+    @staticmethod
+    def _is_report_id_clash(exc: IntegrityError) -> bool:
+        """True only for a UNIQUE violation on `reports.report_id` (the driver's error code
+        decides the kind; the text only names the column)."""
+        orig = exc.orig
+        text = str(orig).lower()
+        state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if isinstance(state, str) and not state.startswith("SQLITE"):
+            return state == "23505" and "report_id" in text
+        name = getattr(orig, "sqlite_errorname", None)
+        unique = (
+            name == "SQLITE_CONSTRAINT_UNIQUE" if name else text.startswith("unique constraint")
+        )
+        return unique and "reports.report_id" in text
 
     def mark_approved(self, report_id: str) -> None:
         # Through the guard like every other bulk update, though ReportModel
@@ -208,15 +231,14 @@ class SqlAlchemyReportRepository(IReportRepository):
     def mark_declined(self, report_id: str) -> None:
         model = (
             self._session.query(ReportModel)
-            .options(joinedload(ReportModel.records))
             .filter(ReportModel.report_id == report_id)
             .first()
         )
         if model:
             model.status = ReportStatus.DECLINED.value
             model.updated_at = datetime.now()
-            # Records cascade deleted via relationship config
-            model.records.clear()
+            # Wave 3 (W-C, R2 debt): the records stay, so a declined report can still be read.
+            # They never reach a loan: ApproveReport refuses a report that is not Pending.
             self._session.flush()
 
     def mark_reverted(self, report_id: str) -> None:
