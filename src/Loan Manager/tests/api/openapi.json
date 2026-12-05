@@ -736,6 +736,105 @@
         }
       }
     },
+    "/api/loans/export": {
+      "get": {
+        "tags": [
+          "loans"
+        ],
+        "summary": "Export Loans",
+        "description": "Every active loan as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a\nviewer too, as every role may read. A text cell that starts with `=`, `+`, `-`, `@`, a tab or\na carriage return gets a leading `'`, so a spreadsheet never runs it as a formula (CWE-1236).\nThe same writer serves the desktop's export.",
+        "operationId": "export_loans_api_loans_export_get",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "xlsx"
+              ],
+              "type": "string",
+              "default": "csv",
+              "title": "Format"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A file of the active loans, as an attachment",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment; filename=\"loans_export_<time>.<csv|xlsx>\""
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to this organisation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans/bulk-delete": {
       "post": {
         "tags": [
@@ -1457,6 +1556,349 @@
           },
           "409": {
             "description": "The loan changed since it was read, or is archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/imports": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Upload Import",
+        "description": "Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.\nA row that names a loan that exists will wait for the owner; a row naming a deleted loan's\nid, or an archived loan, is refused. Every message is a code, a line and a field.",
+        "operationId": "upload_import_api_imports_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The preview; `Location` is the import's URL. Nothing has been written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportCreated"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "/api/imports/{id}"
+              }
+            }
+          },
+          "422": {
+            "description": "No usable `file` part, or the file cannot be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot import (a viewer cannot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is over 5 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not multipart/form-data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many previews are waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "A .csv or .xlsx file, up to 5 MiB"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/imports/{import_id}/commit": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Commit Import",
+        "description": "Apply what the preview showed (R6.4, R6.6). New rows are added at once; rows that replace\na loan are queued for the owner, together, in one report (202). The whole import is one\ntransaction: if the loan book no longer matches the preview, or a row cannot be saved, nothing\nis written (409). A preview commits once.",
+        "operationId": "commit_import_api_imports__import_id__commit_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_\\-]+$",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportCommitApplied"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file can no longer be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot import (a viewer cannot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such preview: it is not yours, or it has expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "New rows were added; the rows that replace a loan wait for the owner. `Location` is the approval's URL",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "/api/approvals/{id}"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportCommitAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The loan book changed since the preview: nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A row could not be saved: nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/imports/{import_id}": {
+      "delete": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Delete Import",
+        "description": "Throw a preview away (R6.5). Its file leaves memory at once.",
+        "operationId": "delete_import_api_imports__import_id__delete",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_\\-]+$",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot import (a viewer cannot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such preview: it is not yours, or it has expired",
             "content": {
               "application/json": {
                 "schema": {
@@ -3490,7 +3932,8 @@
           "Paidoff",
           "Create",
           "Update",
-          "Delete"
+          "Delete",
+          "Replace"
         ],
         "title": "CalculationMode"
       },
@@ -3930,6 +4373,256 @@
           "version"
         ],
         "title": "HealthResponse"
+      },
+      "ImportCommitAccepted": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "status": {
+            "type": "string",
+            "const": "pending",
+            "title": "Status",
+            "default": "pending"
+          },
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "skipped_items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "type": "array",
+            "title": "Skipped Items"
+          },
+          "skipped_truncated": {
+            "type": "boolean",
+            "title": "Skipped Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "inserted",
+          "queued",
+          "skipped",
+          "skipped_items",
+          "skipped_truncated"
+        ],
+        "title": "ImportCommitAccepted",
+        "description": "The new rows were added; the rows that replace a loan wait in the approval queue."
+      },
+      "ImportCommitApplied": {
+        "properties": {
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "default": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "skipped_items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "type": "array",
+            "title": "Skipped Items"
+          },
+          "skipped_truncated": {
+            "type": "boolean",
+            "title": "Skipped Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inserted",
+          "skipped",
+          "skipped_items",
+          "skipped_truncated"
+        ],
+        "title": "ImportCommitApplied",
+        "description": "The import is done: every row that passed was added."
+      },
+      "ImportCreated": {
+        "properties": {
+          "import_id": {
+            "type": "string",
+            "title": "Import Id",
+            "description": "Hand it to `/commit` or `DELETE`; valid for `expires_in`"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "Seconds the preview waits in memory before it is dropped"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ImportPreview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "expires_in",
+          "preview"
+        ],
+        "title": "ImportCreated"
+      },
+      "ImportItem": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ImportMessageCode"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line",
+            "description": "The line in the file (the header is 1)"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "One of our field names, never a header"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "ImportItem",
+        "description": "One thing about one row (or the whole file): what, where, in which field."
+      },
+      "ImportMessageCode": {
+        "type": "string",
+        "enum": [
+          "file_encoding",
+          "file_empty",
+          "header_looks_like_data",
+          "header_unrecognised",
+          "header_duplicate",
+          "header_missing_required",
+          "dates_mixed_order",
+          "file_unreadable",
+          "file_too_large",
+          "file_too_many_rows",
+          "row_save_failed",
+          "ledger_changed",
+          "row_extra_cells",
+          "required_blank",
+          "amount_not_number",
+          "amount_negative",
+          "amount_has_paise",
+          "date_unreadable",
+          "reference_id_repeated",
+          "reference_id_retired",
+          "loan_not_active",
+          "value_out_of_range",
+          "giving_date_blank",
+          "legacy_reference_id",
+          "dates_read_month_first",
+          "dates_ambiguous_day_first"
+        ],
+        "title": "ImportMessageCode"
+      },
+      "ImportPreview": {
+        "properties": {
+          "total_new": {
+            "type": "integer",
+            "title": "Total New",
+            "description": "Rows that add a loan; applied at once on commit"
+          },
+          "total_replace": {
+            "type": "integer",
+            "title": "Total Replace",
+            "description": "Rows that name a loan that exists; on commit they wait for the owner"
+          },
+          "replace_sample": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Replace Sample",
+            "description": "Up to 10 reference ids the file would replace"
+          },
+          "total_invalid": {
+            "type": "integer",
+            "title": "Total Invalid",
+            "description": "Rows that will be skipped, with the reason in `problems`"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "problems_truncated": {
+            "type": "boolean",
+            "title": "Problems Truncated"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "columns_read": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns Read",
+            "description": "Our field names the file's columns were read as"
+          },
+          "ignored_columns": {
+            "type": "integer",
+            "title": "Ignored Columns",
+            "description": "How many columns were not recognised"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_new",
+          "total_replace",
+          "replace_sample",
+          "total_invalid",
+          "problems",
+          "problems_truncated",
+          "notes",
+          "columns_read",
+          "ignored_columns"
+        ],
+        "title": "ImportPreview",
+        "description": "What the file would do. Nothing has been written."
       },
       "LoanCreateRequest": {
         "properties": {

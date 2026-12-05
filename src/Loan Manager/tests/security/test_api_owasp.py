@@ -161,7 +161,8 @@ def _identity_neutral_violations(stack, *routers) -> list[str]:
         spoofed = client.get(
             route.path_format, params=params, headers={**stack.auth(Role.VIEWER), **headers}
         )
-        if (base.status_code, base.json()) != (spoofed.status_code, spoofed.json()):
+        # The bytes, not `.json()`: the export (W-I) answers a CSV file, not JSON.
+        if (base.status_code, base.content) != (spoofed.status_code, spoofed.content):
             problems.append(f"GET {route.path_format}: the answer changes with spoofed identity")
     return problems
 
@@ -576,9 +577,10 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # The name and group filters go in a body, never a URL (Q36). Wave 3: W-C adds the
     # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
     # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
-    # owner's three approval actions; W-L adds the loan writes. Every one was sent the 8 MB
-    # body and the burst.
+    # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
+    # commit and its discard. Every one was sent the 8 MB body and the burst.
     assert sorted(g.body_routes(_real_app(stack))) == [
+        "DELETE /api/imports/{import_id}",
         "DELETE /api/loans/{reference_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
@@ -587,6 +589,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/approvals/{report_id}/reject",
         "POST /api/approvals/{report_id}/revert",
         "POST /api/calculations",
+        "POST /api/imports",
+        "POST /api/imports/{import_id}/commit",
         "POST /api/loans",
         "POST /api/loans/bulk-delete",
         "POST /api/loans/extend",

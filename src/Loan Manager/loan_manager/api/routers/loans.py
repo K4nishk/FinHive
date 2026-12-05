@@ -18,6 +18,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
+from fastapi.responses import StreamingResponse
 
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for, require_if_match
 from loan_manager.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
@@ -56,6 +57,7 @@ from loan_manager.application.dtos.loan_read_dto import (
     SortField,
 )
 from loan_manager.application.loan_errors import LoanWriteRefused
+from loan_manager.application.use_cases.data.export_loans import CSV_TYPE, XLSX_TYPE, ExportLoans
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
 from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
@@ -81,6 +83,7 @@ _LIST_ERRORS = {
     400: {"model": Problem, "description": "The cursor is not valid for this request"},
 }
 _NOT_FOUND = {404: {"model": Problem, "description": "No loan with this reference id"}}
+_FILE = {"type": "string", "format": "binary"}
 
 # Q50 (accepted 2026-12-04): DELETE and bulk delete refuse an archived (paid-off) loan, 409
 # `loan_not_active`, as every other write does. The desktop's own delete is a different call and
@@ -230,9 +233,47 @@ def loan_facets(
     return FacetsResponse(**dto.model_dump())
 
 
+# ---- the export, then the writes: the fixed paths, declared before `/{reference_id}` ---------
+
+
+@router.get(
+    "/export",
+    response_class=StreamingResponse,
+    responses={
+        **_ERRORS,
+        200: {
+            "description": "A file of the active loans, as an attachment",
+            "content": {CSV_TYPE: {"schema": _FILE}, XLSX_TYPE: {"schema": _FILE}},
+            "headers": {
+                "Content-Disposition": {
+                    "schema": {"type": "string"},
+                    "description": 'attachment; filename="loans_export_<time>.<csv|xlsx>"',
+                }
+            },
+        },
+    },
+)
+def export_loans(
+    principal: PrincipalDep,
+    container: ContainerDep,
+    file_format: Annotated[Literal["csv", "xlsx"], Query(alias="format")] = "csv",
+) -> StreamingResponse:
+    """Every active loan as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a
+    viewer too, as every role may read. A text cell that starts with `=`, `+`, `-`, `@`, a tab or
+    a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula (CWE-1236).
+    The same writer serves the desktop's export."""
+    exported = ExportLoans(container.get_uow).execute(file_format)
+    return StreamingResponse(
+        iter([exported.data]),
+        media_type=exported.content_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{exported.file_name}"',
+            "Content-Length": str(len(exported.data)),
+        },
+    )
+
+
 # ---- writes: the fixed paths, declared before `/{reference_id}` -------------------------------
-# Lane W-I: add `GET /api/loans/export` in THIS block, above `/{reference_id}`: the read route
-# below would otherwise take "export" as a reference id.
 
 _WRITE_ERRORS = {**_ERRORS, **WRITE_ERRORS}
 _REFUSED = {

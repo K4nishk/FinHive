@@ -24,6 +24,7 @@ from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 TODAY = date(2026, 1, 20)
@@ -125,23 +126,41 @@ def test_the_loser_of_a_race_moves_the_month_counter_past_its_final_id(two_write
     assert third.reference_id == "2026_01_003"
 
 
-def test_an_import_row_that_turns_new_to_taken_never_replaces_the_taker(two_writers):
-    """The row named `2026_01_001` was new when the import read the ledger.
-    Another writer then commits a loan under that id. The import must fail
-    whole and leave that loan alone: only an owner-approved overwrite of a
-    loan that existed at the read may replace one."""
+def _blocked_rival(factory):
+    """A rival that tries to create a loan, and what became of it. The import commit holds the
+    write lock from its first read to its commit (wave 3, W-I), so a rival cannot commit in that
+    window at all: it is refused (`database is locked`), never let in to take an id."""
+    outcome: list[str] = []
+
+    def rival() -> None:
+        try:
+            _create(factory).execute(_dto("taker", 111))
+            outcome.append("committed")
+        except OperationalError:
+            outcome.append("blocked")
+
+    return rival, outcome
+
+
+def test_an_import_commit_holds_the_ledger_so_no_rival_takes_an_id_in_its_window(two_writers):
+    """The row named `2026_01_001` was new when the import read the ledger. A rival writer tries
+    to commit a loan under that id right then. The lock turns it away, so the import's loan is
+    the one that holds the id and nothing is replaced; the rival's next try gets the next id."""
     factory_a, factory_b = two_writers
-    taker = lambda: _create(factory_b).execute(_dto("taker", 111))  # noqa: E731
+    rival, outcome = _blocked_rival(factory_b)
     importer = ImportLoans(
-        _after_first_read(factory_a, taker), CsvImportService(), clock=FixedClock(TODAY)
+        _after_first_read(factory_a, rival), CsvImportService(), clock=FixedClock(TODAY)
     )
     result = importer.commit(SpreadsheetSource(
         "in.csv", b"borrower_name,amount,reference_id\nimported,222,2026_01_001\n",
     ))
 
-    assert _ledger(factory_a) == {"2026_01_001": ("taker", 111)}
-    assert result.rolled_back is True
-    assert (result.inserted, result.updated) == (0, 0)
+    assert outcome == ["blocked"]
+    assert (result.inserted, result.updated, result.rolled_back) == (1, 0, False)
+    assert _ledger(factory_a) == {"2026_01_001": ("imported", 222)}
+    _create(factory_b).execute(_dto("taker", 111))
+    assert _ledger(factory_a)["2026_01_001"] == ("imported", 222)
+    assert len(_ledger(factory_a)) == 2
 
 
 def test_an_approved_overwrite_replaces_exactly_the_named_loan(two_writers):
@@ -211,25 +230,28 @@ def test_a_loan_created_after_the_preview_is_never_replaced_by_the_commit(two_wr
     assert "preview" in result.errors[0]
 
 
-def test_a_clash_inside_one_multi_row_commit_undoes_every_row(two_writers):
-    """Row 2's id was free for the preview. Another writer takes it after the
-    commit's first read. Row 2 then finds a loan it was never approved to
-    replace, and row 1, already written, is undone with it."""
+def test_a_multi_row_commit_is_not_interrupted_by_a_rival_writer(two_writers):
+    """Row 2's id was free for the preview. A rival tries to take it after the commit's first
+    read; the lock refuses the rival, so both rows land. (A clash that slips in BEFORE the
+    commit starts is `test_a_loan_created_after_the_preview_is_never_replaced_by_the_commit`.)"""
     factory_a, factory_b = two_writers
     source = SpreadsheetSource(
         "in.csv", _HEAD + b"row1,555,2026_01_005\nimported,222,2026_01_001\n"
     )
     preview = _import_uc(factory_a).preview(source)
     assert preview.overwrite_ids == {}
-    taker = lambda: _create(factory_b).execute(_dto("taker", 111))  # noqa: E731
+    rival, outcome = _blocked_rival(factory_b)
 
-    result = _import_uc(_after_first_read(factory_a, taker)).commit(
+    result = _import_uc(_after_first_read(factory_a, rival)).commit(
         source, approved_overwrites=preview.overwrite_ids
     )
 
-    assert _ledger(factory_a) == {"2026_01_001": ("taker", 111)}
-    assert result.rolled_back is True
-    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+    assert outcome == ["blocked"]
+    assert result.rolled_back is False and result.inserted == 2
+    assert _ledger(factory_a) == {
+        "2026_01_005": ("row1", 555),
+        "2026_01_001": ("imported", 222),
+    }
 
 
 def _seed_two(factory):

@@ -21,10 +21,11 @@ from loan_manager.domain.value_objects.status import CalculationMode, ReportStat
 # than silently falling into this bucket (ORCHESTRATOR RULING).
 _EXTEND_MODES = (CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH)
 
-# UPDATE (an agent field edit) and DELETE (a bulk delete, wave 3) are refused for every report,
-# by design: no before-values are stored for an edit, and a deleted loan row is not put back
-# (`report_records` holds names, amount and dates, but not the status, `created_at` or id).
-_NEVER_UNDONE_MODES = (CalculationMode.UPDATE, CalculationMode.DELETE)
+# UPDATE (an agent field edit), DELETE (a bulk delete) and REPLACE (an import row that replaced a
+# loan, W-I) are refused for every report, by design: no before-values are stored for an edit or
+# a replacement, and a deleted loan row is not put back (`report_records` holds names, amount and
+# dates, but not the status, `created_at` or id).
+_NEVER_UNDONE_MODES = (CalculationMode.UPDATE, CalculationMode.DELETE, CalculationMode.REPLACE)
 
 
 class UndoApprovedReport:

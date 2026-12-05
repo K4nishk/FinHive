@@ -47,64 +47,76 @@ class GenerateReport:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _write(self, build: Callable[[IUnitOfWork], GenerateReportDTO], attempt: int) -> ReportDTO:
+        with self._uow_factory() as uow:
+            lock_for_write(uow)
+            result = self.stage(uow, build(uow), attempt)
+            uow.commit()
+
+        self.announce(result)
+        return result
+
+    def announce(self, result: ReportDTO) -> None:
+        """Publish `ReportGenerated`: only after the unit of work that staged it has committed."""
+        self._event_bus.publish(ReportGenerated(report_id=result.report_id))
+
+    def stage(self, uow: IUnitOfWork, dto: GenerateReportDTO, attempt: int = 0) -> ReportDTO:
+        """Write the report on an ALREADY-OPEN unit of work: mint its id, save it and move the
+        counter. It does not commit and does not publish (call `announce` after the commit), so
+        a caller that writes other rows in the same transaction (the import commit, which adds
+        new loans and queues the replacements together) stays atomic. The caller holds the
+        write lock; `attempt` walks past an id a rival took on a store with no such lock."""
         now = datetime.now()
         date_str = now.strftime("%Y%m%d")
 
-        with self._uow_factory() as uow:
-            lock_for_write(uow)
-            dto = build(uow)
-            last_order = uow.report_meta.get_last_order(date_str)
-            # `attempt` walks past an id a rival took when this store's counter lags it.
-            new_order = (1 if last_order is None else last_order + 1) + attempt
-            report_id = ReportId.build(date_str, new_order)
+        last_order = uow.report_meta.get_last_order(date_str)
+        # `attempt` walks past an id a rival took when this store's counter lags it.
+        new_order = (1 if last_order is None else last_order + 1) + attempt
+        report_id = ReportId.build(date_str, new_order)
 
-            records = [
-                ReportRecord(
-                    id=None,
-                    report_id=str(report_id),
-                    reference_id=rec.reference_id,
-                    borrower_name=rec.borrower_name,
-                    depositor_name=rec.depositor_name,
-                    depositor_group=rec.depositor_group,
-                    amount=rec.amount,
-                    giving_date=rec.giving_date,
-                    due_date=rec.due_date,
-                    extension_period=rec.extension_period,
-                    extension_period_unit=rec.extension_period_unit,
-                    interest_rate=rec.interest_rate,
-                    commission_rate=rec.commission_rate,
-                    tds_flag=rec.tds_flag,
-                    interest_amount=rec.interest_amount,
-                    commission_amount=rec.commission_amount,
-                    tds_amount=rec.tds_amount,
-                    chq_amount=rec.chq_amount,
-                    post_extension_giving_date=rec.post_extension_giving_date,
-                    post_extension_due_date=rec.post_extension_due_date,
-                    paidoff_date=rec.paidoff_date,
-                    borrower_group=rec.borrower_group,
-                    due_period=rec.due_period,
-                )
-                for rec in dto.records
-            ]
-
-            report = Report(
+        records = [
+            ReportRecord(
                 id=None,
-                report_id=report_id,
-                report_mode=dto.mode,
-                status=ReportStatus.PENDING,
-                records=records,
-                created_at=now,
-                updated_at=now,
-                actor=dto.actor,
-                user_request=dto.user_request,
-                turn_id=dto.turn_id,
+                report_id=str(report_id),
+                reference_id=rec.reference_id,
+                borrower_name=rec.borrower_name,
+                depositor_name=rec.depositor_name,
+                depositor_group=rec.depositor_group,
+                amount=rec.amount,
+                giving_date=rec.giving_date,
+                due_date=rec.due_date,
+                extension_period=rec.extension_period,
+                extension_period_unit=rec.extension_period_unit,
+                interest_rate=rec.interest_rate,
+                commission_rate=rec.commission_rate,
+                tds_flag=rec.tds_flag,
+                interest_amount=rec.interest_amount,
+                commission_amount=rec.commission_amount,
+                tds_amount=rec.tds_amount,
+                chq_amount=rec.chq_amount,
+                post_extension_giving_date=rec.post_extension_giving_date,
+                post_extension_due_date=rec.post_extension_due_date,
+                paidoff_date=rec.paidoff_date,
+                borrower_group=rec.borrower_group,
+                due_period=rec.due_period,
             )
+            for rec in dto.records
+        ]
 
-            saved = uow.reports.save(report)
-            uow.report_meta.set_last_order(date_str, new_order)
-            uow.commit()
+        report = Report(
+            id=None,
+            report_id=report_id,
+            report_mode=dto.mode,
+            status=ReportStatus.PENDING,
+            records=records,
+            created_at=now,
+            updated_at=now,
+            actor=dto.actor,
+            user_request=dto.user_request,
+            turn_id=dto.turn_id,
+        )
 
-        self._event_bus.publish(ReportGenerated(report_id=str(report_id)))
+        saved = uow.reports.save(report)
+        uow.report_meta.set_last_order(date_str, new_order)
 
         return ReportDTO(
             id=saved.id,

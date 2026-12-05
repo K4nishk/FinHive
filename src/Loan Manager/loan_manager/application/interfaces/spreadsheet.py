@@ -68,6 +68,10 @@ class ImportMessageCode(str, Enum):
     HEADER_DUPLICATE = "header_duplicate"
     HEADER_MISSING_REQUIRED = "header_missing_required"
     DATES_MIXED_ORDER = "dates_mixed_order"
+    # the HTTP API only (wave 3, W-I): a file the reader could not open, or one over a limit
+    FILE_UNREADABLE = "file_unreadable"
+    FILE_TOO_LARGE = "file_too_large"
+    FILE_TOO_MANY_ROWS = "file_too_many_rows"
     # the whole import was undone because one row could not be saved
     ROW_SAVE_FAILED = "row_save_failed"
     # the whole import was undone because the loan book changed after the preview
@@ -80,6 +84,10 @@ class ImportMessageCode(str, Enum):
     AMOUNT_HAS_PAISE = "amount_has_paise"
     DATE_UNREADABLE = "date_unreadable"
     REFERENCE_ID_REPEATED = "reference_id_repeated"
+    # the HTTP API's import rules (Q51, Q50): a row is refused, with no cell text in the reason
+    REFERENCE_ID_RETIRED = "reference_id_retired"  # the id belonged to a loan that is gone
+    LOAN_NOT_ACTIVE = "loan_not_active"  # the id names an archived (paid-off) loan
+    VALUE_OUT_OF_RANGE = "value_out_of_range"  # a value no loan could hold (length, size, date)
     # notes and warnings
     GIVING_DATE_BLANK = "giving_date_blank"
     LEGACY_REFERENCE_ID = "legacy_reference_id"
