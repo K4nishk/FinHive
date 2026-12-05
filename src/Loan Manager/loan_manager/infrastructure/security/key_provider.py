@@ -42,6 +42,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from loan_manager.infrastructure.security import windows_acl
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from finhive.db.keys import KeyRing
 
@@ -318,6 +320,9 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
     }
     body = (_KEY_FILE_HEADER + "".join(f"{k}={v}\n" for k, v in values.items())).encode()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Windows ignores the mode above (#105, Q18): restrict the folder to this user BEFORE any key
+    # byte exists, so the key is born into a folder nobody else can read. A failure stops here.
+    _restrict_or_refuse(path.parent, directory=True, is_key_file=False)
 
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".master_key.", suffix=".tmp")
     tmp = Path(tmp_name)
@@ -344,8 +349,27 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
         if fd >= 0:
             os.close(fd)
         tmp.unlink(missing_ok=True)
+    _restrict_or_refuse(path, directory=False, is_key_file=True)
     _fsync_dir(path.parent)
     return values, True
+
+
+def _restrict_or_refuse(target: Path, *, directory: bool, is_key_file: bool) -> None:
+    """Restrict a key file or its folder to the current Windows user (a no-op elsewhere).
+    A failure never passes silently: a key file nobody restricted is removed, and the app
+    stops with a message that says what to do. The message holds no exception text."""
+    try:
+        windows_acl.restrict_to_current_user(target, directory=directory)
+    except windows_acl.KeyAccessError as exc:
+        if is_key_file:
+            target.unlink(missing_ok=True)
+        what = "the master key file" if not directory else "the folder for the master key"
+        raise KeyConfigurationError(
+            f"Could not restrict {what} to your Windows account, so no key was created.\n"
+            f"({exc})\n\n"
+            "Run Loan Manager from a folder inside your user profile, or give your own "
+            "account full control of the data folder, then start it again."
+        ) from None
 
 
 def _verify_reads(ring: KeyRing, dbs: list[Path], source: str) -> KeyRing:

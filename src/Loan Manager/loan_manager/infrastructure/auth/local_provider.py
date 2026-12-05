@@ -9,6 +9,7 @@ On the owner's own machine these passwords are not a security boundary (D-19).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -35,6 +36,10 @@ from loan_manager.application.interfaces.identity import (
     VerifiedIdentity,
 )
 from loan_manager.infrastructure.auth.models import RefreshTokenModel
+from loan_manager.infrastructure.logging.logger import get_logger
+from loan_manager.infrastructure.security import windows_acl
+
+logger = get_logger(__name__)
 
 ISSUER = "local"
 AUDIENCE = "authenticated"
@@ -90,7 +95,17 @@ class LocalIdentityProvider:
         return self._dir / "signing.key"
 
     def _ensure_dir(self) -> None:
+        created = not self._dir.exists()
         self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if created:
+            # Windows ignores the mode above (#105, Q18). A folder that could not be restricted
+            # is removed again (it is empty), so the next call tries again instead of trusting it.
+            try:
+                windows_acl.restrict_to_current_user(self._dir, directory=True)
+            except windows_acl.KeyAccessError:
+                with contextlib.suppress(OSError):
+                    self._dir.rmdir()
+                raise
 
     def _load(self, path: Path, default):
         try:
@@ -109,6 +124,10 @@ class LocalIdentityProvider:
                 try:
                     self._ensure_dir()
                     if not self._key_file.exists():
+                        # Windows (#105, Q18): the folder first, so the key is born into a
+                        # folder nobody else can read, then the file itself. Either failing
+                        # stops key creation and leaves no unrestricted key behind.
+                        windows_acl.restrict_to_current_user(self._dir, directory=True)
                         fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
                         with os.fdopen(fd, "w") as handle:
                             handle.write(secrets.token_hex(32))
@@ -118,7 +137,16 @@ class LocalIdentityProvider:
                             pass
                         finally:
                             Path(tmp).unlink(missing_ok=True)
+                        try:
+                            windows_acl.restrict_to_current_user(self._key_file, directory=False)
+                        except windows_acl.KeyAccessError:
+                            self._key_file.unlink(missing_ok=True)
+                            raise
                     key = bytes.fromhex(self._key_file.read_text(encoding="utf-8").strip())
+                except windows_acl.KeyAccessError:
+                    # No path and no exception text on the line (rule 9).
+                    logger.error("signing key not created: its access could not be restricted")
+                    raise InvalidTokenError("signing key unavailable") from None
                 except (OSError, ValueError):
                     raise InvalidTokenError("signing key unavailable") from None
                 if len(key) < 32:
