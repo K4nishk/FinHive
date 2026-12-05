@@ -101,6 +101,8 @@ def _trace_json(record: TurnRecord) -> dict[str, Any]:
         "events": [_event_json(e) for e in record.events],
         "completions": [_completion_json(c) for c in record.completions],
         # Who asked (Q40, AF4): `SqlAlchemyTurnFeedbackStore` lets only this user rate the turn.
+        # Also written to `agent_turns.asked_by` (Alembic 0009); this copy stays until W-AG moves
+        # the owner check onto the column.
         "asked_by": record.asked_by,
     }
 
@@ -181,4 +183,5 @@ class SqlAlchemyTurnRecorder:
             step_count=record.step_count,
             finish_reason=last.finish_reason if last else None,
             eval_scores=self._eval_scores(record),
+            asked_by=record.asked_by,
         )

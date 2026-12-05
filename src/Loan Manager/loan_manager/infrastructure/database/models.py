@@ -152,6 +152,12 @@ class ReportModel(Base):
     # every AGENT report written before this column existed (unknown, never
     # False). A flag only, no values.
     owner_edited: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    # Alembic 0009 (wave 4): user ids (never a name or an email), NULL until the lane that sets
+    # them writes one. `modified_by`/`modified_at`: the last Modify save (W-M). `decided_by`: who
+    # approved or declined the report (W-M). Reports decided before 0009 stay NULL.
+    modified_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    modified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
@@ -277,9 +283,14 @@ class AgentTurnModel(Base):
     feedback_note: Mapped[str | None] = mapped_column(
         "feedback_note_ct", EncryptedString(), nullable=True
     )
+    # Alembic 0009 (wave 4): the user id of whoever asked (never a name or an email), for a
+    # per-user list of turns. A copy also stays inside the encrypted trace until W-AG moves the
+    # AF4 owner check onto this column. NULL on a turn recorded before 0009 (accepted).
+    asked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (
         CheckConstraint("feedback IN ('up','down')", name="agent_turns_feedback_ck"),
+        Index("ix_agent_turns_asked_by_created_at", "asked_by", "created_at"),
     )
 
 
