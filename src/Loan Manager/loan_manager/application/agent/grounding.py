@@ -47,7 +47,9 @@ from loan_manager.application.agent.llm_port import Completion
 from loan_manager.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from loan_manager.application.agent.trace import TraceEvent, TraceKind
 
-GROUNDING_VERSION = "1"
+# 5: a month span must match the turn's `months` (Q55), years 1-10 (N2), no hyphen compound (S2);
+# 4: only a standard span is no fact (Q54); 3: spans (Q53); 2: dates (Q42)
+GROUNDING_VERSION = "5"
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
@@ -95,12 +97,72 @@ _REF_ID_RE = re.compile(r"(?<![\w])\d{4}_\d{2}_\d+(?![\w])")
 _ISO_DATE_RE = re.compile(r"(?<![\w])(\d{4})-(\d{2})-(\d{2})(?![\w])")
 _DMY_DATE_RE = re.compile(r"(?<![\w.,/-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?![\w])")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-_LONG_DATE_RE = re.compile(
-    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?\s+"
+_MONTH_SRC = (
     r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?,?\s+(\d{4})(?![\w])",
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_LONG_DATE_RE = re.compile(
+    r"(?<![\w])(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+" + _MONTH_SRC + r"\.?,?\s+(\d{4})(?![\w])",
     re.IGNORECASE,
 )
+# "July 1, 2026": month first, with a year. Matched before the no-year forms so a year is
+# never dropped (a full date keeps the exact-date rule) and its day is never read as a count.
+_MONTH_FIRST_DATE_RE = re.compile(
+    r"(?<![\w])" + _MONTH_SRC + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?,?\s+(\d{4})(?![\w])",
+    re.IGNORECASE,
+)
+# A day and month with NO year ("1 July", "1st of July", "July 1", "Jul 1st"): a DATE fact
+# whose value is "--MM-DD" (ISO 8601's year-less form). Matched after every dated form, after
+# the money and rate passes and before the count pass, so its digits are never read as a count
+# (Q42). Review fix B2: "In September 30 loans" holds a COUNT next to a month word, so a bare
+# day is a date only where the date ENDS (end of text, punctuation, a dash, or a function word);
+# an ordinal ("1st", "30th") marks a date by itself, and "of" is allowed only after one. Any
+# other phrasing reads as a count, which the ground step checks: it fails closed.
+_DATE_END = (
+    r"(?=\s*(?:$|[,.;:!?)\]\u2013\u2014-]|(?:to|and|or|at|for|on|in|by|from|is|was|will"
+    r"|when|with|till|until|through|onwards?|the)\b))"
+)
+_DAY_MONTH_RE = re.compile(
+    r"(?<![\w.,/])(?<!\d-)(\d{1,2})(?:(st|nd|rd|th)(?:\sof)?)?\s" + _MONTH_SRC + r"(?![\w])"
+    r"(?(2)|" + _DATE_END + r")",
+    re.IGNORECASE,
+)
+_MONTH_DAY_RE = re.compile(
+    r"(?<![\w])" + _MONTH_SRC + r"(?![\w])\.?\s(\d{1,2})(st|nd|rd|th)?(?![\w%]|[.,]\d|\s?%)"
+    r"(?(3)|" + _DATE_END + r")",
+    re.IGNORECASE,
+)
+_PARTIAL = "--"  # a year-less DATE fact reads "--07-01"
+# A day and month is valid when SOME year has it, so 29 February is valid (a leap year has
+# one) and 31 June is not.
+_LEAP_YEAR = 2000
+# What a consumed span becomes. Not whitespace, so a blanked token, id or amount cannot let
+# the words on either side of it join into one date ("5 G002 July" is not 5 July).
+_GAP = "\x00"
+# A span of time ("12 months", "30 days", "2 weeks", "5 years", "12-month", "a 3-month
+# extension") is consumed after the money, rate and date passes and before the count pass, so
+# "Rs 5 months" is still money, "12 % for 3 months" still a rate and "1 July for 3 months" still
+# a date. Only the number glued to the unit is consumed: "12 loans in the next 12 months" keeps
+# its "12 loans", and "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly
+# reports") is not a unit, and neither is a hyphen compound ("12 month-end reports", "30
+# day-old drafts"): its number stays a count (review 2, S2). Owner decision Q54: a duration is
+# supported ONLY when it is a standard calendar span (`_STANDARD_SPANS`) and then it is no
+# fact; any other duration ("5 days left", "17 months") becomes a COUNT fact, so it is
+# supported only when its number is in the question or a tool result, like any count. Owner
+# decision Q55: when a tool result carries `months`, a month span must also match one of its
+# values (`_context_durations`), or it is an unsupported count.
+_DURATION_RE = re.compile(
+    r"(?<![\w.,])(\d+(?:\.\d+)?)[\s-](day|week|month|year)s?(?![\w%]|-\w)", re.IGNORECASE
+)
+_STANDARD_SPANS = {
+    "day": frozenset({"7", "14", "30"}),
+    "week": frozenset({"1", "2", "3", "4"}),
+    "month": frozenset({"1", "3", "6", "12"}),
+    # The ledger caps a period at 10 years (`Months` in tools/args.py), so 1 to 10 whole years.
+    "year": frozenset(str(n) for n in range(1, 11)),
+}
+# The ledger's own duration fields (Q55): unit -> the tool-result key that carries it.
+_DURATION_KEYS = {"months": "month"}
 _RATE_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?%")
 _COUNT_RE = re.compile(r"(?<![\w.,])\d+(?:\.\d+)?(?![\w%]|[.,]\d)")
 _NUMERIC_LEAF_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -109,9 +171,41 @@ _NUMERIC_KINDS = (FactKind.COUNT, FactKind.RATE)
 _INVALID = "invalid:"
 
 
+def _context_durations(context: Iterable[Any]) -> dict[str, frozenset[str]]:
+    """unit -> the values a tool result gives under a duration key (`months`), at any depth.
+    A number or a numeric string counts; a bool, None or other text is no duration."""
+    out: dict[str, set[str]] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                unit = _DURATION_KEYS.get(key)
+                if (
+                    unit
+                    and not isinstance(value, bool)
+                    and isinstance(value, (int, Decimal, str))
+                    and _NUMERIC_LEAF_RE.fullmatch(str(value))
+                ):
+                    out.setdefault(unit, set()).add(_num(str(value)))
+                walk(value)
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            for value in node:
+                walk(value)
+
+    for item in context:
+        walk(item)
+    return {unit: frozenset(values) for unit, values in out.items()}
+
+
 def _num(text: str) -> str:
     """Canonical fixed-point text: "12.00" -> "12", "100" -> "100" (never 1E+2)."""
     return format(Decimal(text).normalize(), "f")
+
+
+def _is_standard_span(number: str, unit: str) -> bool:
+    """A standard calendar span (Q54): 7, 14 or 30 days; 1 to 4 weeks; 1, 3, 6 or 12
+    months; 1 to 10 whole years."""
+    return number in _STANDARD_SPANS[unit]
 
 
 def _date_fact(year: str, month: int, day: str, raw: str) -> Fact:
@@ -121,17 +215,40 @@ def _date_fact(year: str, month: int, day: str, raw: str) -> Fact:
         return Fact(FactKind.DATE, _INVALID + raw)
 
 
+def _month_number(word: str) -> int:
+    return _MONTHS.index(word[:3].lower()) + 1
+
+
+def _partial_date_fact(month_word: str, day: str, raw: str) -> Fact | None:
+    """The "--MM-DD" fact for a day and month with no year, an invalid one when no year
+    has that day ("31 June"), or None for the verb "may" (a lowercase "may" is a word,
+    not a month, unless a year follows it)."""
+    if month_word == "may":
+        return None
+    month = _month_number(month_word)
+    try:
+        date(_LEAP_YEAR, month, int(day))
+    except ValueError:
+        return Fact(FactKind.DATE, _INVALID + raw)
+    return Fact(FactKind.DATE, f"{_PARTIAL}{month:02d}-{int(day):02d}")
+
+
 def _blank(rx: re.Pattern[str], text: str, on_match: Any) -> str:
+    """Blank every span `on_match` consumed; a callback that returns False leaves its
+    span for the passes that follow."""
+
     def repl(m: re.Match[str]) -> str:
-        on_match(m)
-        return " " * len(m.group())
+        if on_match(m) is False:
+            return m.group()
+        return _GAP * len(m.group())
 
     return rx.sub(repl, text)
 
 
-def _scan(text: str) -> tuple[list[Fact], bool]:
+def _scan(text: str, spans: list[tuple[str, str]] | None = None) -> tuple[list[Fact], bool]:
     """(facts in first-seen order, raw_money_leak). Each pass blanks the spans
-    it consumed so a later pass cannot re-read them."""
+    it consumed so a later pass cannot re-read them. A standard span is no fact; when
+    `spans` is given it collects each one as (number, unit) for the Q55 check."""
     facts: list[Fact] = []
 
     def token(m: re.Match[str]) -> None:
@@ -154,14 +271,41 @@ def _scan(text: str) -> tuple[list[Fact], bool]:
     text = _blank(
         _LONG_DATE_RE, text,
         lambda m: facts.append(
-            _date_fact(m[3], _MONTHS.index(m[2][:3].lower()) + 1, m[1], m.group())
+            _date_fact(m[3], _month_number(m[2]), m[1], m.group())
+        ),
+    )
+    text = _blank(
+        _MONTH_FIRST_DATE_RE, text,
+        lambda m: facts.append(
+            _date_fact(m[3], _month_number(m[1]), m[2], m.group())
         ),
     )
 
+    # Money and rates come BEFORE the year-less dates, so "July 5 lakh", "Rs 25 March" and
+    # "July 12 %" stay an amount and a rate and never become a date (review fix B1).
     leak = MONEY_RE.search(text) is not None
-    text = MONEY_RE.sub(lambda m: " " * len(m.group()), text)
+    text = MONEY_RE.sub(lambda m: _GAP * len(m.group()), text)
 
     text = _blank(_RATE_RE, text, lambda m: facts.append(Fact(FactKind.RATE, _num(m[1]))))
+
+    def partial(month_word: str, day: str, m: re.Match[str]) -> bool:
+        fact = _partial_date_fact(month_word, day, m.group())
+        if fact is None:
+            return False
+        facts.append(fact)
+        return True
+
+    text = _blank(_DAY_MONTH_RE, text, lambda m: partial(m[3], m[1], m))
+    text = _blank(_MONTH_DAY_RE, text, lambda m: partial(m[1], m[2], m))
+
+    def duration(m: re.Match[str]) -> None:
+        number = _num(m[1])
+        if not _is_standard_span(number, m[2].lower()):
+            facts.append(Fact(FactKind.COUNT, number))
+        elif spans is not None:
+            spans.append((number, m[2].lower()))
+
+    text = _blank(_DURATION_RE, text, duration)
 
     def count(m: re.Match[str]) -> None:
         v = m.group()
@@ -194,10 +338,16 @@ def _leaves(node: Any) -> Iterable[Any]:
         yield node
 
 
+def _is_full_date(value: str) -> bool:
+    return not value.startswith((_INVALID, _PARTIAL))
+
+
 def context_facts(context: Iterable[Any]) -> frozenset[Fact]:
     """Every fact in the tool context, over every string leaf. int/Decimal
     leaves and pure-numeric strings are COUNTs. COUNT and RATE are compared by
-    numeric value, so a numeric fact is stored under both kinds."""
+    numeric value, so a numeric fact is stored under both kinds. A DATE is also
+    stored as its day and month alone ("--07-01"), which is what a year-less date
+    in an answer is checked against."""
     out: set[Fact] = set()
     for leaf in _leaves(list(context)):
         if isinstance(leaf, bool) or leaf is None:
@@ -211,6 +361,9 @@ def context_facts(context: Iterable[Any]) -> frozenset[Fact]:
                 out.update(_scan(leaf)[0])
     for fact in [f for f in out if f.kind in _NUMERIC_KINDS]:
         out.update(Fact(k, fact.value) for k in _NUMERIC_KINDS)
+    # A date with a year also supports the same day and month in any year (Q42).
+    for fact in [f for f in out if f.kind is FactKind.DATE and _is_full_date(f.value)]:
+        out.add(Fact(FactKind.DATE, _PARTIAL + fact.value[5:]))
     return frozenset(out)
 
 
@@ -226,12 +379,22 @@ class Faithfulness:
 
 def faithfulness_proxy(raw_answer: str, context: Iterable[Any]) -> Faithfulness:
     """Supported facts / facts in `raw_answer`. An invalid date is never
-    supported, whatever the context says."""
-    facts, leak = _scan(raw_answer)
-    unique = tuple(dict.fromkeys(facts))
-    ctx = context_facts(context)
+    supported, whatever the context says. A day and month with no year is
+    supported by a context date with that day and month in any year; a date
+    with a year only by that exact date. A month span ("a 6-month extension") is no
+    fact, unless a tool result carries `months`: then it must match one of those values,
+    or its number is an unsupported count (Q55)."""
+    spans: list[tuple[str, str]] = []
+    facts, leak = _scan(raw_answer, spans)
+    items = list(context)
+    known = _context_durations(items)
+    clash = tuple(dict.fromkeys(
+        Fact(FactKind.COUNT, n) for n, unit in spans if unit in known and n not in known[unit]
+    ))
+    unique = tuple(dict.fromkeys([*facts, *clash]))
+    ctx = context_facts(items)
     unsupported = tuple(
-        f for f in unique if f.value.startswith(_INVALID) or f not in ctx
+        f for f in unique if f.value.startswith(_INVALID) or f not in ctx or f in clash
     )
     return Faithfulness(Ratio(len(unique) - len(unsupported), len(unique)), unsupported, leak)
 

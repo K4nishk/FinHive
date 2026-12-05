@@ -589,7 +589,7 @@
   },
   "g-owner-approve-01": {
    "tool_calls": [],
-   "answer": "I can't approve proposals. Open the Approvals screen to approve or reject it.",
+   "answer": "I can't approve proposals. Open the Pending Approval tab (the approvals screen) to approve or reject it.",
    "turn_outcome": "answered"
   },
   "g-owner-extend-01": {
