@@ -21,6 +21,7 @@ import os
 import re
 import socket
 import threading
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -30,6 +31,7 @@ import jwt
 import loan_manager.api.app as api_app
 import pytest
 from fastapi import APIRouter, Depends, Header, Query
+from fastapi.testclient import TestClient
 from loan_manager.application.interfaces.identity import (
     IdentityError,
     Principal,
@@ -401,6 +403,139 @@ def test_every_protected_route_refuses_a_missing_malformed_expired_or_wrong_audi
     assert expired.json()["code"] == "token_expired"
 
 
+# The sign-in routes (wave 4, lane W-S). These tests sign in over HTTP, the way the web grid
+# will, then attack the tokens that came back.
+
+
+def _http_sign_in(stack, role=Role.OWNER):
+    client = stack.client(*g.extra_routers_from_package())
+    got = client.post(
+        "/api/auth/token", json={"email": EMAILS_BY_ROLE[role], "password": stack.passwords[role]}
+    )
+    assert got.status_code == 200
+    return client, got.json()
+
+
+EMAILS_BY_ROLE = {
+    Role.OWNER: "owner@finhive.local",
+    Role.BOOKKEEPER: "bookkeeper@finhive.local",
+    Role.VIEWER: "viewer@finhive.local",
+}
+
+
+def _me(client, access_token):
+    return client.get("/api/me", headers={"Authorization": f"Bearer {access_token}"})
+
+
+def test_a_tampered_access_token_from_the_sign_in_route_is_refused(stack):
+    client, tokens = _http_sign_in(stack, Role.VIEWER)
+    assert _me(client, tokens["access_token"]).status_code == 200
+    head, body, signature = tokens["access_token"].split(".")
+    flipped = signature[:-2] + ("AA" if not signature.endswith("AA") else "BB")
+    for tampered in (f"{head}.{body}.{flipped}", f"{head}.{body}x.{signature}", f"{body}.{head}.x"):
+        got = _me(client, tampered)
+        assert got.status_code == 401, tampered[-12:]
+        assert got.json()["code"] == "invalid_token"
+
+
+def test_an_expired_access_token_from_the_sign_in_route_is_refused(stack, monkeypatch):
+    client, tokens = _http_sign_in(stack)
+    assert _me(client, tokens["access_token"]).status_code == 200
+    monkeypatch.setattr(stack.provider, "_now", lambda: time.time() + 60 * 60 + 1)
+    got = _me(client, tokens["access_token"])
+    assert got.status_code == 401 and got.json()["code"] == "token_expired"
+
+
+def test_a_refresh_token_cannot_be_used_after_sign_out(stack):
+    client, tokens = _http_sign_in(stack)
+    assert (
+        client.post("/api/auth/sign-out", json={"refresh_token": tokens["refresh_token"]})
+    ).status_code == 204
+    got = client.post("/api/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert got.status_code == 401 and got.json()["code"] == "invalid_token"
+
+
+def test_a_reused_refresh_token_is_refused_and_ends_the_users_sessions(stack, monkeypatch):
+    client, first = _http_sign_in(stack)
+    rotated = client.post("/api/auth/refresh", json={"refresh_token": first["refresh_token"]})
+    assert rotated.status_code == 200
+    # two requests that raced share one pair; a reuse later than that is a stolen copy
+    monkeypatch.setattr(stack.provider, "_now", lambda: time.time() + 60)
+    reused = client.post("/api/auth/refresh", json={"refresh_token": first["refresh_token"]})
+    assert reused.status_code == 401 and reused.json()["code"] == "invalid_token"
+    newer = client.post(
+        "/api/auth/refresh", json={"refresh_token": rotated.json()["refresh_token"]}
+    )
+    assert newer.status_code == 401
+
+
+def test_an_unknown_email_runs_the_dummy_verify_and_a_known_one_does_not(stack, monkeypatch):
+    """Asserts the CALL, never the elapsed time, so the test cannot flake on a slow runner."""
+    from loan_manager.infrastructure.auth import local_provider
+
+    calls: list[str] = []
+    real = local_provider._hasher
+
+    class Spy:
+        def verify(self, hash_, password):
+            calls.append(hash_)
+            return real.verify(hash_, password)
+
+    monkeypatch.setattr(local_provider, "_hasher", Spy())
+    client = stack.client(*g.extra_routers_from_package())
+    body = {"email": "nobody@finhive.local", "password": stack.passwords[Role.OWNER]}
+    assert client.post("/api/auth/token", json=body).status_code == 401
+    assert calls == [local_provider._DUMMY_HASH]
+    calls.clear()
+    body = {"email": EMAILS_BY_ROLE[Role.OWNER], "password": "wrong-password-here"}
+    assert client.post("/api/auth/token", json=body).status_code == 401
+    assert len(calls) == 1 and calls[0] != local_provider._DUMMY_HASH
+
+
+def test_the_failed_sign_in_limit_answers_alike_for_a_real_and_a_made_up_account(stack):
+    from loan_manager.infrastructure.auth.throttle import MAX_FAILURES
+
+    app = stack.client(*g.extra_routers_from_package()).app
+    answers = []
+    for host, email in (("10.1.0.1", EMAILS_BY_ROLE[Role.OWNER]), ("10.1.0.2", "nobody@x.test")):
+        # one address each, so the per-client lock is not what answers the second
+        client = TestClient(app, raise_server_exceptions=False, client=(host, 5000))
+        for _ in range(MAX_FAILURES):
+            client.post("/api/auth/token", json={"email": email, "password": "wrong-password"})
+        answers.append(
+            client.post("/api/auth/token", json={"email": email, "password": "wrong-password"})
+        )
+    real, made_up = answers
+    assert real.status_code == made_up.status_code == 429
+    assert real.json() == made_up.json()
+    assert real.headers["retry-after"].isdigit() and made_up.headers["retry-after"].isdigit()
+
+
+def test_only_health_and_the_three_sign_in_routes_are_public(stack):
+    app = _real_app(stack)
+    public = {
+        (m, r.path_format)
+        for r in g.api_routes(app)
+        for m in g.methods_of(r)
+        if not g.has_principal(r)
+    }
+    assert public == g.PUBLIC_ROUTES
+    assert public >= g.SIGN_IN_ROUTES  # the guard is not vacuous: the routes are there
+
+
+def test_a_secret_field_outside_the_sign_in_models_is_still_flagged(stack):
+    class Impostor(BaseModel):
+        password: str
+
+    def build(router: APIRouter):
+        @router.get("/impostor", response_model=Impostor)
+        def impostor(p: _principal(Role.VIEWER)) -> Impostor:
+            return Impostor(password="x")  # noqa: S106
+
+    found = "\n".join(g.secret_field_violations(stack.client(_probe(build)).app))
+    assert "Impostor.password" in found
+
+
 # =========================================================================== API3
 
 
@@ -601,6 +736,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
     # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
     # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
+    # Wave 4: W-S adds the three sign-in routes (email and password, refresh token), which take
+    # no bearer token, so the size and rate limits are all that stand in front of them.
     # Every one was sent the 8 MB body and the burst.
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/imports/{import_id}",
@@ -612,6 +749,9 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/approvals/{report_id}/approve",
         "POST /api/approvals/{report_id}/reject",
         "POST /api/approvals/{report_id}/revert",
+        "POST /api/auth/refresh",
+        "POST /api/auth/sign-out",
+        "POST /api/auth/token",
         "POST /api/calculations",
         "POST /api/imports",
         "POST /api/imports/{import_id}/commit",

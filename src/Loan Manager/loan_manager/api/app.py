@@ -57,6 +57,7 @@ from loan_manager.api.models.common import (
 from loan_manager.api.paging import CursorCodec, RequestCursors
 from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
+from loan_manager.api.routers import auth as auth_routes
 from loan_manager.api.routers import calculations as calculations_routes
 from loan_manager.api.routers import imports as imports_routes
 from loan_manager.api.routers import loans as loans_routes
@@ -73,6 +74,7 @@ LOCAL_PORT = 8765
 # loan_manager/api/routers/<name>.py, each exporting `router = APIRouter(...)`.
 ROUTERS: dict[str, str] = {
     "identity": "/api/me",
+    "auth": "/api/auth",
     "preferences": "/api/me/preferences",
     "loans": "/api/loans",
     "lookups": "/api/lookups",
@@ -184,6 +186,7 @@ def service_routers() -> tuple[APIRouter, ...]:
     on purpose, so a file dropped into `routers/` is never served by accident (supply-chain
     rule: no dynamic imports)."""
     return (
+        auth_routes.router,
         loans_routes.router,
         imports_routes.router,
         lookups_routes.router,
