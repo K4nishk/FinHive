@@ -696,6 +696,7 @@ class AgentTurnGraph:
                 latency_ms=int((self._monotonic() - ctx.t0) * 1000),
                 fell_back=tuple(ctx.fell_back),
                 tool_timings=tuple(ctx.tool_timings),
+                asked_by=getattr(state.get("principal"), "user_id", None),
             )
         )
         end_turn = getattr(ctx.router, "end_turn", None)

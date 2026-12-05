@@ -14,6 +14,7 @@ open and turn red the day it is closed, so the xfail gets removed with the fix. 
 by lane K were closed by lane P (wave 2): they are plain tests now, in the API8 block.
 """
 
+import contextlib
 import inspect
 import json
 import os
@@ -23,6 +24,7 @@ import threading
 from pathlib import Path
 from typing import Annotated
 
+import anyio.from_thread
 import httpx
 import jwt
 import loan_manager.api.app as api_app
@@ -541,10 +543,31 @@ def test_page_parameters_are_found_under_any_spelling(stack):
         assert f"'{name}' has no maximum" in found, name
 
 
+@contextlib.contextmanager
+def _one_loop(client):
+    """Send every request through one event loop. A TestClient used outside `with` starts a
+    new loop for each request, and on Windows each loop opens a loopback TCP connection (no
+    native socketpair, see _spy_on_connections). The burst below is 401 requests per body
+    route: 19 routes made 7,619 connections in seconds, which together with the rest of the
+    suite's (still in TIME_WAIT) used up the runner's ephemeral ports, and the next loop never
+    started (#136). Entering the client would also run the app's lifespan, so only its portal
+    is shared."""
+    with anyio.from_thread.start_blocking_portal(**client.async_backend) as portal:
+        client.portal = portal
+        try:
+            yield client
+        finally:
+            client.portal = None
+
+
 def limit_violations(stack, *routers) -> list[str]:
     """Behavioural API4. For every route that takes a body or changes state: an oversized
     body must get 413, and a burst of requests must meet a 429. Nothing to send today."""
-    client = stack.client(*routers)
+    with _one_loop(stack.client(*routers)) as client:
+        return _limit_violations(stack, client)
+
+
+def _limit_violations(stack, client) -> list[str]:
     problems = []
     for route in g.api_routes(client.app):
         for method in g.methods_of(route):
@@ -569,22 +592,23 @@ def limit_violations(stack, *routers) -> list[str]:
 
 
 def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
-    """API4. Today the API has only two GET routes with no body, so there is nothing to
-    send (docs/SECURITY_AND_LEARNINGS.md gives the reason and the wave). The day a route
-    takes a body, an upload or changes state this really sends an oversized body and a
-    burst, and fails until the app answers 413 and 429. Declaring two constants is not
-    a limit, so the check does not look for constants."""
+    """API4. Every route that takes a body, an upload or changes state is listed below. This
+    really sends each one an oversized body and a burst, and fails until the app answers 413
+    and 429. Declaring two constants is not a limit, so the check does not look for
+    constants."""
     # The name and group filters go in a body, never a URL (Q36). Wave 3: W-C adds the
     # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
     # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
     # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
-    # commit and its discard. Every one was sent the 8 MB body and the burst.
+    # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
+    # Every one was sent the 8 MB body and the burst.
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/imports/{import_id}",
         "DELETE /api/loans/{reference_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
         "POST /api/admin/statuses/recompute",
+        "POST /api/agent/turns/{turn_id}/feedback",
         "POST /api/approvals/{report_id}/approve",
         "POST /api/approvals/{report_id}/reject",
         "POST /api/approvals/{report_id}/revert",
@@ -629,6 +653,28 @@ def test_the_limit_guard_flags_a_post_route_without_limits(stack, monkeypatch):
         assert limit_violations(stack, _probe(build))
     finally:
         del api_app.MAX_BODY_BYTES, api_app.RATE_LIMIT_PER_MINUTE
+
+
+def test_a_burst_runs_on_one_event_loop_not_one_per_request(stack, monkeypatch):
+    """#136: one loop per request meant 401 loopback connections per body route on Windows,
+    and with 19 routes the runner ran out of ports. Two body routes here (recompute and the
+    probe): one loop for all 802 requests, not 802 loops."""
+    made: list[int] = []
+    real_socketpair = socket.socketpair
+
+    def counting_socketpair(*args, **kwargs):
+        made.append(1)
+        return real_socketpair(*args, **kwargs)
+
+    def build(router: APIRouter):
+        @router.post("/upload")
+        def upload(p: _principal(Role.BOOKKEEPER)) -> dict:
+            return {}
+
+    monkeypatch.setattr(socket, "socketpair", counting_socketpair)
+    limit_violations(stack, _probe(build))
+
+    assert len(made) <= 2, f"{len(made)} event loops for one burst"
 
 
 # =========================================================================== API5

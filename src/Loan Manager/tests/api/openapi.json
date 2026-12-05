@@ -3393,6 +3393,89 @@
           }
         }
       }
+    },
+    "/api/agent/turns/{turn_id}/feedback": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Rate Turn",
+        "operationId": "rate_turn_api_agent_turns__turn_id__feedback_post",
+        "parameters": [
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "pattern": "^[A-Za-z0-9_-]{1,36}$",
+              "title": "Turn Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "None of your answers has that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4247,6 +4330,32 @@
           "has_blank"
         ],
         "title": "FacetsResponse"
+      },
+      "FeedbackRequest": {
+        "properties": {
+          "rating": {
+            "$ref": "#/components/schemas/Rating"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "What was missing. Only with a thumbs down (a thumbs up with a note is 422); at most 1,000 characters."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rating"
+        ],
+        "title": "FeedbackRequest"
       },
       "FieldProblem": {
         "properties": {
@@ -5721,6 +5830,14 @@
         ],
         "title": "Problem",
         "description": "Every error body (RFC 9457, application/problem+json). `code` is stable and\nis what clients branch on. `detail` never holds a name, a group or an amount.\n`errors` is an RFC 9457 extension member, present on a 422 only (an empty one is left out\nof the body, so older bodies keep their shape)."
+      },
+      "Rating": {
+        "type": "string",
+        "enum": [
+          "up",
+          "down"
+        ],
+        "title": "Rating"
       },
       "RecordPatch": {
         "properties": {

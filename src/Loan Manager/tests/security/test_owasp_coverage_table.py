@@ -10,6 +10,7 @@ Run on the real doc, then on mutated copies of it to show each failure mode is c
 from __future__ import annotations
 
 import re
+import subprocess
 
 from tests.security import coverage_table as ct
 
@@ -28,6 +29,32 @@ def test_every_named_test_really_ran_and_passed_and_every_gap_is_an_xfail():
     assert len(named) > 60 and gaps == []  # lane P closed lane K's five gaps (wave 2)
     assert all(set(ct._RESULTS[i]) == {"passed"} for i in named)
     assert all(set(ct._RESULTS[i]) == {"xfail"} for i in gaps)
+
+
+def test_a_run_that_stalls_reports_where_it_stopped(monkeypatch):
+    """#136: on Windows one run of the named tests stalled, and the log showed only the timeout."""
+    node = "tests/security/test_gap_fixture.py::test_stall_probe"
+    calls: list[list[str]] = []
+
+    def stalling_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "--collect-only" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, f"{node}\n", "")
+        raise subprocess.TimeoutExpired(
+            cmd,
+            kwargs["timeout"],
+            output=f"{node} ".encode(),
+            stderr=b'Thread 0x01 (most recent call first):\n  File "probe.py", line 9 in wait\n',
+        )
+
+    monkeypatch.setattr(ct.subprocess, "run", stalling_run)
+    monkeypatch.setattr(ct, "_RESULTS", {})
+
+    error = ct.run_node_ids([node])
+
+    assert "did not finish within 900 s" in error
+    assert node in error and 'File "probe.py", line 9 in wait' in error
+    assert "-v" in calls[-1] and "faulthandler_timeout=300" in calls[-1]
 
 
 def test_the_table_lists_all_thirty_items_once_each():

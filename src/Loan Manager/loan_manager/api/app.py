@@ -55,6 +55,7 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import calculations as calculations_routes
 from loan_manager.api.routers import imports as imports_routes
@@ -191,6 +192,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         approvals_routes.router,
         portfolio_routes.router,
         preferences_routes.router,
+        agent_routes.router,
     )
 
 

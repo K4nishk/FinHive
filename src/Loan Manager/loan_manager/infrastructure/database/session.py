@@ -117,6 +117,9 @@ def create_sqlite_engine(db_path: Path) -> Engine:
         URL.create("sqlite", database=str(db_path)),
         connect_args={"check_same_thread": False},
         echo=False,
+        # An error's text must never carry the bound values: they hold names, amounts and a
+        # person's free-text note (NPI). A failed write is then logged by its type only.
+        hide_parameters=True,
     )
     event.listen(engine, "connect", _set_sqlite_pragmas)
     return configure_sqlite_transactions(engine)
