@@ -11,7 +11,9 @@ from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_D
 from loan_manager.infrastructure.database.models import Base
 
 
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "spend_ledger"})
+# `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
+# metadata no longer holds it and `create_all` cannot make it.
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
@@ -64,6 +66,13 @@ def _begin_before_first_savepoint(connection, name) -> None:
         connection.exec_driver_sql("BEGIN")
 
 
+def is_lock_timeout(exc: BaseException) -> bool:
+    """True for SQLite's "database is locked": another connection held the write lock for
+    longer than the engine's busy timeout. Reads the DBAPI message only to classify it; the
+    text is never shown or logged (it can carry bound values on other errors)."""
+    return "database is locked" in str(getattr(exc, "orig", exc)).lower()
+
+
 # A session that needs the database's write lock for its whole transaction
 # (the spend ledger, #85) asks for it with this execution option.
 SQLITE_WRITE_LOCK = "finhive_sqlite_write_lock"
@@ -108,6 +117,9 @@ def create_sqlite_engine(db_path: Path) -> Engine:
         URL.create("sqlite", database=str(db_path)),
         connect_args={"check_same_thread": False},
         echo=False,
+        # An error's text must never carry the bound values: they hold names, amounts and a
+        # person's free-text note (NPI). A failed write is then logged by its type only.
+        hide_parameters=True,
     )
     event.listen(engine, "connect", _set_sqlite_pragmas)
     return configure_sqlite_transactions(engine)

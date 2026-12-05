@@ -21,6 +21,12 @@ from loan_manager.domain.value_objects.status import CalculationMode, ReportStat
 # than silently falling into this bucket (ORCHESTRATOR RULING).
 _EXTEND_MODES = (CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH)
 
+# UPDATE (an agent field edit), DELETE (a bulk delete) and REPLACE (an import row that replaced a
+# loan, W-I) are refused for every report, by design: no before-values are stored for an edit or
+# a replacement, and a deleted loan row is not put back (`report_records` holds names, amount and
+# dates, but not the status, `created_at` or id).
+_NEVER_UNDONE_MODES = (CalculationMode.UPDATE, CalculationMode.DELETE, CalculationMode.REPLACE)
+
 
 class UndoApprovedReport:
     """KCH-244: reverts an APPROVED report, restoring the loan state
@@ -81,6 +87,9 @@ class UndoApprovedReport:
 
             if report.report_mode == CalculationMode.PAIDOFF:
                 return UndoResultDTO(success=False, reason="paidoff_not_undoable")
+
+            if report.report_mode in _NEVER_UNDONE_MODES:
+                return UndoResultDTO(success=False, reason="unrecognized_report_mode")
 
             if report.report_mode == CalculationMode.CREATE:
                 conflicts = self._create_conflicts(uow, report)

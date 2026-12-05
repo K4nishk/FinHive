@@ -12,6 +12,9 @@ from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.infrastructure.repositories.sqlalchemy_turn_feedback_store import (
+    SqlAlchemyTurnFeedbackStore,
+)
 from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
@@ -26,6 +29,10 @@ from loan_manager.application.agent.tools.propose_tools import build_propose_reg
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.interfaces.turn_recorder import TurnRecorder
+from loan_manager.application.interfaces.turn_feedback import TurnFeedbackStore
+from loan_manager.application.use_cases.agent.record_answer_feedback import (
+    RecordAnswerFeedback,
+)
 from loan_manager.application.use_cases.agent.run_agent_turn import RunAgentTurn
 from loan_manager.application.use_cases.agent.start_agent_conversation import (
     StartAgentConversation,
@@ -46,6 +53,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from pathlib import Path
 
     from finhive.db.keys import KeyRing
+
+
+class LedgerBackupError(RuntimeError):
+    """The copy taken before a ledger upgrade failed, so the upgrade did not run."""
+
+    def __init__(self) -> None:
+        super().__init__("the ledger could not be backed up before its upgrade")
 
 
 class Container:
@@ -131,6 +145,13 @@ class Container:
             recorder=self.turn_recorder,
         )
 
+    def turn_feedback_store(self) -> TurnFeedbackStore:
+        """Where a thumbs and its note are kept: the ledger's `agent_turns` row (Q40)."""
+        return SqlAlchemyTurnFeedbackStore(DatabaseSession.get_session)
+
+    def get_record_answer_feedback(self) -> RecordAnswerFeedback:
+        return RecordAnswerFeedback(self.turn_feedback_store())
+
     def get_start_agent_conversation(self) -> StartAgentConversation:
         uow_factory = self.get_uow
         get_autocomplete = GetAutocompleteValues(uow_factory)
@@ -181,6 +202,15 @@ class Container:
             self._memberships_instance = repo
         return repo
 
+    def preferences_store(self):
+        """The `user_preferences` store (wave 3, lane W-P). The ledger table comes from
+        `create_all` or Alembic 0008, which start-up has already run."""
+        from loan_manager.infrastructure.repositories.sqlalchemy_preferences_repo import (
+            SqlAlchemyPreferencesStore,
+        )
+
+        return SqlAlchemyPreferencesStore(DatabaseSession.get_session)
+
     def get_spend_meter(self):
         """The spend meter: both caps count in ONE file per API key, outside every ledger
         (Q38, `infrastructure/llm/spend_store.py`), so every process that uses the key shares
@@ -223,9 +253,29 @@ class Container:
         the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
         a refusal to start, because every read of `reports` names the new column.
         Call after `DatabaseSession.initialize`."""
-        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+        from loan_manager.infrastructure.alembic_migrations import (
+            pending_upgrade,
+            upgrade_to_head,
+        )
 
-        upgrade_to_head(DatabaseSession.get_engine())
+        engine = DatabaseSession.get_engine()
+        span = pending_upgrade(engine)
+        if span is not None:
+            self._backup_before_upgrade(engine, span)
+        upgrade_to_head(engine)
+
+    def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
+        """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
+        drop a table). A failed copy stops the upgrade: it raises `LedgerBackupError`, a fixed
+        sentence with no path and no cause, which start-up reports as a failed upgrade."""
+        from datetime import datetime
+        from pathlib import Path
+
+        name = f"pre-migration-{span[0]}-to-{span[1]}-{datetime.now():%Y%m%d_%H%M%S}"
+        try:
+            self.backup_service.create_backup(Path(str(engine.url.database)), name=name)
+        except Exception:  # noqa: BLE001 - replaced by a message that carries nothing from it
+            raise LedgerBackupError from None
 
     def start_metrics(self) -> None:
         """Run once at app start, after `upgrade_ledger`: fold raw events older

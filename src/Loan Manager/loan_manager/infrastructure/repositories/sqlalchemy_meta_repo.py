@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from loan_manager.domain.repositories.loan_meta_repository import ILoanMetaRepository
+from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import LoanMetaModel, ReportMetaModel
 
 
@@ -34,6 +36,37 @@ class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
             model = LoanMetaModel(year_month=year_month, last_order=order)
             self._session.add(model)
         self._session.flush()
+
+
+    def raise_last_order(self, year_month: str, order: int) -> None:
+        """The counter becomes at least `order`; a lower or equal `order` changes nothing.
+
+        One guarded UPDATE (`WHERE last_order < :order`), so two writers can never lower it,
+        even where their reads are stale. A month with no row yet gets one; a writer that
+        loses the race to insert it raises the winner's row instead."""
+        raised = checked_update(
+            self._session.query(LoanMetaModel).filter(
+                LoanMetaModel.year_month == year_month, LoanMetaModel.last_order < order
+            ),
+            {"last_order": order},
+            synchronize_session="fetch",
+        )
+        if raised:
+            self._session.flush()
+            return
+        exists = (
+            self._session.query(LoanMetaModel.year_month)
+            .filter(LoanMetaModel.year_month == year_month)
+            .first()
+        )
+        if exists is not None:
+            return  # already at or above `order`
+        try:
+            with self._session.begin_nested():
+                self._session.add(LoanMetaModel(year_month=year_month, last_order=order))
+                self._session.flush()
+        except IntegrityError:  # another writer made the row first: raise theirs
+            self.raise_last_order(year_month, order)
 
 
 class SqlAlchemyReportMetaRepository:

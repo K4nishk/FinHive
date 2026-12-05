@@ -17,7 +17,7 @@ from loan_manager.application.agent.llm_router import (
     RESERVE_COMPLETION_TOKENS,
     SpendCapReachedError,
 )
-from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.models import Base, SpendBase
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.llm import pricing
 from loan_manager.infrastructure.llm.request_body import build_request_body
@@ -164,6 +164,7 @@ def test_long_replies_cannot_take_two_concurrent_turns_past_the_cap(tmp_path: Pa
     $0.60: the month ended at $6.10."""
     engine = create_sqlite_engine(tmp_path / "ledger.db")
     Base.metadata.create_all(engine)
+    SpendBase.metadata.create_all(engine)  # the spend file's table (Q38)
     meter = SqlAlchemySpendMeter(sessionmaker(bind=engine, expire_on_commit=False))
     meter.settle(meter.reserve("seed", Decimal("4.90"), Decimal("5")), Decimal("4.90"))
     router = build_router(

@@ -13,8 +13,10 @@ from typing import Any, get_args
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, StarletteHTTPException
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from loan_manager.api.models.common import FieldProblem, Problem
+from loan_manager.application.errors import LedgerBusyError, StaleVersionError
 from loan_manager.application.interfaces.identity import (
     ForbiddenError,
     IdentityError,
@@ -23,6 +25,7 @@ from loan_manager.application.interfaces.identity import (
     NoMembershipError,
     TokenExpiredError,
 )
+from loan_manager.infrastructure.database.session import is_lock_timeout
 
 _IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
     InvalidCredentialsError: (401, "invalid_credentials", "Email or password is wrong"),
@@ -63,12 +66,21 @@ def problem_response(
     detail: str | None = None,
     *,
     errors: list[FieldProblem] | None = None,
+    current_version: int | None = None,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
-    body = Problem(title=title, status=status, code=code, detail=detail, errors=errors)
+    body = Problem(
+        title=title,
+        status=status,
+        code=code,
+        detail=detail,
+        errors=errors,
+        current_version=current_version,
+    )
     content = body.model_dump()
-    if content.get("errors") is None:
-        content.pop("errors", None)
+    for optional in ("errors", "current_version"):
+        if content.get(optional) is None:
+            content.pop(optional, None)
     return JSONResponse(
         status_code=status,
         content=content,
@@ -80,6 +92,46 @@ def problem_response(
 def unhandled_problem(exc: BaseException) -> JSONResponse:
     # Type name only: str(exc) can carry names or amounts (FinHive data rule).
     return problem_response(500, "internal_error", "Something went wrong", type(exc).__name__)
+
+
+def _stale_version_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """409 `edit_conflict` (KCH-121, Q43): the row changed after the client read it. The body
+    carries the CURRENT version and nothing else about the row (rule 9); the client reloads."""
+    assert isinstance(exc, StaleVersionError)
+    return problem_response(
+        409,
+        "edit_conflict",
+        "This record changed since you read it",
+        current_version=exc.current_version,
+    )
+
+
+BUSY_RETRY_AFTER_SECONDS = "5"
+
+
+def ledger_busy_problem() -> JSONResponse:
+    """503 `ledger_busy` (S5): another writer holds the loan book's write lock. Nothing was
+    written, so the client may send the same request again after `Retry-After` seconds."""
+    return problem_response(
+        503,
+        "ledger_busy",
+        "The loan book is busy. Try again in a moment",
+        headers={"Retry-After": BUSY_RETRY_AFTER_SECONDS},
+    )
+
+
+def _ledger_busy_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    return ledger_busy_problem()
+
+
+def _database_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """SQLite's "database is locked" from a write that is not behind `lock_for_write` (a
+    sign-in's token write, say) is the same busy ledger: 503. Any other database error is not
+    ours to answer: it goes on to the platform middleware, which logs its type and answers 500.
+    (A write behind `lock_for_write` raises `LedgerBusyError`, handled above.)"""
+    if is_lock_timeout(exc):
+        return ledger_busy_problem()
+    raise exc
 
 
 def _identity_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -179,6 +231,9 @@ def _cursor_handler(_request: Request, _exc: Exception) -> JSONResponse:
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IdentityError, _identity_handler)
     app.add_exception_handler(InvalidCursorError, _cursor_handler)
+    app.add_exception_handler(StaleVersionError, _stale_version_handler)
+    app.add_exception_handler(LedgerBusyError, _ledger_busy_handler)
+    app.add_exception_handler(OperationalError, _database_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_handler)
     app.add_exception_handler(RequestValidationError, _validation_handler)
     # Backstop for a failure the platform middleware cannot answer (a response already

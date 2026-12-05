@@ -103,18 +103,50 @@ def _expected(node_id: str) -> tuple[str, str]:
     return classname, parts[-1]
 
 
-def _pytest(args: list[str]) -> subprocess.CompletedProcess:
+_RUN_LIMIT = 900  # seconds for one pytest run
+
+
+def _text(stream: str | bytes | None) -> str:
+    if isinstance(stream, bytes):  # a timeout hands back bytes on POSIX, even with text=True
+        return stream.decode("utf-8", "replace")
+    return stream or ""
+
+
+def _pytest(args: list[str], *, verbose: bool = False) -> subprocess.CompletedProcess:
+    """Run pytest. A run past _RUN_LIMIT comes back as returncode -1 holding what it printed,
+    never as an exception: on Windows (#136) one run stalled and the log showed only the
+    timeout. `verbose` prints each test's name as it starts, and a test still running after
+    300 s dumps every thread's stack to stderr, so a stall names its test."""
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    return subprocess.run(  # noqa: S603 - our own interpreter, fixed arguments
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=", *args],
-        cwd=SRC_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
+    cmd = [
+        sys.executable, "-m", "pytest", "-v" if verbose else "-q", "-p", "no:cacheprovider",
+        "-o", "addopts=", "-o", "faulthandler_timeout=300", *args,
+    ]  # fmt: skip
+    try:
+        return subprocess.run(  # noqa: S603 - our own interpreter, fixed arguments
+            cmd,
+            cwd=SRC_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_RUN_LIMIT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as stalled:
+        out, err = _text(stalled.stdout), _text(stalled.stderr)
+        note = (
+            f"pytest did not finish within {_RUN_LIMIT} s. Its last output:\n{out[-2000:]}\n"
+            f"Its stderr (a stack dump if one test ran past 300 s):\n{err[-6000:]}"
+        )
+        print(note)  # shown under "Captured stdout" even if the assertion text is cut
+        return subprocess.CompletedProcess(cmd, -1, note, "")
+
+
+def _error_text(done: subprocess.CompletedProcess) -> str:
+    if done.returncode == -1:  # a stall: keep the whole note
+        return done.stdout
+    return (done.stdout + done.stderr)[-800:]
 
 
 def run_node_ids(ids: list[str]) -> str:
@@ -127,7 +159,7 @@ def run_node_ids(ids: list[str]) -> str:
     files = sorted({i.split("::", 1)[0] for i in todo})
     listed = _pytest(["--collect-only", *files])
     if listed.returncode not in (0, 5):
-        return (listed.stdout + listed.stderr)[-800:]
+        return _error_text(listed)
     collected = {ln.strip() for ln in listed.stdout.splitlines() if "::" in ln}
     runnable = [i for i in todo if any(c == i or c.startswith(i + "[") for c in collected)]
     seen: list[tuple[str, str, str]] = []
@@ -139,9 +171,9 @@ def run_node_ids(ids: list[str]) -> str:
             continue
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "report.xml"
-            done = _pytest([f"--junitxml={report}", *extra, *batch])
+            done = _pytest([f"--junitxml={report}", *extra, *batch], verbose=True)
             if not report.exists():
-                return (done.stdout + done.stderr)[-800:]
+                return _error_text(done)
             for case in ET.parse(report).getroot().iter("testcase"):  # noqa: S314 - our own report
                 status = "passed"
                 for child in case:

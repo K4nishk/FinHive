@@ -24,6 +24,9 @@ class Loan:
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # Q43 / KCH-121: raised by 1 on every write; the API's ETag. Appended with a default, so
+    # every existing construction keeps working (a loan not yet stored is at version 1).
+    row_version: int = 1
 
     def is_paidoff(self) -> bool:
         return self.status == LoanStatus.PAIDOFF

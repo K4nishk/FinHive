@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QTableView,
@@ -34,12 +35,13 @@ from PySide6.QtWidgets import (
 )
 
 from loan_manager.application.agent.trace import TraceEvent, TurnOutcome
+from loan_manager.application.interfaces.turn_feedback import MAX_NOTE_CHARS, Rating
 from loan_manager.application.use_cases.agent.run_agent_turn import MAX_STEPS
 from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
 from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.presentation.widgets.loan_table_model import LoanTableModel
 from loan_manager.presentation.widgets.trace_model import TraceModel
-from loan_manager.presentation.workers.agent_worker import AgentWorker, WorkerResult
+from loan_manager.presentation.workers.agent_worker import LOCAL_OWNER, AgentWorker, WorkerResult
 
 NOTE_NPI = (
     "Don't type UPI IDs, e-mail addresses or phone numbers — they are not "
@@ -70,6 +72,15 @@ DAILY_CAP_REACHED_TEXT = "Daily limit reached ({cap} calls). It resets at midnig
 DAILY_CAP_REACHED_UNKNOWN_TEXT = "Daily limit reached. It resets at midnight IST."
 LOAN_LOOKUP_FAILED_TEXT = "The loans behind this answer could not be loaded."
 GENERIC_FAILURE_TEXT = "Something went wrong while answering. Please try again."
+# Q40: the thumbs under an answer. Fixed text only: a failure never shows its own words, and
+# the note is never echoed or logged.
+THUMBS_UP = "\U0001F44D"
+THUMBS_DOWN = "\U0001F44E"
+FEEDBACK_PROMPT = "Was this answer useful?"
+FEEDBACK_NOTE_PLACEHOLDER = "What's missing? (optional)"
+FEEDBACK_SAVED_TEXT = "Thanks, your feedback is saved."
+FEEDBACK_NOTE_SAVED_TEXT = "Thanks, your note is saved."
+FEEDBACK_FAILED_TEXT = "Your feedback could not be saved. Please try again."
 
 # One fixed line per non-ANSWERED outcome. Never the model's or an exception's
 # words: see the module docstring.
@@ -155,6 +166,8 @@ class AskFinHiveTab(QWidget):
         self._tick = QTimer(self)
         self._tick.setInterval(500)
         self._tick.timeout.connect(self._update_status)
+        self._turn_id: str | None = None
+        self._rating: Rating | None = None
         self._setup_ui()
         _hook_quit()
 
@@ -209,6 +222,8 @@ class AskFinHiveTab(QWidget):
         self._cap_note.hide()
         layout.addWidget(self._cap_note)
 
+        self._build_feedback(layout)
+
         self._legend = self._note(TRACE_LEGEND)
         layout.addWidget(self._legend)
 
@@ -242,6 +257,113 @@ class AskFinHiveTab(QWidget):
 
         self._set_busy(False)
 
+    def _build_feedback(self, layout: QVBoxLayout) -> None:
+        """The thumbs, and the optional "What's missing?" box a thumbs down opens (Q40)."""
+        self._feedback = QWidget()
+        self._feedback.setObjectName("askFinhiveFeedback")
+        box = QVBoxLayout(self._feedback)
+        box.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(self._note(FEEDBACK_PROMPT))
+        self._up_btn = QPushButton(THUMBS_UP)
+        self._up_btn.setAccessibleName("Good answer")
+        self._up_btn.setCheckable(True)
+        self._up_btn.clicked.connect(lambda: self._on_rate(Rating.UP))
+        row.addWidget(self._up_btn)
+        self._down_btn = QPushButton(THUMBS_DOWN)
+        self._down_btn.setAccessibleName("Answer missed something")
+        self._down_btn.setCheckable(True)
+        self._down_btn.clicked.connect(lambda: self._on_rate(Rating.DOWN))
+        row.addWidget(self._down_btn)
+        row.addStretch(1)
+        box.addLayout(row)
+        self._feedback_note = QPlainTextEdit()
+        self._feedback_note.setPlaceholderText(FEEDBACK_NOTE_PLACEHOLDER)
+        self._feedback_note.setAccessibleName("What is missing from the answer")
+        self._feedback_note.setMaximumHeight(70)
+        self._feedback_note.textChanged.connect(self._limit_feedback_note)
+        box.addWidget(self._feedback_note)
+        self._send_note_btn = QPushButton("Send")
+        self._send_note_btn.setAccessibleName("Send what is missing")
+        self._send_note_btn.clicked.connect(self._on_send_note)
+        box.addWidget(self._send_note_btn)
+        self._feedback_status = self._note("")
+        self._feedback_status.setAccessibleName("Feedback status")
+        box.addWidget(self._feedback_status)
+        layout.addWidget(self._feedback)
+        self._reset_feedback()
+
+    def _reset_feedback(self) -> None:
+        """No turn to rate: hide the row and forget the last turn."""
+        self._turn_id = None
+        self._rating = None
+        self._set_rating_buttons(None)
+        self._feedback_note.blockSignals(True)
+        self._feedback_note.clear()
+        self._feedback_note.blockSignals(False)
+        self._feedback_note.hide()
+        self._send_note_btn.hide()
+        self._feedback_status.setText("")
+        self._feedback.hide()
+
+    def _set_rating_buttons(self, rating: Rating | None) -> None:
+        self._up_btn.setChecked(rating is Rating.UP)
+        self._down_btn.setChecked(rating is Rating.DOWN)
+
+    def _limit_feedback_note(self) -> None:
+        text = self._feedback_note.toPlainText()
+        if len(text) > MAX_NOTE_CHARS:
+            self._feedback_note.blockSignals(True)
+            self._feedback_note.setPlainText(text[:MAX_NOTE_CHARS])
+            cursor = self._feedback_note.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+            self._feedback_note.setTextCursor(cursor)
+            self._feedback_note.blockSignals(False)
+
+    def _save_feedback(self, rating: Rating, note: str | None) -> bool:
+        """Write the rating through the use case. False (fixed text shown) on any failure;
+        only the exception's type name is logged, never the note."""
+        if self._turn_id is None:
+            return False
+        try:
+            self._container.get_record_answer_feedback().execute(
+                self._turn_id, rating, note, LOCAL_OWNER
+            )
+        except Exception as exc:
+            logger.error("Ask FinHive feedback not saved: %s", type(exc).__name__)
+            self._feedback_status.setText(FEEDBACK_FAILED_TEXT)
+            return False
+        return True
+
+    def _on_rate(self, rating: Rating) -> None:
+        """A click on a thumb. A second click on the other one changes the rating; a
+        click on the one already chosen only keeps the note box open."""
+        if self._turn_id is None:
+            return
+        if rating is self._rating:
+            self._set_rating_buttons(rating)  # a checkable button un-checks on a second click
+            return
+        if not self._save_feedback(rating, None):
+            self._set_rating_buttons(self._rating)
+            return
+        self._rating = rating
+        self._set_rating_buttons(rating)
+        self._feedback_status.setText(FEEDBACK_SAVED_TEXT)
+        is_down = rating is Rating.DOWN
+        self._feedback_note.setVisible(is_down)
+        self._send_note_btn.setVisible(is_down)
+        if not is_down:
+            self._feedback_note.clear()
+
+    def _on_send_note(self) -> None:
+        if self._rating is not Rating.DOWN:
+            return
+        note = self._feedback_note.toPlainText().strip()
+        if not note:
+            return
+        if self._save_feedback(Rating.DOWN, note):
+            self._feedback_status.setText(FEEDBACK_NOTE_SAVED_TEXT)
+
     @staticmethod
     def _note(text: str) -> QLabel:
         label = QLabel(text)
@@ -274,6 +396,7 @@ class AskFinHiveTab(QWidget):
         self._status.setText("")
         self._provenance.hide()
         self._cap_note.hide()
+        self._reset_feedback()
         self._step = 0
 
     # ── actions ───────────────────────────────────────────────────────────
@@ -332,6 +455,9 @@ class AskFinHiveTab(QWidget):
         # a failed turn's partial query is not an answer: show no rows
         if answered and not self._hydrate_table():
             self._answer.setText(f"{text}\n{LOAN_LOOKUP_FAILED_TEXT}")
+        if answered and result.turn_id:  # the thumbs show on answered turns only
+            self._turn_id = result.turn_id
+            self._feedback.show()
         if result.proposals:
             self.proposals_queued.emit(result.proposals)
 

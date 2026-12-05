@@ -221,6 +221,7 @@ def _loan_fields(loan) -> dict:
     d.pop("id", None)
     d.pop("created_at", None)
     d.pop("updated_at", None)
+    d.pop("row_version", None)  # Q43 bookkeeping, like the timestamps: not a field a user set
     ref = d.get("reference_id")
     if isinstance(ref, dict):  # dataclasses.asdict recursed into ReferenceId
         d["reference_id"] = ref["value"]
@@ -237,6 +238,7 @@ def _record_fields(record) -> dict:
     """Every `ReportRecord`/`ReportRecordDTO` field but `id`."""
     d = record.model_dump() if hasattr(record, "model_dump") else dataclasses.asdict(record)
     d.pop("id", None)
+    d.pop("row_version", None)  # Q43 bookkeeping, not a field a user set
     unit = d.get("extension_period_unit")
     if hasattr(unit, "value"):
         d["extension_period_unit"] = unit.value

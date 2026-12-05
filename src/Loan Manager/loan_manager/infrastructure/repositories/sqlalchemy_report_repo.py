@@ -3,10 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from loan_manager.domain.entities.report import Report, ReportRecord
-from loan_manager.domain.repositories.report_repository import IReportRepository
+from loan_manager.domain.repositories.report_repository import (
+    DuplicateReportIdError,
+    IReportRepository,
+)
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
@@ -16,6 +20,7 @@ from loan_manager.domain.value_objects.status import (
 )
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
+from loan_manager.infrastructure.database.versioning import compare_and_swap
 
 
 def report_model_to_entity(model: ReportModel) -> Report:
@@ -45,6 +50,7 @@ def report_model_to_entity(model: ReportModel) -> Report:
             paidoff_date=r.paidoff_date,
             borrower_group=r.borrower_group,
             due_period=r.due_period,
+            row_version=r.row_version,
         )
         for r in model.records
     ]
@@ -60,6 +66,7 @@ def report_model_to_entity(model: ReportModel) -> Report:
         actor=ReportActor(model.actor),
         user_request=model.user_request,
         turn_id=model.turn_id,
+        row_version=model.row_version,
     )
 
 
@@ -141,15 +148,14 @@ class SqlAlchemyReportRepository(IReportRepository):
         return [report_model_to_entity(m) for m in models]
 
     def get_page_by_status(
-        self, status: ReportStatus, limit: int, after: tuple[datetime, int] | None = None
+        self, status: ReportStatus | None, limit: int, after: tuple[datetime, int] | None = None
     ) -> list[Report]:
-        """One page of reports in `status`, newest first. Two queries however many rows
-        (reports, then one `IN` query for their records), never one per report."""
-        query = (
-            self._session.query(ReportModel)
-            .options(selectinload(ReportModel.records))
-            .filter(ReportModel.status == status.value)
-        )
+        """One page of reports in `status` (every status when None), newest first. Two queries
+        however many rows (reports, then one `IN` query for their records), never one per
+        report."""
+        query = self._session.query(ReportModel).options(selectinload(ReportModel.records))
+        if status is not None:
+            query = query.filter(ReportModel.status == status.value)
         if after is not None:
             when, row_id = after
             query = query.filter(
@@ -184,8 +190,28 @@ class SqlAlchemyReportRepository(IReportRepository):
             model.records.append(report_record_to_model(record))
 
         self._session.add(model)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            if not self._is_report_id_clash(exc):
+                raise
+            raise DuplicateReportIdError(str(report.report_id)) from None
         return report_model_to_entity(model)
+
+    @staticmethod
+    def _is_report_id_clash(exc: IntegrityError) -> bool:
+        """True only for a UNIQUE violation on `reports.report_id` (the driver's error code
+        decides the kind; the text only names the column)."""
+        orig = exc.orig
+        text = str(orig).lower()
+        state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if isinstance(state, str) and not state.startswith("SQLITE"):
+            return state == "23505" and "report_id" in text
+        name = getattr(orig, "sqlite_errorname", None)
+        unique = (
+            name == "SQLITE_CONSTRAINT_UNIQUE" if name else text.startswith("unique constraint")
+        )
+        return unique and "reports.report_id" in text
 
     def mark_approved(self, report_id: str) -> None:
         # Through the guard like every other bulk update, though ReportModel
@@ -205,15 +231,14 @@ class SqlAlchemyReportRepository(IReportRepository):
     def mark_declined(self, report_id: str) -> None:
         model = (
             self._session.query(ReportModel)
-            .options(joinedload(ReportModel.records))
             .filter(ReportModel.report_id == report_id)
             .first()
         )
         if model:
             model.status = ReportStatus.DECLINED.value
             model.updated_at = datetime.now()
-            # Records cascade deleted via relationship config
-            model.records.clear()
+            # Wave 3 (W-C, R2 debt): the records stay, so a declined report can still be read.
+            # They never reach a loan: ApproveReport refuses a report that is not Pending.
             self._session.flush()
 
     def mark_reverted(self, report_id: str) -> None:
@@ -266,14 +291,26 @@ class SqlAlchemyReportRepository(IReportRepository):
         record.reference_id = ref_id
         self._session.flush()
 
-    def update_record(self, record_id: int, updates: dict) -> ReportRecordModel | None:
-        """Update a specific report record by its primary key."""
+    def update_record(
+        self, record_id: int, updates: dict, expected_version: int | None = None
+    ) -> ReportRecordModel | None:
+        """Update a specific report record by its primary key.
+
+        `expected_version` (Q43): when given, the write lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the current one."""
         record = self._session.query(ReportRecordModel).get(record_id)
         if record is None:
             return None
-        for key, value in updates.items():
-            setattr(record, key, value)
-        self._session.flush()
+
+        def apply() -> None:
+            for key, value in updates.items():
+                setattr(record, key, value)
+
+        if expected_version is None:
+            apply()
+            self._session.flush()
+        else:
+            compare_and_swap(self._session, record, expected_version, apply)
         return record
 
     def get_record_by_id(self, record_id: int) -> ReportRecordModel | None:

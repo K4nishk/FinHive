@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 
 from loan_manager.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
+from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportRecordDTO
+from loan_manager.application.errors import LedgerBusyError
+from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.interfaces.spreadsheet import (
     MAX_MINT_ATTEMPTS,
@@ -16,6 +21,8 @@ from loan_manager.application.interfaces.spreadsheet import (
     SpreadsheetReader,
     SpreadsheetSource,
 )
+from loan_manager.application.use_cases.reports.generate_report import GenerateReport
+from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import LedgerChangedSincePreviewError
 from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
@@ -23,6 +30,11 @@ from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import REFERENCE_ID_PATTERN, ReferenceId
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportActor,
+)
 
 
 @dataclass
@@ -55,17 +67,58 @@ class _Plan:
         )
 
 
+@dataclass(frozen=True)
+class ImportRules:
+    """Rules the HTTP API adds to an import. The desktop passes none, and behaves as it always
+    did (it may bring a deleted id back, replace an archived loan, and applies a replacement at
+    once). Each rule refuses a ROW (never the file), with a code and no cell text:
+
+    - `refuse_retired_ids` (Q51, R4.1): a row that names an id no loan holds, in a month whose
+      counter has reached it, names a deleted loan's id (a delete holds its id in the counter,
+      W-L): the id is not issued again.
+    - `refuse_archived` (Q50): a row that would replace an archived (paid-off) loan.
+    - `bound_values`: a value no loan could hold (the bounds of the loan write routes).
+    - `queue_replacements` (R6.4): a row that replaces a loan is not applied. The owner decides:
+      all of one import's replacements wait in ONE `REPLACE` report. New rows are applied.
+    """
+
+    refuse_retired_ids: bool = False
+    refuse_archived: bool = False
+    bound_values: bool = False
+    queue_replacements: bool = False
+
+
+API_IMPORT_RULES = ImportRules(
+    refuse_retired_ids=True, refuse_archived=True, bound_values=True, queue_replacements=True
+)
+
+MAX_TEXT_LENGTH = 200
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")  # C0: TAB, LF and CR too, in a one-line name
+MAX_AMOUNT = 10**12
+MAX_ORDER = 999_999_999
+FIRST_DATE, LAST_DATE = date(1900, 1, 1), date(2200, 12, 31)
+
+
 class ImportLoans:
     """Preview and commit share one check (`_plan`), so the preview's
     "ready / will be skipped" counts are exactly what commit does."""
 
     def __init__(
-        self, uow_factory: Callable, reader: SpreadsheetReader, clock: Clock | None = None
+        self,
+        uow_factory: Callable,
+        reader: SpreadsheetReader,
+        clock: Clock | None = None,
+        rules: ImportRules | None = None,
+        event_bus: EventBus | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._reader = reader
         self._ref_id_service = ReferenceIdService()
         self._clock = clock or SystemClock()
+        self._rules = rules or ImportRules()
+        if self._rules.queue_replacements and event_bus is None:
+            raise ValueError("an import that queues replacements needs an event bus")
+        self._reports = GenerateReport(uow_factory, event_bus) if event_bus else None
 
     def preview(self, source: SpreadsheetSource) -> ImportPreviewDTO:
         parsed = self._reader.read(source)
@@ -81,19 +134,19 @@ class ImportLoans:
         overwrite_ids: list[str] = []
         approved: dict[str, int] = {}
         with self._uow_factory() as uow:
-            for plan in plans:
-                if plan.problems:
-                    continue
-                found = (
-                    uow.loans.get_by_reference_id(plan.reference_id) if plan.reference_id else None
-                )
-                if found:
-                    overwrite_count += 1
-                    approved[plan.reference_id] = found.id
-                    if len(overwrite_ids) < 10:
-                        overwrite_ids.append(plan.reference_id)
-                else:
-                    new_count += 1
+            existing = self._read_ledger(uow, plans)
+            self._apply_rules(uow, plans, existing)
+        for plan in plans:
+            if plan.problems:
+                continue
+            found = existing.get(plan.reference_id) if plan.reference_id else None
+            if found:
+                overwrite_count += 1
+                approved[plan.reference_id] = found.id
+                if len(overwrite_ids) < 10:
+                    overwrite_ids.append(plan.reference_id)
+            else:
+                new_count += 1
 
         invalid = [plan for plan in plans if plan.problems]
         return ImportPreviewDTO(
@@ -129,6 +182,11 @@ class ImportLoans:
         is written. None means nothing was approved. With
         `overwrite_existing=False` a row whose id exists is skipped.
 
+        With `ImportRules.queue_replacements` (the API) an approved replacement is not applied:
+        the rows wait in one REPLACE report, written in the same transaction as the new rows.
+        The write lock is taken first, so a create or a delete cannot slip in between the reads
+        and the writes (a deleted id is never minted again, two loans never share an id).
+
         (#83: the overwrite used to follow whatever the book held at commit
         time, so a loan another writer created during the preview was
         replaced.)"""
@@ -144,18 +202,30 @@ class ImportLoans:
         today = self._clock.today()
         now = datetime.now()
         inserted = updated = skipped = 0
-        errors = [plan.message() for plan in plans if plan.problems]
-        error_items = [item for plan in plans if plan.problems for item in plan.problem_items]
-        skipped += len(errors)
+        queued: list[_Plan] = []
+        report_id: str | None = None
+        report = None
 
-        # Rows carrying their own reference_id go first, so an id minted for
-        # a row without one can never land on an id a later row names.
-        ready = sorted((p for p in plans if not p.problems), key=lambda p: p.reference_id is None)
         with self._uow_factory() as uow:
+            try:
+                lock_for_write(uow)
+            except LedgerBusyError:
+                return self._ledger_busy(len(plans))
+            # Every read the rules need happens now, before this import writes anything, so a
+            # row is judged on the book as it was: the same verdict the preview gave.
+            ledger = self._read_ledger(uow, plans)
+            self._apply_rules(uow, plans, ledger)
+            errors = [plan.message() for plan in plans if plan.problems]
+            error_items = [item for plan in plans if plan.problems for item in plan.problem_items]
+            skipped += len(errors)
+
+            # Rows carrying their own reference_id go first, so an id minted for
+            # a row without one can never land on an id a later row names.
+            ready = sorted(
+                (p for p in plans if not p.problems), key=lambda p: p.reference_id is None
+            )
             for plan in ready:
-                existing = (
-                    uow.loans.get_by_reference_id(plan.reference_id) if plan.reference_id else None
-                )
+                existing = ledger.get(plan.reference_id) if plan.reference_id else None
                 if existing and not overwrite_existing:
                     skipped += 1
                     continue
@@ -163,6 +233,9 @@ class ImportLoans:
                     plan.reference_id, existing, approved
                 ):
                     return self._ledger_changed(uow, plan, len(plans))
+                if existing and self._rules.queue_replacements:
+                    queued.append(plan)
+                    continue
                 if plan.reference_id:
                     self._advance_counter(uow, plan.reference_id)
 
@@ -179,11 +252,141 @@ class ImportLoans:
                     updated += 1
                 else:
                     inserted += 1
+            if queued:
+                try:
+                    report = self._reports.stage(
+                        uow, self._replace_report(queued, ledger, today)
+                    )
+                except Exception as exc:  # noqa: BLE001 -- reported, then the whole import is undone
+                    return self._report_failed(uow, len(plans), exc)
+                report_id = report.report_id
             uow.commit()
 
+        if report is not None:
+            self._reports.announce(report)
         return ImportResultDTO(
             inserted=inserted, updated=updated, skipped=skipped,
             errors=errors, error_items=error_items,
+            queued=len(queued), report_id=report_id,
+        )
+
+    # --- the API's rules ------------------------------------------------------
+
+    @staticmethod
+    def _read_ledger(uow, plans: list[_Plan]) -> dict[str, Loan | None]:
+        """The loan each row's explicit id names now (None: no loan holds it)."""
+        return {
+            plan.reference_id: uow.loans.get_by_reference_id(plan.reference_id)
+            for plan in plans
+            if plan.reference_id and not plan.problems
+        }
+
+    def _apply_rules(self, uow, plans: list[_Plan], ledger: dict[str, Loan | None]) -> None:
+        """Turn each row the API's rules refuse into a problem of that row (so preview and commit
+        count it as invalid and commit skips it). It only reads, and reads each month's counter
+        once, before any write: a later row of the file is judged on the same counter."""
+        rules = self._rules
+        if not (rules.refuse_retired_ids or rules.refuse_archived or rules.bound_values):
+            return
+        counters: dict[str, int | None] = {}
+        for plan in plans:
+            if plan.problems:
+                continue
+            if rules.bound_values:
+                self._check_bounds(plan)
+                if plan.problems:
+                    continue
+            ref = plan.reference_id
+            if not ref:
+                continue
+            found = ledger.get(ref)
+            if found is not None:
+                if rules.refuse_archived and not found.is_active:
+                    plan.add_problem(
+                        ImportMessageCode.LOAN_NOT_ACTIVE,
+                        "this loan is archived (paid off) and cannot be replaced",
+                        "reference_id",
+                    )
+            elif rules.refuse_retired_ids:
+                year, month, order = self._ref_id_service.parse(ref)
+                key = self._ref_id_service.year_month_key(year, month)
+                if key not in counters:
+                    counters[key] = uow.loan_meta.get_last_order(key)
+                last = counters[key]
+                if last is not None and order <= last:
+                    plan.add_problem(
+                        ImportMessageCode.REFERENCE_ID_RETIRED,
+                        "this reference_id belonged to a loan that was deleted; "
+                        "it is not issued again",
+                        "reference_id",
+                    )
+
+    @staticmethod
+    def _check_bounds(plan: _Plan) -> None:
+        """A value no loan could hold, by the bounds of the loan write routes (never echoed)."""
+        values = plan.row.values
+        out_of_range = ImportMessageCode.VALUE_OUT_OF_RANGE
+        for name in ("borrower_name", "borrower_group", "depositor_name", "depositor_group"):
+            if len(values[name] or "") > MAX_TEXT_LENGTH:
+                plan.add_problem(out_of_range, f"{name} is too long", name)
+            if CONTROL_CHARACTER.search(values[name] or ""):
+                # A name is one line of text. A control character cannot be written to an XLSX
+                # cell (it broke every export, S4) and a line break splits a CSV row.
+                plan.add_problem(
+                    ImportMessageCode.VALUE_HAS_CONTROL_CHARACTER,
+                    f"{name} has a control character",
+                    name,
+                )
+        if values["amount"] is not None and values["amount"] > MAX_AMOUNT:
+            plan.add_problem(out_of_range, "amount is too large", "amount")
+        for name in ("giving_date", "due_date"):
+            value = values[name]
+            if value is not None and not FIRST_DATE <= value <= LAST_DATE:
+                plan.add_problem(out_of_range, f"{name} is outside 1900 to 2200", name)
+        ref = plan.reference_id
+        if ref:
+            year, month, order = ReferenceIdService.parse(ref)
+            if not (1900 <= year <= 2200 and 1 <= month <= 12 and order <= MAX_ORDER):
+                plan.add_problem(out_of_range, "reference_id is out of range", "reference_id")
+
+    @staticmethod
+    def _replace_report(
+        queued: list[_Plan], ledger: dict[str, Loan | None], today: date
+    ) -> GenerateReportDTO:
+        """One REPLACE report: a record per row, holding the PROPOSED values. The loan itself
+        changes only when the owner approves (`ApproveReport`)."""
+        records = []
+        for plan in queued:
+            values = plan.row.values
+            records.append(
+                ReportRecordDTO(
+                    id=None,
+                    report_id="",
+                    reference_id=plan.reference_id,
+                    borrower_name=values["borrower_name"],
+                    depositor_name=values["depositor_name"] or "",
+                    depositor_group=values["depositor_group"],
+                    amount=values["amount"],
+                    giving_date=values["giving_date"] or today,
+                    due_date=values["due_date"],
+                    extension_period=0,
+                    extension_period_unit=ExtensionPeriodUnit.MONTHS,
+                    interest_rate=Decimal("0"),
+                    commission_rate=Decimal("0"),
+                    tds_flag=False,
+                    interest_amount=None,
+                    commission_amount=None,
+                    tds_amount=None,
+                    chq_amount=None,
+                    post_extension_giving_date=None,
+                    post_extension_due_date=None,
+                    paidoff_date=None,
+                    borrower_group=values["borrower_group"] or "",
+                    due_period=None,
+                )
+            )
+        return GenerateReportDTO(
+            mode=CalculationMode.REPLACE, records=records, actor=ReportActor.FORM
         )
 
     # --- helpers ------------------------------------------------------------
@@ -209,6 +412,32 @@ class ImportLoans:
             error_items=[ImportMessage(
                 ImportMessageCode.ROW_SAVE_FAILED, message, plan.row.line, None,
             )],
+            rolled_back=True,
+        )
+
+    @staticmethod
+    def _report_failed(uow, row_count: int, exc: Exception) -> ImportResultDTO:
+        uow.rollback()
+        message = (
+            "Nothing was imported: the approval request for the replaced loans could not be "
+            f"saved ({type(exc).__name__})."
+        )
+        return ImportResultDTO(
+            inserted=0, updated=0, skipped=row_count, errors=[message],
+            error_items=[ImportMessage(ImportMessageCode.ROW_SAVE_FAILED, message)],
+            rolled_back=True,
+        )
+
+    @staticmethod
+    def _ledger_busy(row_count: int) -> ImportResultDTO:
+        """The lock was not free in time: nothing was read or written. No raw error text (Q61)."""
+        message = (
+            "The ledger is busy with another change. Nothing was imported. "
+            "Try again in a moment."
+        )
+        return ImportResultDTO(
+            inserted=0, updated=0, skipped=row_count, errors=[message],
+            error_items=[ImportMessage(ImportMessageCode.LEDGER_BUSY, message)],
             rolled_back=True,
         )
 
@@ -299,7 +528,7 @@ class ImportLoans:
         while uow.loans.get_by_reference_id(str(ref_id)) is not None:
             order += 1
             ref_id = ReferenceId.build(today.year, today.month, order)
-        uow.loan_meta.set_last_order(key, order)
+        uow.loan_meta.raise_last_order(key, order)
         return str(ref_id)
 
     def _advance_counter(self, uow, ref_id: str) -> None:
@@ -307,9 +536,7 @@ class ImportLoans:
         minted id in that month starts after it."""
         year, month, order = self._ref_id_service.parse(ref_id)
         key = self._ref_id_service.year_month_key(year, month)
-        last = uow.loan_meta.get_last_order(key)
-        if last is None or order > last:
-            uow.loan_meta.set_last_order(key, order)
+        uow.loan_meta.raise_last_order(key, order)
 
     @staticmethod
     def _loan(values: dict, ref_id: str, existing, today: date, now: datetime) -> Loan:

@@ -45,8 +45,9 @@ def test_upgrade_adds_column_and_tables_and_keeps_existing_rows(legacy_db) -> No
     assert {"metrics_events", "metrics_daily"} <= set(inspect(engine).get_table_names())
     with sqlite3.connect(legacy_db) as c:
         after = c.execute("select * from reports").fetchall()
-    assert [r[:-1] for r in after] == before  # old columns identical (incl. the BLOB)
-    assert after[0][-1] is None  # unknown, never False, for a row that predates tracking
+    width = len(before[0])  # later migrations add columns after owner_edited (row_version, ...)
+    assert [r[:width] for r in after] == before  # old columns identical (incl. the BLOB)
+    assert after[0][_cols(legacy_db, "reports").index("owner_edited")] is None  # unknown, not False
     engine.dispose()
 
 

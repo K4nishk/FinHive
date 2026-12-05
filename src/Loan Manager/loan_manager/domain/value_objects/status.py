@@ -26,6 +26,15 @@ class CalculationMode(str, Enum):
     # dedicated branch; UndoApprovedReport (KCH-244) refuses to undo one
     # (unrecognized_report_mode) rather than silently no-opping.
     UPDATE = "Update"
+    # Wave 3 (W-L, Q33): a bulk delete waiting for the owner. One row per loan to remove
+    # (name, amount and dates as snapshot); approve_report.py deletes them, and
+    # UndoApprovedReport refuses it (unrecognized_report_mode): a deleted row is not restored.
+    DELETE = "Delete"
+    # Wave 3 (W-I, R6.4): an import row that replaces a loan waits for the owner. One row per
+    # loan: the PROPOSED names, groups, amount and dates (the loan is only changed on approval).
+    # approve_report.py has a branch; UndoApprovedReport refuses it (the replaced values are not
+    # kept). The value is 7 characters: `reports.report_mode` is String(10).
+    REPLACE = "Replace"
 
 class ExtensionPeriodUnit(str, Enum):
     MONTHS = "months"

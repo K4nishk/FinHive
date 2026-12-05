@@ -112,6 +112,7 @@ class TestExistingDatabaseMigration:
         assert needs_migration(db) is False
 
     def test_migration_encrypts_rows_and_they_read_back_identically(self, tmp_path):
+        from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
         from loan_manager.infrastructure.database.models import LoanModel
         from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
             migrate,
@@ -127,7 +128,11 @@ class TestExistingDatabaseMigration:
         assert migrate(db, ring)["loans"] == 2
 
         set_active_key_ring(ring)
-        session = sessionmaker(bind=create_engine(f"sqlite:///{db}"))()
+        engine = create_engine(f"sqlite:///{db}")
+        # Start-up runs Alembic (main.py Step 3d) before anything reads through the ORM; the
+        # wave 3 `row_version` column of `loans` comes from it (0005), not from this migration.
+        upgrade_to_head(engine)
+        session = sessionmaker(bind=engine)()
         rows = {r.reference_id: r for r in session.query(LoanModel).all()}
         assert rows["2026_01_1"].borrower_name == "ravindra"
         assert rows["2026_01_1"].amount == 10000

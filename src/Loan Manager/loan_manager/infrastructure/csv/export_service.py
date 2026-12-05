@@ -1,8 +1,63 @@
+"""The one writer behind every loan export: the desktop's `ExportLoans`, the API's
+`GET /api/loans/export` and the report export all go through it.
+
+CWE-1236 (formula injection): a spreadsheet program treats a cell that starts with `=`, `+`,
+`-`, `@`, a tab or a carriage return as a formula, so a borrower named `=HYPERLINK(...)` would run
+on the person who opens the export. Every text cell goes through this module and nowhere else, so
+no writer can forget it:
+
+- CSV: `guard_cell` puts a `'` in front of such a cell, and in front of such a character that
+  follows `;`, CR or LF inside a cell (a reader whose list separator is `;` starts a new cell
+  there). Every field is quoted (`QUOTE_ALL`, as OWASP advises).
+- XLSX: the cell is written as an explicit text cell (`data_type "s"`), so it is never a formula
+  and shows its text with no visible `'` (Q60). The importer drops one leading `'` that guards a
+  formula character, so an exported CSV imports back to the same text.
+- Both: the characters a spreadsheet file cannot hold (the C0 controls except TAB, LF, CR) are
+  removed (Q59): one in a name must not break every export (S4).
+"""
 from __future__ import annotations
 
 import csv
+import io
+import re
 from pathlib import Path
 from typing import Any
+
+# The six characters OWASP lists: = + - @ TAB CR.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# A formula character that a `;`-separated reader would start a cell with: after `;`, CR or LF.
+_AFTER_SEPARATOR = re.compile(r"([;\r\n])(?=[=+\-@\t\r])")
+# What openpyxl refuses in a cell (`openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE`): C0 controls except
+# TAB, LF and CR. A test pins this to openpyxl's own pattern.
+ILLEGAL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def clean_text(value: str) -> str:
+    """`value` without the characters a spreadsheet file cannot hold (Q59)."""
+    return ILLEGAL_CHARACTERS.sub("", value)
+
+
+def guard_cell(value: str) -> str:
+    """The text a spreadsheet may safely show, for a CSV: `value`, with a `'` in front of a
+    formula character at its start and of one after `;`, CR or LF (CWE-1236). Any other text is
+    returned as it is."""
+    value = _AFTER_SEPARATOR.sub(r"\1'", value)
+    if value.startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _text(value: Any) -> str:
+    """One cell's text: an enum shows its value (`Active`, not `LoanStatus.ACTIVE`), None is
+    blank, and the characters a file cannot hold are removed."""
+    if value is None:
+        return ""
+    return clean_text(str(getattr(value, "value", value)))
+
+
+def _cell(value: Any) -> str:
+    """One CSV cell's text, through the guard."""
+    return guard_cell(_text(value))
 
 
 class CsvExportService:
@@ -21,23 +76,17 @@ class CsvExportService:
         "post_extension_giving_date", "post_extension_due_date", "paidoff_date",
     ]
 
-    def write_loans(self, loans: list, path: str) -> None:
-        """Write LoanDTO list to CSV."""
-        output = Path(path)
-        output.parent.mkdir(parents=True, exist_ok=True)
+    def loans_csv(self, loans: list) -> bytes:
+        """The loans as a UTF-8 CSV, in memory: nothing is written to disk."""
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=self.LOAN_FIELDS, quoting=csv.QUOTE_ALL)
+        writer.writeheader()
+        for loan in loans:
+            writer.writerow({f: _cell(getattr(loan, f, None)) for f in self.LOAN_FIELDS})
+        return buffer.getvalue().encode("utf-8")
 
-        with open(output, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=self.LOAN_FIELDS)
-            writer.writeheader()
-            for loan in loans:
-                row = {}
-                for field in self.LOAN_FIELDS:
-                    val = getattr(loan, field, None)
-                    row[field] = str(val) if val is not None else ""
-                writer.writerow(row)
-
-    def write_loans_xlsx(self, loans: list, path: str) -> None:
-        """Write LoanDTO list to XLSX using openpyxl."""
+    def loans_xlsx(self, loans: list) -> bytes:
+        """The loans as an XLSX workbook, in memory (openpyxl)."""
         try:
             from openpyxl import Workbook
         except ImportError:
@@ -47,31 +96,40 @@ class CsvExportService:
         ws = wb.active
         ws.title = "Loans"
         ws.append(self.LOAN_FIELDS)
-
         for loan in loans:
-            row = []
-            for field in self.LOAN_FIELDS:
-                val = getattr(loan, field, None)
-                row.append(str(val) if val is not None else "")
-            ws.append(row)
+            ws.append([_text(getattr(loan, f, None)) for f in self.LOAN_FIELDS])
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value is not None:
+                    # openpyxl reads a string that starts with `=` as a formula. An explicit text
+                    # cell is never one, and shows its text as it is (Q60).
+                    cell.data_type = "s"
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        return buffer.getvalue()
 
+    def write_loans(self, loans: list, path: str) -> None:
+        """Write LoanDTO list to CSV."""
+        self._save(path, self.loans_csv(loans))
+
+    def write_loans_xlsx(self, loans: list, path: str) -> None:
+        """Write LoanDTO list to XLSX using openpyxl."""
+        self._save(path, self.loans_xlsx(loans))
+
+    @staticmethod
+    def _save(path: str, data: bytes) -> None:
         output = Path(path)
         output.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(output)
+        output.write_bytes(data)
 
     def write_report(self, report: Any, path: str) -> None:
         """Write ReportDTO to CSV."""
-        output = Path(path)
-        output.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(output, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=self.REPORT_FIELDS)
-            writer.writeheader()
-            for rec in report.records:
-                row = {}
-                for field in self.REPORT_FIELDS:
-                    val = getattr(rec, field, None)
-                    if hasattr(val, "value"):
-                        val = val.value
-                    row[field] = str(val) if val is not None else ""
-                writer.writerow(row)
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=self.REPORT_FIELDS, quoting=csv.QUOTE_ALL)
+        writer.writeheader()
+        for rec in report.records:
+            row = {}
+            for field in self.REPORT_FIELDS:
+                row[field] = _cell(getattr(rec, field, None))
+            writer.writerow(row)
+        self._save(path, buffer.getvalue().encode("utf-8"))

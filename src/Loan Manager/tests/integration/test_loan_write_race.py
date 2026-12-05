@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 from loan_manager.application.dtos.loan_dto import LoanCreateDTO, LoanUpdateDTO
+from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
@@ -58,6 +59,16 @@ def _create(factory) -> CreateLoan:
     return CreateLoan(factory, ReferenceIdService(), EventBus(), FixedClock(TODAY))
 
 
+def _stage(factory, dto: LoanCreateDTO):
+    """`CreateLoan.stage` on its own unit of work, the way `ApproveReport` creates a loan: no
+    write lock of its own. (`CreateLoan.execute` takes the lock, so a rival could not commit in
+    its window at all; the unique index still has to decide the races that remain.)"""
+    with factory() as uow:
+        saved = _create(factory).stage(uow, dto)
+        uow.commit()
+    return saved
+
+
 def _after_first_read(factory, rival):
     """A factory whose units of work run `rival()` right after their first
     `loans.get_by_reference_id` -- the read that finds an id free, before
@@ -95,19 +106,19 @@ def _ledger(factory) -> dict[str, tuple[str, int]]:
 def test_two_writers_minting_the_same_reference_id_both_keep_their_loan(two_writers):
     factory_a, factory_b = two_writers
     winner = lambda: _create(factory_b).execute(_dto("winner", 111))  # noqa: E731
-    loser = _create(_after_first_read(factory_a, winner)).execute(_dto("loser", 222))
+    loser = _stage(_after_first_read(factory_a, winner), _dto("loser", 222))
 
     assert _ledger(factory_a) == {
         "2026_01_001": ("winner", 111),
         "2026_01_002": ("loser", 222),
     }
-    assert loser.reference_id == "2026_01_002"
+    assert str(loser.reference_id) == "2026_01_002"
 
 
 def test_the_loser_of_a_race_moves_the_month_counter_past_its_final_id(two_writers):
     factory_a, factory_b = two_writers
     winner = lambda: _create(factory_b).execute(_dto("winner", 111))  # noqa: E731
-    _create(_after_first_read(factory_a, winner)).execute(_dto("loser", 222))
+    _stage(_after_first_read(factory_a, winner), _dto("loser", 222))
 
     with factory_a() as uow:
         assert uow.loan_meta.get_last_order("2026_01") == 2
@@ -115,23 +126,41 @@ def test_the_loser_of_a_race_moves_the_month_counter_past_its_final_id(two_write
     assert third.reference_id == "2026_01_003"
 
 
-def test_an_import_row_that_turns_new_to_taken_never_replaces_the_taker(two_writers):
-    """The row named `2026_01_001` was new when the import read the ledger.
-    Another writer then commits a loan under that id. The import must fail
-    whole and leave that loan alone: only an owner-approved overwrite of a
-    loan that existed at the read may replace one."""
+def _blocked_rival(factory):
+    """A rival that tries to create a loan, and what became of it. The import commit holds the
+    write lock from its first read to its commit (wave 3, W-I), so a rival cannot commit in that
+    window at all: it is refused (`database is locked`), never let in to take an id."""
+    outcome: list[str] = []
+
+    def rival() -> None:
+        try:
+            _create(factory).execute(_dto("taker", 111))
+            outcome.append("committed")
+        except LedgerBusyError:
+            outcome.append("blocked")
+
+    return rival, outcome
+
+
+def test_an_import_commit_holds_the_ledger_so_no_rival_takes_an_id_in_its_window(two_writers):
+    """The row named `2026_01_001` was new when the import read the ledger. A rival writer tries
+    to commit a loan under that id right then. The lock turns it away, so the import's loan is
+    the one that holds the id and nothing is replaced; the rival's next try gets the next id."""
     factory_a, factory_b = two_writers
-    taker = lambda: _create(factory_b).execute(_dto("taker", 111))  # noqa: E731
+    rival, outcome = _blocked_rival(factory_b)
     importer = ImportLoans(
-        _after_first_read(factory_a, taker), CsvImportService(), clock=FixedClock(TODAY)
+        _after_first_read(factory_a, rival), CsvImportService(), clock=FixedClock(TODAY)
     )
     result = importer.commit(SpreadsheetSource(
         "in.csv", b"borrower_name,amount,reference_id\nimported,222,2026_01_001\n",
     ))
 
-    assert _ledger(factory_a) == {"2026_01_001": ("taker", 111)}
-    assert result.rolled_back is True
-    assert (result.inserted, result.updated) == (0, 0)
+    assert outcome == ["blocked"]
+    assert (result.inserted, result.updated, result.rolled_back) == (1, 0, False)
+    assert _ledger(factory_a) == {"2026_01_001": ("imported", 222)}
+    _create(factory_b).execute(_dto("taker", 111))
+    assert _ledger(factory_a)["2026_01_001"] == ("imported", 222)
+    assert len(_ledger(factory_a)) == 2
 
 
 def test_an_approved_overwrite_replaces_exactly_the_named_loan(two_writers):
@@ -201,25 +230,28 @@ def test_a_loan_created_after_the_preview_is_never_replaced_by_the_commit(two_wr
     assert "preview" in result.errors[0]
 
 
-def test_a_clash_inside_one_multi_row_commit_undoes_every_row(two_writers):
-    """Row 2's id was free for the preview. Another writer takes it after the
-    commit's first read. Row 2 then finds a loan it was never approved to
-    replace, and row 1, already written, is undone with it."""
+def test_a_multi_row_commit_is_not_interrupted_by_a_rival_writer(two_writers):
+    """Row 2's id was free for the preview. A rival tries to take it after the commit's first
+    read; the lock refuses the rival, so both rows land. (A clash that slips in BEFORE the
+    commit starts is `test_a_loan_created_after_the_preview_is_never_replaced_by_the_commit`.)"""
     factory_a, factory_b = two_writers
     source = SpreadsheetSource(
         "in.csv", _HEAD + b"row1,555,2026_01_005\nimported,222,2026_01_001\n"
     )
     preview = _import_uc(factory_a).preview(source)
     assert preview.overwrite_ids == {}
-    taker = lambda: _create(factory_b).execute(_dto("taker", 111))  # noqa: E731
+    rival, outcome = _blocked_rival(factory_b)
 
-    result = _import_uc(_after_first_read(factory_a, taker)).commit(
+    result = _import_uc(_after_first_read(factory_a, rival)).commit(
         source, approved_overwrites=preview.overwrite_ids
     )
 
-    assert _ledger(factory_a) == {"2026_01_001": ("taker", 111)}
-    assert result.rolled_back is True
-    assert result.error_items[0].code is ImportMessageCode.LEDGER_CHANGED
+    assert outcome == ["blocked"]
+    assert result.rolled_back is False and result.inserted == 2
+    assert _ledger(factory_a) == {
+        "2026_01_005": ("row1", 555),
+        "2026_01_001": ("imported", 222),
+    }
 
 
 def _seed_two(factory):
@@ -297,3 +329,52 @@ def test_an_update_never_lands_on_a_loan_that_reused_the_database_id(two_writers
         )
 
     assert _ledger(factory_a) == {"2026_01_002": ("z-borrower", 777)}
+
+
+def _short_busy_timeout(factory, milliseconds: int) -> None:
+    """Make this factory's connections give up on a held write lock after `milliseconds`, so a
+    test of the time-out does not wait the app's 5 s."""
+    from sqlalchemy import event
+
+    engine = factory().session.get_bind()
+    event.listen(
+        engine, "checkout",
+        lambda dbapi, _record, _proxy: dbapi.execute(f"PRAGMA busy_timeout = {milliseconds}"),
+    )
+
+
+def test_a_desktop_import_that_cannot_get_the_lock_says_so_in_plain_words(two_writers):
+    """Q61: another writer holds the ledger past the time-out. The import writes nothing and
+    says so in one sentence, with none of the database's own text in it."""
+    factory_a, factory_b = two_writers
+    _short_busy_timeout(factory_a, 200)
+    holder = factory_b()
+    holder.lock_for_write()
+    try:
+        result = _import_uc(factory_a).commit(
+            SpreadsheetSource("in.csv", _HEAD + b"one,100,2026_01_001\n")
+        )
+    finally:
+        holder.rollback()
+
+    assert result.rolled_back is True and (result.inserted, result.updated) == (0, 0)
+    assert result.errors == [
+        "The ledger is busy with another change. Nothing was imported. Try again in a moment."
+    ]
+    assert result.error_items[0].code is ImportMessageCode.LEDGER_BUSY
+    assert _ledger(factory_a) == {}
+
+
+def test_a_write_that_cannot_get_the_lock_raises_ledger_busy_not_a_database_error(two_writers):
+    factory_a, factory_b = two_writers
+    _short_busy_timeout(factory_a, 200)
+    holder = factory_b()
+    holder.lock_for_write()
+    try:
+        with pytest.raises(LedgerBusyError) as busy:
+            _create(factory_a).execute(_dto("blocked", 1))
+    finally:
+        holder.rollback()
+
+    assert "locked" not in str(busy.value) and busy.value.__cause__ is None
+    _create(factory_a).execute(_dto("after", 2))  # the lock is free again

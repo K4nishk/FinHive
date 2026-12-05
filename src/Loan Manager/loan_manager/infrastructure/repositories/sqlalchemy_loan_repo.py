@@ -3,11 +3,14 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Optional
 
+from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from finhive.db.blind_index import compute_blind_index
 from finhive.db.encryption import DecryptionError
+from loan_manager.application.errors import StaleVersionError
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import DataUnreadableError
 from loan_manager.domain.repositories.loan_repository import (
@@ -20,7 +23,16 @@ from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.versioning import (
+    ROW_GONE,
+    compare_and_delete,
+    compare_and_swap,
+)
 from loan_manager.infrastructure.security.key_provider import candidate_key_index
+
+# Two bound parameters per loan (the WHEN and the THEN) plus one for IN: 300 loans stay far
+# below SQLite's 999-parameter floor.
+_BULK_STATUS_CHUNK = 300
 
 
 def loan_model_to_entity(model: LoanModel) -> Loan:
@@ -40,6 +52,7 @@ def loan_model_to_entity(model: LoanModel) -> Loan:
         is_active=model.is_active,
         created_at=model.created_at,
         updated_at=model.updated_at,
+        row_version=model.row_version,
     )
 
 
@@ -170,9 +183,12 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             raise DuplicateReferenceIdError(ref_id_str) from None
         return loan_model_to_entity(model)
 
-    def update(self, loan: Loan) -> Loan:
+    def update(self, loan: Loan, expected_version: int | None = None) -> Loan:
         """Update the loan whose database id is `loan.id`. The reference id
-        is the loan's name, not a field to change, so it is left as stored."""
+        is the loan's name, not a field to change, so it is left as stored.
+
+        `expected_version` (Q43): when given, the write lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the current one."""
         # Both columns: SQLite reuses the id of a deleted loan, so the id
         # alone could name a different loan by the time this runs.
         model = None
@@ -186,10 +202,14 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 .first()
             )
         if model is None:
+            if expected_version is not None:
+                raise StaleVersionError(ROW_GONE)  # deleted after the caller read it
             raise LoanNotFoundError(loan.id)
-        return self._write_fields(model, loan)
+        return self._write_fields(model, loan, expected_version)
 
-    def replace(self, reference_id: str, loan: Loan) -> Loan:
+    def replace(
+        self, reference_id: str, loan: Loan, expected_version: int | None = None
+    ) -> Loan:
         """Overwrite the loan that holds `reference_id` (the import's
         owner-approved overwrite)."""
         model = (
@@ -198,22 +218,38 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             .first()
         )
         if model is None or (loan.id is not None and loan.id != model.id):
+            if model is None and expected_version is not None:
+                raise StaleVersionError(ROW_GONE)
             raise LoanNotFoundError(reference_id)
-        return self._write_fields(model, loan)
+        return self._write_fields(model, loan, expected_version)
 
-    def _write_fields(self, model: LoanModel, loan: Loan) -> Loan:
-        model.borrower_name = loan.borrower_name
-        model.borrower_group = loan.borrower_group
-        model.depositor_name = loan.depositor_name
-        model.depositor_group = loan.depositor_group
-        model.amount = int(loan.amount)
-        model.giving_date = loan.giving_date
-        model.due_period = loan.due_period
-        model.due_date = loan.due_date
-        model.status = loan.status.value
-        model.is_active = loan.is_active
-        model.updated_at = loan.updated_at
-        self._session.flush()
+    def _write_fields(
+        self, model: LoanModel, loan: Loan, expected_version: int | None = None
+    ) -> Loan:
+        def apply() -> None:
+            model.borrower_name = loan.borrower_name
+            model.borrower_group = loan.borrower_group
+            model.depositor_name = loan.depositor_name
+            model.depositor_group = loan.depositor_group
+            model.amount = int(loan.amount)
+            model.giving_date = loan.giving_date
+            model.due_period = loan.due_period
+            model.due_date = loan.due_date
+            model.status = loan.status.value
+            model.is_active = loan.is_active
+            model.updated_at = loan.updated_at
+
+        if expected_version is not None:
+            compare_and_swap(self._session, model, expected_version, apply)
+            return loan_model_to_entity(model)
+        apply()
+        try:
+            self._session.flush()
+        except StaleDataError:
+            # Another writer committed to this row between our read and our UPDATE
+            # (`version_id_col` refused it). The caller named no version, so this is the
+            # old "changed or removed by someone else" case, not a conflict to report.
+            raise LoanNotFoundError(loan.id) from None
         return loan_model_to_entity(model)
 
     @staticmethod
@@ -247,24 +283,45 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         columns = [c.strip() for c in text.partition(":")[2].split(",")]
         return unique and "loans.reference_id" in columns
 
-    def delete(self, reference_id: str) -> None:
+    def delete(self, reference_id: str, expected_version: int | None = None) -> None:
+        """Delete the loan. With `expected_version` (Q43) the delete lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the stored one (0 when the
+        loan is already gone)."""
         model = (
             self._session.query(LoanModel)
             .filter(LoanModel.reference_id == reference_id)
             .first()
         )
-        if model:
-            self._session.delete(model)
-            self._session.flush()
+        if model is None:
+            if expected_version is not None:
+                raise StaleVersionError(ROW_GONE)
+            return
+        if expected_version is not None:
+            compare_and_delete(self._session, model, expected_version)
+            return
+        self._session.delete(model)
+        self._session.flush()
 
     def bulk_update_status(self, updates: list[tuple[str, LoanStatus]]) -> None:
-        """Efficient bulk update of statuses."""
-        for ref_id, new_status in updates:
+        """Set many loans' statuses in ONE UPDATE (R10.3): `SET status = CASE reference_id
+        WHEN ? THEN ? ... END WHERE reference_id IN (...)`, not one statement per loan.
+
+        A very long list is cut into chunks of `_BULK_STATUS_CHUNK` so no statement passes
+        SQLite's bound-parameter limit; each chunk is still one statement. A reference named
+        twice keeps the last status (what the old one-by-one loop did)."""
+        wanted = {str(ref_id): status.value for ref_id, status in updates}
+        refs = list(wanted)
+        for start in range(0, len(refs), _BULK_STATUS_CHUNK):
+            chunk = refs[start : start + _BULK_STATUS_CHUNK]
             checked_update(
-                self._session.query(LoanModel).filter(
-                    LoanModel.reference_id == ref_id
-                ),
-                {"status": new_status.value, "updated_at": datetime.now()},
+                self._session.query(LoanModel).filter(LoanModel.reference_id.in_(chunk)),
+                {
+                    "status": case(
+                        {ref: wanted[ref] for ref in chunk},
+                        value=LoanModel.reference_id,
+                    ),
+                    "updated_at": datetime.now(),
+                },
                 synchronize_session="fetch",
             )
         self._session.flush()

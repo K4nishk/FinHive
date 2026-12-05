@@ -42,6 +42,8 @@ class ReportRecord:
     # (generate_report, mark_paidoff) keeps working unchanged.
     borrower_group: Optional[str] = None
     due_period: Optional[int] = None
+    # Q43 / KCH-121: the record's own version (appended with a default, like the two above).
+    row_version: int = 1
 
 
 @dataclass
@@ -60,6 +62,8 @@ class Report:
     actor: ReportActor = ReportActor.FORM
     user_request: Optional[str] = None
     turn_id: Optional[str] = None
+    # Q43 / KCH-121: the report's version; the approval actions of wave 3b take it.
+    row_version: int = 1
 
     def report_id_str(self) -> str:
         return str(self.report_id)
