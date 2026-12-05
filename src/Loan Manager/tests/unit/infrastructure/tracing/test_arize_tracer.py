@@ -130,3 +130,96 @@ def test_attribute_names_match_the_installed_openinference_conventions():
     assert b.LLM_TOKENS_TOTAL == S.LLM_TOKEN_COUNT_TOTAL
     assert b.TOOL_NAME == S.TOOL_NAME
     assert b.SESSION_ID == S.SESSION_ID
+
+
+# --- the SDK's random service.instance.id (one per process, not per resource) ---
+# The gate reads a hex run such as "5e05" or "3e5" as scientific notation: 5e5 and
+# 3e5 are ledger amounts. About 1 UUID in 60 trips it, and the SDK makes one per
+# process, so a whole run (or app session) lost every span.
+
+_UUIDS_THE_GATE_READS_AS_AN_AMOUNT = (
+    "03f4c8a5-8783-4b8f-98fc-999a4b1b5e05",
+    "a7ad80b5-3e5e-4af2-b893-d354a41d0b71",
+    "c734cc6f-795b-46be-8737-0843e9168440",
+)
+
+
+def _pin_instance_id(monkeypatch, value: str) -> None:
+    """Make the SDK's per-process instance id `value`, so no test rests on chance."""
+    import os
+
+    from opentelemetry.sdk import resources
+
+    monkeypatch.setattr(resources, "_service_instance_id", value)
+    monkeypatch.setattr(resources, "_service_instance_id_pid", os.getpid())
+
+
+def _export_one_span(instance_id: str, monkeypatch):
+    _pin_instance_id(monkeypatch, instance_id)
+    exporter = InMemorySpanExporter()
+    arize = ArizeTurnTracer(ledger_gate(), exporter=exporter)
+    assert arize._provider.resource.attributes["service.instance.id"] == instance_id
+    arize.turn_started("t", "c", {})
+    from loan_manager.application.agent.trace import TurnOutcome
+
+    arize.turn_finished("t", TurnOutcome.ANSWERED, 1, "ok")
+    return exporter, arize
+
+
+@pytest.mark.parametrize("instance_id", _UUIDS_THE_GATE_READS_AS_AN_AMOUNT)
+def test_a_random_sdk_instance_id_does_not_drop_the_span(instance_id, monkeypatch):
+    exporter, arize = _export_one_span(instance_id, monkeypatch)
+    assert [s.name for s in exporter.get_finished_spans()] == ["turn"]
+    assert arize.counters["spans_dropped_masking"] == 0
+
+
+@pytest.mark.parametrize(
+    "instance_id",
+    [
+        "instance-5e05",  # not a UUID, and it reads as an amount
+        "03f4c8a5-8783-4b8f-98fc-999a4b1b5e05 Rakesh Sharma",  # a name glued on
+        "03f4c8a5-8783-4b8f-98fc-999a4b1b5e05-500000",  # a UUID plus an amount
+        "03f4c8a5-8783-1b8f-98fc-999a4b1b5e05",  # right shape, not version 4
+        "03F4C8A5-8783-4B8F-98FC-999A4B1B5E05",  # not the canonical lower-case form
+    ],
+)
+def test_a_malformed_instance_id_is_still_screened(instance_id, monkeypatch):
+    exporter, arize = _export_one_span(instance_id, monkeypatch)
+    assert exporter.get_finished_spans() == ()
+    assert arize.counters["spans_dropped_masking"] == 1
+
+
+def test_the_instance_id_exemption_is_by_exact_key_and_full_uuid_only():
+    from loan_manager.infrastructure.tracing.arize import _is_sdk_instance_id
+
+    good = _UUIDS_THE_GATE_READS_AS_AN_AMOUNT[0]
+    assert _is_sdk_instance_id("service.instance.id", good)
+    assert not _is_sdk_instance_id("service.name", good)
+    assert not _is_sdk_instance_id("service.instance.id.x", good)
+    assert not _is_sdk_instance_id("model_id", good)
+    assert not _is_sdk_instance_id("service.instance.id", good + "\n")
+    assert not _is_sdk_instance_id("service.instance.id", 5)
+
+
+def test_a_planted_name_still_drops_the_span_when_the_instance_id_is_exempt(monkeypatch):
+    _pin_instance_id(monkeypatch, _UUIDS_THE_GATE_READS_AS_AN_AMOUNT[0])
+    exporter = InMemorySpanExporter()
+    arize = ArizeTurnTracer(ledger_gate(), exporter=exporter, project="Rakesh Sharma")
+    arize.turn_started("t", "c", {})
+    arize.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"count": 1}))
+    assert exporter.get_finished_spans() == ()
+    assert arize.counters["spans_dropped_masking"] == 1
+
+
+def test_a_planted_amount_in_a_span_attribute_still_drops_it_with_an_exempt_instance_id(
+    monkeypatch,
+):
+    _pin_instance_id(monkeypatch, _UUIDS_THE_GATE_READS_AS_AN_AMOUNT[1])
+    exporter = InMemorySpanExporter()
+    arize = ArizeTurnTracer(ledger_gate(), exporter=exporter)
+    arize.turn_started("t", "c", {})
+    from loan_manager.application.agent.trace import TurnOutcome
+
+    arize.turn_finished("t", TurnOutcome.ANSWERED, 1, "they owe 2,50,000")
+    assert exporter.get_finished_spans() == ()
+    assert arize.counters["spans_dropped_masking"] == 1
