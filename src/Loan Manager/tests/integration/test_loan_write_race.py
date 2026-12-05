@@ -58,6 +58,16 @@ def _create(factory) -> CreateLoan:
     return CreateLoan(factory, ReferenceIdService(), EventBus(), FixedClock(TODAY))
 
 
+def _stage(factory, dto: LoanCreateDTO):
+    """`CreateLoan.stage` on its own unit of work, the way `ApproveReport` creates a loan: no
+    write lock of its own. (`CreateLoan.execute` takes the lock, so a rival could not commit in
+    its window at all; the unique index still has to decide the races that remain.)"""
+    with factory() as uow:
+        saved = _create(factory).stage(uow, dto)
+        uow.commit()
+    return saved
+
+
 def _after_first_read(factory, rival):
     """A factory whose units of work run `rival()` right after their first
     `loans.get_by_reference_id` -- the read that finds an id free, before
@@ -95,19 +105,19 @@ def _ledger(factory) -> dict[str, tuple[str, int]]:
 def test_two_writers_minting_the_same_reference_id_both_keep_their_loan(two_writers):
     factory_a, factory_b = two_writers
     winner = lambda: _create(factory_b).execute(_dto("winner", 111))  # noqa: E731
-    loser = _create(_after_first_read(factory_a, winner)).execute(_dto("loser", 222))
+    loser = _stage(_after_first_read(factory_a, winner), _dto("loser", 222))
 
     assert _ledger(factory_a) == {
         "2026_01_001": ("winner", 111),
         "2026_01_002": ("loser", 222),
     }
-    assert loser.reference_id == "2026_01_002"
+    assert str(loser.reference_id) == "2026_01_002"
 
 
 def test_the_loser_of_a_race_moves_the_month_counter_past_its_final_id(two_writers):
     factory_a, factory_b = two_writers
     winner = lambda: _create(factory_b).execute(_dto("winner", 111))  # noqa: E731
-    _create(_after_first_read(factory_a, winner)).execute(_dto("loser", 222))
+    _stage(_after_first_read(factory_a, winner), _dto("loser", 222))
 
     with factory_a() as uow:
         assert uow.loan_meta.get_last_order("2026_01") == 2

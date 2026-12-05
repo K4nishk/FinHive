@@ -26,6 +26,10 @@ class CalculationMode(str, Enum):
     # dedicated branch; UndoApprovedReport (KCH-244) refuses to undo one
     # (unrecognized_report_mode) rather than silently no-opping.
     UPDATE = "Update"
+    # Wave 3 (W-L, Q33): a bulk delete waiting for the owner. One row per loan to remove
+    # (name, amount and dates as snapshot); approve_report.py deletes them, and
+    # UndoApprovedReport refuses it (unrecognized_report_mode): a deleted row is not restored.
+    DELETE = "Delete"
 
 class ExtensionPeriodUnit(str, Enum):
     MONTHS = "months"

@@ -2,13 +2,18 @@ from __future__ import annotations
 from types import TracebackType
 from typing import Optional, Type
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
+from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import SqlAlchemyLoanMetaRepository, SqlAlchemyReportMetaRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import SqlAlchemyLoanHistoryRepository
+
+# One advisory-lock key for the loan and report counters (the spend ledger has its own).
+_LEDGER_WRITE_LOCK_KEY = 0x46_48_4C_57  # "FHLW"
 
 
 class SqlAlchemyUnitOfWork(IUnitOfWork):
@@ -32,6 +37,20 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         if exc_type:
             self.rollback()
         self._session.close()
+
+    def lock_for_write(self) -> None:
+        """The write lock for this whole transaction (see `IUnitOfWork.lock_for_write`).
+
+        SQLite: `BEGIN IMMEDIATE` through the engine's `SQLITE_WRITE_LOCK` option, as the spend
+        ledger takes it. An engine made without `configure_sqlite_transactions` (a scratch
+        engine in a test) has no such hook and runs unlocked: the app's own engine always has
+        it. PostgreSQL: a transaction-scoped advisory lock (not run here: no database).
+        """
+        name = self._session.get_bind().dialect.name
+        if name == "sqlite":
+            self._session.connection(execution_options={SQLITE_WRITE_LOCK: True})
+        elif name == "postgresql":
+            self._session.execute(select(func.pg_advisory_xact_lock(_LEDGER_WRITE_LOCK_KEY)))
 
     def commit(self) -> None:
         self._session.commit()

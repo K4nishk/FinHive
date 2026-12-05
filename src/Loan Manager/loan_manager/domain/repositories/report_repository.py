@@ -5,6 +5,15 @@ from loan_manager.domain.entities.report import Report
 from loan_manager.domain.value_objects.status import ReportStatus
 
 
+class DuplicateReportIdError(Exception):
+    """An INSERT hit the unique report_id: another writer minted the same one. Carries the id,
+    never row values. The unit of work is spoilt; the caller starts again with a new one."""
+
+    def __init__(self, report_id: str) -> None:
+        super().__init__(report_id)
+        self.report_id = report_id
+
+
 class IReportRepository(ABC):
     @abstractmethod
     def get_by_report_id(self, report_id: str) -> Report | None: ...

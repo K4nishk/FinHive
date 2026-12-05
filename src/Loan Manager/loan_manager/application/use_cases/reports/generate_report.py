@@ -5,24 +5,57 @@ from typing import Callable
 
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportDTO, ReportRecordDTO
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
+from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.report_events import ReportGenerated
+from loan_manager.domain.repositories.report_repository import DuplicateReportIdError
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import ReportStatus
 
+MAX_REPORT_ID_ATTEMPTS = 3
+
 
 class GenerateReport:
+    """Write one pending report. Every report maker goes through here, so the report counter
+    is read and written in one place.
+
+    The unit of work takes the write lock before its first read (`IUnitOfWork.lock_for_write`),
+    so the report id and anything the caller read to build the report (a loan, the pending
+    reports) cannot change between the read and the insert. A maker that has reads to do
+    passes `execute_locked` a function of the locked unit of work. Where the store has no such
+    lock (PostgreSQL's is not run here) two writers can still mint one id: the unique
+    `report_id` refuses the second, and the whole request runs again, reads included.
+    """
+
     def __init__(self, uow_factory: Callable, event_bus: EventBus) -> None:
         self._uow_factory = uow_factory
         self._event_bus = event_bus
 
     def execute(self, dto: GenerateReportDTO) -> ReportDTO:
+        return self.execute_locked(lambda uow: dto)
+
+    def execute_locked(self, build: Callable[[IUnitOfWork], GenerateReportDTO]) -> ReportDTO:
+        """`build(uow)` reads what it needs and returns the report to write; a refusal it
+        raises leaves nothing written. It runs again on a report id clash."""
+        for attempt in range(MAX_REPORT_ID_ATTEMPTS):
+            try:
+                return self._write(build, attempt)
+            except DuplicateReportIdError:
+                if attempt == MAX_REPORT_ID_ATTEMPTS - 1:
+                    raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _write(self, build: Callable[[IUnitOfWork], GenerateReportDTO], attempt: int) -> ReportDTO:
         now = datetime.now()
         date_str = now.strftime("%Y%m%d")
 
         with self._uow_factory() as uow:
+            lock_for_write(uow)
+            dto = build(uow)
             last_order = uow.report_meta.get_last_order(date_str)
-            new_order = 1 if last_order is None else last_order + 1
+            # `attempt` walks past an id a rival took when this store's counter lags it.
+            new_order = (1 if last_order is None else last_order + 1) + attempt
             report_id = ReportId.build(date_str, new_order)
 
             records = [

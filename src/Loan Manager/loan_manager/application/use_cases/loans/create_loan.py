@@ -11,6 +11,7 @@ from loan_manager.application.interfaces.spreadsheet import (
     DuplicateReferenceIdError,
 )
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
+from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import ReferenceIdUnavailableError
 from loan_manager.domain.events.loan_events import LoanCreated
@@ -93,14 +94,17 @@ class CreateLoan:
                 if attempt == MAX_MINT_ATTEMPTS - 1:
                     raise ReferenceIdUnavailableError(MAX_MINT_ATTEMPTS) from None
                 # Move the counter past the lost id so the next try starts after it.
-                uow.loan_meta.set_last_order(year_month_key, order)
+                uow.loan_meta.raise_last_order(year_month_key, order)
                 continue
-            uow.loan_meta.set_last_order(year_month_key, order)
+            uow.loan_meta.raise_last_order(year_month_key, order)
             return saved
         raise AssertionError("unreachable")  # pragma: no cover
 
     def execute(self, dto: LoanCreateDTO) -> LoanDTO:
         with self._uow_factory() as uow:
+            # The counter is read and the free id walked to: a delete (which holds its id in
+            # the counter) must not run in between, so the write lock comes first (R4.1).
+            lock_for_write(uow)
             saved = self.stage(uow, dto)
             uow.commit()
 

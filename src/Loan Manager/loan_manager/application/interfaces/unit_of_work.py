@@ -25,6 +25,13 @@ class IUnitOfWork(ABC):
         exc_tb: Optional[TracebackType],
     ) -> None: ...
 
+    def lock_for_write(self) -> None:
+        """Take the ledger's write lock for the rest of this unit of work, before its first
+        read, so a check followed by a write (a pending report, a counter, a reference id)
+        cannot interleave with another writer's. Call it first, on a fresh unit of work.
+        The default holds no lock: a store that serialises writers itself needs none."""
+        return None
+
     @abstractmethod
     def commit(self) -> None: ...
 

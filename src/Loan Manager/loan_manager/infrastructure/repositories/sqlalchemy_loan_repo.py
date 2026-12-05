@@ -10,6 +10,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from finhive.db.blind_index import compute_blind_index
 from finhive.db.encryption import DecryptionError
+from loan_manager.application.errors import StaleVersionError
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import DataUnreadableError
 from loan_manager.domain.repositories.loan_repository import (
@@ -22,7 +23,11 @@ from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import LoanModel
-from loan_manager.infrastructure.database.versioning import compare_and_swap
+from loan_manager.infrastructure.database.versioning import (
+    ROW_GONE,
+    compare_and_delete,
+    compare_and_swap,
+)
 from loan_manager.infrastructure.security.key_provider import candidate_key_index
 
 # Two bound parameters per loan (the WHEN and the THEN) plus one for IN: 300 loans stay far
@@ -197,6 +202,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 .first()
             )
         if model is None:
+            if expected_version is not None:
+                raise StaleVersionError(ROW_GONE)  # deleted after the caller read it
             raise LoanNotFoundError(loan.id)
         return self._write_fields(model, loan, expected_version)
 
@@ -211,6 +218,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
             .first()
         )
         if model is None or (loan.id is not None and loan.id != model.id):
+            if model is None and expected_version is not None:
+                raise StaleVersionError(ROW_GONE)
             raise LoanNotFoundError(reference_id)
         return self._write_fields(model, loan, expected_version)
 
@@ -274,15 +283,24 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         columns = [c.strip() for c in text.partition(":")[2].split(",")]
         return unique and "loans.reference_id" in columns
 
-    def delete(self, reference_id: str) -> None:
+    def delete(self, reference_id: str, expected_version: int | None = None) -> None:
+        """Delete the loan. With `expected_version` (Q43) the delete lands only if the stored
+        `row_version` equals it, else `StaleVersionError` carries the stored one (0 when the
+        loan is already gone)."""
         model = (
             self._session.query(LoanModel)
             .filter(LoanModel.reference_id == reference_id)
             .first()
         )
-        if model:
-            self._session.delete(model)
-            self._session.flush()
+        if model is None:
+            if expected_version is not None:
+                raise StaleVersionError(ROW_GONE)
+            return
+        if expected_version is not None:
+            compare_and_delete(self._session, model, expected_version)
+            return
+        self._session.delete(model)
+        self._session.flush()
 
     def bulk_update_status(self, updates: list[tuple[str, LoanStatus]]) -> None:
         """Set many loans' statuses in ONE UPDATE (R10.3): `SET status = CASE reference_id
