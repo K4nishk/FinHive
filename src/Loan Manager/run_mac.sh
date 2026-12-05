@@ -126,13 +126,13 @@ fi
 # Run the application
 cd "$APP_DIR"
 
-# --api (decision Q9): serve the HTTP API on this machine instead of opening the desktop.
-# It binds the loopback address 127.0.0.1 only, never every interface. Combine it with `demo` / `demo-reset` to serve the
-# demo ledger. The default launch (no --api) is unchanged.
-API_MODE=0
+# The desktop hosts the HTTP API itself (wave 4, decisions Q9 and Q84): one process, on
+# 127.0.0.1:8765 only, never every interface. `--no-api` turns it off. `--api` (wave 2: serve the
+# API INSTEAD of the desktop) is accepted and does nothing now; the API is on by default.
+NO_API=""
 for arg in "$@"; do
-    if [ "$arg" = "--api" ]; then
-        API_MODE=1
+    if [ "$arg" = "--no-api" ]; then
+        NO_API="--no-api"
     fi
 done
 
@@ -141,10 +141,13 @@ done
 # this launcher's venv python, so nothing needs activating by hand and
 # `python` vs `python3` never matters (F-003). Override the location with
 # FINHIVE_DEMO_DB. Without an argument the app opens your real ledger.
-MODE="${1:-}"
-if [ "$MODE" = "--api" ]; then
-    MODE="${2:-}"  # `--api demo` serves the demo ledger
-fi
+# `demo` / `demo-reset` may stand anywhere among the options (`--api demo`, `demo --no-api`).
+MODE=""
+for arg in "$@"; do
+    if [ "$arg" = "demo" ] || [ "$arg" = "demo-reset" ]; then
+        MODE="$arg"
+    fi
+done
 if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     DEMO_DB="${FINHIVE_DEMO_DB:-$HOME/finhive-demo/demo.db}"
     mkdir -p "$(dirname "$DEMO_DB")"
@@ -159,12 +162,6 @@ if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     echo "Using the demo ledger: $FINHIVE_DB_PATH"
 fi
 
-if [ "$API_MODE" = "1" ]; then
-    # --no-access-log: uvicorn's access log prints each URL with its query string, and a
-    # query can carry a borrower name. Errors and start-up still log.
-    echo "Starting the Loan Manager API on http://127.0.0.1:8765 (Ctrl+C to stop)..."
-    exec python -m uvicorn loan_manager.api.app:app --host 127.0.0.1 --port 8765 --no-access-log
-fi
-
 echo "Starting Loan Manager..."
-python -m loan_manager.main
+# $NO_API is empty or exactly --no-api: left unquoted so that empty adds no argument.
+python -m loan_manager.main $NO_API

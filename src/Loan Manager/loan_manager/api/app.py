@@ -106,6 +106,7 @@ __all__ = [
     "StartupError",
     "app",
     "create_app",
+    "create_embedded_app",
     "service_routers",
     "get_container",
     "get_cursors",
@@ -242,6 +243,19 @@ def create_app(
     app.include_router(admin_router)
     for router in extra_routers:
         app.include_router(router)
+    return app
+
+
+def create_embedded_app(container: Any, *, recovery_pending: bool = False) -> FastAPI:
+    """The app the DESKTOP hosts (wave 4, Q84): built from the desktop's own Container, so there
+    is one engine, one metrics writer and one spend meter. The lifespan does nothing, because
+    the desktop has already upgraded the ledger, started the metrics and recomputed statuses
+    (`main.py` steps 1 to 4): the API never upgrades it a second time.
+    `recovery_pending` is the desktop's own start-up finding, for the health route."""
+    app = create_app(
+        container, extra_routers=service_routers(), metrics=container.metrics_store()
+    )
+    app.state.recovery_pending = recovery_pending
     return app
 
 

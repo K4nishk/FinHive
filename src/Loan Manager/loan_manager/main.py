@@ -5,9 +5,15 @@ Startup sequence:
 2. Check for approval_recovery.tmp
 3. Initialize database (create tables)
 4. Launch UI (Stage 5)
+5. Start the web API inside this process (Q84), unless `--no-api` is given
+
+Options: `--no-api` leaves the web API off. `--api` is accepted and does nothing: the API is on by
+default since wave 4, and the launchers' old `--api` (API instead of the desktop) is gone.
 """
+import argparse
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from loan_manager.infrastructure.logging.logger import setup_logging, get_logger
@@ -20,6 +26,34 @@ logger = get_logger(__name__)
 
 def _on_windows() -> bool:
     return sys.platform == "win32"
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    """The command line of `python -m loan_manager.main`. Words it does not know (`demo`,
+    `demo-reset`, `--smoke`, which the launchers handle) are ignored."""
+    parser = argparse.ArgumentParser(prog="loan_manager.main", add_help=False, allow_abbrev=False)
+    parser.add_argument("--no-api", action="store_true", dest="no_api")
+    parser.add_argument("--api", action="store_true")  # a no-op: the API is on by default
+    args, _ignored = parser.parse_known_args(list(argv))
+    return args
+
+
+def start_web_api(container: Container, window, *, recovery_pending: bool = False):
+    """Start the HTTP API inside this process (wave 4, Q84; decision Q9: 127.0.0.1 only) and
+    return it, or None when it did not start. The desktop opens either way. A port that is in
+    use gets one log line and one sentence in the status bar (owner-approved text)."""
+    from loan_manager.embedded_api import EmbeddedApi, port_in_use_message
+
+    api = EmbeddedApi(container, recovery_pending=recovery_pending)
+    outcome = api.start()
+    if outcome == "port_in_use":
+        from PySide6.QtWidgets import QLabel
+
+        window.statusBar().addPermanentWidget(QLabel(port_in_use_message(api.requested_port)))
+    if outcome != "started":
+        return None
+    logger.info("Web API listening on 127.0.0.1:%s", api.port)
+    return api
 
 
 def recovery_commands(db_path: Path, app_dir: Path, windows: bool | None = None) -> tuple[str, str]:
@@ -97,13 +131,14 @@ def recompute_statuses(container: Container) -> int:
     return updated
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
     setup_logging()
     logger.info("Loan Manager starting up")
     warn_if_data_dir_overridden()
 
     # Step 1: Check for crash recovery file
-    check_recovery_file()
+    recovery_pending = check_recovery_file()
 
     # Step 2: Initialize database
     from loan_manager.config import DB_PATH, LOG_FILE
@@ -258,8 +293,27 @@ Run the migration, then start Loan Manager again:
     # names owner_edited, so a failed upgrade (a locked file, a read-only
     # disk) must stop start-up here, not be logged and ignored. After 3c so a
     # pre-KCH-242 ledger is refused first.
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+
     try:
         container.upgrade_ledger()
+    except LedgerUpgradeBusyError:
+        # #111: another copy of the app held the upgrade lock for the whole wait.
+        logger.error("Ledger upgrade is held by another process -- refusing to start")
+        print(
+            """
+Cannot start Loan Manager.
+
+Another Loan Manager window is still bringing the database up to date, and it did
+not finish in time. Nothing was changed that you need to undo.
+
+What to do: wait a minute, then start Loan Manager again. If it keeps happening,
+close every Loan Manager window (check the task manager for a stuck one), then
+start it once.
+""",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     except Exception as exc:  # noqa: BLE001 - reported, then refuse to start
         logger.error("Ledger upgrade failed: %s -- refusing to start", type(exc).__name__)
         print(
@@ -290,6 +344,7 @@ What to do:
     # From here a background metrics writer runs. However the app ends (the window closes, a
     # step raises), it is stopped and joined BEFORE the engine is disposed and the process
     # exits: a daemon thread committing while the interpreter finalises can crash SQLite.
+    api = None
     try:
         # Step 4: Recompute statuses on launch
         recompute_statuses(container)
@@ -307,8 +362,15 @@ What to do:
 
         window = MainWindow(container, ThemeManager)
         window.show()
+
+        # Step 6 (wave 4, Q84): the web API, in this process, from the same Container.
+        if not args.no_api:
+            api = start_web_api(container, window, recovery_pending=recovery_pending)
         exit_code = _run_event_loop(app)
     finally:
+        # The API stops first (it joins within 5 s), then the Container is shut down once.
+        if api is not None:
+            api.stop()
         container.shutdown()
     sys.exit(exit_code)
 
