@@ -83,7 +83,25 @@ def start_web_api(container: Container, window, *, recovery_pending: bool = Fals
             logger.warning("Web API status not shown: %s", type(exc).__name__)
         return None
     logger.info("Web API listening on 127.0.0.1:%s", api.port)
+    _show_web_address(window, api.port)
     return api
+
+
+def web_address_message(port: int) -> str:
+    """The one status-bar line a started web API adds (Q95, accepted by the owner)."""
+    return f"Web app: http://127.0.0.1:{port}/"
+
+
+def _show_web_address(window, port: int | None) -> None:
+    """Show where the web app is. A failure here is no reason to stop the desktop."""
+    if port is None:
+        return
+    try:
+        from PySide6.QtWidgets import QLabel
+
+        window.statusBar().addPermanentWidget(QLabel(web_address_message(port)))
+    except Exception as exc:  # noqa: BLE001 - no status line is no reason to stop
+        logger.warning("Web app address not shown: %s", type(exc).__name__)
 
 
 def _selfcheck_api_answers(api) -> bool:

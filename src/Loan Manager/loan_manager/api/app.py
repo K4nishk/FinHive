@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
@@ -66,6 +67,7 @@ from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
+from loan_manager.api.static_web import StaticWebMiddleware
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -251,7 +253,11 @@ def create_app(
 
 
 def create_embedded_app(
-    container: Any, *, recovery_pending: bool = False, port: int | None = None
+    container: Any,
+    *,
+    recovery_pending: bool = False,
+    port: int | None = None,
+    web_dist: Path | None = None,
 ) -> FastAPI:
     """The app the DESKTOP hosts (wave 4, Q84): built from the desktop's own Container, so there
     is one engine, one metrics writer and one spend meter. The lifespan does nothing, because
@@ -261,12 +267,18 @@ def create_embedded_app(
 
     The objects the request threads share are built here, on the calling (Qt) thread
     (`Container.build_shared_objects`), and only requests whose Host is a loopback name for
-    `port` (default `LOCAL_PORT`) are answered (`host_guard`)."""
+    `port` (default `LOCAL_PORT`) are answered (`host_guard`).
+
+    It also serves the built web app (wave 4b, Q95): every GET or HEAD outside `/api/` is answered
+    from `web_dist` (default `FINHIVE_WEB_DIST`, else `web/dist` at the repository root), with the
+    single-page fallback, a Content-Security-Policy on HTML, and a plain "not built" page when the
+    folder holds no build (`static_web`). `create_app`, the headless `uvicorn` run, serves none."""
     container.build_shared_objects()
     app = create_app(
         container, extra_routers=service_routers(), metrics=container.metrics_store()
     )
     app.state.recovery_pending = recovery_pending
+    app.add_middleware(StaticWebMiddleware, dist=web_dist)
     app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT if port is None else port)
     return app
 
