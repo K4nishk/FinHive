@@ -30,7 +30,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8791)
     parser.add_argument("--credentials", required=True)
-    parser.add_argument("--max-seconds", type=int, default=0, help="stop by itself after this long (0: no limit)")
+    parser.add_argument(
+        "--max-seconds", type=int, default=0, help="stop by itself after this long (0: no limit)"
+    )
     args = parser.parse_args()
 
     data = Path(tempfile.mkdtemp(prefix="finhive-e2e-"))
