@@ -564,18 +564,20 @@ def unreasoned_ignores(run: str) -> list[str]:
 
 def ci_audit_problems(workflow: dict) -> list[str]:
     problems = []
-    fast = _runs(workflow, "fast-gates")
-    pip_lines = [ln.strip() for run in fast for ln in run.splitlines() if "pip-audit" in ln]
+    # Its own job: `pip-audit -r` installs the desktop requirements, too slow for fast-gates.
+    audit_job = _runs(workflow, "dependency-audit")
+    pip_lines = [ln.strip() for run in audit_job for ln in run.splitlines() if "pip-audit" in ln]
     if not any(PIP_AUDIT_PIN.search(ln) for ln in pip_lines):
-        problems.append("fast-gates: pip-audit is not installed at a pinned version (==)")
+        problems.append("dependency-audit: pip-audit is not installed at a pinned version (==)")
     commands = [ln for ln in pip_lines if ln.startswith("pip-audit")]
     if not any("-r" not in ln.split() for ln in commands):
-        problems.append("fast-gates: no pip-audit of the installed dependencies (pyproject)")
+        problems.append("dependency-audit: no pip-audit of the installed dependencies (pyproject)")
     if not any("-r" in ln.split() and "src/Loan Manager/requirements.txt" in ln for ln in commands):
-        problems.append("fast-gates: no pip-audit of src/Loan Manager/requirements.txt")
-    for run in fast:
+        problems.append("dependency-audit: no pip-audit of src/Loan Manager/requirements.txt")
+    for run in audit_job:
         problems += [
-            f"fast-gates: an ignore with no written reason: {x}" for x in unreasoned_ignores(run)
+            f"dependency-audit: an ignore with no written reason: {x}"
+            for x in unreasoned_ignores(run)
         ]
     web = [run.strip() for run in _runs(workflow, "web")]
     audit = "npm audit --audit-level=high"
@@ -608,10 +610,10 @@ def test_the_ci_audit_check_fails_when_a_step_is_removed_or_loosened():
     assert ci_audit_problems(without("web", "npm audit")) == [
         "web: no step runs `npm audit --audit-level=high`"
     ]
-    assert ci_audit_problems(without("fast-gates", "pip-audit")) == [
-        "fast-gates: pip-audit is not installed at a pinned version (==)",
-        "fast-gates: no pip-audit of the installed dependencies (pyproject)",
-        "fast-gates: no pip-audit of src/Loan Manager/requirements.txt",
+    assert ci_audit_problems(without("dependency-audit", "pip-audit")) == [
+        "dependency-audit: pip-audit is not installed at a pinned version (==)",
+        "dependency-audit: no pip-audit of the installed dependencies (pyproject)",
+        "dependency-audit: no pip-audit of src/Loan Manager/requirements.txt",
     ]
     loose = _ci()
     for step in loose["jobs"]["web"]["steps"]:
@@ -619,7 +621,7 @@ def test_the_ci_audit_check_fails_when_a_step_is_removed_or_loosened():
             step["run"] = "npm audit --audit-level=critical"
     assert ci_audit_problems(loose) == ["web: no step runs `npm audit --audit-level=high`"]
     unpinned_pip = _ci()
-    for step in unpinned_pip["jobs"]["fast-gates"]["steps"]:
+    for step in unpinned_pip["jobs"]["dependency-audit"]["steps"]:
         step["run"] = str(step.get("run", "")).replace("pip-audit==", "pip-audit>=")
     assert any("not installed at a pinned version" in p for p in ci_audit_problems(unpinned_pip))
 
