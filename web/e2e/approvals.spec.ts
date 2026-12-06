@@ -29,7 +29,6 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   await page.getByLabel(`Period for ${first}`).fill("10");
   await page.getByLabel(`Unit for ${first}`).selectOption("days");
   await expect(page.locator(`tr[data-record="${first}"]`)).not.toContainText("…");
-  await expect(page.getByRole("button", { name: /Approve/ })).toBeDisabled(); // Q81: an unsaved change
   const saved = page.waitForResponse(
     (r) => r.request().method() === "PUT" && r.url().includes(`/api/reports/${id}/records`),
   );
@@ -45,6 +44,16 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   await signInAs(page, "owner");
   await openApproval(page, id);
   await expect(page.getByTestId("modified-by")).toContainText("Modified by bookkeeper");
+
+  // Q81, as the owner (only the owner has Approve): an open draft with no change leaves Approve on,
+  // one unsaved change turns it off, and Cancel drops the draft and turns it back on.
+  await page.getByRole("button", { name: /Modify/ }).click();
+  await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+  await page.getByLabel(`Period for ${second}`).fill("5");
+  await expect(page.getByRole("button", { name: /^Approve/ })).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Approve/ })).toBeEnabled();
+
   await page.getByRole("button", { name: /^Approve/ }).click();
   const approved = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(`/api/approvals/${id}/approve`),
