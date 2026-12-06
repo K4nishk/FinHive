@@ -79,6 +79,103 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # The web app (wave 4b, lane 4b-1). Its own jobs: the fast tier above has a two-minute budget.
+  # Node 22: Vite 8 needs 20.19 or later; 22 is the version this lane built and tested on.
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: vitest
+        run: npm test
+
+      - name: eslint
+        run: npm run lint
+
+      - name: prettier
+        run: npm run format:check
+
+      # The production build must not carry the prototype (demo panel, presenter notes, role
+      # switch, "Try a blocked write", the mock server): check:dist fails if any of it is in dist.
+      - name: production build
+        run: npm run build
+
+      - name: no prototype code in dist
+        run: npm run check:dist
+
+      # The desktop serves this folder (FINHIVE_WEB_DIST, or web/dist beside the app). Nothing
+      # downloads it automatically: whoever cuts a release takes this artifact (see the lane
+      # 4b-1 report, "How dist reaches the owner's machine").
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 30
+
+  # One smoke per role against the real API (Q97): the desktop's own app, on a throwaway ledger,
+  # serving the build above. Linux and Chromium only.
+  web-e2e:
+    name: Web smokes (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: src/Loan Manager/requirements.txt
+
+      - name: Qt runtime libraries (the app's requirements include PySide6)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
+
+      - name: Install the app
+        run: |
+          pip install -r "src/Loan Manager/requirements.txt"
+          pip install -e .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web deps and Chromium
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Build
+        working-directory: web
+        run: npm run build
+
+      - name: Playwright smokes
+        working-directory: web
+        env:
+          QT_QPA_PLATFORM: offscreen
+          FINHIVE_E2E_PYTHON: python
+        run: npx playwright test --project=chromium e2e/smoke.spec.ts e2e/cookie.spec.ts
+
   postgres-integration:
     name: Postgres integration
     runs-on: ubuntu-latest

@@ -91,6 +91,9 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     ("TokenResponse", "access_token"),  # what signing in is for
     ("TokenResponse", "refresh_token"),
     ("TokenResponse", "token_type"),  # "bearer": a label, not a secret
+    # Cookie mode (wave 4b, lane 4b-1): the same answer with no refresh token in the body.
+    ("CookieTokenResponse", "access_token"),
+    ("CookieTokenResponse", "token_type"),
 }
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(

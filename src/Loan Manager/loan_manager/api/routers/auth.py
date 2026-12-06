@@ -17,21 +17,47 @@ No email, password or token is logged here, echoed in a body or put in a metric:
 middleware keys metrics by the route template, and an error body never repeats the request.
 Each route is a body route, so the platform's body cap and rate limit apply (`middleware.py`,
 `ROUTE_BODY_CAPS`).
+
+Cookie mode (wave 4b, lane 4b-1; Q96). The web page keeps the access token in memory and the
+refresh token in a cookie it cannot read. A request asks for it with the header
+`X-FinHive-Session: cookie`; without that header every route behaves exactly as above (body mode).
+In cookie mode:
+
+- `token` and `refresh` put the refresh token in the cookie `finhive_refresh` (HttpOnly,
+  SameSite=Strict, Path=/api/auth, Max-Age = the refresh token's lifetime, Secure on https) and
+  leave `refresh_token` out of the body;
+- `refresh` reads the cookie (it takes no body), rotates it, and answers 401 plus a cleared
+  cookie for a missing, unknown, used or expired one;
+- `sign-out` revokes the cookie's token and clears the cookie; it is 204 whatever the cookie held.
+
+The cross-site guards, in order: SameSite=Strict (the browser does not send the cookie from
+another site); the custom header, which a cross-site form cannot set and a cross-origin `fetch`
+can set only after a CORS preflight this API never grants; and an `Origin` check: a cookie-mode
+request whose `Origin` is not this server's own origin is 403. The cookie is read ONLY when the
+header is present, so a request without it can never act on the cookie. No cookie value is ever
+logged or put in a body.
 """
 
 from __future__ import annotations
 
 import threading
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Header, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from loan_manager.api.deps import ContainerDep
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.common import Problem
-from loan_manager.application.interfaces.identity import InvalidCredentialsError, SessionTokens
+from loan_manager.application.interfaces.identity import (
+    InvalidCredentialsError,
+    InvalidTokenError,
+    SessionTokens,
+)
+from loan_manager.infrastructure.auth.local_provider import REFRESH_TTL_S
 from loan_manager.infrastructure.auth.throttle import SignInThrottle
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -39,6 +65,11 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 MAX_EMAIL_CHARS = 254
 MAX_PASSWORD_CHARS = 1024  # far above any real password; keeps a hostile one from costing time
 MAX_TOKEN_CHARS = 512  # refresh tokens are 43 characters
+
+SESSION_HEADER = "X-FinHive-Session"  # `cookie` asks for cookie mode
+COOKIE_MODE = "cookie"
+REFRESH_COOKIE = "finhive_refresh"
+COOKIE_PATH = "/api/auth"  # the cookie goes to the three sign-in routes and nowhere else
 
 
 class SignInRequest(BaseModel):
@@ -60,6 +91,21 @@ class SignOutRequest(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=MAX_TOKEN_CHARS)
 
 
+class CookieTokenResponse(BaseModel):
+    """Cookie mode: the refresh token is in the cookie, never in the body."""
+
+    access_token: str
+    expires_in: int = Field(ge=0, description="Seconds until the access token expires")
+    token_type: str = "bearer"  # noqa: S105 - the OAuth token type, a label
+
+    @classmethod
+    def from_tokens(cls, tokens: SessionTokens) -> CookieTokenResponse:
+        return cls(
+            access_token=tokens.access_token,
+            expires_in=max(0, tokens.expires_at - int(time.time())),
+        )
+
+
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
@@ -76,8 +122,26 @@ class TokenResponse(BaseModel):
 
 
 # Descriptions are ours, never `http.HTTPStatus` phrases (see app.py).
+_CROSS_SITE = {
+    "model": Problem,
+    "description": (
+        "Cookie mode: the request names another origin (`cross_site_refused`). "
+        "Nothing is used up and no cookie is set"
+    ),
+}
+_SET_COOKIE = {
+    "Set-Cookie": {
+        "description": (
+            "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, "
+            "Max-Age as long as the refresh token; Secure on https). A refusal clears it"
+        ),
+        "schema": {"type": "string"},
+    }
+}
 _SIGN_IN_ERRORS: dict[int | str, dict] = {
     401: {"model": Problem, "description": "Email or password is wrong"},
+    403: _CROSS_SITE,
+    200: {"description": "Signed in", "headers": _SET_COOKIE},
     429: {
         "model": Problem,
         "description": "Too many sign-in attempts; wait for `Retry-After` seconds",
@@ -87,10 +151,76 @@ _SIGN_IN_ERRORS: dict[int | str, dict] = {
     },
 }
 _REFRESH_ERRORS: dict[int | str, dict] = {
-    401: {"model": Problem, "description": "The refresh token is unknown, used or expired"},
+    401: {
+        "model": Problem,
+        "description": (
+            "The refresh token is unknown, used or expired "
+            "(cookie mode: and the cookie is cleared)"
+        ),
+        "headers": _SET_COOKIE,
+    },
+    403: _CROSS_SITE,
+    200: {"description": "Tokens refreshed", "headers": _SET_COOKIE},
 }
 
 _throttle_lock = threading.Lock()
+
+SessionMode = Annotated[
+    str | None,
+    Header(
+        alias=SESSION_HEADER,
+        description="`cookie` keeps the refresh token in an HttpOnly cookie (the web app)",
+    ),
+]
+
+
+def wants_cookie(mode: str | None) -> bool:
+    return mode is not None and mode.strip().lower() == COOKIE_MODE
+
+
+def _cross_site(request: Request) -> JSONResponse | None:
+    """403 for a cookie-mode request that names another origin. A request with no `Origin` (a
+    program, not a browser page) passes: a page cannot leave it out of a request it makes."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return None
+    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    if origin.strip().lower() != own.lower():
+        return problem_response(403, "cross_site_refused", "Cross-site request refused")
+    return None
+
+
+def _set_refresh_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        REFRESH_COOKIE,
+        token,
+        max_age=REFRESH_TTL_S,
+        path=COOKIE_PATH,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",  # http://127.0.0.1 cannot carry a Secure cookie
+    )
+
+
+def _clear_refresh_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        REFRESH_COOKIE,
+        path=COOKIE_PATH,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+    )
+
+
+def _body_missing() -> RequestValidationError:
+    """The 422 FastAPI gives a required body that is not there (body mode is unchanged)."""
+    return RequestValidationError([{"type": "missing", "loc": ("body",), "input": None}])
+
+
+def _not_signed_in(request: Request) -> JSONResponse:
+    refusal = problem_response(401, "invalid_token", "Not signed in")
+    _clear_refresh_cookie(refusal, request)
+    return refusal
 
 
 def sign_in_throttle(request: Request) -> SignInThrottle:
@@ -127,10 +257,21 @@ def _too_many(wait: int) -> JSONResponse:
     )
 
 
-@router.post("/token", response_model=TokenResponse, responses=_SIGN_IN_ERRORS, summary="Sign in")
+@router.post(
+    "/token",
+    response_model=TokenResponse | CookieTokenResponse,
+    responses=_SIGN_IN_ERRORS,
+    summary="Sign in",
+)
 def sign_in(
-    body: SignInRequest, request: Request, container: ContainerDep
+    body: SignInRequest,
+    request: Request,
+    container: ContainerDep,
+    session_mode: SessionMode = None,
 ) -> TokenResponse | JSONResponse:
+    cookie = wants_cookie(session_mode)
+    if cookie and (refusal := _cross_site(request)) is not None:
+        return refusal
     if not _VERIFY_SLOTS.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
@@ -147,22 +288,77 @@ def sign_in(
             throttle.abandon(client, body.email, stamp)
             raise
         throttle.succeed(client, body.email, stamp)
+        if cookie:
+            answer = JSONResponse(CookieTokenResponse.from_tokens(tokens).model_dump())
+            _set_refresh_cookie(answer, request, tokens.refresh_token)
+            return answer
         return TokenResponse.from_tokens(tokens)
     finally:
         _VERIFY_SLOTS.release()
 
 
 @router.post(
-    "/refresh", response_model=TokenResponse, responses=_REFRESH_ERRORS, summary="Refresh tokens"
+    "/refresh",
+    response_model=TokenResponse | CookieTokenResponse,
+    responses=_REFRESH_ERRORS,
+    summary="Refresh tokens",
 )
-def refresh(body: RefreshRequest, container: ContainerDep) -> TokenResponse:
-    return TokenResponse.from_tokens(container.identity_provider().refresh(body.refresh_token))
+def refresh(
+    request: Request,
+    container: ContainerDep,
+    body: RefreshRequest | None = None,
+    session_mode: SessionMode = None,
+) -> TokenResponse | JSONResponse:
+    """Body mode needs the body; cookie mode takes no body and reads the cookie."""
+    if not wants_cookie(session_mode):
+        if body is None:
+            raise _body_missing()
+        return TokenResponse.from_tokens(container.identity_provider().refresh(body.refresh_token))
+    if (refusal := _cross_site(request)) is not None:
+        return refusal
+    token = request.cookies.get(REFRESH_COOKIE)
+    if not token or len(token) > MAX_TOKEN_CHARS:
+        return _not_signed_in(request)
+    try:
+        tokens = container.identity_provider().refresh(token)
+    except InvalidTokenError:
+        return _not_signed_in(request)  # an unusable cookie is dropped, so it is not sent again
+    answer = JSONResponse(CookieTokenResponse.from_tokens(tokens).model_dump())
+    _set_refresh_cookie(answer, request, tokens.refresh_token)
+    return answer
 
 
-@router.post("/sign-out", status_code=204, summary="Sign out")
-def sign_out(body: SignOutRequest, container: ContainerDep) -> Response:
-    container.identity_provider().sign_out(body.refresh_token)
-    return Response(status_code=204)
+@router.post(
+    "/sign-out",
+    status_code=204,
+    summary="Sign out",
+    responses={
+        204: {
+            "description": "Signed out (cookie mode: the cookie is cleared)",
+            "headers": _SET_COOKIE,
+        },
+        403: _CROSS_SITE,
+    },
+)
+def sign_out(
+    request: Request,
+    container: ContainerDep,
+    body: SignOutRequest | None = None,
+    session_mode: SessionMode = None,
+) -> Response:
+    if not wants_cookie(session_mode):
+        if body is None:
+            raise _body_missing()
+        container.identity_provider().sign_out(body.refresh_token)
+        return Response(status_code=204)
+    if (refusal := _cross_site(request)) is not None:
+        return refusal
+    token = request.cookies.get(REFRESH_COOKIE)
+    if token and len(token) <= MAX_TOKEN_CHARS:
+        container.identity_provider().sign_out(token)
+    answer = Response(status_code=204)
+    _clear_refresh_cookie(answer, request)
+    return answer
 
 
 __all__ = ["router"]
