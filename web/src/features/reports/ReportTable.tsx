@@ -5,60 +5,79 @@
 import type { ReportRow, ReportUnit } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { addToDate } from "@/lib/dates";
 import { showMoney, totalsOf } from "@/lib/money";
 import { cn, formatDate } from "@/lib/utils";
-import { isChanged, periodOf, previewRow, setTds, type Draft, type RowDraft } from "./modifyDraft";
+import { isChanged, periodOf, type Draft, type RowDraft } from "./modifyDraft";
+import type { Preview } from "./useRowPreviews";
 
 export const periodText = (period: number, unit: ReportUnit) => (period === 0 ? "Same day" : `${period} ${unit}`);
+
+/** What a row said before its first Modify (Q70), or null when it was never changed. */
+export function originalOf(
+  record: ReportRow,
+): { period: number; unit: ReportUnit; tds: boolean; newDue: string | null } | null {
+  if (record.original_period == null) return null;
+  const unit = record.original_unit ?? record.extension_period_unit;
+  const period = record.original_period;
+  const base = record.due_date;
+  return {
+    period,
+    unit,
+    tds: record.original_tds ?? record.tds_flag,
+    newDue: base ? (period === 0 ? base : addToDate(base, period, unit)) : null,
+  };
+}
 
 /** What a row shows now: the saved values, or the draft's new ones while Modify is open. */
 export interface RowView {
   period: number;
   unit: ReportUnit;
   tds: boolean;
-  commissionRate: string;
   interest: string | null;
   commission: string | null;
   tdsAmount: string | null;
   cheque: string | null;
   newGiving: string | null;
   newDue: string | null;
+  /** The server has not answered for this draft row yet (or could not). */
+  pending: "loading" | "failed" | null;
 }
 
-export function viewOf(record: ReportRow, row?: RowDraft): RowView {
-  const out = row && isChanged(record, row) ? previewRow(record, row) : null;
-  if (out && row) {
+export function viewOf(record: ReportRow, row?: RowDraft, preview?: Preview): RowView {
+  if (row && isChanged(record, row)) {
+    const ready = preview?.state === "ready" ? preview.result : null;
     return {
-      period: periodOf(row.period)!,
+      period: periodOf(row.period) ?? record.extension_period,
       unit: row.unit,
       tds: row.tds,
-      commissionRate: row.commission,
-      interest: out.interest,
-      commission: out.commission,
-      tdsAmount: out.tds,
-      cheque: out.cheque,
-      newGiving: out.newGiving,
-      newDue: out.newDue,
+      interest: ready?.interest ?? null,
+      commission: ready?.commission ?? null,
+      tdsAmount: ready?.tds ?? null,
+      cheque: ready?.cheque ?? null,
+      newGiving: ready?.newGiving ?? null,
+      newDue: ready?.newDue ?? null,
+      pending: ready ? null : preview?.state === "failed" ? "failed" : "loading",
     };
   }
   return {
     period: record.extension_period,
     unit: record.extension_period_unit,
     tds: record.tds_flag,
-    commissionRate: record.commission_rate,
     interest: record.interest_amount,
     commission: record.commission_amount,
     tdsAmount: record.tds_amount,
     cheque: record.chq_amount,
     newGiving: record.post_extension_giving_date,
     newDue: record.post_extension_due_date,
+    pending: null,
   };
 }
 
-export function totalsFor(records: ReportRow[], draft?: Draft | null) {
+export function totalsFor(records: ReportRow[], draft?: Draft | null, previews?: Record<number, Preview>) {
   return totalsOf(
     records.map((r) => {
-      const v = viewOf(r, draft?.[r.id!]);
+      const v = viewOf(r, draft?.[r.id!], previews?.[r.id!]);
       return { amount: r.amount, interest: v.interest, commission: v.commission, tds: v.tdsAmount, cheque: v.cheque };
     }),
   );
@@ -72,11 +91,15 @@ export function ReportTable(props: {
   records: ReportRow[];
   draft?: Draft | null;
   onRow?: (id: number, row: RowDraft) => void;
+  /** The server's figures for each changed draft row. */
+  previews?: Record<number, Preview>;
   /** An accessible name for the scroll box. */
   label?: string;
 }) {
-  const { records, draft, onRow } = props;
-  const totals = totalsFor(records, draft);
+  const { records, draft, onRow, previews } = props;
+  const totals = totalsFor(records, draft, previews);
+  const waiting = Object.values(previews ?? {}).some((p) => p.state !== "ready");
+  const total = (text: string) => (waiting ? "…" : showMoney(text));
   return (
     <div
       className="min-h-0 flex-1 overflow-auto rounded-md border border-border"
@@ -110,8 +133,9 @@ export function ReportTable(props: {
         <tbody>
           {records.map((r) => {
             const d = draft?.[r.id!];
-            const v = viewOf(r, d);
-            const was = r.changed_from;
+            const v = viewOf(r, d, previews?.[r.id!]);
+            const was = originalOf(r);
+            const wait = v.pending === "loading" ? "…" : v.pending === "failed" ? "n/a" : null;
             const days = d ? periodOf(d.period) : null;
             return (
               <tr
@@ -125,18 +149,19 @@ export function ReportTable(props: {
                 <td className={num}>{showMoney(r.amount)}</td>
                 <td className={cell}>{formatDate(r.giving_date)}</td>
                 <td className={cell}>{formatDate(r.due_date)}</td>
-                <td className={cell}>{formatDate(v.newGiving)}</td>
+                <td className={cell}>{wait ?? formatDate(v.newGiving)}</td>
                 <td className={cell}>
-                  {was && !d && was.post_extension_due_date !== v.newDue ? (
-                    <span>
-                      {formatDate(was.post_extension_due_date)} → {formatDate(v.newDue)}
-                    </span>
-                  ) : (
-                    formatDate(v.newDue)
-                  )}
+                  {wait ??
+                    (was && !d && was.newDue !== v.newDue ? (
+                      <span>
+                        {formatDate(was.newDue)} → {formatDate(v.newDue)}
+                      </span>
+                    ) : (
+                      formatDate(v.newDue)
+                    ))}
                 </td>
                 <td className={num}>{r.interest_rate}</td>
-                <td className={num}>{v.commissionRate}</td>
+                <td className={num}>{r.commission_rate}</td>
                 {d && onRow ? (
                   <>
                     <td className={cell}>
@@ -178,7 +203,7 @@ export function ReportTable(props: {
                           type="checkbox"
                           aria-label={`TDS for ${r.reference_id}`}
                           checked={d.tds}
-                          onChange={(e) => onRow(r.id!, setTds(d, e.target.checked))}
+                          onChange={(e) => onRow(r.id!, { ...d, tds: e.target.checked })}
                         />
                       </label>
                     </td>
@@ -186,9 +211,9 @@ export function ReportTable(props: {
                 ) : (
                   <>
                     <td className={cell}>
-                      {was && (was.extension_period !== v.period || was.extension_period_unit !== v.unit) ? (
+                      {was && (was.period !== v.period || was.unit !== v.unit) ? (
                         <span>
-                          {periodText(was.extension_period, was.extension_period_unit)} → {periodText(v.period, v.unit)}
+                          {periodText(was.period, was.unit)} → {periodText(v.period, v.unit)}
                         </span>
                       ) : (
                         periodText(v.period, v.unit)
@@ -199,18 +224,18 @@ export function ReportTable(props: {
                     </td>
                     <td className={cell}>{v.period === 0 ? "" : v.unit}</td>
                     <td className={cell}>
-                      {was && was.tds_flag !== v.tds
-                        ? `${was.tds_flag ? "Yes" : "No"} → ${v.tds ? "Yes" : "No"}`
+                      {was && was.tds !== v.tds
+                        ? `${was.tds ? "Yes" : "No"} → ${v.tds ? "Yes" : "No"}`
                         : v.tds
                           ? "Yes"
                           : "No"}
                     </td>
                   </>
                 )}
-                <td className={num}>{showMoney(v.interest)}</td>
-                <td className={num}>{showMoney(v.commission)}</td>
-                <td className={num}>{showMoney(v.tdsAmount)}</td>
-                <td className={num}>{showMoney(v.cheque)}</td>
+                <td className={num}>{wait ?? showMoney(v.interest)}</td>
+                <td className={num}>{wait ?? showMoney(v.commission)}</td>
+                <td className={num}>{wait ?? showMoney(v.tdsAmount)}</td>
+                <td className={num}>{wait ?? showMoney(v.cheque)}</td>
               </tr>
             );
           })}
@@ -222,10 +247,10 @@ export function ReportTable(props: {
             </td>
             <td className={num}>{showMoney(totals.amount)}</td>
             <td colSpan={9} />
-            <td className={num}>{showMoney(totals.interest)}</td>
-            <td className={num}>{showMoney(totals.commission)}</td>
-            <td className={num}>{showMoney(totals.tds)}</td>
-            <td className={num}>{showMoney(totals.cheque)}</td>
+            <td className={num}>{total(totals.interest)}</td>
+            <td className={num}>{total(totals.commission)}</td>
+            <td className={num}>{total(totals.tds)}</td>
+            <td className={num}>{total(totals.cheque)}</td>
           </tr>
         </tfoot>
       </table>

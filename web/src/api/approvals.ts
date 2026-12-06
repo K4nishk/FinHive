@@ -3,9 +3,22 @@ import type { ApiReportStatus, ApprovalSummary, Page, ReportDetail } from "./typ
 
 const BASE = "/api/approvals";
 
+const MAX_PAGES = 20; // 100 a page: the queue is read to the end, up to 2,000 reports
+
+/** The queue for one status (the API's default is pending), every page of it. */
 export async function listApprovals(status?: ApiReportStatus): Promise<ApprovalSummary[]> {
-  const query = status ? `?status=${status}` : "";
-  return (await requestJson<Page<ApprovalSummary>>(`${BASE}${query}`)).items;
+  const items: ApprovalSummary[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (status) query.set("status", status);
+    if (cursor) query.set("cursor", cursor);
+    const answer: Page<ApprovalSummary> = await requestJson<Page<ApprovalSummary>>(`${BASE}?${query}`);
+    items.push(...answer.items);
+    cursor = answer.next_cursor ?? null;
+    if (!cursor) break;
+  }
+  return items;
 }
 
 export function getApproval(reportId: string): Promise<ReportDetail> {

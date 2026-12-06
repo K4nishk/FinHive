@@ -32,3 +32,68 @@ export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
     return [...fromPage, ...consoleSeen];
   };
 }
+
+// ---- Lane 4b-2: reports made through the API, so a spec never depends on another one (rule 21) ----
+
+import type { APIRequestContext, Page as PageType } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+export async function tokenFor(request: APIRequestContext, role: RoleName): Promise<{ Authorization: string }> {
+  const { email, password } = credentialsOf(role);
+  const answer = await request.post("/api/auth/token", { data: { email, password } });
+  expect(answer.status()).toBe(200);
+  return { Authorization: `Bearer ${((await answer.json()) as { access_token: string }).access_token}` };
+}
+
+/**
+ * Loans of the demo ledger (`infrastructure/seed/demo_fixture.py`), by reference id. Each spec has
+ * its own pair, so no two reports share a loan (an approval would then be a 409) and no spec depends
+ * on another (lane rule 21). The first row of the grid is the smokes'; none of these pairs touches it.
+ */
+export const LOANS = {
+  approve: { group: "bg7", refs: ["2026_03_001", "2026_03_002"] }, // the UI makes this report
+  viewer: { refs: ["2026_01_002", "2026_02_003"] },
+  print: { refs: ["2026_02_005", "2026_02_006"] },
+  pdf: { refs: ["2026_03_003", "2026_03_004"] },
+} as const;
+
+/** Makes a pending Monthly report of the given loans, as the bookkeeper, through the API. */
+export async function createReport(
+  request: APIRequestContext,
+  refs: readonly string[],
+): Promise<{ id: string; refs: readonly string[] }> {
+  const headers = await tokenFor(request, "bookkeeper");
+  const made = await request.post("/api/reports", {
+    headers,
+    data: {
+      mode: "Monthly",
+      interest_rate: "2",
+      commission_rate: "1",
+      extension_period: 3,
+      extension_period_unit: "months",
+      tds_flag: false,
+      records: refs.map((reference_id) => ({ reference_id })),
+    },
+  });
+  expect(made.status()).toBe(201);
+  return { id: ((await made.json()) as { report_id: string }).report_id, refs };
+}
+
+export async function signInAs(page: PageType, role: RoleName): Promise<void> {
+  const { email, password } = credentialsOf(role);
+  await page.goto("/");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByTestId("signed-in-role")).toHaveText(`Signed in as ${role}`);
+}
+
+/** A sidebar screen. The title is the sidebar button's own; an open tab's buttons have none. */
+export const openScreen = (page: PageType, name: "Approvals" | "Reports"): Promise<void> =>
+  page.getByTitle(name, { exact: true }).click();
+
+export async function openApproval(page: PageType, id: string): Promise<void> {
+  await openScreen(page, "Approvals");
+  await page.getByRole("button", { name: new RegExp(id) }).click();
+  await expect(page.getByRole("heading", { name: id })).toBeVisible();
+}

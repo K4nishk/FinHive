@@ -1,19 +1,39 @@
-// The report routes this requirement adds or uses: the calculator, report generation, and the batch
-// save of a modify. The batch route is proposed (an API follow-up after wave 3b); the others are in
-// the snapshot, with `records` naming the loans (the calculation route's version of that is a guess).
+// The report routes this screen uses: the calculator, report generation, the history, and the batch
+// save of a modify. Every shape is from the OpenAPI snapshot (src/api/openapi.json).
 import { etagOf, requestJson } from "./client";
-import type { CalculationResponse, CalculatorBody, ReportDetail, RowEdit } from "./types";
+import type {
+  CalculationResponse,
+  CalculatorBody,
+  GenerateBody,
+  Page,
+  ReportDetail,
+  ReportListStatus,
+  ReportSummary,
+  RowEdit,
+} from "./types";
 
+/** Nothing is stored. Period is 1 to 999 here: a same-day row (0) only exists on a pending report's row. */
 export function calculate(body: CalculatorBody): Promise<CalculationResponse> {
   return requestJson<CalculationResponse>("/api/calculations", { method: "POST", body });
 }
 
-/** A new pending report, worked out by the server from the ledger. */
-export function sendForApproval(body: CalculatorBody): Promise<{ report_id: string; status: "pending" }> {
+/** A new pending report; the server works the amounts out again from the ledger. */
+export function sendForApproval(body: GenerateBody): Promise<{ report_id: string }> {
   return requestJson("/api/reports", { method: "POST", body });
 }
 
-/** All rows or none, one transaction. If-Match is the report's version. */
+/** One page of the history, newest first. `all` lists every status. */
+export function listReports(
+  status: ReportListStatus,
+  cursor?: string | null,
+  signal?: AbortSignal,
+): Promise<Page<ReportSummary>> {
+  const query = new URLSearchParams({ status, limit: "50" });
+  if (cursor) query.set("cursor", cursor);
+  return requestJson<Page<ReportSummary>>(`/api/reports?${query}`, { signal });
+}
+
+/** All rows or none, one transaction. If-Match is the report's version. The answer is the report as the Approvals read gives it. */
 export function saveModifications(
   report: Pick<ReportDetail, "report_id" | "row_version">,
   rows: RowEdit[],
