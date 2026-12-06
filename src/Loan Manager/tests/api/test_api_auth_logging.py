@@ -70,7 +70,9 @@ def _sign_in(client: TestClient, email: str, password: str, headers: dict | None
 
 
 def _event_lines(caplog) -> list[logging.LogRecord]:
-    return [r for r in caplog.records if r.getMessage() in EVENTS]
+    """Every record that is one of the three events, or starts as one (so a line that grew an
+    extra word or value is found, and the tests then fail on it)."""
+    return [r for r in caplog.records if r.getMessage().startswith(EVENTS)]
 
 
 def _everything_logged(caplog) -> str:
@@ -191,7 +193,6 @@ def test_the_event_lines_hold_no_email_password_token_cookie_user_id_or_address(
         REFRESH, headers={**COOKIE, "Cookie": f"finhive_refresh={cookie_first}"}
     )
     assert cookie_reuse.status_code == 401
-    assert {r.getMessage() for r in _event_lines(caplog)} == set(EVENTS)  # all three happened
     _assert_holds_none_of(
         caplog,
         {
@@ -209,6 +210,8 @@ def test_the_event_lines_hold_no_email_password_token_cookie_user_id_or_address(
             "other address": "10.9.9.9",
         },
     )
+    # and the three events did all happen, each as exactly its fixed name
+    assert {r.getMessage() for r in _event_lines(caplog)} == set(EVENTS)
 
 
 def test_each_event_line_is_the_fixed_name_and_nothing_else(stack, caplog):
