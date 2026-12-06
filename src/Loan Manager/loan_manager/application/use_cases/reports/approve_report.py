@@ -27,7 +27,8 @@ def writes_loan_dates(rec: ReportRecord) -> bool:
     A record with no new dates never did. A SAME-DAY record (period 0, Q67, Q68, Q79) is a record
     only: the payment arrived the day the report was made, so the loan keeps its dates and its
     status, and approval would otherwise make the loan Overdue (its new giving date would be its
-    due date). `UndoApprovedReport` uses this same test, so a revert leaves such a loan alone too."""
+    due date). `UndoApprovedReport` uses this same test, so a revert leaves such a loan alone
+    too."""
     return bool(
         rec.post_extension_giving_date
         and rec.post_extension_due_date

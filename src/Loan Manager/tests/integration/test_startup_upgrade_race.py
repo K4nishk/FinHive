@@ -30,8 +30,9 @@ INDEX = "ix_agent_turns_asked_by_created_at"
 
 def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
     """A ledger two revisions behind the head: made by `create_all`, then the 0009 and 0010
-    columns taken away and the stamp set to 0008. With `break_0009`, an object already carries the index's
-    name, so 0009 really fails (SQLite shares one namespace for tables and indexes)."""
+    columns taken away and the stamp set to 0008. With `break_0009`, an object already carries
+    the index's name, so 0009 really fails (SQLite shares one namespace for tables and
+    indexes)."""
     engine = create_sqlite_engine(db)
     Base.metadata.create_all(engine)
     engine.dispose()
