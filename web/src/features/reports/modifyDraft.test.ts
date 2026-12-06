@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReportRow } from "@/api/types";
-import { blockingMessage, changedRecords, editsOf, mixedUnits, previewRow, setTds, startDraft } from "./modifyDraft";
+import { blockingMessage, changedRecords, editsOf, mixedUnits, startDraft } from "./modifyDraft";
 
 function row(id: number, extra: Partial<ReportRow> = {}): ReportRow {
   return {
@@ -30,55 +30,49 @@ function row(id: number, extra: Partial<ReportRow> = {}): ReportRow {
   };
 }
 
-describe("TDS in Modify (Q78): the commission rate is locked", () => {
-  it("ticking TDS changes only the TDS flag; the commission rate stays as entered and Save is never blocked by it", () => {
+describe("TDS in Modify (Q77, Q78): the rates are locked", () => {
+  it("ticking TDS changes only the TDS flag, and Save is never blocked by it", () => {
     const records = [row(1, { commission_rate: "1.5" }), row(2)];
     const draft = startDraft(records);
-    expect(draft[1]).toMatchObject({ tds: false, commission: "1.5" });
-    draft[1] = setTds(draft[1]!, true);
-    expect(draft[1]).toMatchObject({ tds: true, commission: "1.5" });
+    expect(draft[1]).toEqual({ period: "3", unit: "months", tds: false });
+    draft[1] = { ...draft[1]!, tds: true };
     expect(blockingMessage(records, draft)).toBeNull();
     expect(editsOf(records, draft)).toEqual([
-      { record_id: 1, extension_period: 3, extension_period_unit: "months", tds_flag: true, commission_rate: "1.5" },
+      { record_id: 1, extension_period: 3, extension_period_unit: "months", tds_flag: true },
     ]);
   });
 
-  it("toggling TDS changes only the TDS amount and the cheque, not the commission amount", () => {
-    const records = [row(1, { commission_rate: "1" })];
+  it("a save row never carries Interest % or Comm %: the API answers 422 for either", () => {
+    const records = [row(1, { commission_rate: "1", interest_rate: "2" })];
     const draft = startDraft(records);
-    const before = previewRow(records[0]!, draft[1]!)!;
-    const after = previewRow(records[0]!, setTds(draft[1]!, true))!;
-    expect(after.commission).toBe(before.commission);
-    expect(after.commission).toBe("250.00");
-    expect(after.interest).toBe(before.interest);
-    expect(before).toMatchObject({ tds: "0.00", cheque: "500.00" });
-    expect(after).toMatchObject({ tds: "50.00", cheque: "450.00" });
+    draft[1] = { ...draft[1]!, tds: true, period: "10", unit: "days" };
+    for (const edit of editsOf(records, draft)) {
+      expect(Object.keys(edit).sort()).toEqual(["extension_period", "extension_period_unit", "record_id", "tds_flag"]);
+    }
   });
 
-  it("unticking TDS keeps the commission rate too", () => {
+  it("unticking TDS is a change of the flag alone", () => {
     const records = [row(1, { tds_flag: true, commission_rate: "1" })];
     const draft = startDraft(records);
-    draft[1] = setTds(draft[1]!, false);
+    draft[1] = { ...draft[1]!, tds: false };
     expect(editsOf(records, draft)).toEqual([
-      { record_id: 1, extension_period: 3, extension_period_unit: "months", tds_flag: false, commission_rate: "1" },
+      { record_id: 1, extension_period: 3, extension_period_unit: "months", tds_flag: false },
     ]);
   });
 });
 
 describe("the draft", () => {
-  it("only changed rows are sent, and a preview shows the new figures at once", () => {
+  it("only changed rows are sent", () => {
     const records = [row(1), row(2), row(3)];
     const draft = startDraft(records);
     expect(changedRecords(records, draft)).toHaveLength(0);
     draft[2] = { ...draft[2]!, period: "10", unit: "days" };
     draft[3] = { ...draft[3]!, period: "0" };
     expect(changedRecords(records, draft).map((r) => r.id)).toEqual([2, 3]);
-    expect(previewRow(records[1]!, draft[2]!)).toMatchObject({ interest: "54.79", newDue: "2025-04-11" });
-    expect(previewRow(records[2]!, draft[3]!)).toMatchObject({
-      interest: "0.00",
-      newDue: "2025-04-01",
-      newGiving: "2025-01-01",
-    });
+    expect(editsOf(records, draft).map((e) => [e.record_id, e.extension_period, e.extension_period_unit])).toEqual([
+      [2, 10, "days"],
+      [3, 0, "months"],
+    ]);
   });
 
   it("period must be 0 to 999", () => {

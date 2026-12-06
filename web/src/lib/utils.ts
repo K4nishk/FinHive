@@ -16,3 +16,24 @@ export function formatInr(amount: number | null | undefined): string {
 export function formatDate(iso: string | null | undefined): string {
   return iso ? new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN") : "";
 }
+
+/**
+ * A moment as the report screens show it: "06 Dec 10:42" (24-hour, this computer's time zone), with
+ * the year ("06 Dec 2026 10:42") on paper.
+ */
+export function formatWhen(iso: string | null | undefined, options: { year?: boolean } = {}): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    ...(options.year ? { year: "numeric" } : {}),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const day = [part("day"), part("month"), options.year ? part("year") : ""].filter(Boolean).join(" ");
+  return `${day} ${part("hour")}:${part("minute")}`;
+}

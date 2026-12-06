@@ -1,15 +1,14 @@
 // The Modify draft, as pure functions (rules 4 to 7 of REQ_APPROVALS_MODIFY.md). A draft holds the
-// three cells Modify opens on every row (Period, Unit, TDS). Interest % and Comm % are locked to
-// what was entered (Q78); the draft carries the row's commission only so the sums can use it. Nothing here talks to the server: the screen shows each row's new amounts and dates from
-// `previewRow` at once, and only Save changes sends them.
-import { calcRow, type RowResult } from "@/lib/money";
+// three cells Modify opens on every row: Period, Unit and TDS. Interest % and Comm % are locked to
+// what was entered (Q78), so the draft does not hold them and the batch save never sends them. Nothing
+// here talks to the server: each changed row's new figures come from the server's calculator
+// (`useRowPreviews`), and only Save changes writes.
 import type { ReportRow, ReportUnit, RowEdit } from "@/api/types";
 
 export interface RowDraft {
   period: string; // text, so a half-typed value stays as typed
   unit: ReportUnit;
   tds: boolean;
-  commission: string;
 }
 
 export type Draft = Record<number, RowDraft>;
@@ -17,19 +16,9 @@ export type Draft = Record<number, RowDraft>;
 export function startDraft(records: ReportRow[]): Draft {
   const draft: Draft = {};
   for (const r of records) {
-    draft[r.id!] = {
-      period: String(r.extension_period),
-      unit: r.extension_period_unit,
-      tds: r.tds_flag,
-      commission: r.commission_rate,
-    };
+    draft[r.id!] = { period: String(r.extension_period), unit: r.extension_period_unit, tds: r.tds_flag };
   }
   return draft;
-}
-
-/** Toggling TDS changes only the row's TDS amount and cheque; the commission rate stays as entered. */
-export function setTds(row: RowDraft, tds: boolean): RowDraft {
-  return { ...row, tds };
 }
 
 /** A whole number from 0 to 999, or null. */
@@ -41,21 +30,6 @@ export function periodOf(text: string): number | null {
 export function rowProblem(row: RowDraft): string | null {
   if (periodOf(row.period) === null) return "Period must be a whole number from 0 to 999.";
   return null;
-}
-
-export function previewRow(record: ReportRow, row: RowDraft): RowResult | null {
-  const period = periodOf(row.period);
-  if (period === null) return null;
-  return calcRow({
-    amount: record.amount,
-    interestRate: record.interest_rate, // shown, never editable
-    commissionRate: row.commission,
-    tds: row.tds,
-    period,
-    unit: row.unit,
-    giving: record.giving_date,
-    due: record.due_date,
-  });
 }
 
 export function isChanged(record: ReportRow, row: RowDraft): boolean {
@@ -79,6 +53,7 @@ export function blockingMessage(records: ReportRow[], draft: Draft): string | nu
   return null;
 }
 
+/** The changed rows only, each with all three cells (the route wants all three). */
 export function editsOf(records: ReportRow[], draft: Draft): RowEdit[] {
   return changedRecords(records, draft).map((r) => {
     const row = draft[r.id!]!;
@@ -87,7 +62,6 @@ export function editsOf(records: ReportRow[], draft: Draft): RowEdit[] {
       extension_period: periodOf(row.period)!,
       extension_period_unit: row.unit,
       tds_flag: row.tds,
-      commission_rate: r.commission_rate, // locked
     };
   });
 }

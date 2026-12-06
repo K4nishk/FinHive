@@ -38,6 +38,7 @@ import {
   type ReportMode,
   type ReportRow,
   type RowEdit,
+  type RowOverride,
   type Role,
   type StatusColours,
 } from "./types";
@@ -62,12 +63,10 @@ interface MockReport {
   updated_at: string;
   row_version: number;
   records: ReportRow[];
-  /** Who made it, last modified it and decided it, by the prototype role's display name (a schema addition). */
-  created_by: string;
-  modified_by: string | null;
+  /** Who last modified and who decided it: a ROLE, never a name or an id (Q98). */
+  modified_by_role: Role | null;
   modified_at: string | null;
-  approved_by: string | null;
-  approved_at: string | null;
+  decided_by_role: Role | null;
   /** Replace mode: the new field values per reference id. */
   replacements: Record<string, Partial<Loan>>;
   /** What each loan looked like before the report was applied, for a revert. */
@@ -356,7 +355,7 @@ function bulkDelete({ body }: Ctx): Response {
 }
 
 /** Every extension goes to approval as a report, one loan or several (Q74: one id is 202, not 200). */
-function extendLoans({ body, role }: Ctx): Response {
+function extendLoans({ body }: Ctx): Response {
   const refs = requireRefs(body);
   if (refs instanceof Response) return refs;
   const period = Number(body.extension_period);
@@ -369,7 +368,7 @@ function extendLoans({ body, role }: Ctx): Response {
   const loans = resolveActive(refs);
   if (loans instanceof Response) return loans;
   const interest = body.interest_rate == null ? "0" : String(body.interest_rate);
-  const report = queueExtend(loans, { months: period, unit, interest, tds, commission, by: ROLE_NAME[role] });
+  const report = queueExtend(loans, { months: period, unit, interest, tds, commission });
   return json(202, { report_id: report.report_id, status: "pending" });
 }
 
@@ -385,10 +384,7 @@ function markPaidOff({ params, body }: Ctx): Response {
 
 // ---- Reports and approvals -------------------------------------------------------------------
 
-/** The prototype role's display name, as "Modified by <name>" shows it. */
-const ROLE_NAME: Record<Role, string> = { owner: "Owner", bookkeeper: "Bookkeeper", viewer: "Viewer" };
-
-function newReport(mode: ReportMode, records: (id: string) => ReportRow[], by = "Bookkeeper"): MockReport {
+function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): MockReport {
   state.reportCounter += 1;
   const now = new Date().toISOString();
   const report_id = `RPT_${todayIso().replaceAll("-", "")}_${state.reportCounter}`;
@@ -401,11 +397,9 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[], by = 
     updated_at: now,
     row_version: 1,
     records: records(report_id),
-    created_by: by,
-    modified_by: null,
+    modified_by_role: null,
     modified_at: null,
-    approved_by: null,
-    approved_at: null,
+    decided_by_role: null,
     replacements: {},
     before: {},
     after: {},
@@ -457,7 +451,6 @@ interface ExtendTerms {
   /** Per-row unit, for a Both report. */
   units?: Record<string, Unit>;
   mode?: ReportMode;
-  by?: string;
 }
 
 /** One report row for a loan, with every figure worked out by the shared sums (lib/money.ts). */
@@ -491,10 +484,8 @@ function extendRecord(reportId: string, loan: Loan, id: number, p: ExtendTerms, 
 
 function queueExtend(loans: Stored[], p: ExtendTerms): MockReport {
   const unit = p.unit ?? "months";
-  return newReport(
-    p.mode ?? (unit === "days" ? "Daily" : "Monthly"),
-    (id) => loans.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit)),
-    p.by,
+  return newReport(p.mode ?? (unit === "days" ? "Daily" : "Monthly"), (id) =>
+    loans.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit)),
   );
 }
 
@@ -568,10 +559,7 @@ const isExtendMode = (mode: ReportMode) => mode === "Monthly" || mode === "Daily
 /** Marks the report; its version rises by 2 (the claim, then the mark: W-A). */
 function mark(report: MockReport, status: ApiReportStatus, by?: Role) {
   report.status = status;
-  if (status === "approved" && by) {
-    report.approved_by = ROLE_NAME[by];
-    report.approved_at = new Date().toISOString();
-  }
+  if (by) report.decided_by_role = by;
   report.row_version += 2;
   report.updated_at = new Date().toISOString();
   return { report_id: report.report_id, status, row_version: report.row_version };
@@ -608,7 +596,7 @@ function reject(ctx: Ctx): Response {
   const report = loadForAction(ctx);
   if (report instanceof Response) return report;
   if (report.status !== "pending") return notPending();
-  const result = mark(report, "rejected"); // the rows stay readable (Q49)
+  const result = mark(report, "rejected", ctx.role); // the rows stay readable (Q49)
   return json(200, result, { ETag: etag(result.row_version) });
 }
 
@@ -628,17 +616,27 @@ function revert(ctx: Ctx): Response {
     const loan = findLoan(ref);
     if (loan && report.before[ref]) touch(loan, report.before[ref]!); // a 0-day row never touched its loan
   }
-  const result = mark(report, "reverted");
+  const result = mark(report, "reverted", ctx.role);
   return json(200, result, { ETag: etag(result.row_version) });
 }
 
 function listApprovals({ query }: Ctx): Response {
-  const wanted = query.get("status");
-  if (wanted && !["pending", "approved", "rejected", "reverted"].includes(wanted)) {
+  const wanted = query.get("status") ?? "pending"; // the real list defaults to pending
+  if (!["pending", "approved", "rejected", "reverted"].includes(wanted)) {
     return problem(422, "validation_failed", "The request is not valid");
   }
-  const items = state.reports.filter((r) => !wanted || r.status === wanted).map(summaryOf);
-  return json(200, { items, total: items.length, next_cursor: null });
+  const items = state.reports.filter((r) => r.status === wanted).map(summaryOf);
+  return json(200, { items, next_cursor: null });
+}
+
+/** `GET /api/reports`: the history. `status=all` lists every status; the default is pending. */
+function listReports({ query }: Ctx): Response {
+  const wanted = query.get("status") ?? "pending";
+  if (!["all", "pending", "approved", "rejected", "reverted"].includes(wanted)) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  const items = state.reports.filter((r) => wanted === "all" || r.status === wanted).map(summaryOf);
+  return json(200, { items, next_cursor: null });
 }
 
 function readApproval({ params }: Ctx): Response {
@@ -647,11 +645,9 @@ function readApproval({ params }: Ctx): Response {
   const body: ReportDetail = {
     ...summaryOf(report),
     records: report.records,
-    created_by: report.created_by,
-    modified_by: report.modified_by,
+    modified_by_role: report.modified_by_role,
     modified_at: report.modified_at,
-    approved_by: report.approved_by,
-    approved_at: report.approved_at,
+    decided_by_role: report.decided_by_role,
   };
   return json(200, body, { ETag: etag(report.row_version) });
 }
@@ -659,53 +655,94 @@ function readApproval({ params }: Ctx): Response {
 // ---- The calculator, report generation and the batch save of a modify ----------------------------
 
 const UNITS = ["months", "days"];
+const invalid = (loc: (string | number)[] = []) =>
+  problem(422, "validation_failed", "The request is not valid", {
+    errors: [{ loc: ["body", ...loc], code: "invalid" }],
+  });
 
-/** The calculator's rows, or the 422 that refuses it. Period is 1 to 999 here: 0 only exists when changing a row (Q67). */
-function calculatorRows(body: CalculatorBody | undefined): { loan: Stored; unit: Unit }[] | Response {
-  const bad = () => problem(422, "validation_failed", "The request is not valid");
-  if (!body || !["Monthly", "Daily", "Both"].includes(body.mode)) return bad();
-  if (!Number.isInteger(body.extension_period) || body.extension_period < 1 || body.extension_period > 999)
-    return bad();
-  if (parseRate(String(body.interest_rate)) === null) return bad();
-  if (parseRate(String(body.commission_rate ?? "")) === null) return bad();
-  if (!Array.isArray(body.records) || body.records.length === 0) return bad();
-  const refs = [...new Set(body.records.map((r) => r.reference_id))];
-  const loans = resolveActive(refs);
-  if (loans instanceof Response) return loans;
+type CalcBody = Partial<CalculatorBody> & { records?: RowOverride[] };
+
+/** One loan as a report line: its own overrides applied over the request's values (api/models/calculations.py). */
+interface Resolved {
+  loan: Stored;
+  unit: Unit;
+  period: number;
+  interest: string;
+  commission: string;
+  tds: boolean;
+}
+
+/** The request's own values, or the 422 that refuses it. Period is 1 to 999: 0 only exists on a pending report's row (Q67). */
+function checkInputs(body: CalcBody | undefined, rows: RowOverride[] | undefined): Response | null {
+  if (!body || !["Monthly", "Daily", "Both"].includes(String(body.mode))) return invalid(["mode"]);
+  if (!Number.isInteger(body.extension_period) || body.extension_period! < 1 || body.extension_period! > 999)
+    return invalid(["extension_period"]);
+  if (parseRate(String(body.interest_rate)) === null) return invalid(["interest_rate"]);
+  if (parseRate(String(body.commission_rate)) === null) return invalid(["commission_rate"]);
+  if (body.mode === "Both" && !UNITS.includes(String(body.extension_period_unit)))
+    return invalid(["extension_period_unit"]);
+  const seen = new Set<string>();
+  for (const row of rows ?? []) {
+    if (typeof row.reference_id !== "string" || seen.has(row.reference_id)) return invalid(["rows"]);
+    seen.add(row.reference_id);
+    if (row.extension_period != null && (!Number.isInteger(row.extension_period) || row.extension_period < 1))
+      return invalid(["rows", "extension_period"]);
+    if (row.extension_period_unit != null && body.mode !== "Both") return invalid(["rows", "extension_period_unit"]);
+  }
+  return null;
+}
+
+function resolveRows(body: CalcBody, loans: Stored[], rows: RowOverride[] = []): Resolved[] {
   return loans.map((loan) => {
-    const asked = body.records.find((r) => r.reference_id === loan.reference_id)?.extension_period_unit;
+    const own = rows.find((r) => r.reference_id === loan.reference_id);
+    const asked = own?.extension_period_unit ?? body.extension_period_unit;
     const unit: Unit =
-      body.mode === "Monthly"
-        ? "months"
-        : body.mode === "Daily"
-          ? "days"
-          : asked && UNITS.includes(asked)
-            ? asked
-            : body.extension_period_unit === "days"
-              ? "days"
-              : "months";
-    return { loan, unit };
+      body.mode === "Monthly" ? "months" : body.mode === "Daily" ? "days" : asked === "days" ? "days" : "months";
+    return {
+      loan,
+      unit,
+      period: own?.extension_period ?? body.extension_period!,
+      interest: String(own?.interest_rate ?? body.interest_rate),
+      commission: String(own?.commission_rate ?? body.commission_rate),
+      tds: own?.tds_flag ?? body.tds_flag === true,
+    };
   });
 }
 
-function termsOf(body: CalculatorBody, units: Record<string, Unit>, by?: string): ExtendTerms {
-  return {
-    months: body.extension_period,
-    interest: String(body.interest_rate),
-    tds: body.tds_flag,
-    commission: String(body.commission_rate),
-    units,
-    mode: body.mode,
-    by,
-  };
+/** Active loans a filter picks: names and groups are exact matches, lower-cased (api: CalculationFilters). */
+function pickByFilters(filters: NonNullable<CalculatorBody["filters"]> | undefined): Stored[] {
+  const same = (have: string | null | undefined, want: string | null | undefined) =>
+    want == null || (have ?? "").toLowerCase() === want.toLowerCase();
+  return state.loans.filter(
+    (l) =>
+      !isArchived(l) &&
+      same(l.borrower_name, filters?.borrower_name) &&
+      same(l.borrower_group, filters?.borrower_group) &&
+      same(l.depositor_name, filters?.depositor_name) &&
+      same(l.depositor_group, filters?.depositor_group) &&
+      (!filters?.due_month?.length ||
+        (l.due_date !== null && filters.due_month.includes(Number(l.due_date.slice(5, 7))))),
+  );
+}
+
+function lineOf(r: Resolved, id: number): ReportRow {
+  return extendRecord(
+    "calc",
+    r.loan,
+    id,
+    { months: r.period, interest: r.interest, tds: r.tds, commission: r.commission },
+    r.unit,
+  );
 }
 
 function calculate({ body }: Ctx): Response {
-  const rows = calculatorRows(body);
-  if (rows instanceof Response) return rows;
-  const terms = termsOf(body, {});
-  const lines = rows.map(({ loan, unit }, i) => {
-    const r = extendRecord("calc", loan, i + 1, terms, unit);
+  const typed = body as CalcBody | undefined;
+  const bad = checkInputs(typed, typed?.overrides);
+  if (bad) return bad;
+  const rows = resolveRows(typed!, pickByFilters(typed!.filters), typed!.overrides);
+  const lines = rows.map((row, i) => {
+    const r = lineOf(row, i + 1);
+    const { loan } = row;
     return {
       reference_id: loan.reference_id,
       borrower_name: loan.borrower_name,
@@ -739,7 +776,7 @@ function calculate({ body }: Ctx): Response {
     })),
   );
   return json(200, {
-    mode: body.mode,
+    mode: typed!.mode,
     lines,
     totals: {
       amount: Number(totals.amount),
@@ -750,60 +787,76 @@ function calculate({ body }: Ctx): Response {
   });
 }
 
-function generateReport({ body, role }: Ctx): Response {
-  const rows = calculatorRows(body);
-  if (rows instanceof Response) return rows;
-  const units: Record<string, Unit> = {};
-  for (const { loan, unit } of rows) units[loan.reference_id] = unit;
-  const report = queueExtend(
-    rows.map((r) => r.loan),
-    { ...termsOf(body, units, ROLE_NAME[role]), unit: body.extension_period_unit },
+/** `POST /api/reports`: the loans named in `records`, each with its own overrides (201, `{report_id}` only). */
+function generateReport({ body }: Ctx): Response {
+  const typed = body as CalcBody | undefined;
+  if (!Array.isArray(typed?.records) || typed.records.length === 0) return invalid(["records"]);
+  const bad = checkInputs(typed, typed.records);
+  if (bad) return bad;
+  const loans = resolveActive(typed.records.map((r) => r.reference_id));
+  if (loans instanceof Response) return loans;
+  const rows = resolveRows(typed, loans, typed.records);
+  const report = newReport(typed.mode as ReportMode, (id) =>
+    rows.map((row, i) => ({ ...lineOf(row, i + 1), report_id: id })),
   );
-  return json(
-    201,
-    { report_id: report.report_id, status: "pending" },
-    { Location: `/api/approvals/${report.report_id}` },
-  );
+  return json(201, { report_id: report.report_id }, { Location: `/api/approvals/${report.report_id}` });
 }
 
-/** One transaction: every row is checked first, and nothing is written unless all pass. */
+const SAVE_KEYS = ["record_id", "extension_period", "extension_period_unit", "tds_flag"];
+
+/** One transaction: every row is checked first, and nothing is written unless all pass (Q69). */
 function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
   const report = state.reports.find((r) => r.report_id === params[0]);
   if (!report) return problem(404, "not_found", "Not found");
+  const rows = body?.rows as Record<string, unknown>[] | undefined;
+  // A viewer is refused by the route table before this; the version is checked next, then the rest.
   const stale = checkVersion(ifMatch, report.row_version);
   if (stale) return stale;
   if (report.status !== "pending") return notPending();
-  if (!isExtendMode(report.mode) && report.mode !== "Paidoff") {
-    return problem(409, "mode_not_modifiable", "Only Monthly, Daily, Both and Paid-off reports can be modified");
+  if (!isExtendMode(report.mode)) {
+    return problem(409, "mode_not_modifiable", "Only Monthly, Daily and Both reports can be modified"); // Paid-off too (Q102)
   }
-  const rows = body?.rows as RowEdit[] | undefined;
-  const invalid = (loc: string) =>
-    problem(422, "validation_failed", "The request is not valid", {
-      errors: [{ loc: ["body", "rows", loc], code: "invalid" }],
-    });
-  if (!Array.isArray(rows) || rows.length === 0) return invalid("rows");
+  if (!Array.isArray(rows) || rows.length === 0) return invalid(["rows"]);
   const plan: { record: ReportRow; edit: RowEdit }[] = [];
-  for (const edit of rows) {
+  for (const raw of rows) {
+    // The rates are not accepted (Q78): a row that names either, or anything else, is a 422.
+    if (Object.keys(raw).some((k) => !SAVE_KEYS.includes(k)) || SAVE_KEYS.some((k) => !(k in raw)))
+      return invalid(["rows"]);
+    const edit = raw as unknown as RowEdit;
     const record = report.records.find((r) => r.id === edit.record_id);
-    if (!record) return invalid("record_id");
-    if (!Number.isInteger(edit.extension_period) || edit.extension_period < 0 || edit.extension_period > 999)
-      return invalid("extension_period");
-    if (!UNITS.includes(edit.extension_period_unit)) return invalid("extension_period_unit");
+    if (!record || plan.some((p) => p.record === record)) return invalid(["rows", "record_id"]);
+    if (
+      !Number.isInteger(edit.extension_period) ||
+      typeof edit.tds_flag !== "boolean" ||
+      !UNITS.includes(edit.extension_period_unit)
+    )
+      return invalid(["rows"]);
+    const changed =
+      edit.extension_period !== record.extension_period ||
+      edit.extension_period_unit !== record.extension_period_unit ||
+      edit.tds_flag !== record.tds_flag;
+    if (changed && (edit.extension_period < 0 || edit.extension_period > 999))
+      return problem(422, "period_out_of_range", "Period must be 0 to 999");
     plan.push({ record, edit });
   }
+  let touched = false;
   for (const { record, edit } of plan) {
-    record.changed_from ??= {
-      extension_period: record.extension_period,
-      extension_period_unit: record.extension_period_unit,
-      tds_flag: record.tds_flag,
-      commission_rate: record.commission_rate,
-      post_extension_due_date: record.post_extension_due_date,
-    };
-    const commission = record.commission_rate; // locked in Modify (Q78): only period, unit and TDS change
+    if (
+      edit.extension_period === record.extension_period &&
+      edit.extension_period_unit === record.extension_period_unit &&
+      edit.tds_flag === record.tds_flag
+    )
+      continue; // sent back as it is: no change, no "original"
+    touched = true;
+    if (record.original_period == null) {
+      record.original_period = record.extension_period;
+      record.original_unit = record.extension_period_unit;
+      record.original_tds = record.tds_flag;
+    }
     const out = calcRow({
       amount: record.amount,
-      interestRate: record.interest_rate, // never editable
-      commissionRate: commission,
+      interestRate: record.interest_rate, // never editable (Q78)
+      commissionRate: record.commission_rate,
       tds: edit.tds_flag,
       period: edit.extension_period,
       unit: edit.extension_period_unit,
@@ -814,25 +867,23 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       extension_period: edit.extension_period,
       extension_period_unit: edit.extension_period_unit,
       tds_flag: edit.tds_flag,
-      commission_rate: commission,
       interest_amount: out.interest,
       commission_amount: out.commission,
       tds_amount: out.tds,
       chq_amount: out.cheque,
+      post_extension_giving_date: out.newGiving,
+      post_extension_due_date: out.newDue,
       row_version: record.row_version + 1,
     });
-    if (report.mode !== "Paidoff") {
-      Object.assign(record, { post_extension_giving_date: out.newGiving, post_extension_due_date: out.newDue });
-    }
   }
-  if (isExtendMode(report.mode)) {
+  if (touched) {
     const units = new Set(report.records.map((r) => r.extension_period_unit));
-    report.mode = units.size > 1 ? "Both" : units.has("days") ? "Daily" : "Monthly"; // mixed units: the label becomes Both (Q71)
+    report.mode = units.size > 1 ? "Both" : units.has("days") ? "Daily" : "Monthly"; // the label follows the rows (Q103)
+    report.modified_by_role = role;
+    report.modified_at = new Date().toISOString();
+    report.row_version += 1;
+    report.updated_at = report.modified_at;
   }
-  report.modified_by = ROLE_NAME[role];
-  report.modified_at = new Date().toISOString();
-  report.row_version += 1;
-  report.updated_at = report.modified_at;
   return readApproval({ params: [report.report_id] } as Ctx);
 }
 
@@ -1087,6 +1138,7 @@ const ROUTES: Route[] = [
   ["PATCH", /^\/api\/loans\/([^/]+)$/, "loan.write", patchLoan],
   ["DELETE", /^\/api\/loans\/([^/]+)$/, "loan.delete", deleteLoan],
   ["POST", /^\/api\/loans\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
+  ["GET", /^\/api\/reports$/, null, listReports],
   ["GET", /^\/api\/approvals$/, null, listApprovals],
   ["GET", /^\/api\/approvals\/([^/]+)$/, null, readApproval],
   ["POST", /^\/api\/approvals\/([^/]+)\/approve$/, "approval.decide", approve],

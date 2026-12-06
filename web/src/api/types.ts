@@ -76,50 +76,27 @@ export interface FeedbackRequest {
   note?: string | null;
 }
 
-// ---- Modify, the Reports tab and printing (wave-4/REQ_APPROVALS_MODIFY.md). Guesses, not in the snapshot. ----
+// ---- Modify, the Reports tab and printing (wave-4/REQ_APPROVALS_MODIFY.md). All from the snapshot. ----
 
 export type ReportUnit = Schemas["ExtensionPeriodUnit"];
+/** The calculator's request: filters pick the active loans, `overrides` give a loan its own unit (Both mode). */
+export type CalculatorBody = Schemas["CalculationRequest"];
 export type CalculationResponse = Schemas["CalculationResponse"];
 export type CalculationLine = Schemas["CalculationLineDTO"];
-export type GenerateReportRequest = Schemas["GenerateReportRequest"];
+export type RowOverride = Schemas["RowOverride"];
+/** `POST /api/reports`: the loans to put in the report (reference ids, each with its own unit in Both mode). */
+export type GenerateBody = Schemas["GenerateReportRequest"];
+export type ReportSummary = Schemas["ReportSummary"];
+export type ReportListStatus = Schemas["ReportListStatus"];
 
-/** What a row said before the first modify. Kept until the report is decided (Q70). A guess: not in the schema yet. */
-export interface ChangedFrom {
-  extension_period: number;
-  extension_period_unit: ReportUnit;
-  tds_flag: boolean;
-  commission_rate: string;
-  post_extension_due_date: string | null;
-}
+/** A row of a report as the API sends it. `original_*` is what it said before its first Modify (Q70). */
+export type ReportRow = ReportRecord;
 
-export type ReportRow = ReportRecord & { changed_from?: ChangedFrom | null };
+/**
+ * The report as `GET /api/approvals/{id}` returns it. Who modified or decided it is a ROLE, never an
+ * email or a user id (Q98): `modified_by_role`, `modified_at`, `decided_by_role`.
+ */
+export type ReportDetail = ApprovalDetail;
 
-/** The report as the Approvals detail returns it, plus the "who and when" the requirement adds (a schema addition). */
-export type ReportDetail = Omit<ApprovalDetail, "records"> & {
-  records: ReportRow[];
-  created_by?: string | null;
-  modified_by?: string | null;
-  modified_at?: string | null;
-  approved_by?: string | null;
-  approved_at?: string | null;
-};
-
-/** One row of the batch save: the three cells Modify opens; the commission rate is locked and sent as it was entered. */
-export interface RowEdit {
-  record_id: number;
-  extension_period: number;
-  extension_period_unit: ReportUnit;
-  tds_flag: boolean;
-  commission_rate: string;
-}
-
-/** The calculator's request: the loans picked, and the unit per row in Both mode. */
-export interface CalculatorBody {
-  mode: "Monthly" | "Daily" | "Both";
-  interest_rate: string;
-  commission_rate: string;
-  extension_period: number;
-  extension_period_unit: ReportUnit;
-  tds_flag: boolean;
-  records: { reference_id: string; extension_period_unit?: ReportUnit | null }[];
-}
+/** One row of the batch save: Period, Unit and TDS. The rates are never sent (Q78: the API answers 422). */
+export type RowEdit = Schemas["RecordSaveRow"];

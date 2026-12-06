@@ -8,7 +8,6 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { actOnApproval, type ApprovalAction } from "@/api/approvals";
 import { ApiError } from "@/api/client";
-import { simulateOtherReportEdit } from "@/api/mockServer";
 import { saveModifications } from "@/api/reports";
 import { REPORT_STATUSES, type ApiReportStatus, type ApprovalConflicts, type ApprovalSummary } from "@/api/types";
 import { can } from "@/auth/permissions";
@@ -17,18 +16,18 @@ import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { loansKey } from "@/features/loans/useLoans";
-import { ReportPrint, formatWhen } from "@/features/reports/ReportPrint";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
   blockingMessage,
   changedRecords,
   editsOf,
-  setTds,
   startDraft,
   type Draft,
   type RowDraft as RowDraftT,
 } from "@/features/reports/modifyDraft";
-import { cn, formatDate, formatInr } from "@/lib/utils";
+import { useRowPreviews } from "@/features/reports/useRowPreviews";
+import { navigate, printPathOf } from "@/lib/route";
+import { cn, formatDate, formatInr, formatWhen } from "@/lib/utils";
 import { conflictLines, describeChange, interpretApprovalError, MODE_LABEL } from "./approvalFlow";
 import { approvalsKey, useApproval, useApprovalList } from "./useApprovals";
 
@@ -72,8 +71,8 @@ const COPY: Record<ApprovalAction, { title: string; text: string; label: string;
   },
 };
 
-/** Modify is for Monthly, Daily, Both and Paid-off reports only (Q65). */
-const MODIFIABLE: readonly ApprovalSummary["mode"][] = ["Monthly", "Daily", "Both", "Paidoff"];
+/** Modify is for Monthly, Daily and Both reports only: never Paid-off (Q102), Create, Update, Delete or Replace. */
+const MODIFIABLE: readonly ApprovalSummary["mode"][] = ["Monthly", "Daily", "Both"];
 const isRowTable = (mode: ApprovalSummary["mode"]) => MODIFIABLE.includes(mode);
 
 export function ApprovalsTab() {
@@ -89,7 +88,6 @@ export function ApprovalsTab() {
   const [draft, setDraft] = useState<Draft | null>(null); // Modify: unsaved edits, nothing sent yet
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState(false);
-  const [printing, setPrinting] = useState(false);
 
   const list = useApprovalList(status);
   const detail = useApproval(selectedId);
@@ -100,23 +98,28 @@ export function ApprovalsTab() {
     setConflict(null);
     setDraft(null);
     setStale(false);
-    setPrinting(false);
   }
 
-  const unsaved = draft !== null; // while a draft is open, Approve and Reject wait
   const blocked = report && draft ? blockingMessage(report.records, draft) : null;
   const changes = report && draft ? changedRecords(report.records, draft).length : 0;
+  const unsaved = changes > 0; // Q81: only an unsaved CHANGE holds Approve and Reject back; an open draft with none does not
+  const previews = useRowPreviews(report?.records ?? [], draft);
 
   async function saveDraft() {
     if (!report || !draft) return;
     setSaving(true);
     try {
-      await saveModifications(report, editsOf(report.records, draft));
+      const saved = await saveModifications(report, editsOf(report.records, draft));
+      client.setQueryData([...approvalsKey, "detail", saved.report_id], saved); // the label the server returns
       setDraft(null);
       setStale(false);
-      toast.success(`${report.report_id}: ${changes} ${changes === 1 ? "row" : "rows"} saved.`);
+      toast.success(
+        `${report.report_id}: ${changes} ${changes === 1 ? "row" : "rows"} saved. It is now a ${saved.mode} report.`,
+      );
     } catch (error) {
       if (error instanceof ApiError && error.code === "edit_conflict") setStale(true);
+      else if (error instanceof ApiError && error.code === "session_unavailable")
+        toast.error("Could not renew the sign-in. Your draft is kept. Try again.");
       else
         toast.error(
           error instanceof ApiError
@@ -184,64 +187,72 @@ export function ApprovalsTab() {
     return until(() => (live.current.report?.report_id === item.report_id ? live.current.report : null), "The report");
   }
 
-  useDemoTarget("approvals", async (command) => {
-    if (command === "modifySeven") {
-      // Modify three rows: 10 days, 0 days (same day), and TDS ticked (commission stays as entered). Then Save.
-      const target = await openSevenLoanReport();
-      await hold(1200);
-      if (!live.current.draft) setDraft(startDraft(target.records));
-      await until(() => live.current.draft, "The Modify draft");
-      await hold(800);
-      const [first, second, third] = target.records;
-      const patch = (id: number, change: (row: RowDraftT) => RowDraftT) =>
-        setDraft((d) => (d ? { ...d, [id]: change(d[id]!) } : d));
-      patch(first!.id!, (r) => ({ ...r, period: "10", unit: "days" }));
-      await hold(1500);
-      patch(second!.id!, (r) => ({ ...r, period: "0" }));
-      await hold(1500);
-      patch(third!.id!, (r) => setTds(r, true));
-      await hold(1800);
-      await until(() => live.current.changes === 3, "Three changed rows");
-      await live.current.saveDraft();
-      await until(() => live.current.report?.modified_by && live.current.report.mode === "Both", "The saved changes");
-      await hold(1500);
-      return;
-    }
-    if (command === "printModified") {
-      await openSevenLoanReport();
-      setPrinting(true);
-      await hold(4000);
-      setPrinting(false);
-      return;
-    }
-    if (command === "approveModified") {
-      const target = await openSevenLoanReport();
-      setAsking({ action: "approve", force: false });
-      await hold(2400);
-      await live.current.decide(target, { action: "approve", force: false });
-      await until(() => live.current.report?.status === "approved", "The approved report");
-      return target.records.find((r) => r.extension_period === 0)?.reference_id ?? null;
-    }
-    if (command !== "approveToConflict" && command !== "approveAnyway")
-      throw new Error(`Unknown demo command ${command}`);
-    let target = live.current.conflict ? live.current.report : null;
-    if (!target) {
-      target = await openConflicting();
-      await hold(1200);
-      setAsking({ action: "approve", force: false });
-      await hold(2400);
-      await live.current.decide(target!, { action: "approve", force: false });
-      await until(() => live.current.conflict, "The overlap warning");
-      if (command === "approveToConflict") return;
-      await hold(2000);
-    } else if (command === "approveToConflict") {
-      return;
-    }
-    setAsking({ action: "approve", force: true });
-    await hold(2400);
-    await live.current.decide(live.current.report ?? target, { action: "approve", force: true });
-    await until(() => live.current.report?.status === "approved", "The approved request");
-  });
+  useDemoTarget(
+    "approvals",
+    __API_MOCK__
+      ? async (command) => {
+          if (command === "modifySeven") {
+            // Modify three rows: 10 days, 0 days (same day), and TDS ticked (commission stays as entered). Then Save.
+            const target = await openSevenLoanReport();
+            await hold(1200);
+            if (!live.current.draft) setDraft(startDraft(target.records));
+            await until(() => live.current.draft, "The Modify draft");
+            await hold(800);
+            const [first, second, third] = target.records;
+            const patch = (id: number, change: (row: RowDraftT) => RowDraftT) =>
+              setDraft((d) => (d ? { ...d, [id]: change(d[id]!) } : d));
+            patch(first!.id!, (r) => ({ ...r, period: "10", unit: "days" }));
+            await hold(1500);
+            patch(second!.id!, (r) => ({ ...r, period: "0" }));
+            await hold(1500);
+            patch(third!.id!, (r) => ({ ...r, tds: true }));
+            await hold(1800);
+            await until(() => live.current.changes === 3, "Three changed rows");
+            await live.current.saveDraft();
+            await until(
+              () => live.current.report?.modified_by_role && live.current.report.mode === "Both",
+              "The saved changes",
+            );
+            await hold(1500);
+            return;
+          }
+          if (command === "printModified") {
+            const target = await openSevenLoanReport();
+            navigate(printPathOf(target.report_id));
+            await hold(4000);
+            window.history.back();
+            return;
+          }
+          if (command === "approveModified") {
+            const target = await openSevenLoanReport();
+            setAsking({ action: "approve", force: false });
+            await hold(2400);
+            await live.current.decide(target, { action: "approve", force: false });
+            await until(() => live.current.report?.status === "approved", "The approved report");
+            return target.records.find((r) => r.extension_period === 0)?.reference_id ?? null;
+          }
+          if (command !== "approveToConflict" && command !== "approveAnyway")
+            throw new Error(`Unknown demo command ${command}`);
+          let target = live.current.conflict ? live.current.report : null;
+          if (!target) {
+            target = await openConflicting();
+            await hold(1200);
+            setAsking({ action: "approve", force: false });
+            await hold(2400);
+            await live.current.decide(target!, { action: "approve", force: false });
+            await until(() => live.current.conflict, "The overlap warning");
+            if (command === "approveToConflict") return;
+            await hold(2000);
+          } else if (command === "approveToConflict") {
+            return;
+          }
+          setAsking({ action: "approve", force: true });
+          await hold(2400);
+          await live.current.decide(live.current.report ?? target, { action: "approve", force: true });
+          await until(() => live.current.report?.status === "approved", "The approved request");
+        }
+      : null,
+  );
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-4 p-4 md:flex-row">
@@ -322,7 +333,7 @@ export function ApprovalsTab() {
                 {report.mode}
               </span>
               <span className="text-sm text-muted-foreground">
-                {MODE_LABEL[report.mode]} · proposed by {report.actor === "AGENT" ? "Ask FinHive" : "a form"} on{" "}
+                {MODE_LABEL[report.mode]} · proposed by {report.actor === "AGENT" ? "the agent" : "a form"} on{" "}
                 {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
@@ -343,13 +354,13 @@ export function ApprovalsTab() {
                 {canModify && report.status === "pending" && isRowTable(report.mode) ? (
                   <Button
                     variant="outline"
-                    disabled={busy || unsaved}
+                    disabled={busy || draft !== null}
                     onClick={() => setDraft(startDraft(report.records))}
                   >
                     <Pencil /> Modify
                   </Button>
                 ) : null}
-                <Button variant="outline" onClick={() => setPrinting(true)}>
+                <Button variant="outline" onClick={() => navigate(printPathOf(report.report_id))}>
                   <Printer /> Print
                 </Button>
                 {canDecide && report.status === "approved" ? (
@@ -364,9 +375,9 @@ export function ApprovalsTab() {
               </div>
             </header>
 
-            {report.modified_by ? (
+            {report.modified_by_role && report.modified_at ? (
               <p className="text-sm" data-testid="modified-by">
-                Modified by {report.modified_by}, {formatWhen(report.modified_at)}
+                Modified by {report.modified_by_role}, {formatWhen(report.modified_at)}
               </p>
             ) : null}
             {!canDecide ? (
@@ -375,8 +386,8 @@ export function ApprovalsTab() {
             {draft ? (
               <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
                 <p className="text-muted-foreground">
-                  Editing a draft. Each changed row shows its new amounts and dates now; nothing is saved until you
-                  press Save changes. The interest rate cannot change.
+                  Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server;
+                  nothing is saved until you press Save changes. Interest % and Comm % cannot change here.
                 </p>
                 {blocked ? (
                   <p role="alert" className="text-destructive">
@@ -385,8 +396,8 @@ export function ApprovalsTab() {
                 ) : null}
                 {stale ? (
                   <p role="alert" className="text-destructive">
-                    Someone else changed this report first (409). The latest version is loaded and your draft is kept.
-                    Check it, then save again.
+                    Someone else changed this report first (edit_conflict). The latest version is loaded and your draft
+                    is kept. Check it, then save again.
                   </p>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
@@ -411,7 +422,9 @@ export function ApprovalsTab() {
                       variant="ghost"
                       size="sm"
                       className="ml-auto"
-                      onClick={() => simulateOtherReportEdit(report.report_id)}
+                      onClick={() =>
+                        void import("@/api/mockServer").then((m) => m.simulateOtherReportEdit(report.report_id))
+                      }
                     >
                       Simulate someone else&apos;s edit
                     </Button>
@@ -456,6 +469,7 @@ export function ApprovalsTab() {
                 records={report.records}
                 draft={draft}
                 onRow={(id, row) => setDraft((d) => (d ? { ...d, [id]: row } : d))}
+                previews={previews}
                 label={`Rows of ${report.report_id}`}
               />
             ) : (
@@ -484,7 +498,6 @@ export function ApprovalsTab() {
                 </table>
               </div>
             )}
-            {printing ? <ReportPrint report={report} onBack={() => setPrinting(false)} /> : null}
           </>
         )}
       </div>

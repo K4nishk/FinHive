@@ -210,18 +210,18 @@ describe("the report flow in the demo (steps 11 to 13)", () => {
     expect(activeScreen()).toBe("Approvals");
     const modified = await getApproval(sent[0]!.report_id);
     expect(modified.mode).toBe("Both");
-    expect(modified.modified_by).toBe("Owner");
-    const changed = modified.records.filter((r) => r.changed_from);
+    expect(modified.modified_by_role).toBe("owner");
+    const changed = modified.records.filter((r) => r.original_period != null);
     expect(changed).toHaveLength(3);
     expect(changed.map((r) => [r.extension_period, r.extension_period_unit, r.tds_flag])).toEqual([
       [10, "days", false],
       [0, "months", false],
       [3, "months", true],
     ]);
-    expect(await screen.findByText(/^Modified by Owner, /)).toBeTruthy();
+    expect(await screen.findByText(/^Modified by owner, /)).toBeTruthy();
     expect(document.body.textContent).toContain("3 months → 10 days");
     await press(/Print view/);
-    expect(screen.queryByRole("dialog", { name: /^Print / })).toBeNull(); // it closes itself again
+    await waitFor(() => expect(window.location.pathname).toBe("/")); // the print route closes itself again
 
     // 13. The owner approves; the same-day loan is as it was, and the others moved on.
     next();
