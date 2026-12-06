@@ -280,6 +280,25 @@ def test_a_symlink_that_points_outside_the_folder_is_404(desktop_container, dist
     assert status == 404 and SECRET.encode() not in body
 
 
+def test_a_file_that_resolves_outside_the_folder_is_404_on_every_platform(
+    desktop_container, dist, tmp_path, monkeypatch
+):
+    """The inside check without a symlink, so it also runs on Windows (where making a symlink
+    needs a privilege, and the test above skips). A file whose resolved path is outside the
+    folder, as a symlink or a junction would make it, is refused."""
+    outside = tmp_path / "web" / "secret.txt"
+    (dist / "assets" / "link.txt").write_text("decoy")
+    real_resolve = type(dist).resolve
+
+    def resolve(self, strict=False):
+        return outside if self.name == "link.txt" else real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(type(dist), "resolve", resolve)
+    app = create_embedded_app(desktop_container, web_dist=dist)
+    status, body = _asgi_get(app, "/assets/link.txt")
+    assert status == 404 and SECRET.encode() not in body
+
+
 # --- nothing built ------------------------------------------------------------------------------
 
 
