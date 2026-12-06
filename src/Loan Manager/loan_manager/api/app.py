@@ -43,6 +43,7 @@ from loan_manager.api.errors import (
     install_error_handlers,
     problem_response,
 )
+from loan_manager.api.host_guard import LoopbackHostGuard
 from loan_manager.api.import_store import ImportStore
 from loan_manager.api.ledger_revision import current_ledger_revision
 from loan_manager.api.lifecycle import StartupError, start_runtime, stop_runtime
@@ -106,6 +107,7 @@ __all__ = [
     "StartupError",
     "app",
     "create_app",
+    "create_embedded_app",
     "service_routers",
     "get_container",
     "get_cursors",
@@ -242,6 +244,27 @@ def create_app(
     app.include_router(admin_router)
     for router in extra_routers:
         app.include_router(router)
+    return app
+
+
+def create_embedded_app(
+    container: Any, *, recovery_pending: bool = False, port: int | None = None
+) -> FastAPI:
+    """The app the DESKTOP hosts (wave 4, Q84): built from the desktop's own Container, so there
+    is one engine, one metrics writer and one spend meter. The lifespan does nothing, because
+    the desktop has already upgraded the ledger, started the metrics and recomputed statuses
+    (`main.py` steps 1 to 4): the API never upgrades it a second time.
+    `recovery_pending` is the desktop's own start-up finding, for the health route.
+
+    The objects the request threads share are built here, on the calling (Qt) thread
+    (`Container.build_shared_objects`), and only requests whose Host is a loopback name for
+    `port` (default `LOCAL_PORT`) are answered (`host_guard`)."""
+    container.build_shared_objects()
+    app = create_app(
+        container, extra_routers=service_routers(), metrics=container.metrics_store()
+    )
+    app.state.recovery_pending = recovery_pending
+    app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT if port is None else port)
     return app
 
 

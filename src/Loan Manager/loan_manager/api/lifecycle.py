@@ -62,6 +62,7 @@ def start_runtime(app: FastAPI) -> Any:
 
 def _prepare(app: FastAPI, container: Any) -> None:
     from loan_manager import config
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
         needs_migration as needs_report_proposal_migration,
     )
@@ -88,6 +89,10 @@ def _prepare(app: FastAPI, container: Any) -> None:
     # start-up. It is NOT inside a try that continues.
     try:
         container.upgrade_ledger()
+    except LedgerUpgradeBusyError:  # another process held the upgrade lock the whole wait (#111)
+        raise _refuse(
+            "another Loan Manager is still upgrading the ledger: start again soon"
+        ) from None
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
 
@@ -108,3 +113,4 @@ def stop_runtime(app: FastAPI, container: Any) -> None:
     use-case timing off the classes, THEN disposes the engine. Never raises."""
     container.shutdown()
     app.state.metrics = None
+

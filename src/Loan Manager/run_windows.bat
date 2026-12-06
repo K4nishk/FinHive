@@ -5,8 +5,9 @@ REM
 REM   run_windows.bat              start the app on your real ledger
 REM   run_windows.bat demo         start on the synthetic demo ledger
 REM   run_windows.bat demo-reset   reseed the demo ledger, then start
-REM   run_windows.bat --api        serve the HTTP API on 127.0.0.1:8765 instead of
-REM                                opening the desktop (add demo to serve the demo ledger)
+REM   run_windows.bat --no-api     start the app with its web API off. The API runs
+REM                                inside the app on 127.0.0.1:8765 by default; --api is
+REM                                accepted and does nothing
 REM   run_windows.bat --smoke      set up, run a self-check offscreen against a
 REM                                throwaway data folder, exit 0 if it passes
 REM
@@ -27,7 +28,7 @@ set "VENV_DIR=%APP_DIR%\.venv"
 set "VPY=%VENV_DIR%\Scripts\python.exe"
 set "SMOKE=0"
 set "MODE="
-set "API=0"
+set "NOAPI="
 set "FAIL_STEP="
 set "VENV_RECREATED=0"
 
@@ -38,14 +39,14 @@ for %%a in (%*) do call :take_arg "%%~a"
 goto :args_done
 :take_arg
 if /i "%~1"=="--smoke" set "SMOKE=1"
-if /i "%~1"=="--api" set "API=1"
+if /i "%~1"=="--no-api" set "NOAPI=--no-api"
 if /i "%~1"=="demo" set "MODE=demo"
 if /i "%~1"=="demo-reset" set "MODE=demo-reset"
 exit /b 0
 :args_done
 if "%SMOKE%"=="1" set "FINHIVE_NO_PAUSE=1"
 
-call :log "---- launcher start, smoke=%SMOKE% api=%API% mode=%MODE%"
+call :log "---- launcher start, smoke=%SMOKE% noapi=%NOAPI% mode=%MODE%"
 
 REM ---- Step 1: folder path length -------------------------------------------
 set "LEN_S=%APP_DIR%"
@@ -220,27 +221,16 @@ set "FINHIVE_DB_PATH=%FINHIVE_DEMO_DB%"
 echo Using the demo ledger: %FINHIVE_DB_PATH%
 
 REM ---- Step 10: run ---------------------------------------------------------
+REM The desktop hosts the HTTP API itself (wave 4, decisions Q9 and Q84): one process, on
+REM 127.0.0.1:8765 only, never every interface. --no-api turns it off. --api (wave 2: serve the
+REM API INSTEAD of the desktop) is accepted and does nothing now.
 :run_app
-if "%API%"=="1" goto :run_api
 echo Starting Loan Manager...
-call :log "starting app"
-"%VPY%" -m loan_manager.main
+call :log "starting app noapi=%NOAPI%"
+"%VPY%" -m loan_manager.main %NOAPI%
 set "APP_RC=%errorlevel%"
 call :log "app exited with code %APP_RC%"
 if not "%APP_RC%"=="0" echo The app exited with code %APP_RC%. The message above, and data\logs\app.log, say why.
-if not defined FINHIVE_NO_PAUSE pause
-exit /b %APP_RC%
-
-:run_api
-REM --api (decision Q9): serve the HTTP API instead of opening the desktop. It binds the
-REM loopback address 127.0.0.1 only, never every interface. --no-access-log: uvicorn's access log prints each URL
-REM with its query string, and a query can carry a borrower name.
-echo Starting the Loan Manager API on http://127.0.0.1:8765 - press Ctrl+C to stop.
-call :log "starting API on 127.0.0.1:8765"
-"%VPY%" -m uvicorn loan_manager.api.app:app --host 127.0.0.1 --port 8765 --no-access-log
-set "APP_RC=%errorlevel%"
-call :log "API exited with code %APP_RC%"
-if not "%APP_RC%"=="0" echo The API exited with code %APP_RC%. The message above, and data\logs\app.log, say why.
 if not defined FINHIVE_NO_PAUSE pause
 exit /b %APP_RC%
 

@@ -248,21 +248,35 @@ class Container:
             self._metrics_store_instance = store
         return store
 
+    def build_shared_objects(self) -> None:
+        """Build the lazily created objects that the API's request threads share, on THIS
+        thread (the Qt thread). Their getters build on first use with no lock, and some call
+        `upgrade_to_head`: left to the first requests, several worker threads would each build
+        their own copy and each run the upgrade check. Call before the API's server starts.
+        Add a line here for every new shared lazy getter."""
+        self.identity_provider()
+        self.memberships()
+        self.get_spend_meter()
+
     def upgrade_ledger(self) -> None:
         """Bring the ledger to the latest Alembic revision (`reports.owner_edited`,
         the metrics tables). RAISES on failure: `main.py` Step 3d turns that into
         a refusal to start, because every read of `reports` names the new column.
         Call after `DatabaseSession.initialize`."""
         from loan_manager.infrastructure.alembic_migrations import (
+            ledger_upgrade_lock,
             pending_upgrade,
             upgrade_to_head,
         )
 
         engine = DatabaseSession.get_engine()
-        span = pending_upgrade(engine)
-        if span is not None:
-            self._backup_before_upgrade(engine, span)
-        upgrade_to_head(engine)
+        # #111: one process upgrades while another waits. What is pending is asked INSIDE the
+        # lock, so a process that waited finds the ledger at head, backs nothing up, and goes on.
+        with ledger_upgrade_lock(engine):
+            span = pending_upgrade(engine)
+            if span is not None:
+                self._backup_before_upgrade(engine, span)
+            upgrade_to_head(engine)
 
     def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
         """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
