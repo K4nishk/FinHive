@@ -183,15 +183,35 @@
         ],
         "summary": "Sign in",
         "operationId": "sign_in_api_auth_token_post",
+        "parameters": [
+          {
+            "name": "X-FinHive-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)",
+              "title": "X-Finhive-Session"
+            },
+            "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SignInRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -199,7 +219,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TokenResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CookieTokenResponse"
+                    }
+                  ],
+                  "title": "Response Sign In Api Auth Token Post"
                 }
               }
             }
@@ -251,16 +279,44 @@
           "auth"
         ],
         "summary": "Refresh tokens",
+        "description": "Body mode needs the body; cookie mode takes no body and reads the cookie.",
         "operationId": "refresh_api_auth_refresh_post",
+        "parameters": [
+          {
+            "name": "X-FinHive-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)",
+              "title": "X-Finhive-Session"
+            },
+            "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RefreshRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RefreshRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -268,7 +324,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TokenResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CookieTokenResponse"
+                    }
+                  ],
+                  "title": "Response Refresh Api Auth Refresh Post"
                 }
               }
             }
@@ -303,15 +367,42 @@
         ],
         "summary": "Sign out",
         "operationId": "sign_out_api_auth_sign_out_post",
+        "parameters": [
+          {
+            "name": "X-FinHive-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)",
+              "title": "X-Finhive-Session"
+            },
+            "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SignOutRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SignOutRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "204": {
@@ -4322,6 +4413,32 @@
           "tds"
         ],
         "title": "CalculationTotals"
+      },
+      "CookieTokenResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "expires_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expires In",
+            "description": "Seconds until the access token expires"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in"
+        ],
+        "title": "CookieTokenResponse",
+        "description": "Cookie mode: the refresh token is in the cookie, never in the body."
       },
       "ExtendRequest": {
         "properties": {
