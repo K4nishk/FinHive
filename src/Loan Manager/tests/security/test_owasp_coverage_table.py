@@ -1,6 +1,7 @@
 """The OWASP coverage table in docs/SECURITY_AND_LEARNINGS.md is checked here (ARB D-19 item 23).
 
-Fails if any of the 30 items is missing, if a row has neither test ids nor a written
+Fails if any of the 40 items (LLM01-10, ASI01-10, API1-10 and the web app's A01-10) is
+missing, if a row has neither test ids nor a written
 Reason (naming a wave or a ticket), or if a named test does not PASS when pytest runs it:
 a skip, a runtime skip, an xfail, a failure, a file pytest never collects and an id that
 does not exist all fail. Strict `test_gap_*` xfails may only sit after "Open gaps:".
@@ -57,10 +58,13 @@ def test_a_run_that_stalls_reports_where_it_stopped(monkeypatch):
     assert "-v" in calls[-1] and "faulthandler_timeout=300" in calls[-1]
 
 
-def test_the_table_lists_all_thirty_items_once_each():
+def test_the_table_lists_all_forty_items_once_each():
     keys = [row.key for row in ct.parse_rows(DOC_TEXT)]
-    assert len(ct.EXPECTED_ITEMS) == 30
+    assert len(ct.EXPECTED_ITEMS) == 40
     assert sorted(keys) == sorted(ct.EXPECTED_ITEMS)
+    assert [k for k in ct.EXPECTED_ITEMS if k.startswith("A") and k[1].isdigit()] == [
+        f"A{n:02d}" for n in range(1, 11)
+    ]
 
 
 def test_the_check_reads_the_checked_by_column_and_both_forms_occur():
@@ -196,10 +200,85 @@ def test_a_duplicate_or_unknown_row_fails():
         + "`tests/security/test_api_owasp.py::test_cors_is_off` |\n"
     )
     assert ct.find_problems(extra, check_ids=False) == [
-        "API11: not one of the 30 OWASP items"
-    ] or "API11: not one of the 30 OWASP items" in ct.find_problems(extra, check_ids=False)
+        "API11: not one of the 40 OWASP items"
+    ] or "API11: not one of the 40 OWASP items" in ct.find_problems(extra, check_ids=False)
+    node = "`tests/security/test_api_owasp.py::test_cors_is_off`"
+    web = DOC_TEXT + f"\n| A11 Invented | x | y | z | {node} |\n"
+    assert "A11" not in "".join(r.key for r in ct.parse_rows(web))  # not read as a row at all
 
 
 def test_a_table_without_the_checked_by_column_fails():
     stripped = DOC_TEXT.replace(" Checked by |", "", 1)
     assert any("no 'Checked by' column" in p for p in ct.find_problems(stripped, check_ids=False))
+
+
+# --- the web app's table, A01 to A10 (wave 4b, lane W-SEC) --------------------------------
+
+
+def test_the_web_table_has_a_row_for_each_of_a01_to_a10_and_each_has_a_test_or_a_reason():
+    rows = {r.key: r for r in ct.parse_rows(DOC_TEXT) if r.key in ct.WEB_ITEMS}
+    assert sorted(rows) == [f"A{n:02d}" for n in range(1, 11)]
+    for key, row in rows.items():
+        assert row.test_ids or row.reason, key
+    # every row but the ones that are partly a written reason names real tests
+    assert all(len(row.test_ids) >= 3 for row in rows.values())
+
+
+def test_a_deleted_web_row_fails():
+    for key in ("A01", "A05", "A09", "A10"):
+        assert ct.find_problems(_without_row(DOC_TEXT, key), check_ids=False) == [
+            f"{key}: the row is missing from the coverage table"
+        ]
+
+
+def test_a_web_row_with_neither_tests_nor_a_reason_fails():
+    for new in ("", "wave 4b", "Reason: later", "see the report"):
+        problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "A03", new), check_ids=False)
+        assert len(problems) == 1 and problems[0].startswith(
+            "A03: 'Checked by' names no passing test id"
+        ), new
+
+
+def test_a_web_row_naming_a_test_that_does_not_exist_fails():
+    ghost = "`tests/security/test_web_sinks.py::test_this_test_was_never_written`"
+    assert ct.find_problems(_replace_checked_by(DOC_TEXT, "A05", ghost)) == [
+        "A05: pytest does not collect "
+        "'tests/security/test_web_sinks.py::test_this_test_was_never_written'"
+    ]
+    assert ct.find_problems(
+        _replace_checked_by(DOC_TEXT, "A05", "`tests/security/test_no_such_file.py::test_x`")
+    ) == ["A05: test file for 'tests/security/test_no_such_file.py::test_x' does not exist"]
+
+
+def test_a_web_row_naming_a_test_that_skips_fails():
+    live = "tests/unit/infrastructure/llm/test_openrouter_live.py"
+    node = f"`{live}::test_live_call_returns_completion_through_same_port`"
+    problems = ct.find_problems(_replace_checked_by(DOC_TEXT, "A09", node))
+    assert len(problems) == 1 and "A09: " in problems[0]
+    assert "must pass; it ran as ['skipped']" in problems[0]
+
+
+def test_the_web_table_names_no_test_that_skips_on_a_platform():
+    """Lane rule 19: #149 failed on Windows because the table named a test that skips there."""
+    assert ct.platform_skip_problems(DOC_TEXT) == []
+
+
+def test_the_platform_skip_check_finds_a_skipif_a_runtime_skip_and_a_platform_mark():
+    skipif = (
+        "tests/unit/infrastructure/auth/test_local_provider.py"
+        "::test_signing_key_and_stores_are_owner_only"
+    )
+    runtime = (
+        "tests/security/test_api_owasp.py"
+        "::test_the_connection_spy_skips_only_the_connect_inside_socketpair"
+    )
+    for node, expected in (
+        (skipif, "has a platform condition on it"),
+        (runtime, "can skip at run time (skip)"),
+    ):
+        problems = ct.platform_skip_problems(_replace_checked_by(DOC_TEXT, "A05", f"`{node}`"))
+        assert problems == [f"A05: '{node}' {expected}"], node
+    # a skip in a row of an older table is not this check's business
+    older = _replace_checked_by(DOC_TEXT, "API7", f"`{skipif}`")
+    assert ct.platform_skip_problems(older) == []
+    assert ct.platform_skip_problems(older, keys=("API7",)) != []
