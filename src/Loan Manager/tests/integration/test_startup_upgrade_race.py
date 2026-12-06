@@ -3,7 +3,8 @@
 Before this lane, both ran `Container.upgrade_ledger()` against one ledger and one of them
 failed (10 times out of 10 in the probe that found it). Now one process upgrades while the other
 waits on a lock file, then finds the ledger at head and goes on. Two real interpreters race here,
-as in the spend-cap proof; nothing is mocked. The ledger starts at 0008, the revision before 0009.
+as in the spend-cap proof; nothing is mocked. The ledger starts at 0008, two revisions before
+the head (0010).
 """
 from __future__ import annotations
 
@@ -23,13 +24,13 @@ from loan_manager.infrastructure.database.session import create_sqlite_engine
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_upgrade_race_child.py")
 R0008 = "0008_user_preferences"
-R0009 = "0009_who_asked_modified_decided"
+R0010 = "0010_report_record_originals"  # the head: 0008 is two revisions behind it
 INDEX = "ix_agent_turns_asked_by_created_at"
 
 
 def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
-    """A ledger one revision behind the head: made by `create_all`, then the 0009 columns taken
-    away and the stamp set to 0008. With `break_0009`, an object already carries the index's
+    """A ledger two revisions behind the head: made by `create_all`, then the 0009 and 0010
+    columns taken away and the stamp set to 0008. With `break_0009`, an object already carries the index's
     name, so 0009 really fails (SQLite shares one namespace for tables and indexes)."""
     engine = create_sqlite_engine(db)
     Base.metadata.create_all(engine)
@@ -39,6 +40,8 @@ def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
         raw.execute("ALTER TABLE agent_turns DROP COLUMN asked_by")
         for column in ("modified_by", "modified_at", "decided_by"):
             raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
+        for column in ("original_period", "original_unit", "original_tds"):
+            raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
         if break_0009:
             raw.execute(f"CREATE TABLE {INDEX} (x INTEGER)")
     engine = create_sqlite_engine(db)
@@ -101,12 +104,12 @@ def test_two_processes_started_together_both_reach_head(tmp_path: Path, round_: 
     results = _race(db, tmp_path)
 
     assert results == [(0, {"ok": True}), (0, {"ok": True})]
-    assert _revision(db) == R0009
+    assert _revision(db) == R0010
     assert "asked_by" in _columns(db, "agent_turns")
     assert {"modified_by", "modified_at", "decided_by"} <= _columns(db, "reports")
     # one process upgraded and backed up; the other found the ledger at head and did neither
     (copy,) = _backups(tmp_path)
-    assert copy.name.startswith("pre-migration-0008-to-0009-")
+    assert copy.name.startswith("pre-migration-0008-to-0010-")
 
 
 def test_three_processes_started_together_still_upgrade_once(tmp_path: Path) -> None:
@@ -116,7 +119,7 @@ def test_three_processes_started_together_still_upgrade_once(tmp_path: Path) -> 
     results = _race(db, tmp_path, processes=3)
 
     assert [r for r, _ in results] == [0, 0, 0]
-    assert _revision(db) == R0009
+    assert _revision(db) == R0010
     assert len(_backups(tmp_path)) == 1
 
 

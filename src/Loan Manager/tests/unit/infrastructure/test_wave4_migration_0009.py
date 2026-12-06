@@ -34,6 +34,7 @@ from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
     R0008,
     R0009,
+    R0010,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -223,7 +224,7 @@ def test_there_is_still_exactly_one_alembic_head():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
 
-    assert ScriptDirectory.from_config(cfg).get_heads() == [R0009]
+    assert ScriptDirectory.from_config(cfg).get_heads() == [R0010]  # 0010 is W-M's, on top
 
 
 # --- the turn recorder ------------------------------------------------------------------
@@ -291,7 +292,7 @@ def container(ledger, monkeypatch):
     return Container()
 
 
-def test_first_start_makes_one_backup_before_0008_to_0009_and_the_second_makes_none(
+def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_second_makes_none(
     ledger, container
 ):
     assert _backups() == []
@@ -301,7 +302,7 @@ def test_first_start_makes_one_backup_before_0008_to_0009_and_the_second_makes_n
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0009-")
+    assert copy.name.startswith("pre-migration-0008-to-0010-")  # to the head, 0010 (W-M)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -309,7 +310,7 @@ def test_first_start_makes_one_backup_before_0008_to_0009_and_the_second_makes_n
         assert "asked_by" not in names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0009
+    assert _revision(ledger) == R0010
 
     container.upgrade_ledger()  # second start: already at head
 

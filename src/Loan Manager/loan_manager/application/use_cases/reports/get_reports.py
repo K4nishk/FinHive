@@ -18,6 +18,9 @@ from loan_manager.application.use_cases.reports.report_errors import (
 from loan_manager.domain.services.interest_calculator import InterestCalculator
 from loan_manager.domain.value_objects.status import ExtensionPeriodUnit, ReportStatus
 
+# Period 0 is "Same day" (Q67): the payment arrived the day the report was made.
+SAME_DAY = 0
+
 
 def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
     """Map a domain `Report` to its DTO. Module-level (KCH-245) so both
@@ -56,6 +59,9 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
                 borrower_group=rec.borrower_group,
                 due_period=rec.due_period,
                 row_version=rec.row_version,
+                original_period=rec.original_period,
+                original_unit=rec.original_unit,
+                original_tds=rec.original_tds,
             )
             for rec in r.records
         ],
@@ -66,6 +72,107 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
         turn_id=r.turn_id,
         conflict_ref_ids=sorted(conflict_ref_ids),
         row_version=r.row_version,
+        modified_by=r.modified_by,
+        modified_at=r.modified_at,
+        decided_by=r.decided_by,
+    )
+
+
+def recalculate_record(record_model, same_day_keeps_dates: bool = True) -> None:
+    """Work a report record's amounts and new dates out again from its own amount, rates,
+    period, unit and TDS flag (the one place the desktop's cell edit and the API's two edit
+    routes share).
+
+    Commission follows the commission rate whatever TDS says (Q77). A SAME-DAY row (period 0,
+    Q67, Q68, Q79) is a record only: it keeps the loan's amount, its interest, commission, TDS
+    and cheque are 0.00, and its new dates equal its old dates (so approval, which skips a
+    same-day row, leaves the loan alone).
+
+    `same_day_keeps_dates=False` is the desktop's cell edit (it does not pass the API's
+    `require_pending`): a typed 0 there still works its dates out as before (new giving date =
+    the old due date), so nothing the desktop shows changes in this lane. The desktop lane (W-D)
+    decides what its 0 looks like."""
+    unit = ExtensionPeriodUnit(record_model.extension_period_unit)
+    period = record_model.extension_period
+    interest_amount = InterestCalculator.calculate(
+        record_model.amount, record_model.interest_rate, period, unit
+    )
+    commission_amount = InterestCalculator.calculate(
+        record_model.amount, record_model.commission_rate, period, unit
+    )
+    tds_amount = (
+        InterestCalculator.calculate_tds(interest_amount)
+        if record_model.tds_flag
+        else Decimal("0.00")
+    )
+    record_model.interest_amount = interest_amount
+    record_model.commission_amount = commission_amount
+    record_model.tds_amount = tds_amount
+    record_model.chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
+
+    # Recalculate post-extension dates when period or unit changes
+    if record_model.due_date is not None:
+        if period == SAME_DAY and same_day_keeps_dates:
+            record_model.post_extension_giving_date = record_model.giving_date
+            record_model.post_extension_due_date = record_model.due_date
+            return
+        record_model.post_extension_giving_date = record_model.due_date
+        if unit == ExtensionPeriodUnit.MONTHS:
+            record_model.post_extension_due_date = record_model.due_date + relativedelta(
+                months=period
+            )
+        else:
+            record_model.post_extension_due_date = record_model.due_date + timedelta(days=period)
+
+
+def remember_original(record_model, before: tuple) -> None:
+    """Keep what the row said before its FIRST change of period, unit or TDS (Q70). `before` is
+    `(period, unit, tds_flag)` as read before the edit. Set once, never again: a row that was
+    changed already keeps its first values."""
+    if record_model.original_period is not None:
+        return
+    after = (
+        record_model.extension_period,
+        record_model.extension_period_unit,
+        record_model.tds_flag,
+    )
+    if after != before:
+        record_model.original_period, record_model.original_unit, record_model.original_tds = before
+
+
+def record_model_to_dto(record_model) -> ReportRecordDTO:
+    return ReportRecordDTO(
+        id=record_model.id,
+        report_id=record_model.report_id,
+        reference_id=record_model.reference_id,
+        borrower_name=record_model.borrower_name,
+        depositor_name=record_model.depositor_name,
+        depositor_group=record_model.depositor_group,
+        amount=record_model.amount,
+        giving_date=record_model.giving_date,
+        due_date=record_model.due_date,
+        extension_period=record_model.extension_period,
+        extension_period_unit=ExtensionPeriodUnit(record_model.extension_period_unit),
+        interest_rate=record_model.interest_rate,
+        commission_rate=record_model.commission_rate,
+        tds_flag=record_model.tds_flag,
+        interest_amount=record_model.interest_amount,
+        commission_amount=record_model.commission_amount,
+        tds_amount=record_model.tds_amount,
+        chq_amount=record_model.chq_amount,
+        post_extension_giving_date=record_model.post_extension_giving_date,
+        post_extension_due_date=record_model.post_extension_due_date,
+        paidoff_date=record_model.paidoff_date,
+        borrower_group=record_model.borrower_group,
+        due_period=record_model.due_period,
+        row_version=record_model.row_version,
+        original_period=record_model.original_period,
+        original_unit=(
+            ExtensionPeriodUnit(record_model.original_unit)
+            if record_model.original_unit is not None
+            else None
+        ),
+        original_tds=record_model.original_tds,
     )
 
 
@@ -166,46 +273,8 @@ class UpdateReportRecord:
                     record_model.commission_rate = dto.commission_rate
                 if dto.tds_flag is not None:
                     record_model.tds_flag = dto.tds_flag
-
-                # Recalculate
-                unit = ExtensionPeriodUnit(record_model.extension_period_unit)
-                interest_amount = InterestCalculator.calculate(
-                    record_model.amount,
-                    record_model.interest_rate,
-                    record_model.extension_period,
-                    unit,
-                )
-                commission_amount = InterestCalculator.calculate(
-                    record_model.amount,
-                    record_model.commission_rate,
-                    record_model.extension_period,
-                    unit,
-                )
-                tds_amount = (
-                    InterestCalculator.calculate_tds(interest_amount)
-                    if record_model.tds_flag
-                    else Decimal("0.00")
-                )
-                record_model.interest_amount = interest_amount
-                record_model.commission_amount = commission_amount
-                record_model.tds_amount = tds_amount
-                record_model.chq_amount = InterestCalculator.calculate_chq(
-                    interest_amount, tds_amount
-                )
-
-                # Recalculate post-extension dates when period or unit changes
-                if record_model.due_date is not None:
-                    record_model.post_extension_giving_date = record_model.due_date
-                    if unit == ExtensionPeriodUnit.MONTHS:
-                        record_model.post_extension_due_date = (
-                            record_model.due_date
-                            + relativedelta(months=record_model.extension_period)
-                        )
-                    else:
-                        record_model.post_extension_due_date = (
-                            record_model.due_date
-                            + timedelta(days=record_model.extension_period)
-                        )
+                recalculate_record(record_model, same_day_keeps_dates=require_pending)
+                remember_original(record_model, (before[0], before[1], before[4]))
 
             if parent is not None:
                 # The claim (W-A review of afdda98): the parent has to be the report this edit
@@ -258,29 +327,4 @@ class UpdateReportRecord:
 
             uow.commit()
 
-            return ReportRecordDTO(
-                id=record_model.id,
-                report_id=record_model.report_id,
-                reference_id=record_model.reference_id,
-                borrower_name=record_model.borrower_name,
-                depositor_name=record_model.depositor_name,
-                depositor_group=record_model.depositor_group,
-                amount=record_model.amount,
-                giving_date=record_model.giving_date,
-                due_date=record_model.due_date,
-                extension_period=record_model.extension_period,
-                extension_period_unit=ExtensionPeriodUnit(record_model.extension_period_unit),
-                interest_rate=record_model.interest_rate,
-                commission_rate=record_model.commission_rate,
-                tds_flag=record_model.tds_flag,
-                interest_amount=record_model.interest_amount,
-                commission_amount=record_model.commission_amount,
-                tds_amount=record_model.tds_amount,
-                chq_amount=record_model.chq_amount,
-                post_extension_giving_date=record_model.post_extension_giving_date,
-                post_extension_due_date=record_model.post_extension_due_date,
-                paidoff_date=record_model.paidoff_date,
-                borrower_group=record_model.borrower_group,
-                due_period=record_model.due_period,
-                row_version=record_model.row_version,
-            )
+            return record_model_to_dto(record_model)

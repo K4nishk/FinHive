@@ -7,6 +7,7 @@ from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.reports.approve_report import (
     record_to_loan_create_dto,
+    writes_loan_dates,
 )
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.report_events import ReportReverted
@@ -180,15 +181,11 @@ class UndoApprovedReport:
     @staticmethod
     def _applied_extend_records(report: Report) -> list[ReportRecord]:
         """Only the records approval actually wrote -- same skip predicate
-        ApproveReport's own EXTEND branch uses (approve_report.py: `if
-        rec.post_extension_giving_date and rec.post_extension_due_date`). A
-        record either side of that predicate never had its loan dates
-        touched by approval, so undo must leave it alone too."""
-        return [
-            rec
-            for rec in report.records
-            if rec.post_extension_giving_date and rec.post_extension_due_date
-        ]
+        ApproveReport's own EXTEND branch uses (`writes_loan_dates`: it has new
+        dates and is not a same-day row). A record either side of that
+        predicate never had its loan dates touched by approval, so undo must
+        leave it alone too."""
+        return [rec for rec in report.records if writes_loan_dates(rec)]
 
     # -- restoration ----------------------------------------------------
 

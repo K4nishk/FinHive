@@ -10,6 +10,7 @@ bookkeeper (a viewer gets 403). There is no submit route (Q45): generating queue
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any
@@ -18,9 +19,16 @@ from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for
 from loan_manager.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
+from loan_manager.api.models.approvals import (
+    MODE_NOT_MODIFIABLE,
+    NOT_PENDING,
+    ApprovalProblem,
+    refusal_response,
+)
 from loan_manager.api.models.calculations import (
     GenerateReportRequest,
     RecordPatch,
+    RecordsSave,
     ReportCreated,
 )
 from loan_manager.api.models.common import Page, Problem
@@ -28,7 +36,9 @@ from loan_manager.api.models.reports import (
     NOT_FOUND,
     READ_ERRORS,
     ApiReportStatus,
+    ApprovalResponse,
     ReportSummary,
+    approval_response,
     report_summary,
     to_stored_status,
 )
@@ -38,6 +48,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordDTO,
     ReportRecordUpdateDTO,
 )
+from loan_manager.application.interfaces.identity import Role
 from loan_manager.application.use_cases.reports.generate_calculated_report import (
     GenerateCalculatedReport,
 )
@@ -48,11 +59,30 @@ from loan_manager.application.use_cases.reports.read_reports import (
 )
 from loan_manager.application.use_cases.reports.report_errors import (
     RecordNotFoundError,
+    ReportNotFoundError,
+    ReportNotModifiableError,
     ReportNotPendingError,
     UnknownLoansError,
 )
+from loan_manager.application.use_cases.reports.update_report_records import (
+    RecordChange,
+    UpdateReportRecords,
+)
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+
+def role_lookup(container: Any) -> Callable[[str | None], Role | None]:
+    """`user id -> the role that user holds now`, from `memberships` (Q98). A person with no
+    active membership, or no id, has none. Only a role leaves here, never an email or a name."""
+
+    def role_of(user_id: str | None) -> Role | None:
+        if not user_id:
+            return None
+        membership = container.memberships().for_user(user_id)
+        return membership.role if membership is not None and membership.active else None
+
+    return role_of
 
 ReportIdPath = Annotated[str, Path(pattern=r"^RPT_\d{8}_\d{1,6}$", max_length=24)]
 
@@ -220,3 +250,72 @@ def update_report_record(
         raise HTTPException(status_code=409) from None
     response.headers["ETag"] = etag_for(record.row_version)
     return record
+
+
+@router.put(
+    "/{report_id}/records",
+    response_model=ApprovalResponse,
+    responses={
+        **_WRITE_AUTH,
+        **WRITE_ERRORS,
+        200: {
+            "description": "The report with its records, as `GET /api/approvals/{id}` gives it",
+            "headers": {
+                "ETag": {
+                    "description": 'The report\'s new version as `"v<n>"`',
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        404: {"model": Problem, "description": "No report with that id"},
+        409: {
+            "model": ApprovalProblem,
+            "description": "`edit_conflict`: the report changed since it was read "
+            "(`current_version` says to what). `not_pending`: it was decided already. "
+            "`mode_not_modifiable`: it is a Create, Update, Delete or Replace report",
+        },
+        422: {
+            "model": Problem,
+            "description": "The body is not valid, or a row is not in this report",
+        },
+    },
+)
+def save_report_records(
+    report_id: ReportIdPath,
+    body: RecordsSave,
+    response: Response,
+    container: ContainerDep,
+    principal: BookkeeperDep,
+    version: IfMatchDep,
+) -> Any:
+    """Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
+    `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
+    cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
+    "Same day" (Q67). A report whose rows mix months and days becomes Both (Q71). The first change
+    of a row keeps what it said before, as `original_period`, `original_unit` and `original_tds`
+    (Q70). Owner and bookkeeper only; a viewer is refused before `If-Match` is read."""
+    changes = [
+        RecordChange(
+            record_id=row.record_id,
+            extension_period=row.extension_period,
+            extension_period_unit=row.extension_period_unit,
+            tds_flag=row.tds_flag,
+        )
+        for row in body.rows
+    ]
+    try:
+        report = UpdateReportRecords(container.get_uow).execute(
+            report_id, changes, version, modified_by=principal.user_id
+        )
+    except ReportNotFoundError:
+        raise HTTPException(status_code=404) from None
+    except RecordNotFoundError:
+        raise HTTPException(status_code=422) from None
+    except ReportNotPendingError:
+        return refusal_response(
+            NOT_PENDING, title="Only a pending report can be modified"
+        )
+    except ReportNotModifiableError:
+        return refusal_response(MODE_NOT_MODIFIABLE)
+    response.headers["ETag"] = etag_for(report.row_version)
+    return approval_response(report, role_lookup(container))

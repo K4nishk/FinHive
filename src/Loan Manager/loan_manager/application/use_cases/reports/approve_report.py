@@ -9,6 +9,7 @@ from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import hold_reference_id
+from loan_manager.application.use_cases.reports.get_reports import SAME_DAY
 from loan_manager.domain.entities.report import ReportRecord
 from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.events.report_events import ReportApproved
@@ -18,6 +19,20 @@ from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.status import CalculationMode, ReportStatus
 from loan_manager.infrastructure.recovery.backup_service import BackupService
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+
+
+def writes_loan_dates(rec: ReportRecord) -> bool:
+    """True when approving a Monthly, Daily or Both record changes its loan's dates and status.
+
+    A record with no new dates never did. A SAME-DAY record (period 0, Q67, Q68, Q79) is a record
+    only: the payment arrived the day the report was made, so the loan keeps its dates and its
+    status, and approval would otherwise make the loan Overdue (its new giving date would be its
+    due date). `UndoApprovedReport` uses this same test, so a revert leaves such a loan alone too."""
+    return bool(
+        rec.post_extension_giving_date
+        and rec.post_extension_due_date
+        and rec.extension_period != SAME_DAY
+    )
 
 
 def record_to_loan_create_dto(rec: ReportRecord) -> LoanCreateDTO:
@@ -278,7 +293,7 @@ class ApproveReport:
                 for rec in report.records:
                     if rec.reference_id in deleted:
                         continue
-                    if rec.post_extension_giving_date and rec.post_extension_due_date:
+                    if writes_loan_dates(rec):
                         date_updates.append({
                             "reference_id": rec.reference_id,
                             "giving_date": rec.post_extension_giving_date,

@@ -21,7 +21,6 @@ from fastapi.testclient import TestClient
 from loan_manager import config
 from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.dtos.loan_dto import (
-    ExtendLoanDTO,
     LoanCreateDTO,
     LoanUpdateDTO,
     PaidOffRequestDTO,
@@ -31,7 +30,6 @@ from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
 from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.application.use_cases.loans.propose_bulk_extend import ProposeBulkExtend
 from loan_manager.application.use_cases.loans.propose_loan_deletion import ProposeLoanDeletion
@@ -234,8 +232,8 @@ WRITES = [
         "extend-one",
         "POST",
         "/api/loans/extend",
-        {"reference_ids": [A], "extension_period": 2},
-        True,
+        {"reference_ids": [A], "extension_period": 2, "interest_rate": "12"},
+        False,
     ),
     (
         "extend-many",
@@ -998,90 +996,106 @@ def extend(stack, ids, headers=None, **over):
     )
 
 
-def test_extend_of_one_loan_without_if_match_is_428_and_changes_nothing(stack):
+def test_extend_of_one_loan_goes_through_a_report_and_answers_202_like_several(stack):
+    """Q74 (W-M): one id is no longer applied at once. It needs no If-Match, because the loan is
+    not written; a report waits for the owner with the loan's interest and cheque worked out."""
     before = ledger(stack)
 
-    r = extend(stack, [A])
+    r = extend(stack, [A], interest_rate="12", tds_flag=True)
 
-    assert r.status_code == 428
+    assert r.status_code == 202
+    report_id = r.json()["report_id"]
+    assert r.json() == {"report_id": report_id, "status": "pending"}
+    assert r.headers["location"] == f"/api/approvals/{report_id}"
+    (report,) = pending_reports(stack)
+    assert report.report_mode == CalculationMode.MONTHLY
+    (rec,) = report.records
+    assert rec.reference_id == A
+    assert (rec.post_extension_giving_date, rec.post_extension_due_date) == (
+        date(2026, 9, 15),
+        date(2026, 11, 15),
+    )
+    assert (str(rec.interest_amount), str(rec.tds_amount)) == ("2000.00", "200.00")
     assert ledger(stack) == before
 
 
-def test_extend_of_one_loan_applies_at_once_in_months_from_its_due_date(stack):
-    r = extend(stack, [A], v(1))
+def test_extend_of_one_loan_gives_the_same_record_as_extend_of_several(stack):
+    one = extend(stack, [A], interest_rate="12", commission_rate="1").json()["report_id"]
+    many = extend(stack, [A, D], interest_rate="12", commission_rate="1").json()["report_id"]
 
-    assert r.status_code == 200
-    body = r.json()
-    assert (body["giving_date"], body["due_date"]) == ("2026-09-15", "2026-11-15")
-    assert body["row_version"] == 2 and r.headers["etag"] == '"v2"'
+    def first(report_id):
+        with stack.container.get_uow() as uow:
+            rec = uow.reports.get_by_report_id(report_id).records[0]
+        return {k: v for k, v in vars(rec).items() if k not in ("id", "report_id")}
+
+    assert first(one) == first(many)
+
+
+def test_extend_of_one_loan_needs_no_if_match_and_ignores_one(stack):
+    assert extend(stack, [A], interest_rate="12").status_code == 202
+    assert extend(stack, [D], v(99), interest_rate="12").status_code == 202
+
+
+def test_extend_of_one_loan_needs_an_interest_rate(stack):
+    r = extend(stack, [A])
+
+    assert r.status_code == 422
     assert pending_reports(stack) == []
 
 
-def test_extend_of_an_overdue_loan_makes_it_active_again(stack):
-    r = extend(stack, [B], v(1))  # due 1 April, today 15 May: giving date 1 April, due 1 June
+def test_extend_of_one_loan_in_days_is_a_daily_report(stack):
+    r = extend(stack, [A], interest_rate="12", extension_period=10, extension_period_unit="days")
 
-    assert (r.json()["giving_date"], r.json()["due_date"]) == ("2026-04-01", "2026-06-01")
-    assert r.json()["status"] == "Active"
-
-
-def test_extend_of_one_loan_in_days(stack):
-    r = extend(stack, [A], v(1), extension_period=10, extension_period_unit="days")
-
-    assert r.json()["due_date"] == "2026-09-25"
+    assert r.status_code == 202
+    (report,) = pending_reports(stack)
+    assert report.report_mode == CalculationMode.DAILY
+    assert report.records[0].post_extension_due_date == date(2026, 9, 25)
 
 
-def test_extend_of_one_loan_with_a_stale_version_is_409_and_changes_nothing(stack):
-    stack.client.patch(f"/api/loans/{A}", json={"amount": 1}, headers={**stack.auth(), **v(1)})
+def test_approving_the_report_of_one_loan_moves_its_dates_and_an_overdue_loan_is_active_again(
+    stack,
+):
+    report_id = extend(stack, [B], interest_rate="12").json()["report_id"]
+    assert get(stack, B)["status"] == "Overdue"  # nothing is extended until the owner approves
+
+    assert approver(stack).execute(report_id).success is True
+
+    after = get(stack, B)  # due 1 April, today 15 May: giving date 1 April, due 1 June
+    assert (after["giving_date"], after["due_date"], after["status"]) == (
+        "2026-04-01",
+        "2026-06-01",
+        "Active",
+    )
+
+
+def test_extend_of_one_loan_refuses_a_new_due_date_and_an_undated_loan(stack):
+    """Q74: a report has no way to carry a new due date, so the field is gone (422), and a loan
+    with no due date cannot be extended."""
     before = ledger(stack)
 
-    r = extend(stack, [A], v(1))
+    sent = extend(stack, [A], interest_rate="12", new_due_date="2026-12-01")
+    undated = extend(stack, [C], interest_rate="12")
 
-    assert r.status_code == 409 and r.json()["current_version"] == 2
-    assert ledger(stack) == before
-
-
-def test_a_stale_extend_is_a_409_even_when_its_body_also_breaks_a_rule(stack):
-    stack.client.patch(f"/api/loans/{A}", json={"amount": 1}, headers={**stack.auth(), **v(1)})
-
-    r = extend(stack, [A], v(1), new_due_date="2026-12-01")  # a dated loan takes no new date
-
-    assert r.status_code == 409
+    assert sent.status_code == 422
+    assert undated.status_code == 422 and undated.json()["code"] in (
+        "no_due_date",
+        "validation_failed",
+    )
+    assert ledger(stack) == before and pending_reports(stack) == []
 
 
-def test_extend_of_one_undated_loan_needs_a_new_due_date(stack):
-    before = ledger(stack)
-
-    refused = extend(stack, [C], v(1))
-    ok = extend(stack, [C], v(1), new_due_date="2026-09-01")
-
-    assert refused.status_code == 422
-    assert refused.json()["errors"] == [
-        {"loc": ["body", "new_due_date"], "code": "new_due_date_required"}
-    ]
-    assert ok.status_code == 200 and ok.json()["due_date"] == "2026-09-01"
-    assert ok.json()["giving_date"] == "2026-05-15"  # the undated rule: giving date is today
-    assert before != ledger(stack)
-
-
-def test_extend_of_one_dated_loan_refuses_a_new_due_date(stack):
-    r = extend(stack, [A], v(1), new_due_date="2026-12-01")
-
-    assert r.status_code == 422
-    assert r.json()["errors"] == [
-        {"loc": ["body", "new_due_date"], "code": "new_due_date_not_allowed"}
-    ]
-
-
-def test_extend_of_a_missing_or_archived_loan(stack):
-    assert extend(stack, ["2026_05_999"], v(1)).status_code == 404
-    archived = extend(stack, [ARCHIVED], v(1))
+def test_extend_of_a_missing_or_archived_loan_makes_no_report(stack):
+    assert extend(stack, ["2026_05_999"], interest_rate="12").status_code == 404
+    archived = extend(stack, [ARCHIVED], interest_rate="12")
     assert archived.status_code == 409 and archived.json()["code"] == "loan_not_active"
+    assert pending_reports(stack) == []
 
 
 def test_extend_naming_one_loan_twice_is_one_loan(stack):
-    r = extend(stack, [A, A], v(1))
+    r = extend(stack, [A, A], interest_rate="12")
 
-    assert r.status_code == 200 and r.json()["reference_id"] == A
+    assert r.status_code == 202
+    assert [rec.reference_id for rec in pending_reports(stack)[0].records] == [A]
 
 
 def test_extend_of_several_loans_is_202_with_a_monthly_report_and_changes_no_loan(stack):
@@ -1182,7 +1196,8 @@ def test_every_write_route_documents_its_refusals_in_the_openapi_document(stack)
     assert "204" in paths["/api/loans/{reference_id}"]["delete"]["responses"]
     assert set(paths["/api/loans/bulk-delete"]["post"]["responses"]) >= {"202", "404"}
     assert "200" not in paths["/api/loans/bulk-delete"]["post"]["responses"]  # it never applies
-    assert {"200", "202", "409", "428"} <= set(paths["/api/loans/extend"]["post"]["responses"])
+    extend_responses = set(paths["/api/loans/extend"]["post"]["responses"])
+    assert "202" in extend_responses and "200" not in extend_responses  # Q74: always a report
     assert "201" in paths["/api/loans"]["post"]["responses"]
     assert "201" in paths["/api/loans/{reference_id}/paid-off"]["post"]["responses"]
 
@@ -1280,18 +1295,6 @@ def test_patch_over_http_matches_the_update_use_case(stack, change):
     assert loan_fields(http.json()) == loan_fields(direct)
 
 
-def test_extend_of_one_loan_over_http_matches_the_extend_use_case(stack):
-    twin = add_twin(stack)
-
-    http = extend(stack, [A], v(1), extension_period=3, extension_period_unit="days")
-    direct = ExtendLoan(
-        stack.container.get_uow, stack.container.event_bus, stack.container.clock
-    ).execute(twin, ExtendLoanDTO(extension_period=3, extension_period_unit="days"), 1, strict=True)
-
-    assert http.status_code == 200
-    assert loan_fields(http.json()) == loan_fields(direct)
-
-
 def test_delete_over_http_removes_what_the_delete_use_case_removes(stack):
     twin = add_twin(stack)
 
@@ -1379,7 +1382,7 @@ def run_every_write_with_secrets(stack) -> None:
     bulk_delete(stack, [made, B])
     bulk_delete(stack, ["2026_05_999"])  # 404
     extend(stack, [made, A], interest_rate="12")
-    extend(stack, [made], v(2), extension_period=2)
+    extend(stack, [made], extension_period=2, interest_rate="12")
     stack.client.delete(f"/api/loans/{made}", headers={**h, **v(3)})
     stack.client.delete(f"/api/loans/{made}", headers=h)  # 428
     paid_off(stack, ref=B)
@@ -1640,9 +1643,8 @@ def test_the_openapi_document_names_the_409_of_an_archived_delete(stack):
     assert "409" in paths["/api/loans/bulk-delete"]["post"]["responses"]
 
 
-@pytest.mark.parametrize("write", ["patch", "extend"])
 def test_a_write_that_loses_a_race_to_a_delete_is_409_edit_conflict_never_a_500(
-    stack, monkeypatch, write
+    stack, monkeypatch
 ):
     """S5. The loan is read, a DELETE commits, then the write lands on nothing. The client
     named a version, so this is a conflict (current version 0, as a second DELETE gives): it
@@ -1666,12 +1668,7 @@ def test_a_write_that_loses_a_race_to_a_delete_is_409_edit_conflict_never_a_500(
     )
     headers = {**stack.auth(), **v(1)}
 
-    if write == "patch":
-        r = stack.client.patch(f"/api/loans/{A}", json={"amount": 5}, headers=headers)
-    else:
-        r = stack.client.post(
-            "/api/loans/extend", json={"reference_ids": [A], "extension_period": 1}, headers=headers
-        )
+    r = stack.client.patch(f"/api/loans/{A}", json={"amount": 5}, headers=headers)
 
     assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
     assert r.json()["current_version"] == 0
@@ -1685,9 +1682,8 @@ def test_a_write_that_loses_a_race_to_a_delete_is_409_edit_conflict_never_a_500(
         ("/api/loans", new_loan(due_period=None, due_date="9999-12-31")),
         ("/api/loans", new_loan(giving_date="1800-01-01")),
         (f"/api/loans/{A}/paid-off", {"paidoff_date": "9999-12-31", "interest_rate": "12"}),
-        ("/api/loans/extend", {"reference_ids": [C], "extension_period": 1, "new_due_date": "9999-12-31"}),
     ],
-    ids=["create 9990 + 999 months", "create due 9999", "create 1800", "paid-off 9999", "extend date"],
+    ids=["create 9990 + 999 months", "create due 9999", "create 1800", "paid-off 9999"],
 )
 def test_a_far_away_date_is_422_not_a_500(stack, path, body):
     headers = stack.auth()
@@ -1711,8 +1707,8 @@ def test_date_arithmetic_that_leaves_the_calendar_is_422_not_a_500(stack):
 
     one = stack.client.post(
         "/api/loans/extend",
-        json={"reference_ids": [far], "extension_period": 3650},
-        headers={**stack.auth(), **v(1)},
+        json={"reference_ids": [far], "extension_period": 3650, "interest_rate": "12"},
+        headers=stack.auth(),
     )
     many = extend(stack, [far, A], interest_rate="12", extension_period=3650)
     patch = stack.client.patch(
@@ -1720,18 +1716,6 @@ def test_date_arithmetic_that_leaves_the_calendar_is_422_not_a_500(stack):
     )
 
     assert (one.status_code, many.status_code, patch.status_code) == (422, 422, 422)
-
-
-def test_extend_of_one_loan_says_so_when_a_paid_off_report_waits_for_it(stack):
-    """N6: the response agrees with GET."""
-    assert paid_off(stack, ref=A).status_code == 201
-
-    r = extend(stack, [A], v(1))
-
-    assert r.status_code == 200
-    assert r.json()["paidoff_pending"] is True
-    assert get(stack, A)["paidoff_pending"] is True
-    assert r.headers["etag"] == '"v2"'
 
 
 def test_a_loan_staged_without_the_write_lock_never_lowers_the_counter_below_a_deleted_id(

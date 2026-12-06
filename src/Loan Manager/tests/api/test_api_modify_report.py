@@ -1,0 +1,1084 @@
+"""Wave 4, lane W-M: modify a pending report (decisions Q63 to Q81, Q98; W-A N5).
+
+`PUT /api/reports/{id}/records` saves the Period, Unit and TDS of a pending report's rows in one
+transaction, with `If-Match` on the report. Period 0 is "Same day" (Q67): a record only, so an
+approval leaves the loan's dates and status alone (Q68, Q79). Approve, reject and revert record
+who decided. Through the real Container and the real use cases on a throwaway ledger.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from types import SimpleNamespace
+
+import pytest
+from loan_manager import config
+from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
+from loan_manager.application.interfaces.identity import Role
+from loan_manager.application.use_cases.reports import update_report_records as update_module
+from loan_manager.application.use_cases.reports.approve_report import ApproveReport
+from loan_manager.application.use_cases.reports.get_reports import (
+    UpdateReportRecord,
+    recalculate_record,
+)
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    LoanStatus,
+    ReportStatus,
+)
+from loan_manager.infrastructure.auth.models import MembershipModel
+from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
+from loan_manager.infrastructure.database.session import DatabaseSession
+
+from . import test_api_approval_actions as base
+from .test_api_approval_actions import (
+    AMOUNT,
+    DEPOSITOR,
+    EMAILS,
+    GROUP,
+    NAME,
+    REF_A,
+    REF_B,
+    REF_C,
+    _wait_for,
+    act,
+    add_loans,
+    add_report,
+    etag,
+    loan,
+    report,
+    snapshot,
+)
+
+stack = base.stack  # the fixture of the approval tests: same ledger, same three sign-ins
+
+REF_D = "2026_05_004"
+
+
+# ---- helpers ---------------------------------------------------------------------------
+
+
+def put(stack, rid, rows, version="current", role=Role.OWNER, body=None):
+    headers = dict(stack.auth(role))
+    if version == "current":
+        version = etag(stack, rid)
+    if version is not None:
+        headers["If-Match"] = version
+    return stack.client.put(
+        f"/api/reports/{rid}/records", json=body if body is not None else {"rows": rows},
+        headers=headers,
+    )
+
+
+def row(record, period=None, unit=None, tds=None) -> dict:
+    return {
+        "record_id": record.id,
+        "extension_period": record.extension_period if period is None else period,
+        "extension_period_unit": unit or record.extension_period_unit.value,
+        "tds_flag": record.tds_flag if tds is None else tds,
+    }
+
+
+def money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def interest(rate: str, period: int, divisor: int) -> Decimal:
+    """The sum written out in the test, apart from InterestCalculator: amount x rate x n / d."""
+    return money(Decimal(AMOUNT) * Decimal(rate) * Decimal(period) / Decimal(divisor))
+
+
+def two_loan_report(stack, **kw):
+    add_loans(stack, REF_A, REF_B)
+    rid = add_report(stack, refs=(REF_A, REF_B), **kw)
+    first, second = sorted(report(stack, rid).records, key=lambda r: r.id)
+    return rid, first, second
+
+
+def me(stack, role=Role.OWNER) -> str:
+    return stack.client.get("/api/me", headers=stack.auth(role)).json()["user_id"]
+
+
+def dump() -> list[tuple]:
+    """Every stored byte of the loan book and the report tables (not the sign-in and metrics
+    tables, which every request writes to). Equal before and after means nothing was written."""
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        return [
+            tuple(conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall())  # noqa: S608
+            for table in ("loans", "loan_history", "reports", "report_records")
+        ]
+    finally:
+        conn.close()
+
+
+def stored_report(stack, rid) -> ReportModel:
+    with stack.container.get_uow() as uow:
+        model = uow.session.query(ReportModel).filter_by(report_id=rid).one()
+        uow.session.expunge(model)
+        return model
+
+
+# ---- the happy path --------------------------------------------------------------------
+
+
+def test_a_save_works_each_changed_row_out_again_and_answers_with_the_report(stack):
+    rid, first, second = two_loan_report(stack)
+    before_version = stored_report(stack, rid).row_version
+
+    r = put(stack, rid, [row(first, period=10, unit="days"), row(second, tds=True)])
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    one, two = sorted(body["records"], key=lambda x: x["id"])
+    # 3 months -> 10 days: interest and commission use the days formula, whatever TDS says (Q77)
+    assert Decimal(one["interest_amount"]) == interest("12", 10, 36500)
+    assert Decimal(one["commission_amount"]) == interest("6", 10, 36500)
+    assert (one["tds_amount"], one["chq_amount"]) == (
+        "0.00",
+        str(interest("12", 10, 36500)),
+    )
+    assert one["post_extension_giving_date"] == "2026-04-01"  # the old due date
+    assert one["post_extension_due_date"] == "2026-04-11"
+    assert (one["original_period"], one["original_unit"], one["original_tds"]) == (
+        3,
+        "months",
+        False,
+    )
+    # TDS ticked on the other row: only its TDS amount and cheque change
+    tds = money(interest("12", 3, 1200) * Decimal("0.1"))
+    assert Decimal(two["tds_amount"]) == tds
+    assert Decimal(two["chq_amount"]) == interest("12", 3, 1200) - tds
+    assert Decimal(two["commission_amount"]) == interest("6", 3, 1200)
+    assert two["post_extension_due_date"] == "2026-07-01"
+    assert (two["original_period"], two["original_unit"], two["original_tds"]) == (
+        3,
+        "months",
+        False,
+    )
+    assert (one["interest_rate"], one["commission_rate"]) == ("12.00", "6.00")  # never change
+    # the report: version raised once, ETag follows, who and when, the label is Both (Q71)
+    assert body["row_version"] == before_version + 1
+    assert r.headers["etag"] == f'"v{body["row_version"]}"'
+    assert body["mode"] == "Both"
+    assert body["status"] == "pending"
+    assert body["modified_by_role"] == "owner"  # Q98: the role, never the user id
+    assert body["modified_at"] is not None
+    assert body["decided_by_role"] is None
+    assert "modified_by" not in body and "decided_by" not in body
+    assert stored_report(stack, rid).modified_by == me(stack)  # the ledger keeps the id
+
+
+def test_the_saved_rows_are_what_the_records_list_and_the_approval_read_give(stack):
+    rid, first, second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=10, unit="days")])
+
+    listed = stack.client.get(f"/api/reports/{rid}/records", headers=stack.auth()).json()["items"]
+    read = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+
+    assert [x["original_period"] for x in listed] == [3, None]
+    assert [x["original_unit"] for x in listed] == ["months", None]
+    assert read["modified_by_role"] == "owner" and "modified_by" not in read
+    assert {x["id"] for x in read["records"]} == {x["id"] for x in listed}
+    assert [x["original_period"] for x in sorted(read["records"], key=lambda x: x["id"])] == [
+        3,
+        None,
+    ]
+
+
+def test_a_bookkeeper_may_save_and_the_response_names_the_bookkeeper_role(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=4)], role=Role.BOOKKEEPER)
+
+    assert r.status_code == 200
+    assert r.json()["modified_by_role"] == "bookkeeper"
+    assert stored_report(stack, rid).modified_by == me(stack, Role.BOOKKEEPER)
+
+
+def test_commission_follows_the_commission_rate_whatever_tds_says(stack):
+    """Q77: ticking TDS adds only the TDS amount; unticking removes only that."""
+    rid, first, _second = two_loan_report(stack)
+
+    ticked = put(stack, rid, [row(first, tds=True)]).json()["records"][0]
+    unticked = put(stack, rid, [row(first, tds=False)]).json()["records"][0]
+
+    assert ticked["commission_amount"] == unticked["commission_amount"] == str(
+        interest("6", 3, 1200)
+    )
+    assert Decimal(ticked["tds_amount"]) > 0 and unticked["tds_amount"] == "0.00"
+
+
+def test_the_first_change_is_kept_and_a_later_one_never_replaces_it(stack):
+    rid, first, second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=10, unit="days", tds=True)])
+
+    after = put(stack, rid, [row(first, period=20, unit="days", tds=False)]).json()
+    one, two = sorted(after["records"], key=lambda x: x["id"])
+
+    assert (one["extension_period"], one["extension_period_unit"]) == (20, "days")
+    assert (one["original_period"], one["original_unit"], one["original_tds"]) == (
+        3,
+        "months",
+        False,
+    )
+    assert (two["original_period"], two["original_unit"], two["original_tds"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_row_sent_as_it_already_is_is_left_alone(stack):
+    rid, first, second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=10, unit="days"), row(second)])
+
+    one, two = sorted(r.json()["records"], key=lambda x: x["id"])
+    assert one["row_version"] == 2 and two["row_version"] == 1
+    assert two["original_period"] is None
+
+
+def test_a_save_that_changes_nothing_writes_nothing(stack):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+    version = stored_report(stack, rid).row_version
+
+    r = put(stack, rid, [row(first), row(second)])
+
+    assert r.status_code == 200
+    assert r.json()["row_version"] == version and r.json()["modified_by_role"] is None
+    assert r.json()["modified_at"] is None
+    assert dump() == before
+
+
+# ---- the label (Q71) -------------------------------------------------------------------
+
+
+def test_rows_that_are_all_in_one_unit_keep_the_reports_label(stack):
+    rid, first, second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=5), row(second, period=6)])
+
+    assert r.json()["mode"] == "Monthly"
+
+
+def test_a_daily_report_that_gets_a_month_row_becomes_both(stack):
+    rid, first, _second = two_loan_report(stack, mode=CalculationMode.DAILY)
+
+    r = put(stack, rid, [row(first, period=2, unit="months")])
+
+    assert r.json()["mode"] == "Both"
+
+
+def test_a_paid_off_report_can_be_modified_and_keeps_its_label(stack):
+    rid, first, second = two_loan_report(stack, mode=CalculationMode.PAIDOFF)
+
+    r = put(stack, rid, [row(first, period=2, unit="months")])
+
+    assert r.status_code == 200
+    assert r.json()["mode"] == "Paidoff"  # approval archives the loans, whatever a unit says
+
+
+# ---- period 0, "Same day" (Q67, Q68, Q79) ----------------------------------------------
+
+
+def test_period_0_keeps_the_amount_zeroes_the_money_and_keeps_the_dates(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=0, tds=True)])
+
+    assert r.status_code == 200, r.text
+    one = sorted(r.json()["records"], key=lambda x: x["id"])[0]
+    assert one["amount"] == AMOUNT
+    assert (
+        one["interest_amount"],
+        one["commission_amount"],
+        one["tds_amount"],
+        one["chq_amount"],
+    ) == ("0.00", "0.00", "0.00", "0.00")
+    assert one["post_extension_giving_date"] == one["giving_date"] == "2026-01-01"
+    assert one["post_extension_due_date"] == one["due_date"] == "2026-04-01"
+    assert one["extension_period"] == 0 and one["tds_flag"] is True
+    assert one["original_period"] == 3
+
+
+def test_a_same_day_row_can_go_back_to_a_period(stack):
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=0)])
+
+    r = put(stack, rid, [row(first, period=2)])
+
+    one = sorted(r.json()["records"], key=lambda x: x["id"])[0]
+    assert Decimal(one["interest_amount"]) == interest("12", 2, 1200)
+    assert (one["post_extension_giving_date"], one["post_extension_due_date"]) == (
+        "2026-04-01",
+        "2026-06-01",
+    )
+    assert one["original_period"] == 3  # still the very first value
+
+
+def test_the_row_patch_takes_period_0_too_and_a_new_report_never_does(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    patched = stack.client.patch(
+        f"/api/reports/{rid}/records/{first.id}",
+        json={"extension_period": 0},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+    created = stack.client.post(
+        "/api/reports",
+        json={
+            "mode": "Monthly",
+            "interest_rate": "12",
+            "commission_rate": "6",
+            "extension_period": 0,
+            "records": [{"reference_id": REF_A}],
+        },
+        headers=stack.auth(),
+    )
+
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["interest_amount"] == "0.00"
+    assert patched.json()["original_period"] == 3  # the single edit keeps the first values too
+    assert created.status_code == 422
+
+
+@pytest.mark.parametrize("period", [-1, 1000])
+def test_a_period_outside_0_to_999_is_422(stack, period):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(first, period=period)])
+
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert dump() == before
+
+
+# ---- the body --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["interest_rate", "commission_rate"])
+def test_a_body_that_sends_a_rate_is_422_and_nothing_is_saved(stack, field):
+    """Q78: Interest % and Commission % are not accepted by a Modify save."""
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+    sent = {**row(first, period=10), field: "9"}
+
+    r = put(stack, rid, [sent])
+
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert dump() == before
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: {**r, "extension_period": "3"},
+        lambda r: {**r, "extension_period": 3.5},
+        lambda r: {**r, "extension_period_unit": "weeks"},
+        lambda r: {**r, "tds_flag": "yes"},
+        lambda r: {**r, "tds_flag": 1},
+        lambda r: {**r, "record_id": 0},
+        lambda r: {k: v for k, v in r.items() if k != "tds_flag"},
+        lambda r: {k: v for k, v in r.items() if k != "extension_period_unit"},
+        lambda r: {**r, "note": "x"},
+    ],
+)
+def test_a_malformed_row_is_422_and_nothing_is_saved(stack, mutate):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(first, period=10), mutate(row(second, period=5))])
+
+    assert r.status_code == 422
+    assert dump() == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"rows": []}, {"rows": "x"}, [], {"rows": [], "extra": 1}],
+)
+def test_an_empty_or_odd_body_is_422(stack, body):
+    rid, _first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, None, body=body)
+
+    assert r.status_code == 422
+
+
+def test_the_same_row_twice_is_422(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=4), row(first, period=5)])
+
+    assert r.status_code == 422
+
+
+def test_a_row_that_is_not_in_this_report_is_422_and_the_other_rows_are_not_saved(stack):
+    rid, first, _second = two_loan_report(stack)
+    add_loans(stack, REF_C)
+    other = add_report(stack, refs=(REF_C,))
+    (foreign,) = report(stack, other).records
+    before = dump()
+
+    r = put(stack, rid, [row(first, period=10), row(foreign, period=5)])
+    missing = put(stack, rid, [row(first, period=10), {**row(first), "record_id": 999_999}])
+
+    assert r.status_code == 422 and missing.status_code == 422
+    assert dump() == before  # all or none: the valid row was not saved either
+
+
+# ---- who may, and the order of the checks ----------------------------------------------
+
+
+def test_a_viewer_gets_403_before_if_match_is_read(stack):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    no_header = put(stack, rid, [row(first, period=4)], role=Role.VIEWER, version=None)
+    with_header = put(stack, rid, [row(first, period=4)], role=Role.VIEWER)
+    bad_body = put(stack, rid, None, role=Role.VIEWER, version=None, body={"rows": []})
+
+    assert no_header.status_code == with_header.status_code == bad_body.status_code == 403
+    assert no_header.json()["code"] == "forbidden"
+    assert dump() == before
+
+
+def test_no_token_is_401(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = stack.client.put(
+        f"/api/reports/{rid}/records", json={"rows": [row(first)]}, headers={"If-Match": '"v1"'}
+    )
+
+    assert r.status_code == 401
+
+
+@pytest.mark.parametrize("header", ['W/"v1"', "v1", '"v1", "v2"', "*", '"vx"'])
+def test_a_missing_or_malformed_if_match_is_428(stack, header):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    none = put(stack, rid, [row(first, period=4)], version=None)
+    bad = put(stack, rid, [row(first, period=4)], version=header)
+
+    assert none.status_code == 428 and bad.status_code == 428
+    assert none.json()["code"] == "if_match_required"
+    assert dump() == before
+
+
+def test_a_stale_version_is_409_edit_conflict_with_the_current_version_only(stack):
+    rid, first, _second = two_loan_report(stack)
+    assert put(stack, rid, [row(first, period=4)]).status_code == 200  # v1 -> v2
+    before = dump()
+
+    r = put(stack, rid, [row(first, period=5)], version='"v1"')
+
+    assert r.status_code == 409
+    assert r.json()["code"] == "edit_conflict" and r.json()["current_version"] == 2
+    assert NAME not in r.text and str(AMOUNT) not in r.text
+    assert dump() == before
+
+
+def test_a_record_edit_after_the_read_makes_the_save_stale(stack):
+    """W-C's single-row PATCH raises the report's version, so a Modify read before it is stale."""
+    rid, first, second = two_loan_report(stack)
+    seen = etag(stack, rid)
+    stack.client.patch(
+        f"/api/reports/{rid}/records/{second.id}",
+        json={"extension_period": 9},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+
+    r = put(stack, rid, [row(first, period=4)], version=seen)
+
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+
+
+def test_a_decided_report_is_409_not_pending_and_keeps_its_rows(stack):
+    rid, first, _second = two_loan_report(stack)
+    assert act(stack, rid, "approve").status_code == 200
+    before = dump()
+
+    r = put(stack, rid, [row(first, period=4)])  # the version he now sees
+
+    assert r.status_code == 409 and r.json()["code"] == "not_pending"
+    assert dump() == before
+
+
+@pytest.mark.parametrize(
+    "mode", [CalculationMode.DELETE, CalculationMode.UPDATE, CalculationMode.REPLACE]
+)
+def test_a_report_of_another_kind_is_409_mode_not_modifiable(stack, mode):
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,), mode=mode)
+    (only,) = report(stack, rid).records
+    before = dump()
+
+    r = put(stack, rid, [row(only, period=4)])
+
+    assert r.status_code == 409 and r.json()["code"] == "mode_not_modifiable"
+    assert dump() == before
+
+
+def test_an_unknown_or_malformed_report_id_is_404_or_422(stack):
+    missing = stack.client.put(
+        "/api/reports/RPT_20260501_999/records",
+        json={"rows": [{"record_id": 1, "extension_period": 1,
+                        "extension_period_unit": "days", "tds_flag": False}]},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+    malformed = stack.client.put(
+        "/api/reports/nope/records", json={"rows": []},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+
+    assert missing.status_code == 404 and missing.json()["code"] == "not_found"
+    assert malformed.status_code == 422
+
+
+# ---- all or nothing --------------------------------------------------------------------
+
+
+def test_a_failure_halfway_through_the_batch_writes_nothing(stack, monkeypatch):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+    calls = []
+    real = update_module.recalculate_record
+
+    def boom(model):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP}")
+        return real(model)
+
+    monkeypatch.setattr(update_module, "recalculate_record", boom)
+
+    r = put(stack, rid, [row(first, period=10, unit="days"), row(second, period=5)])
+
+    assert r.status_code == 500 and len(calls) == 2
+    assert NAME not in r.text and str(AMOUNT) not in r.text
+    assert dump() == before  # the first row's change was rolled back with the rest
+
+
+# ---- races (the claim, W-A's fix for W-C's edit) ---------------------------------------
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_a_save_that_loses_to_a_decision_is_409_and_changes_nothing(stack, monkeypatch, action):
+    """The save is held before it takes the write lock; the decision commits; the save then
+    finds the report at a new version. One winner, one 409."""
+    rid, first, _second = two_loan_report(stack)
+    reached, decided = threading.Event(), threading.Event()
+    real = update_module.lock_for_write
+
+    def held(uow):
+        if not decided.is_set() and not reached.is_set():
+            reached.set()
+            _wait_for(decided)
+        return real(uow)
+
+    monkeypatch.setattr(update_module, "lock_for_write", held)
+    out: dict[str, object] = {}
+    headers = {**stack.auth(), "If-Match": etag(stack, rid)}
+
+    def save() -> None:
+        out["response"] = stack.client.put(
+            f"/api/reports/{rid}/records", json={"rows": [row(first, period=10)]},
+            headers=headers,
+        )
+
+    thread = threading.Thread(target=save)
+    thread.start()
+    try:
+        _wait_for(reached)
+        decision = act(stack, rid, action)
+        assert decision.status_code == 200
+        after_decision = dump()
+    finally:
+        decided.set()
+        thread.join(30)
+    assert not thread.is_alive()
+
+    saved = out["response"]
+    assert saved.status_code == 409, saved.text
+    assert saved.json()["code"] in ("edit_conflict", "not_pending")
+    assert dump() == after_decision  # the save wrote no row, no report, no version
+    assert report(stack, rid).records[0].original_period is None
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_a_decision_that_loses_to_a_save_is_409_and_approves_nothing(stack, monkeypatch, action):
+    """The other way round: the decision is held at its claim, the save commits, the decision
+    then finds the report changed. One winner, one 409; the loans stay as they were."""
+    from loan_manager.infrastructure.database import versioning
+
+    rid, first, _second = two_loan_report(stack)
+    reached, saved_event = threading.Event(), threading.Event()
+    real = versioning.compare_and_swap
+
+    def held(session, model, expected, apply):
+        if not saved_event.is_set() and not reached.is_set():
+            reached.set()
+            _wait_for(saved_event)
+        return real(session, model, expected, apply)
+
+    monkeypatch.setattr(versioning, "compare_and_swap", held)
+    out: dict[str, object] = {}
+    seen = etag(stack, rid)
+    loans_before = snapshot(stack)["loans"]
+
+    def decide() -> None:
+        out["response"] = stack.client.post(
+            f"/api/approvals/{rid}/{action}", headers={**stack.auth(), "If-Match": seen}
+        )
+
+    thread = threading.Thread(target=decide)
+    thread.start()
+    try:
+        _wait_for(reached)
+        saving = put(stack, rid, [row(first, period=10, unit="days")], version=seen)
+        assert saving.status_code == 200, saving.text
+    finally:
+        saved_event.set()
+        thread.join(30)
+    assert not thread.is_alive()
+
+    decided = out["response"]
+    assert decided.status_code == 409 and decided.json()["code"] == "edit_conflict"
+    kept = report(stack, rid)
+    assert kept.status is ReportStatus.PENDING
+    assert kept.records[0].extension_period == 10  # the save won
+    assert snapshot(stack)["loans"] == loans_before  # nothing was approved
+    assert stored_report(stack, rid).decided_by is None
+
+
+def test_the_claim_alone_refuses_a_rival_that_commits_after_the_read(stack, monkeypatch):
+    """Without the write lock (a store that has none), a writer that gets in between the
+    version check and the claim still makes the save fail whole: the claim is a
+    compare-and-swap."""
+    from loan_manager.infrastructure.database import versioning
+
+    rid, first, _second = two_loan_report(stack)
+    seen = etag(stack, rid)
+    monkeypatch.setattr(update_module, "lock_for_write", lambda uow: None)
+    real = versioning.compare_and_swap
+
+    def race(session, model, expected, apply):
+        with stack.container.get_uow() as uow:  # another session commits first
+            rival = uow.session.query(ReportModel).filter_by(report_id=rid).one()
+            rival.updated_at = datetime(2026, 5, 2)
+            uow.commit()
+        return real(session, model, expected, apply)
+
+    monkeypatch.setattr(versioning, "compare_and_swap", race)
+    before_rows = [(r.extension_period, r.original_period) for r in report(stack, rid).records]
+
+    r = put(stack, rid, [row(first, period=10)], version=seen)
+
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+    assert r.json()["current_version"] == 2
+    assert [
+        (x.extension_period, x.original_period) for x in report(stack, rid).records
+    ] == before_rows
+
+
+# ---- approval of a same-day row (Q68, Q79) ---------------------------------------------
+
+
+def test_approving_a_report_with_a_same_day_row_leaves_that_loan_alone(stack):
+    """The 0-day approval proof: one row is made Same day through the API, the other stays 3
+    months. Approval moves the dates of the second loan only; the first keeps its dates and
+    its status."""
+    rid, first, second = two_loan_report(stack)
+    before = {ref: loan(stack, ref) for ref in (REF_A, REF_B)}
+    assert put(stack, rid, [row(first, period=0)]).status_code == 200
+
+    approved = act(stack, rid, "approve")
+
+    assert approved.status_code == 200
+    same_day, extended = loan(stack, REF_A), loan(stack, REF_B)
+    assert (same_day.giving_date, same_day.due_date, same_day.status) == (
+        before[REF_A].giving_date,
+        before[REF_A].due_date,
+        before[REF_A].status,
+    )
+    assert same_day.status is LoanStatus.OVERDUE
+    assert (extended.giving_date, extended.due_date) == (date(2026, 4, 1), date(2026, 7, 1))
+
+
+def test_a_same_day_row_whose_new_dates_are_its_due_date_still_leaves_the_loan_alone(stack):
+    """What the desktop's cell edit made of a typed 0 before this lane (new giving date = old
+    due date): the loan was moved and went Overdue. The rule is on the record, not on its
+    dates."""
+    add_loans(stack, REF_A, giving=date(2026, 5, 1), due=date(2026, 9, 1),
+              status=LoanStatus.ACTIVE)
+    rid = add_report(stack, refs=(REF_A,))
+    with stack.container.get_uow() as uow:
+        model = uow.session.query(ReportRecordModel).filter_by(report_id=rid).one()
+        model.extension_period = 0
+        model.post_extension_giving_date = date(2026, 9, 1)
+        model.post_extension_due_date = date(2026, 9, 1)
+        uow.commit()
+
+    assert act(stack, rid, "approve").status_code == 200
+
+    kept = loan(stack, REF_A)
+    assert (kept.giving_date, kept.due_date, kept.status) == (
+        date(2026, 5, 1),
+        date(2026, 9, 1),
+        LoanStatus.ACTIVE,
+    )
+
+
+def test_reverting_a_report_with_a_same_day_row_restores_the_other_loan_only(stack):
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=0)])
+    assert act(stack, rid, "approve").status_code == 200
+    # the same-day loan is edited later: a revert must not call that a conflict, or undo it
+    stack.client.patch(
+        f"/api/loans/{REF_A}", json={"amount": 5},
+        headers={**stack.auth(), "If-Match": '"v1"'},
+    )
+
+    reverted = act(stack, rid, "revert")
+
+    assert reverted.status_code == 200, reverted.text
+    assert loan(stack, REF_A).due_date == date(2026, 4, 1)
+    assert int(loan(stack, REF_A).amount) == 5
+    assert loan(stack, REF_B).due_date == date(2026, 4, 1)
+
+
+def test_the_desktops_approval_follows_the_same_rule(stack):
+    """The desktop approves through `ApproveReport` itself, not over HTTP."""
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=0)])
+    use_case = ApproveReport(
+        stack.container.get_uow,
+        stack.container.recovery_service,
+        stack.container.backup_service,
+        stack.container.event_bus,
+        clock=stack.container.clock,
+    )
+
+    assert use_case.execute(rid).success is True
+
+    assert loan(stack, REF_A).due_date == date(2026, 4, 1)
+    assert loan(stack, REF_B).due_date == date(2026, 7, 1)
+
+
+def test_a_paid_off_row_is_archived_on_approval_whatever_its_period(stack):
+    """The same-day rule is for Monthly, Daily and Both. A Paid-off report archives the loan on
+    its paid-off date (a paid-off on the due date has period 0 today)."""
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,), mode=CalculationMode.PAIDOFF)
+    with stack.container.get_uow() as uow:
+        model = uow.session.query(ReportRecordModel).filter_by(report_id=rid).one()
+        model.extension_period = 0
+        model.paidoff_date = date(2026, 4, 1)
+        uow.commit()
+
+    assert act(stack, rid, "approve").status_code == 200
+
+    assert loan(stack, REF_A).is_active is False
+
+
+# ---- who decided (W-A N5, Q98) ---------------------------------------------------------
+
+
+def test_approve_reject_and_revert_record_who_decided_and_the_role(stack):
+    add_loans(stack, REF_A, REF_B)
+    approved = add_report(stack, refs=(REF_A,))
+    rejected = add_report(stack, refs=(REF_B,))
+    owner = me(stack)
+
+    assert act(stack, approved, "approve").status_code == 200
+    assert act(stack, rejected, "reject").status_code == 200
+    reads = {
+        rid: stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+        for rid in (approved, rejected)
+    }
+
+    assert all(r["decided_by_role"] == "owner" for r in reads.values())
+    assert all("decided_by" not in r and "modified_by" not in r for r in reads.values())
+    assert all(r["modified_by_role"] is None and r["modified_at"] is None for r in reads.values())
+    assert {stored_report(stack, rid).decided_by for rid in reads} == {owner}  # the ledger's id
+    assert act(stack, approved, "revert").status_code == 200
+    again = stack.client.get(f"/api/approvals/{approved}", headers=stack.auth()).json()
+    assert again["status"] == "reverted" and again["decided_by_role"] == "owner"
+    assert stored_report(stack, approved).decided_by == owner
+
+
+def test_a_refused_action_leaves_decided_by_empty(stack):
+    add_loans(stack, REF_A)
+    first = add_report(stack, refs=(REF_A,))
+    second = add_report(stack, refs=(REF_A,))  # shares the loan: approval needs force
+
+    refused = act(stack, first, "approve")
+    not_approved = act(stack, first, "revert")
+
+    assert refused.status_code == 409 and not_approved.status_code == 409
+    assert stored_report(stack, first).decided_by is None
+    assert stored_report(stack, second).decided_by is None
+
+
+def test_a_person_with_no_membership_left_has_no_role(stack):
+    """`modified_by_role` is looked up from `memberships`; a deactivated person has none."""
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=4)], role=Role.BOOKKEEPER)
+    uid = me(stack, Role.BOOKKEEPER)
+    session = DatabaseSession.get_session()
+    try:
+        session.query(MembershipModel).filter_by(user_id=uid).update({"active": False})
+        session.commit()
+    finally:
+        session.close()
+
+    read = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+
+    assert read["modified_by_role"] is None and read["modified_at"] is not None
+    assert stored_report(stack, rid).modified_by == uid  # the ledger still knows who
+
+
+# ---- the shared edit, as the desktop uses it -------------------------------------------
+
+
+def test_the_desktops_cell_edit_keeps_the_first_values_and_its_dates_for_period_0_as_before(stack):
+    """The desktop's cell edit is not the API: it keeps what it showed for a typed 0 (new giving
+    date = the old due date) until the desktop lane decides. Only the originals are new, and
+    the desktop does not show them."""
+    rid, first, _second = two_loan_report(stack)
+
+    updated = UpdateReportRecord(stack.container.get_uow).execute(
+        rid, first.id, ReportRecordUpdateDTO(extension_period=0)
+    )
+
+    assert updated.interest_amount == Decimal("0.00")
+    assert (updated.post_extension_giving_date, updated.post_extension_due_date) == (
+        date(2026, 4, 1),
+        date(2026, 4, 1),
+    )
+    assert (updated.original_period, updated.original_unit) == (3, ExtensionPeriodUnit.MONTHS)
+
+
+def test_a_rate_edit_alone_keeps_no_original(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    updated = UpdateReportRecord(stack.container.get_uow).execute(
+        rid, first.id, ReportRecordUpdateDTO(interest_rate=Decimal("10"))
+    )
+
+    assert updated.original_period is None and updated.original_tds is None
+
+
+def _fake_record(**over):
+    fields = dict(
+        amount=1_000_000, interest_rate=Decimal("12"), commission_rate=Decimal("6"),
+        extension_period=3, extension_period_unit="months", tds_flag=True,
+        giving_date=date(2026, 1, 1), due_date=date(2026, 8, 1),
+        interest_amount=None, commission_amount=None, tds_amount=None, chq_amount=None,
+        post_extension_giving_date=None, post_extension_due_date=None,
+    )
+    fields.update(over)
+    return SimpleNamespace(**fields)
+
+
+def test_recalculate_record_months_days_and_same_day():
+    months = _fake_record()
+    recalculate_record(months)
+    assert (months.interest_amount, months.commission_amount) == (
+        Decimal("30000.00"), Decimal("15000.00"))
+    assert (months.tds_amount, months.chq_amount) == (Decimal("3000.00"), Decimal("27000.00"))
+    assert months.post_extension_due_date == date(2026, 11, 1)
+
+    days = _fake_record(extension_period=10, extension_period_unit="days", tds_flag=False)
+    recalculate_record(days)
+    assert days.interest_amount == Decimal("3287.67")
+    assert days.post_extension_due_date == date(2026, 8, 11)
+
+    same_day = _fake_record(extension_period=0, extension_period_unit="days")
+    recalculate_record(same_day)
+    assert [same_day.interest_amount, same_day.commission_amount, same_day.tds_amount,
+            same_day.chq_amount] == [Decimal("0.00")] * 4
+    assert (same_day.post_extension_giving_date, same_day.post_extension_due_date) == (
+        date(2026, 1, 1), date(2026, 8, 1))
+
+
+# ---- one loan through a report (Q74) ---------------------------------------------------
+
+
+def test_one_loan_goes_through_a_report_and_answers_202(stack):
+    add_loans(stack, REF_A)
+    before = snapshot(stack)["loans"]
+
+    r = stack.client.post(
+        "/api/loans/extend",
+        json={"reference_ids": [REF_A], "extension_period": 2, "interest_rate": "12",
+              "tds_flag": True},
+        headers=stack.auth(),
+    )
+
+    assert r.status_code == 202
+    rid = r.json()["report_id"]
+    assert r.json() == {"report_id": rid, "status": "pending"}
+    (rec,) = report(stack, rid).records
+    assert str(rec.interest_amount) == str(interest("12", 2, 1200))
+    assert rec.post_extension_due_date == date(2026, 6, 1)
+    assert snapshot(stack)["loans"] == before  # nothing is extended until approval
+
+
+# ---- no name, group or amount in a log, a body or a metric (rule 9) --------------------
+
+
+def test_the_raw_log_holds_nothing_from_any_outcome_of_the_modify_route(stack, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    bodies: list[str] = []
+
+    def keep(response):
+        if response.status_code >= 400:  # a 2xx body is the report itself, names included
+            bodies.append(response.text)
+        return response
+
+    rid, first, second = two_loan_report(stack)
+    add_loans(stack, REF_C)
+    other = add_report(stack, refs=(REF_C,), mode=CalculationMode.DELETE)
+    (foreign,) = report(stack, other).records
+    keep(put(stack, rid, [row(first, period=4)], role=Role.VIEWER))  # 403
+    keep(put(stack, rid, [row(first, period=4)], version=None))  # 428
+    keep(put(stack, rid, [row(first, period=4)], version='"v99"'))  # 409 stale
+    keep(put(stack, rid, [{**row(first), "interest_rate": "9"}]))  # 422 rate
+    keep(put(stack, rid, [row(foreign, period=3)]))  # 422 foreign row
+    keep(put(stack, other, [row(foreign, period=3)]))  # 409 mode
+    keep(put(stack, rid, [row(first, period=0), row(second, period=10, unit="days", tds=True)]))
+    keep(put(stack, rid, [row(first, period=4)], version='"v1"'))  # 409 stale after a save
+    keep(act(stack, rid, "approve"))
+    keep(put(stack, rid, [row(first, period=4)]))  # 409 not pending
+
+    def boom(model):
+        raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP} to {DEPOSITOR}")
+
+    rid2, a, _b = two_loan_report_again(stack)
+    with monkeypatch.context() as patched:
+        patched.setattr(update_module, "recalculate_record", boom)
+        assert keep(put(stack, rid2, [row(a, period=4)])).status_code == 500
+
+    secrets_ = (NAME, DEPOSITOR, GROUP, str(AMOUNT), "7,654,321", "76,54,321")
+    log_file = config.LOG_FILE.read_text() if config.LOG_FILE.exists() else ""
+    assert len(caplog.records) > 0 and len(bodies) >= 8  # the scan is not vacuous
+    for secret in secrets_:
+        assert secret not in caplog.text, ("log records", secret)
+        assert secret not in log_file, ("log file", secret)
+        for body in bodies:
+            assert secret not in body, ("response body", secret)
+    for body in bodies:  # no email in any body either
+        assert "@finhive.local" not in body
+
+
+def test_no_response_of_a_new_or_changed_route_carries_an_email(stack):
+    """Q98: the web shows "Modified by bookkeeper, 06 Dec 10:42". The database keeps user ids;
+    the API says the role and the time, never an email, a name or a user id. Every outcome of
+    the Modify save, the approval read, the three actions, the row patch and the extend, for
+    every role: the body, the headers and every key are scanned."""
+    import re
+
+    email_shape = re.compile(r"[^\s\"@]+@[^\s\"@]+\.[a-z]{2,}", re.IGNORECASE)
+    seen: list = []
+
+    def keep(response):
+        seen.append(response)
+        return response
+
+    rid, first, second = two_loan_report(stack)
+    add_loans(stack, REF_C, REF_D)
+    other = add_report(stack, refs=(REF_C,))
+    third = add_report(stack, refs=(REF_D,))
+    keep(put(stack, rid, [row(first, period=4)], role=Role.BOOKKEEPER))  # 200
+    keep(put(stack, rid, [row(second, period=0)], role=Role.BOOKKEEPER))  # 200
+    keep(put(stack, rid, [row(first, period=4)], role=Role.VIEWER))  # 403
+    keep(put(stack, rid, [row(first, period=5)], version=None))  # 428
+    keep(put(stack, rid, [row(first, period=5)], version='"v1"'))  # 409
+    keep(put(stack, rid, [{**row(first), "interest_rate": "9"}]))  # 422
+    for role in Role:
+        keep(stack.client.get(f"/api/approvals/{rid}", headers=stack.auth(role)))
+        keep(stack.client.get("/api/approvals", headers=stack.auth(role)))
+        keep(stack.client.get(f"/api/reports/{rid}", headers=stack.auth(role)))
+        keep(stack.client.get(f"/api/reports/{rid}/records", headers=stack.auth(role)))
+    keep(stack.client.patch(
+        f"/api/reports/{rid}/records/{first.id}", json={"extension_period": 0},
+        headers={**stack.auth(Role.BOOKKEEPER), "If-Match": etag_of_record(stack, rid, first)},
+    ))
+    keep(stack.client.post(
+        "/api/loans/extend",
+        json={"reference_ids": [REF_D], "extension_period": 2, "interest_rate": "12"},
+        headers=stack.auth(Role.BOOKKEEPER),
+    ))
+    keep(act(stack, rid, "approve", role=Role.OWNER))
+    keep(act(stack, rid, "revert", role=Role.OWNER))
+    keep(act(stack, other, "reject", role=Role.OWNER))
+    keep(act(stack, third, "approve", role=Role.OWNER, version='"v9"'))  # 409
+    keep(stack.client.get(f"/api/approvals/{rid}", headers=stack.auth(Role.BOOKKEEPER)))
+    keep(stack.client.get(f"/api/approvals/{other}", headers=stack.auth(Role.BOOKKEEPER)))
+
+    def keys(value):
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                yield key
+                yield from keys(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from keys(inner)
+
+    assert len(seen) >= 25 and {r.status_code for r in seen} >= {200, 202, 403, 409, 422, 428}
+    decided_reads = [
+        r.json() for r in seen
+        if r.request.url.path == f"/api/approvals/{rid}" and r.status_code == 200
+    ]
+    assert any(body["decided_by_role"] == "owner" for body in decided_reads)  # not vacuous
+    assert any(body["modified_by_role"] == "bookkeeper" for body in decided_reads)
+    user_ids = {me(stack, role) for role in Role}
+    for response in seen:
+        text = response.text + repr(dict(response.headers))
+        assert not email_shape.search(text), (response.request.url.path, response.status_code)
+        assert not any(uid in text for uid in user_ids), (response.request.url.path, "user id")
+        for email in EMAILS.values():
+            assert email not in text and email.split("@")[0] + "@" not in text
+        if response.headers.get("content-type", "").split(";")[0].endswith("json"):
+            assert not [k for k in keys(response.json()) if "email" in str(k).lower()]
+            assert not {"modified_by", "decided_by"} & set(keys(response.json()))
+
+
+def etag_of_record(stack, rid, record) -> str:
+    listed = stack.client.get(f"/api/reports/{rid}/records", headers=stack.auth()).json()["items"]
+    (mine,) = [x for x in listed if x["id"] == record.id]
+    return f'"v{mine["row_version"]}"'
+
+
+def two_loan_report_again(stack):
+    add_loans(stack, "2026_07_001", "2026_07_002")
+    rid = add_report(stack, refs=("2026_07_001", "2026_07_002"))
+    first, second = sorted(report(stack, rid).records, key=lambda r: r.id)
+    return rid, first, second
+
+
+def test_the_new_columns_hold_no_name_or_amount_in_clear(stack):
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=10, unit="days", tds=True)])
+
+    raw = repr(dump()) + "\n".join(sqlite3_dump())
+
+    for secret in (NAME, DEPOSITOR, GROUP, str(AMOUNT)):
+        assert secret not in raw
+
+
+def sqlite3_dump() -> list[str]:
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        return list(conn.iterdump())
+    finally:
+        conn.close()

@@ -223,6 +223,12 @@ class ReportRecordModel(Base):
     post_extension_due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     paidoff_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    # Alembic 0010 (wave 4, W-M): what the row said before its FIRST change of period, unit or
+    # TDS ("3 months -> 10 days", Q70). NULL until then; set once, never again. Plaintext like
+    # `extension_period` itself: a term, a unit and a flag, none of them an amount.
+    original_period: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    original_unit: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    original_tds: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
     # `Query.update()` goes through `checked_update`, which adds the bump). The API's ETag is
     # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.

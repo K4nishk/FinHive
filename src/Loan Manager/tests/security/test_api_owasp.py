@@ -600,7 +600,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
     # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
     # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
-    # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
+    # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI). Wave 4: W-M adds the
+    # Modify save, PUT /api/reports/{report_id}/records (a body of rows, with If-Match).
     # Every one was sent the 8 MB body and the burst.
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/imports/{import_id}",
@@ -622,6 +623,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/loans/{reference_id}/paid-off",
         "POST /api/reports",
         "PUT /api/me/preferences",
+        "PUT /api/reports/{report_id}/records",
     ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 

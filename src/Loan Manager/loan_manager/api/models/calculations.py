@@ -13,7 +13,15 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+    model_validator,
+)
 
 from loan_manager.application.dtos.calculation_dto import CalculationLineDTO
 from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
@@ -23,6 +31,8 @@ REFERENCE_ID_PATTERN = r"^\d{4}_\d{2}_\d{1,6}$"
 ReferenceIdStr = Annotated[str, StringConstraints(pattern=REFERENCE_ID_PATTERN, max_length=16)]
 Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=4)]
 Period = Annotated[int, Field(ge=1, le=999)]
+# A row of a pending report may also say 0: "Same day" (Q67). A report is never CREATED with 0.
+RowPeriod = Annotated[int, Field(ge=0, le=999)]
 MAX_ROWS = 2000
 
 # The three modes the form calculates in; Paidoff, Create and Update belong to other flows.
@@ -135,7 +145,7 @@ class RecordPatch(Strict):
     """The fields of one report record an owner or bookkeeper may change in line (R5.7). The
     amounts and the post-extension dates are worked out again."""
 
-    extension_period: Period | None = None
+    extension_period: RowPeriod | None = None
     extension_period_unit: ExtensionPeriodUnit | None = None
     interest_rate: Rate | None = None
     commission_rate: Rate | None = None
@@ -149,3 +159,29 @@ class RecordPatch(Strict):
             raise ValueError("name at least one field to change")
         return self
 
+
+
+class RecordSaveRow(Strict):
+    """One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
+    the save. Interest % and Commission % are not accepted (Q78): a body that names either is a
+    422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
+    not tick TDS and `3.0` is not a period."""
+
+    record_id: Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
+    extension_period: Annotated[StrictInt, Field(ge=0, le=999)]
+    extension_period_unit: ExtensionPeriodUnit
+    tds_flag: StrictBool
+
+
+class RecordsSave(Strict):
+    """`PUT /api/reports/{report_id}/records`: the rows of a pending report to change, saved
+    together, all or none (Q69). A row may be sent once."""
+
+    rows: list[RecordSaveRow] = Field(min_length=1, max_length=MAX_ROWS)
+
+    @model_validator(mode="after")
+    def _each_row_once(self) -> RecordsSave:
+        ids = [row.record_id for row in self.rows]
+        if len(set(ids)) != len(ids):
+            raise ValueError("a row may appear once")
+        return self

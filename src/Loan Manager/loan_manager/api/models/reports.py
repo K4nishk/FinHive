@@ -7,6 +7,7 @@ ledger still stores `Pending`, `Approved`, `Declined`, `Reverted`; `Declined` be
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from loan_manager.api.models.common import Problem
 from loan_manager.application.dtos.report_dto import ReportDTO, ReportRecordDTO
+from loan_manager.application.interfaces.identity import Role
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ReportActor,
@@ -70,6 +72,13 @@ class ApprovalSummary(ReportSummary):
 
 class ApprovalResponse(ApprovalSummary):
     records: list[ReportRecordDTO]
+    # Who last modified the report and who decided it (W-M, Q70, Q98): the ROLE that person
+    # holds (owner, bookkeeper or viewer) and when, never an email, a name or a user id (the
+    # ledger keeps the ids). A role is null when the person has no active membership any more,
+    # and every field is null until the event happens.
+    modified_by_role: Role | None = None
+    modified_at: datetime | None = None
+    decided_by_role: Role | None = None
 
 
 def report_summary(dto: ReportDTO) -> ReportSummary:
@@ -80,9 +89,19 @@ def approval_summary(dto: ReportDTO) -> ApprovalSummary:
     return ApprovalSummary(**_head(dto), conflict_ref_ids=dto.conflict_ref_ids)
 
 
-def approval_response(dto: ReportDTO) -> ApprovalResponse:
+def approval_response(
+    dto: ReportDTO, role_of: Callable[[str | None], Role | None] | None = None
+) -> ApprovalResponse:
+    """The report as the approval detail. `role_of(user_id)` gives the role a user holds (the
+    route passes a lookup in `memberships`); without one the two roles stay null."""
+    roles = role_of or (lambda _user_id: None)
     return ApprovalResponse(
-        **_head(dto), conflict_ref_ids=dto.conflict_ref_ids, records=dto.records
+        **_head(dto),
+        conflict_ref_ids=dto.conflict_ref_ids,
+        records=dto.records,
+        modified_by_role=roles(dto.modified_by),
+        modified_at=dto.modified_at,
+        decided_by_role=roles(dto.decided_by),
     )
 
 

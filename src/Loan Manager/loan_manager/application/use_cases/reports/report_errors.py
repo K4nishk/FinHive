@@ -27,3 +27,17 @@ class UnknownLoansError(ValueError):
 
     def __init__(self) -> None:
         super().__init__("A loan in the request does not exist or is not active.")
+
+
+class ReportNotFoundError(ValueError):
+    """No report with that id."""
+
+    def __init__(self) -> None:
+        super().__init__("Report not found.")
+
+
+class ReportNotModifiableError(Exception):
+    """Only a Monthly, Daily, Both or Paid-off report can be modified (Q65)."""
+
+    def __init__(self) -> None:
+        super().__init__("This kind of report cannot be modified.")

@@ -17,10 +17,10 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 from fastapi.responses import StreamingResponse
 
-from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for, require_if_match
+from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for
 from loan_manager.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.common import (
@@ -44,7 +44,6 @@ from loan_manager.api.models.loans import (
     PaidOffResponse,
 )
 from loan_manager.application.dtos.loan_dto import (
-    ExtendLoanDTO,
     LoanCreateDTO,
     LoanDTO,
     LoanFilterDTO,
@@ -60,7 +59,6 @@ from loan_manager.application.loan_errors import LoanWriteRefused
 from loan_manager.application.use_cases.data.export_loans import CSV_TYPE, XLSX_TYPE, ExportLoans
 from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
 from loan_manager.application.use_cases.loans.get_loan import GetLoan
 from loan_manager.application.use_cases.loans.get_loan_facets import GetLoanFacets
 from loan_manager.application.use_cases.loans.get_loan_page import GetLoanPage
@@ -387,44 +385,20 @@ def bulk_delete_loans(principal: BookkeeperDep, body: BulkDeleteRequest, contain
     return accepted_for_approval(report.report_id)
 
 
-_EXTEND_RESPONSES = {
-    **_WRITE_ERRORS,
-    **ACCEPTED_RESPONSES,
-    **_REFUSED,
-    200: {
-        "model": LoanDetail,
-        "description": "One loan, extended at once; `ETag` is its new version",
-        "headers": {"ETag": {"schema": {"type": "string"}, "description": '`"v<n>"`'}},
+@router.post(
+    "/extend",
+    response_model=PendingApproval,
+    status_code=202,
+    responses={
+        **_ERRORS,
+        **ACCEPTED_RESPONSES,
+        **_REFUSED,
     },
-}
-
-
-@router.post("/extend", response_model=LoanDetail, responses=_EXTEND_RESPONSES)
-def extend_loans(
-    principal: BookkeeperDep,
-    body: ExtendRequest,
-    container: ContainerDep,
-    response: Response,
-    if_match: Annotated[
-        str | None, Header(description='Required for ONE loan: its version, as `"v<n>"`')
-    ] = None,
-):
-    """Extend loans (R4.4, D-C). One id: applied at once, with `If-Match` (200). Several ids:
-    a report goes to the approval queue (202), the one the agent's batch extend writes."""
+)
+def extend_loans(principal: BookkeeperDep, body: ExtendRequest, container: ContainerDep):
+    """Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
+    the one the agent's batch extend writes. Nothing is extended until the owner approves."""
     try:
-        if len(body.reference_ids) == 1:
-            version = require_if_match(if_match)  # 428 when it is missing
-            extended = ExtendLoan(container.get_uow, container.event_bus, container.clock).execute(
-                body.reference_ids[0],
-                ExtendLoanDTO(
-                    extension_period=body.extension_period,
-                    extension_period_unit=body.extension_period_unit.value,
-                    new_due_date=body.new_due_date,
-                ),
-                version,
-                strict=True,
-            )
-            return _read_back(container, extended, response)
         report = ProposeBulkExtend(container.get_uow, container.event_bus).execute(
             body.reference_ids,
             extension_period=body.extension_period,
