@@ -78,11 +78,14 @@ class ApproveResult(ApprovalActionResult):
 
 # `code` of a 409 that is not the stale `edit_conflict` of the platform.
 NOT_PENDING = "not_pending"
+# A Modify on a Create, Update, Delete, Replace or Paid-off report
+MODE_NOT_MODIFIABLE = "mode_not_modifiable"
 APPROVAL_CONFLICTS = "approval_conflicts"
 LOANS_NOT_ACTIVE = "loans_not_active"
 
 _TITLES = {
     NOT_PENDING: "Only a pending report can be approved or rejected",
+    MODE_NOT_MODIFIABLE: "Only a Monthly, Daily or Both report can be modified",
     APPROVAL_CONFLICTS: "Another pending report shares a loan, or a loan was deleted",
     LOANS_NOT_ACTIVE: "A loan in this report is no longer active",
     # the reasons UndoApprovedReport gives
@@ -93,10 +96,13 @@ _TITLES = {
 }
 
 
-def refusal_response(code: str, conflicts: ApprovalConflicts | None = None) -> JSONResponse:
-    """The 409 for a refused approval action, as `application/problem+json`."""
+def refusal_response(
+    code: str, conflicts: ApprovalConflicts | None = None, title: str | None = None
+) -> JSONResponse:
+    """The 409 for a refused approval action (or a refused Modify save), as
+    `application/problem+json`. `title` replaces the code's usual one."""
     body = ApprovalProblem(
-        title=_TITLES.get(code, "The action was refused"),
+        title=title or _TITLES.get(code, "The action was refused"),
         status=409,
         code=code,
         conflicts=conflicts,

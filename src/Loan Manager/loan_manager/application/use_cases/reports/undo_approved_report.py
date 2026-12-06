@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from loan_manager.application.dtos.report_dto import UndoResultDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.reports.approve_report import (
     record_to_loan_create_dto,
+    writes_loan_dates,
 )
+from loan_manager.application.use_cases.reports.get_reports import SAME_DAY
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.report_events import ReportReverted
 from loan_manager.domain.services.status_engine import StatusEngine
@@ -26,6 +28,18 @@ _EXTEND_MODES = (CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode
 # a replacement, and a deleted loan row is not put back (`report_records` holds names, amount and
 # dates, but not the status, `created_at` or id).
 _NEVER_UNDONE_MODES = (CalculationMode.UPDATE, CalculationMode.DELETE, CalculationMode.REPLACE)
+
+
+def _written_before_the_same_day_rule(uow, rec: ReportRecord) -> bool:
+    if not (rec.post_extension_giving_date and rec.post_extension_due_date):
+        return False
+    if rec.extension_period != SAME_DAY:
+        return False
+    moved_to = (rec.post_extension_giving_date, rec.post_extension_due_date)
+    if moved_to == (rec.giving_date, rec.due_date):
+        return False
+    loan = uow.loans.get_by_reference_id(rec.reference_id)
+    return loan is not None and (loan.giving_date, loan.due_date) == moved_to
 
 
 class UndoApprovedReport:
@@ -161,7 +175,7 @@ class UndoApprovedReport:
     def _extend_conflicts(self, uow, report: Report) -> set[str]:
         conflicts: set[str] = set()
         pending_refs = uow.reports.get_pending_reference_ids()
-        for rec in self._applied_extend_records(report):
+        for rec in self._applied_extend_records(uow, report):
             ref = rec.reference_id
             loan = uow.loans.get_by_reference_id(ref)
             if loan is None or not loan.is_active:
@@ -178,17 +192,23 @@ class UndoApprovedReport:
         return conflicts
 
     @staticmethod
-    def _applied_extend_records(report: Report) -> list[ReportRecord]:
+    def _applied_extend_records(uow, report: Report) -> list[ReportRecord]:
         """Only the records approval actually wrote -- same skip predicate
-        ApproveReport's own EXTEND branch uses (approve_report.py: `if
-        rec.post_extension_giving_date and rec.post_extension_due_date`). A
-        record either side of that predicate never had its loan dates
-        touched by approval, so undo must leave it alone too."""
-        return [
-            rec
-            for rec in report.records
-            if rec.post_extension_giving_date and rec.post_extension_due_date
-        ]
+        ApproveReport's own EXTEND branch uses (`writes_loan_dates`: it has new
+        dates and is not a same-day row). A record either side of that
+        predicate never had its loan dates touched by approval, so undo must
+        leave it alone too.
+
+        One more kind of row: a same-day row (period 0) that an approval BEFORE the same-day
+        rule wrote anyway (the desktop could type 0, and its new dates were the loan's old due
+        date). Its loan sits at exactly those new dates, which differ from the row's own dates;
+        undo restores it, as it always did. A same-day row approved under the rule leaves the
+        loan at its own dates, so it never matches and stays skipped (S2)."""
+        applied = []
+        for rec in report.records:
+            if writes_loan_dates(rec) or _written_before_the_same_day_rule(uow, rec):
+                applied.append(rec)
+        return applied
 
     # -- restoration ----------------------------------------------------
 
@@ -200,7 +220,7 @@ class UndoApprovedReport:
         today = self._clock.today()
         date_updates = []
         status_updates = []
-        for rec in self._applied_extend_records(report):
+        for rec in self._applied_extend_records(uow, report):
             date_updates.append(
                 {
                     "reference_id": rec.reference_id,

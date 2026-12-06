@@ -1,22 +1,57 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
-
-from dateutil.relativedelta import relativedelta
 
 from loan_manager.application.dtos.report_dto import (
     ReportDTO,
     ReportRecordDTO,
     ReportRecordUpdateDTO,
 )
+from loan_manager.application.interfaces.clock import Clock
+from loan_manager.application.loan_dates import add_to_date
 from loan_manager.application.use_cases.reports.report_errors import (
     RecordNotFoundError,
+    ReportNotModifiableError,
     ReportNotPendingError,
 )
 from loan_manager.domain.services.interest_calculator import InterestCalculator
-from loan_manager.domain.value_objects.status import ExtensionPeriodUnit, ReportStatus
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportStatus,
+)
+
+# Period 0 is "Same day" (Q67): the payment arrived the day the report was made.
+SAME_DAY = 0
+
+# Q103 (clarifies Q71): after a change through the API, a report of one of these labels takes the
+# label of the units its rows hold. Delete and Paid-off (and the other kinds) keep theirs.
+RELABELLED_MODES = frozenset({CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH})
+
+
+def label_for_units(mode: CalculationMode, units) -> CalculationMode:
+    """The label a report takes after its rows change: all months = Monthly, all days = Daily,
+    mixed = Both (Q103). `units` are the units of EVERY row after the change, as strings or
+    `ExtensionPeriodUnit`s. A report of another kind keeps its label."""
+    if mode not in RELABELLED_MODES:
+        return mode
+    held = {ExtensionPeriodUnit(u) for u in units}
+    if held == {ExtensionPeriodUnit.MONTHS}:
+        return CalculationMode.MONTHLY
+    if held == {ExtensionPeriodUnit.DAYS}:
+        return CalculationMode.DAILY
+    return CalculationMode.BOTH if held else mode
+
+
+def modified_stamp(clock: Clock | None = None) -> datetime:
+    """When a report was modified: the container clock's day with the wall-clock time (the clock
+    has no `now`). With no clock, the wall clock."""
+    now = datetime.now()
+    if clock is None:
+        return now
+    return datetime.combine(clock.today(), now.time())
 
 
 def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
@@ -56,6 +91,9 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
                 borrower_group=rec.borrower_group,
                 due_period=rec.due_period,
                 row_version=rec.row_version,
+                original_period=rec.original_period,
+                original_unit=rec.original_unit,
+                original_tds=rec.original_tds,
             )
             for rec in r.records
         ],
@@ -66,6 +104,105 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
         turn_id=r.turn_id,
         conflict_ref_ids=sorted(conflict_ref_ids),
         row_version=r.row_version,
+        modified_by=r.modified_by,
+        modified_at=r.modified_at,
+        decided_by=r.decided_by,
+    )
+
+
+def recalculate_record(record_model, same_day_keeps_dates: bool = True) -> None:
+    """Work a report record's amounts and new dates out again from its own amount, rates,
+    period, unit and TDS flag (the one place the desktop's cell edit and the API's two edit
+    routes share).
+
+    Commission follows the commission rate whatever TDS says (Q77). A SAME-DAY row (period 0,
+    Q67, Q68, Q79) is a record only: it keeps the loan's amount, its interest, commission, TDS
+    and cheque are 0.00, and its new dates equal its old dates (so approval, which skips a
+    same-day row, leaves the loan alone).
+
+    `same_day_keeps_dates=False` is the desktop's cell edit (it does not pass the API's
+    `require_pending`): a typed 0 there still works its dates out as before (new giving date =
+    the old due date), so nothing the desktop shows changes in this lane. The desktop lane (W-D)
+    decides what its 0 looks like."""
+    unit = ExtensionPeriodUnit(record_model.extension_period_unit)
+    period = record_model.extension_period
+    interest_amount = InterestCalculator.calculate(
+        record_model.amount, record_model.interest_rate, period, unit
+    )
+    commission_amount = InterestCalculator.calculate(
+        record_model.amount, record_model.commission_rate, period, unit
+    )
+    tds_amount = (
+        InterestCalculator.calculate_tds(interest_amount)
+        if record_model.tds_flag
+        else Decimal("0.00")
+    )
+    record_model.interest_amount = interest_amount
+    record_model.commission_amount = commission_amount
+    record_model.tds_amount = tds_amount
+    record_model.chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
+
+    # Recalculate post-extension dates when period or unit changes
+    if record_model.due_date is not None:
+        if period == SAME_DAY and same_day_keeps_dates:
+            record_model.post_extension_giving_date = record_model.giving_date
+            record_model.post_extension_due_date = record_model.due_date
+            return
+        # `add_to_date` turns a sum that leaves the calendar into `DateOutOfRange` (a 422 in the
+        # API) instead of an OverflowError (N4). Worked out first: nothing is half written.
+        new_due = add_to_date(record_model.due_date, period, unit)
+        record_model.post_extension_giving_date = record_model.due_date
+        record_model.post_extension_due_date = new_due
+
+
+def remember_original(record_model, before: tuple) -> None:
+    """Keep what the row said before its FIRST change of period, unit or TDS (Q70). `before` is
+    `(period, unit, tds_flag)` as read before the edit. Set once, never again: a row that was
+    changed already keeps its first values."""
+    if record_model.original_period is not None:
+        return
+    after = (
+        record_model.extension_period,
+        record_model.extension_period_unit,
+        record_model.tds_flag,
+    )
+    if after != before:
+        record_model.original_period, record_model.original_unit, record_model.original_tds = before
+
+
+def record_model_to_dto(record_model) -> ReportRecordDTO:
+    return ReportRecordDTO(
+        id=record_model.id,
+        report_id=record_model.report_id,
+        reference_id=record_model.reference_id,
+        borrower_name=record_model.borrower_name,
+        depositor_name=record_model.depositor_name,
+        depositor_group=record_model.depositor_group,
+        amount=record_model.amount,
+        giving_date=record_model.giving_date,
+        due_date=record_model.due_date,
+        extension_period=record_model.extension_period,
+        extension_period_unit=ExtensionPeriodUnit(record_model.extension_period_unit),
+        interest_rate=record_model.interest_rate,
+        commission_rate=record_model.commission_rate,
+        tds_flag=record_model.tds_flag,
+        interest_amount=record_model.interest_amount,
+        commission_amount=record_model.commission_amount,
+        tds_amount=record_model.tds_amount,
+        chq_amount=record_model.chq_amount,
+        post_extension_giving_date=record_model.post_extension_giving_date,
+        post_extension_due_date=record_model.post_extension_due_date,
+        paidoff_date=record_model.paidoff_date,
+        borrower_group=record_model.borrower_group,
+        due_period=record_model.due_period,
+        row_version=record_model.row_version,
+        original_period=record_model.original_period,
+        original_unit=(
+            ExtensionPeriodUnit(record_model.original_unit)
+            if record_model.original_unit is not None
+            else None
+        ),
+        original_tds=record_model.original_tds,
     )
 
 
@@ -100,6 +237,23 @@ class GetPendingReports:
         return result
 
 
+def _changes_row(record_model, dto: ReportRecordUpdateDTO) -> bool:
+    """True when `dto` names a value that differs from what the row holds now."""
+    named = {
+        "extension_period": dto.extension_period,
+        "extension_period_unit": (
+            dto.extension_period_unit.value if dto.extension_period_unit is not None else None
+        ),
+        "interest_rate": dto.interest_rate,
+        "commission_rate": dto.commission_rate,
+        "tds_flag": dto.tds_flag,
+    }
+    return any(
+        value is not None and getattr(record_model, field) != value
+        for field, value in named.items()
+    )
+
+
 class UpdateReportRecord:
     def __init__(self, uow_factory: Callable) -> None:
         self._uow_factory = uow_factory
@@ -111,6 +265,8 @@ class UpdateReportRecord:
         dto: ReportRecordUpdateDTO,
         expected_version: int | None = None,
         require_pending: bool = False,
+        modified_by: str | None = None,
+        clock: Clock | None = None,
     ) -> ReportRecordDTO:
         """Edit one record of a PENDING report; the amounts and post-extension dates are
         recomputed and the report's `updated_at` moves.
@@ -126,9 +282,15 @@ class UpdateReportRecord:
         that check (`compare_and_swap`, in this transaction, before the record is written), so
         an approval or a rejection that commits after the check makes the edit fail with
         `StaleVersionError` and change nothing, instead of landing on a decided report. The
-        desktop never edits a decided report, so it leaves this off and keeps the plain bump."""
+        desktop never edits a decided report, so it leaves this off and keeps the plain bump.
+
+        With `require_pending` the edit is a Modify of the report, as `UpdateReportRecords` is
+        (S4, Q102, Q103): a Paid-off report is refused (`ReportNotModifiableError`), and the claim
+        also sets `modified_by` and `modified_at` (when the row really changes) and gives a
+        Monthly, Daily or Both report the label of the units its rows hold. The desktop branch
+        (no `require_pending`) does none of that."""
         from loan_manager.infrastructure.database.blind_index_sync import checked_update
-        from loan_manager.infrastructure.database.models import ReportModel
+        from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
         from loan_manager.infrastructure.database.versioning import compare_and_swap
 
         with self._uow_factory() as uow:
@@ -145,6 +307,8 @@ class UpdateReportRecord:
                 )
                 if parent is None or parent.status != ReportStatus.PENDING.value:
                     raise ReportNotPendingError
+                if parent.report_mode == CalculationMode.PAIDOFF.value:
+                    raise ReportNotModifiableError
                 parent_version = parent.row_version
 
             before = (
@@ -166,52 +330,37 @@ class UpdateReportRecord:
                     record_model.commission_rate = dto.commission_rate
                 if dto.tds_flag is not None:
                     record_model.tds_flag = dto.tds_flag
-
-                # Recalculate
-                unit = ExtensionPeriodUnit(record_model.extension_period_unit)
-                interest_amount = InterestCalculator.calculate(
-                    record_model.amount,
-                    record_model.interest_rate,
-                    record_model.extension_period,
-                    unit,
-                )
-                commission_amount = InterestCalculator.calculate(
-                    record_model.amount,
-                    record_model.commission_rate,
-                    record_model.extension_period,
-                    unit,
-                )
-                tds_amount = (
-                    InterestCalculator.calculate_tds(interest_amount)
-                    if record_model.tds_flag
-                    else Decimal("0.00")
-                )
-                record_model.interest_amount = interest_amount
-                record_model.commission_amount = commission_amount
-                record_model.tds_amount = tds_amount
-                record_model.chq_amount = InterestCalculator.calculate_chq(
-                    interest_amount, tds_amount
-                )
-
-                # Recalculate post-extension dates when period or unit changes
-                if record_model.due_date is not None:
-                    record_model.post_extension_giving_date = record_model.due_date
-                    if unit == ExtensionPeriodUnit.MONTHS:
-                        record_model.post_extension_due_date = (
-                            record_model.due_date
-                            + relativedelta(months=record_model.extension_period)
-                        )
-                    else:
-                        record_model.post_extension_due_date = (
-                            record_model.due_date
-                            + timedelta(days=record_model.extension_period)
-                        )
+                recalculate_record(record_model, same_day_keeps_dates=require_pending)
+                remember_original(record_model, (before[0], before[1], before[4]))
 
             if parent is not None:
                 # The claim (W-A review of afdda98): the parent has to be the report this edit
                 # saw as Pending. It also raises the parent's version, as the bump below does.
+                changes_row = _changes_row(record_model, dto)
+                other_units = [
+                    unit
+                    for (unit,) in uow.session.query(ReportRecordModel.extension_period_unit)
+                    .filter(
+                        ReportRecordModel.report_id == report_id,
+                        ReportRecordModel.id != record_id,
+                    )
+                    .all()
+                ]
+                unit_after = (
+                    dto.extension_period_unit.value
+                    if dto.extension_period_unit is not None
+                    else record_model.extension_period_unit
+                )
+                stamp = modified_stamp(clock)
+
                 def claim() -> None:
                     parent.updated_at = datetime.now()
+                    if changes_row:
+                        parent.modified_by = modified_by
+                        parent.modified_at = stamp
+                        parent.report_mode = label_for_units(
+                            CalculationMode(parent.report_mode), [*other_units, unit_after]
+                        ).value
 
                 compare_and_swap(uow.session, parent, parent_version, claim)
 
@@ -258,29 +407,4 @@ class UpdateReportRecord:
 
             uow.commit()
 
-            return ReportRecordDTO(
-                id=record_model.id,
-                report_id=record_model.report_id,
-                reference_id=record_model.reference_id,
-                borrower_name=record_model.borrower_name,
-                depositor_name=record_model.depositor_name,
-                depositor_group=record_model.depositor_group,
-                amount=record_model.amount,
-                giving_date=record_model.giving_date,
-                due_date=record_model.due_date,
-                extension_period=record_model.extension_period,
-                extension_period_unit=ExtensionPeriodUnit(record_model.extension_period_unit),
-                interest_rate=record_model.interest_rate,
-                commission_rate=record_model.commission_rate,
-                tds_flag=record_model.tds_flag,
-                interest_amount=record_model.interest_amount,
-                commission_amount=record_model.commission_amount,
-                tds_amount=record_model.tds_amount,
-                chq_amount=record_model.chq_amount,
-                post_extension_giving_date=record_model.post_extension_giving_date,
-                post_extension_due_date=record_model.post_extension_due_date,
-                paidoff_date=record_model.paidoff_date,
-                borrower_group=record_model.borrower_group,
-                due_period=record_model.due_period,
-                row_version=record_model.row_version,
-            )
+            return record_model_to_dto(record_model)

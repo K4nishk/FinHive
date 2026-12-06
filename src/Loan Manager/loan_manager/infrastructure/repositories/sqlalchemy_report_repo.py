@@ -51,6 +51,11 @@ def report_model_to_entity(model: ReportModel) -> Report:
             borrower_group=r.borrower_group,
             due_period=r.due_period,
             row_version=r.row_version,
+            original_period=r.original_period,
+            original_unit=(
+                ExtensionPeriodUnit(r.original_unit) if r.original_unit is not None else None
+            ),
+            original_tds=r.original_tds,
         )
         for r in model.records
     ]
@@ -67,6 +72,9 @@ def report_model_to_entity(model: ReportModel) -> Report:
         user_request=model.user_request,
         turn_id=model.turn_id,
         row_version=model.row_version,
+        modified_by=model.modified_by,
+        modified_at=model.modified_at,
+        decided_by=model.decided_by,
     )
 
 

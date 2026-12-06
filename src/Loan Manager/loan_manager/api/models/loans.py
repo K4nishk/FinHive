@@ -192,34 +192,17 @@ class BulkDeleteRequest(_WriteBody):
 
 
 class ExtendRequest(_WriteBody):
-    """`POST /api/loans/extend`. One reference id: the loan is extended at once (needs
-    `If-Match`; the rates are not used; a loan with no due date needs `new_due_date`, any other
-    must not send one). Several ids: a report goes to the approval queue (202); `interest_rate`
-    is required, and each loan needs a due date."""
+    """`POST /api/loans/extend`. One loan or several, the same way (Q74): nothing is extended
+    yet, a report goes to the approval queue (202) with each loan's interest, commission, TDS and
+    cheque amount worked out, and the owner approves it. `interest_rate` is required, and each
+    loan needs a due date (a loan with none cannot be extended in a report)."""
 
     reference_ids: list[ReferenceIdText] = Field(min_length=1, max_length=BULK_LIMIT)
     extension_period: Annotated[StrictInt, Field(ge=1, le=3650)]
     extension_period_unit: ExtensionPeriodUnit = ExtensionPeriodUnit.MONTHS
-    new_due_date: LoanDate | None = None
-    interest_rate: RatePercent | None = Field(default=None, validate_default=True)
+    interest_rate: RatePercent
     commission_rate: RatePercent = Decimal("0")
     tds_flag: bool = False
-
-    @field_validator("new_due_date")
-    @classmethod
-    def _new_due_date_is_for_one_loan(cls, value: date | None, info: ValidationInfo) -> date | None:
-        if value is not None and len(info.data.get("reference_ids") or ()) > 1:
-            raise ValueError("new_due_date is for a single loan")
-        return value
-
-    @field_validator("interest_rate")
-    @classmethod
-    def _several_loans_need_a_rate(
-        cls, value: Decimal | None, info: ValidationInfo
-    ) -> Decimal | None:
-        if value is None and len(info.data.get("reference_ids") or ()) > 1:
-            raise ValueError("interest_rate is required for several loans")
-        return value
 
     @field_validator("reference_ids")
     @classmethod

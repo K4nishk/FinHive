@@ -47,7 +47,7 @@ from loan_manager.api.models.reports import (
     approval_summary,
     to_api_status,
 )
-from loan_manager.api.routers.reports import ReportIdPath, fetch_report_page
+from loan_manager.api.routers.reports import ReportIdPath, fetch_report_page, role_lookup
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
@@ -102,7 +102,7 @@ def read_approval(
     if report is None:
         raise HTTPException(status_code=404)
     response.headers["ETag"] = etag_for(report.row_version)  # the If-Match of an action
-    return approval_response(report)
+    return approval_response(report, role_lookup(container))
 
 
 # ---- the owner's actions ---------------------------------------------------------------
@@ -122,6 +122,7 @@ def _expect(
     version: int,
     *,
     pending: bool,
+    decided_by: str,
     holders: dict[str, set[str]] | None = None,
 ) -> Callable[[Any], None]:
     """A check for the start of the use case's own transaction: the report exists (404), is at
@@ -131,6 +132,9 @@ def _expect(
     after this read loses: two approvals of one report cannot both go on, and an edit that lands
     after the owner's read is refused, not approved over. The claim is part of the use case's
     transaction; if the action is refused or fails, it is rolled back with the rest.
+
+    The claim also records who decided (`decided_by`, W-A N5, a user id): it is written in the
+    same transaction as the action, so an action that is refused or fails leaves it as it was.
 
     `holders`, when given, is filled here with the OTHER pending reports that hold each of this
     report's reference ids (see `_pending_holders`), read in the same transaction as the claim."""
@@ -149,6 +153,7 @@ def _expect(
 
         def claim() -> None:
             model.updated_at = datetime.now()
+            model.decided_by = decided_by
 
         compare_and_swap(uow.session, model, version, claim)
         if holders is not None:
@@ -274,7 +279,12 @@ def approve(
     force = body.force if body is not None else False
     holders: dict[str, set[str]] = {}
     use_case = ApproveReport(
-        _guarded(container, _expect(report_id, version, pending=True, holders=holders)),
+        _guarded(
+            container,
+            _expect(
+                report_id, version, pending=True, decided_by=principal.user_id, holders=holders
+            ),
+        ),
         container.recovery_service,
         container.backup_service,
         container.event_bus,
@@ -322,7 +332,10 @@ def reject(
     (R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word
     `Declined`; the API says `rejected` (Q3)."""
     use_case = DeclineReport(
-        _guarded(container, _expect(report_id, version, pending=True)), container.event_bus
+        _guarded(
+            container, _expect(report_id, version, pending=True, decided_by=principal.user_id)
+        ),
+        container.event_bus,
     )
     try:
         use_case.execute(report_id)
@@ -350,7 +363,9 @@ def revert(
     be undone (not approved, paid off, a kind that has no undo, or a loan changed since) is a
     409 whose `code` is the reason."""
     use_case = UndoApprovedReport(
-        _guarded(container, _expect(report_id, version, pending=False)),
+        _guarded(
+            container, _expect(report_id, version, pending=False, decided_by=principal.user_id)
+        ),
         container.event_bus,
         clock=container.clock,
     )

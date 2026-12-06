@@ -58,6 +58,7 @@ R0006 = "0006_agent_turn_feedback_note"
 R0007 = "0007_drop_ledger_spend_table"
 R0008 = "0008_user_preferences"
 R0009 = "0009_who_asked_modified_decided"
+R0010 = "0010_report_record_originals"
 
 VERSIONED = ("loans", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
@@ -65,7 +66,7 @@ VERSIONED = ("loans", "reports", "report_records")
 NEW_COLUMNS = {
     "loans": {"row_version"},
     "reports": {"row_version", "modified_by", "modified_at", "decided_by"},
-    "report_records": {"row_version"},
+    "report_records": {"row_version", "original_period", "original_unit", "original_tds"},
     "agent_turns": {"feedback_note_ct", "asked_by"},
 }
 OLD_MODELS = (
@@ -143,13 +144,15 @@ def _seed_report_and_turn(factory) -> None:
 
 
 def _strip_wave3(path: Path) -> None:
-    """Make the file look like a ledger from before wave 3 (and so before 0009 as well)."""
+    """Make the file look like a ledger from before wave 3 (and so before 0009 and 0010 as well)."""
     with sqlite3.connect(path) as raw:
         # SQLite will not drop a column that an index uses
         raw.execute("DROP INDEX ix_agent_turns_asked_by_created_at")
         raw.execute("ALTER TABLE agent_turns DROP COLUMN asked_by")
         for column in ("modified_by", "modified_at", "decided_by"):
             raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
+        for column in ("original_period", "original_unit", "original_tds"):  # 0010 (W-M)
+            raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
         for table in VERSIONED:
             raw.execute(f"ALTER TABLE {table} DROP COLUMN row_version")
         raw.execute("ALTER TABLE agent_turns DROP COLUMN feedback_note_ct")
@@ -252,9 +255,9 @@ def test_there_is_one_alembic_head_and_it_is_the_wave_4_migration():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0009]
+    assert script.get_heads() == [R0010]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:6] == [R0009, R0008, R0007, R0006, R0005, R0004]
+    assert chain[:7] == [R0010, R0009, R0008, R0007, R0006, R0005, R0004]
 
 
 # --- 0005: row_version -------------------------------------------------------------------
