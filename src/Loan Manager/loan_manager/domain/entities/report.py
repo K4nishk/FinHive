@@ -44,6 +44,10 @@ class ReportRecord:
     due_period: Optional[int] = None
     # Q43 / KCH-121: the record's own version (appended with a default, like the two above).
     row_version: int = 1
+    # Alembic 0010 (W-M): the row before its first change of period, unit or TDS (Q70).
+    original_period: Optional[int] = None
+    original_unit: Optional[ExtensionPeriodUnit] = None
+    original_tds: Optional[bool] = None
 
 
 @dataclass
@@ -64,6 +68,10 @@ class Report:
     turn_id: Optional[str] = None
     # Q43 / KCH-121: the report's version; the approval actions of wave 3b take it.
     row_version: int = 1
+    # Alembic 0009 (W4-0), filled by W-M: user ids, never a name or an email.
+    modified_by: Optional[str] = None
+    modified_at: Optional[datetime] = None
+    decided_by: Optional[str] = None
 
     def report_id_str(self) -> str:
         return str(self.report_id)

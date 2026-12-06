@@ -384,6 +384,10 @@ def world(tmp_path_factory):
         # report record, this one included.
         "borrower_group": None,
         "due_period": None,
+        # Alembic 0010 (W-M): what the row said before its first change; this one never changed.
+        "original_period": None,
+        "original_unit": None,
+        "original_tds": None,
     }
 
     # Same trap, same fix, for loan A/B: `world["loan_a"]`/`world["loan_b"]`

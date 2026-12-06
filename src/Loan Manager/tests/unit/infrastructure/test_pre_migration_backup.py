@@ -46,7 +46,7 @@ def test_a_pending_upgrade_makes_exactly_one_backup_named_for_its_revisions(ledg
     container.upgrade_ledger()
 
     (copy,) = _backups()
-    assert copy.name.startswith("pre-migration-0004-to-0009-") and copy.suffix == ".db"
+    assert copy.name.startswith("pre-migration-0004-to-0010-") and copy.suffix == ".db"
     engine = create_sqlite_engine(copy)
     try:
         backup = SimpleLedger(engine, sessionmaker(bind=engine, expire_on_commit=False), copy)

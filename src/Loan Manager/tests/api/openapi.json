@@ -1103,27 +1103,9 @@
           "loans"
         ],
         "summary": "Extend Loans",
-        "description": "Extend loans (R4.4, D-C). One id: applied at once, with `If-Match` (200). Several ids:\na report goes to the approval queue (202), the one the agent's batch extend writes.",
+        "description": "Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),\nthe one the agent's batch extend writes. Nothing is extended until the owner approves.",
         "operationId": "extend_loans_api_loans_extend_post",
         "parameters": [
-          {
-            "name": "if-match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Required for ONE loan: its version, as `\"v<n>\"`",
-              "title": "If-Match"
-            },
-            "description": "Required for ONE loan: its version, as `\"v<n>\"`"
-          },
           {
             "name": "authorization",
             "in": "header",
@@ -1152,21 +1134,21 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "One loan, extended at once; `ETag` is its new version",
+          "202": {
+            "description": "Waiting for the owner's approval; `Location` is the approval's URL",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LoanDetail"
+                  "$ref": "#/components/schemas/PendingApproval"
                 }
               }
             },
             "headers": {
-              "ETag": {
+              "Location": {
+                "description": "The approval: /api/approvals/{report_id}",
                 "schema": {
                   "type": "string"
-                },
-                "description": "`\"v<n>\"`"
+                }
               }
             }
           },
@@ -1200,46 +1182,18 @@
               }
             }
           },
-          "409": {
-            "description": "The loan changed since it was read, or is archived",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "428": {
-            "description": "If-Match is missing or not a version tag",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "Waiting for the owner's approval; `Location` is the approval's URL",
-            "headers": {
-              "Location": {
-                "description": "The approval: /api/approvals/{report_id}",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PendingApproval"
-                }
-              }
-            }
-          },
           "404": {
             "description": "No loan with this reference id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The loan changed since it was read, or is archived",
             "content": {
               "application/json": {
                 "schema": {
@@ -2529,6 +2483,151 @@
             }
           }
         }
+      },
+      "put": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Save Report Records",
+        "description": "Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).\n`If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,\ncheque and new dates are worked out again; the rates never change here (Q78). Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
+        "operationId": "save_report_records_api_reports__report_id__records_put",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordsSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The report with its records, as `GET /api/approvals/{id}` gives it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The report's new version as `\"v<n>\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). `not_pending`: it was decided already. `mode_not_modifiable`: it is a Create, Update, Delete, Replace or Paid-off report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalProblem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/reports/{report_id}/records/{record_id}": {
@@ -2537,7 +2636,7 @@
           "reports"
         ],
         "summary": "Update Report Record",
-        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit.",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
         "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
         "parameters": [
           {
@@ -2619,7 +2718,7 @@
             }
           },
           "422": {
-            "description": "Validation failed",
+            "description": "The body is not valid, or a date leaves the calendar",
             "content": {
               "application/json": {
                 "schema": {
@@ -2649,11 +2748,11 @@
             }
           },
           "409": {
-            "description": "The record changed since it was read; `current_version` says to what",
+            "description": "`edit_conflict`, `not_pending`, or `mode_not_modifiable` (a Paid-off report cannot be modified, Q102)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "$ref": "#/components/schemas/ApprovalProblem"
                 }
               }
             }
@@ -3823,6 +3922,38 @@
             },
             "type": "array",
             "title": "Records"
+          },
+          "modified_by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
+          "decided_by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3837,7 +3968,8 @@
           "row_version",
           "records"
         ],
-        "title": "ApprovalResponse"
+        "title": "ApprovalResponse",
+        "description": "A report with its records. `modified_by_role` and `decided_by_role` are the role the person\nholds TODAY (from the memberships), not the role they had when they acted; they are null when\nthe person has no active membership any more."
       },
       "ApprovalSummary": {
         "properties": {
@@ -4345,18 +4477,6 @@
             "$ref": "#/components/schemas/ExtensionPeriodUnit",
             "default": "months"
           },
-          "new_due_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "New Due Date"
-          },
           "interest_rate": {
             "anyOf": [
               {
@@ -4366,9 +4486,6 @@
               },
               {
                 "type": "string"
-              },
-              {
-                "type": "null"
               }
             ],
             "title": "Interest Rate"
@@ -4397,10 +4514,11 @@
         "type": "object",
         "required": [
           "reference_ids",
-          "extension_period"
+          "extension_period",
+          "interest_rate"
         ],
         "title": "ExtendRequest",
-        "description": "`POST /api/loans/extend`. One reference id: the loan is extended at once (needs\n`If-Match`; the rates are not used; a loan with no due date needs `new_due_date`, any other\nmust not send one). Several ids: a report goes to the approval queue (202); `interest_rate`\nis required, and each loan needs a due date."
+        "description": "`POST /api/loans/extend`. One loan or several, the same way (Q74): nothing is extended\nyet, a report goes to the approval queue (202) with each loan's interest, commission, TDS and\ncheque amount worked out, and the owner approves it. `interest_rate` is required, and each\nloan needs a due date (a loan with none cannot be extended in a report)."
       },
       "ExtensionPeriodUnit": {
         "type": "string",
@@ -6000,7 +6118,7 @@
               {
                 "type": "integer",
                 "maximum": 999.0,
-                "minimum": 1.0
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -6066,6 +6184,59 @@
         "type": "object",
         "title": "RecordPatch",
         "description": "The fields of one report record an owner or bookkeeper may change in line (R5.7). The\namounts and the post-extension dates are worked out again."
+      },
+      "RecordSaveRow": {
+        "properties": {
+          "record_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Record Id"
+          },
+          "extension_period": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
+            "title": "Extension Period"
+          },
+          "extension_period_unit": {
+            "$ref": "#/components/schemas/ExtensionPeriodUnit"
+          },
+          "tds_flag": {
+            "type": "boolean",
+            "title": "Tds Flag"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "record_id",
+          "extension_period",
+          "extension_period_unit",
+          "tds_flag"
+        ],
+        "title": "RecordSaveRow",
+        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save. Period is 0 to 999 when it changes; a row may be sent back with the period it\nalready has. Interest % and Commission % are not accepted (Q78): a body that names either is a\n422, like any other field the route does not declare. Strict types, so `\"yes\"` and `1` do\nnot tick TDS and `3.0` is not a period."
+      },
+      "RecordsSave": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RecordSaveRow"
+            },
+            "type": "array",
+            "maxItems": 2000,
+            "minItems": 1,
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "RecordsSave",
+        "description": "`PUT /api/reports/{report_id}/records`: the rows of a pending report to change, saved\ntogether, all or none (Q69). A row may be sent once."
       },
       "RefreshRequest": {
         "properties": {
@@ -6317,6 +6488,38 @@
             "type": "integer",
             "title": "Row Version",
             "default": 1
+          },
+          "original_period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Period"
+          },
+          "original_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtensionPeriodUnit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "original_tds": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Tds"
           }
         },
         "type": "object",

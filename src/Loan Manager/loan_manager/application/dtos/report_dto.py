@@ -37,6 +37,10 @@ class ReportRecordDTO(BaseModel):
     due_period: Optional[int] = None
     # Q43 / KCH-121: the record's version, for the API's `row_version` and its ETag.
     row_version: int = 1
+    # Alembic 0010 (W-M, Q70): what the row said before its first change of period, unit or TDS.
+    original_period: Optional[int] = None
+    original_unit: Optional[ExtensionPeriodUnit] = None
+    original_tds: Optional[bool] = None
 
     model_config = {"from_attributes": True}
 
@@ -65,6 +69,10 @@ class ReportDTO(BaseModel):
     conflict_ref_ids: list[str] = []
     # Q43 / KCH-121: the report's own version (the approval actions of wave 3b take it).
     row_version: int = 1
+    # Alembic 0009 (W4-0), filled by W-M (Q70): user ids only, never a name or an email.
+    modified_by: Optional[str] = None
+    modified_at: Optional[datetime] = None
+    decided_by: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
