@@ -38,15 +38,6 @@ export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
 import type { APIRequestContext, Page as PageType } from "@playwright/test";
 import { expect } from "@playwright/test";
 
-export interface LoanRow {
-  reference_id: string;
-  borrower_name: string;
-  borrower_group: string | null;
-  status: string;
-  due_date: string | null;
-  row_version: number;
-}
-
 export async function tokenFor(request: APIRequestContext, role: RoleName): Promise<{ Authorization: string }> {
   const { email, password } = credentialsOf(role);
   const answer = await request.post("/api/auth/token", { data: { email, password } });
@@ -54,23 +45,24 @@ export async function tokenFor(request: APIRequestContext, role: RoleName): Prom
   return { Authorization: `Bearer ${((await answer.json()) as { access_token: string }).access_token}` };
 }
 
-/** Active loans with a due date, in the ledger's order. The first ten are the smokes' (the grid edit), so they are skipped. */
-export async function usableLoans(request: APIRequestContext, headers: { Authorization: string }): Promise<LoanRow[]> {
-  const list = (await (await request.get("/api/loans?limit=500", { headers })).json()) as { items: LoanRow[] };
-  return list.items.filter((l) => l.status !== "Paidoff" && l.due_date).slice(10);
-}
-
 /**
- * Makes a pending report of `count` loans taken from `offset` in the usable list, as the bookkeeper.
- * Every spec passes its own offset, so no two reports share a loan (an approval would then be a 409).
+ * Loans of the demo ledger (`infrastructure/seed/demo_fixture.py`), by reference id. Each spec has
+ * its own pair, so no two reports share a loan (an approval would then be a 409) and no spec depends
+ * on another (lane rule 21). The first row of the grid is the smokes'; none of these pairs touches it.
  */
+export const LOANS = {
+  approve: { group: "bg7", refs: ["2026_03_001", "2026_03_002"] }, // the UI makes this report
+  viewer: { refs: ["2026_01_002", "2026_02_003"] },
+  print: { refs: ["2026_02_005", "2026_02_006"] },
+  pdf: { refs: ["2026_03_003", "2026_03_004"] },
+} as const;
+
+/** Makes a pending Monthly report of the given loans, as the bookkeeper, through the API. */
 export async function createReport(
   request: APIRequestContext,
-  offset: number,
-  count = 2,
-): Promise<{ id: string; refs: string[] }> {
+  refs: readonly string[],
+): Promise<{ id: string; refs: readonly string[] }> {
   const headers = await tokenFor(request, "bookkeeper");
-  const refs = (await usableLoans(request, headers)).slice(offset, offset + count).map((l) => l.reference_id);
   const made = await request.post("/api/reports", {
     headers,
     data: {

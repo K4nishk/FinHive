@@ -1,28 +1,22 @@
 import { expect, test } from "@playwright/test";
-import { createReport, openApproval, openScreen, signInAs, tokenFor, usableLoans, watchCsp } from "./support";
+import { createReport, LOANS, openApproval, openScreen, signInAs, tokenFor, watchCsp } from "./support";
 
 // Q97, lane 4b-2: Modify and save, approve, the viewer's read-only view, and the print view. Every
-// spec makes its OWN report through the API first, from its own loans (an offset of its own in the
-// list), so no spec depends on another (lane rule 21). Each also fails on any CSP violation.
+// spec makes its OWN report (the first through the screens, the others through the API) from a pair
+// of loans of its own (LOANS in support.ts), so no spec depends on another (lane rule 21). Each also
+// fails on any CSP violation.
 
 test("the bookkeeper sends a report, modifies one row and saves; the owner approves it", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const headers = await tokenFor(request, "bookkeeper");
-  const loans = (await usableLoans(request, headers)).slice(40); // this spec's loans: from 40 on
-  const group = loans.find(
-    (l) => l.borrower_group && loans.filter((x) => x.borrower_group === l.borrower_group).length >= 2,
-  )!;
-  const [first, second] = loans.filter((l) => l.borrower_group === group.borrower_group);
+  const [first, second] = LOANS.approve.refs;
 
-  // The bookkeeper picks a borrower group, keeps two loans, and sends the report.
+  // The bookkeeper picks the borrower group: exactly these two loans come back, and both are sent.
   await signInAs(page, "bookkeeper");
   await openScreen(page, "Reports");
-  await page.getByLabel("Borrower group").fill(group.borrower_group!);
-  await expect(page.getByLabel(`Include ${first!.reference_id}`)).toBeVisible();
-  for (const box of await page.getByRole("checkbox", { name: /^Include / }).all()) {
-    const name = (await box.getAttribute("aria-label")) ?? "";
-    if (![first, second].some((l) => name === `Include ${l!.reference_id}`)) await box.uncheck();
-  }
+  await page.getByLabel("Borrower group").fill(LOANS.approve.group);
+  await expect(page.getByLabel(`Include ${first}`)).toBeVisible();
+  await expect(page.getByLabel(`Include ${second}`)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /^Include / })).toHaveCount(2);
   const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/reports"));
   await page.getByRole("button", { name: /Send for approval/ }).click();
   expect((await created).status()).toBe(201);
@@ -32,9 +26,9 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   // Modify one row: 10 days. Its new figures come from the server before anything is saved.
   await openApproval(page, id);
   await page.getByRole("button", { name: /Modify/ }).click();
-  await page.getByLabel(`Period for ${first!.reference_id}`).fill("10");
-  await page.getByLabel(`Unit for ${first!.reference_id}`).selectOption("days");
-  await expect(page.locator(`tr[data-record="${first!.reference_id}"]`)).not.toContainText("…");
+  await page.getByLabel(`Period for ${first}`).fill("10");
+  await page.getByLabel(`Unit for ${first}`).selectOption("days");
+  await expect(page.locator(`tr[data-record="${first}"]`)).not.toContainText("…");
   await expect(page.getByRole("button", { name: /Approve/ })).toBeDisabled(); // Q81: an unsaved change
   const saved = page.waitForResponse(
     (r) => r.request().method() === "PUT" && r.url().includes(`/api/reports/${id}/records`),
@@ -43,7 +37,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   expect((await saved).status()).toBe(200);
   await expect(page.getByTestId("modified-by")).toHaveText(/^Modified by bookkeeper, \d{2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
   await expect(page.getByLabel("Report mode")).toHaveText("Both"); // months and days together (Q103)
-  await expect(page.locator(`tr[data-record="${first!.reference_id}"]`)).toContainText("3 months → 10 days");
+  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3 months → 10 days");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0); // the bookkeeper cannot decide
   await page.getByRole("button", { name: "Sign out" }).click();
 
@@ -69,7 +63,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
 
 test("the viewer sees the report and no control", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id } = await createReport(request, 20);
+  const { id } = await createReport(request, LOANS.viewer.refs);
   await signInAs(page, "viewer");
   await openApproval(page, id);
   await expect(page.locator("tr[data-record]").first()).toBeVisible();
@@ -84,7 +78,7 @@ test("the viewer sees the report and no control", async ({ page, request }) => {
 
 test("the print view: A4 landscape page, the header and the rows, and no CSP violation", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, 30);
+  const { id, refs } = await createReport(request, LOANS.print.refs);
   await signInAs(page, "owner");
   await openApproval(page, id);
   await page.getByRole("button", { name: /^Print/ }).click();
@@ -116,7 +110,7 @@ test("the print view's page size is A4 landscape, in the PDF Chromium makes from
   browserName,
 }) => {
   test.skip(browserName !== "chromium", "page.pdf() is Chromium only; WebKit's print is checked by hand (INSIGHTS)");
-  const { id } = await createReport(request, 36);
+  const { id } = await createReport(request, LOANS.pdf.refs);
   await signInAs(page, "owner");
   await page.goto(`/reports/${id}/print`);
   await expect(page.getByRole("article", { name: "Loan interest report" })).toBeVisible();
