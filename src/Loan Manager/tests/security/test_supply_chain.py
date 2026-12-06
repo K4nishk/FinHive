@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml  # PyYAML comes with langchain-core, which requirements.txt pins
 from loan_manager.application.agent.tool_registry import TOOL_SPECS, tool_schemas
 from loan_manager.infrastructure.llm.settings import default_routes
 
@@ -530,6 +531,230 @@ def test_the_import_check_fails_when_a_requirement_line_is_deleted():
             declared_distributions(kept, pyproject), packages_distributions()
         )
         assert module in missing, f"deleting {gone} should leave '{module}' undeclared"
+
+
+# --- known vulnerabilities and automatic updates (OWASP Top 10:2025 A03; wave 4b, lane W-SEC) ----
+#
+# CI scans for known vulnerabilities (`npm audit`, `pip-audit`) and Dependabot opens the update
+# pull requests. Both are files in the repository, and these tests fail the day one is removed.
+
+REPO_ROOT = SRC_DIR.parents[1]
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
+PIP_AUDIT_PIN = re.compile(r"pip install\s+\"?pip-audit==\d+(\.\d+)+\"?")
+MIN_IGNORE_REASON = 20  # characters of the comment above an ignore
+
+
+def _runs(workflow: dict, job: str) -> list[str]:
+    return [str(step.get("run", "")) for step in workflow["jobs"][job]["steps"]]
+
+
+def unreasoned_ignores(run: str) -> list[str]:
+    """Lines of a `run` block that ignore a vulnerability without a written reason: an ignore
+    is allowed only with a comment on the line above it."""
+    lines = run.splitlines()
+    bad = []
+    for i, line in enumerate(lines):
+        if "--ignore-vuln" in line or "--ignore " in line:
+            above = lines[i - 1].strip() if i else ""
+            if not (above.startswith("#") and len(above.lstrip("# ")) >= MIN_IGNORE_REASON):
+                bad.append(line.strip())
+    return bad
+
+
+def ci_audit_problems(workflow: dict) -> list[str]:
+    problems = []
+    fast = _runs(workflow, "fast-gates")
+    pip_lines = [ln.strip() for run in fast for ln in run.splitlines() if "pip-audit" in ln]
+    if not any(PIP_AUDIT_PIN.search(ln) for ln in pip_lines):
+        problems.append("fast-gates: pip-audit is not installed at a pinned version (==)")
+    commands = [ln for ln in pip_lines if ln.startswith("pip-audit")]
+    if not any("-r" not in ln.split() for ln in commands):
+        problems.append("fast-gates: no pip-audit of the installed dependencies (pyproject)")
+    if not any("-r" in ln.split() and "src/Loan Manager/requirements.txt" in ln for ln in commands):
+        problems.append("fast-gates: no pip-audit of src/Loan Manager/requirements.txt")
+    for run in fast:
+        problems += [
+            f"fast-gates: an ignore with no written reason: {x}" for x in unreasoned_ignores(run)
+        ]
+    web = [run.strip() for run in _runs(workflow, "web")]
+    audit = "npm audit --audit-level=high"
+    if audit not in web:
+        problems.append(f"web: no step runs `{audit}`")
+    elif "npm ci" in web and web.index(audit) < web.index("npm ci"):
+        problems.append("web: `npm audit` runs before `npm ci`")
+    for run in web:
+        problems += [f"web: an ignore with no written reason: {x}" for x in unreasoned_ignores(run)]
+    return problems
+
+
+def _ci() -> dict:
+    return yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_ci_scans_the_npm_and_python_dependencies_for_known_vulnerabilities():
+    assert ci_audit_problems(_ci()) == []
+
+
+def test_the_ci_audit_check_fails_when_a_step_is_removed_or_loosened():
+    def without(job: str, needle: str) -> dict:
+        workflow = _ci()
+        steps = workflow["jobs"][job]["steps"]
+        kept = [s for s in steps if needle not in str(s.get("run", ""))]
+        assert len(kept) == len(steps) - 1, needle
+        workflow["jobs"][job]["steps"] = kept
+        return workflow
+
+    assert ci_audit_problems(without("web", "npm audit")) == [
+        "web: no step runs `npm audit --audit-level=high`"
+    ]
+    assert ci_audit_problems(without("fast-gates", "pip-audit")) == [
+        "fast-gates: pip-audit is not installed at a pinned version (==)",
+        "fast-gates: no pip-audit of the installed dependencies (pyproject)",
+        "fast-gates: no pip-audit of src/Loan Manager/requirements.txt",
+    ]
+    loose = _ci()
+    for step in loose["jobs"]["web"]["steps"]:
+        if "npm audit" in str(step.get("run", "")):
+            step["run"] = "npm audit --audit-level=critical"
+    assert ci_audit_problems(loose) == ["web: no step runs `npm audit --audit-level=high`"]
+    unpinned_pip = _ci()
+    for step in unpinned_pip["jobs"]["fast-gates"]["steps"]:
+        step["run"] = str(step.get("run", "")).replace("pip-audit==", "pip-audit>=")
+    assert any("not installed at a pinned version" in p for p in ci_audit_problems(unpinned_pip))
+
+
+def test_an_ignored_vulnerability_needs_a_written_reason_above_it():
+    assert unreasoned_ignores("pip-audit --ignore-vuln PYSEC-1") == [
+        "pip-audit --ignore-vuln PYSEC-1"
+    ]
+    assert unreasoned_ignores("# todo\npip-audit --ignore-vuln PYSEC-1") != []
+    reasoned = "# not reachable: we never call the vulnerable parser\npip-audit --ignore-vuln X-1"
+    assert unreasoned_ignores(reasoned) == []
+    assert unreasoned_ignores("pip-audit -r requirements.txt") == []
+
+
+EXPECTED_UPDATES = {  # ecosystem -> the folders Dependabot must watch
+    "npm": {"/web"},
+    "pip": {"/", "/src/Loan Manager"},
+    "github-actions": {"/"},
+}
+
+
+def dependabot_problems(config: dict) -> list[str]:
+    """Everything wrong with a parsed `.github/dependabot.yml`: the three ecosystems and four
+    folders, weekly, target branch development, at most 5 open pull requests per ecosystem, and
+    one group holding the minor and patch updates."""
+    problems = []
+    if config.get("version") != 2:
+        problems.append("version is not 2")
+    seen: dict[str, set[str]] = {}
+    for entry in config.get("updates", []):
+        eco = entry.get("package-ecosystem", "?")
+        folders = set(entry.get("directories", [])) | (
+            {entry["directory"]} if "directory" in entry else set()
+        )
+        seen.setdefault(eco, set()).update(folders)
+        if entry.get("schedule", {}).get("interval") != "weekly":
+            problems.append(f"{eco}: the schedule is not weekly")
+        if entry.get("target-branch") != "development":
+            problems.append(f"{eco}: the target branch is not development")
+        limit = entry.get("open-pull-requests-limit")
+        if not isinstance(limit, int) or not 1 <= limit <= 5:
+            problems.append(f"{eco}: open-pull-requests-limit is not 5 or fewer")
+        grouped = [
+            g_
+            for g_ in (entry.get("groups") or {}).values()
+            if {"minor", "patch"} <= set(g_.get("update-types", []))
+            and "major" not in g_.get("update-types", [])
+        ]
+        if not grouped:
+            problems.append(f"{eco}: no group holds the minor and patch updates")
+    for eco, folders in EXPECTED_UPDATES.items():
+        if eco not in seen:
+            problems.append(f"{eco}: not covered")
+            continue
+        for folder in sorted(folders - seen[eco]):
+            problems.append(f"{eco}: the folder {folder} is not covered")
+    for eco in sorted(set(seen) - set(EXPECTED_UPDATES)):
+        problems.append(f"{eco}: an ecosystem this check does not know")
+    return problems
+
+
+def _dependabot() -> dict:
+    return yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
+
+
+def test_dependabot_covers_npm_pip_and_github_actions_in_the_four_folders():
+    config = _dependabot()
+    assert dependabot_problems(config) == []
+    folders = {
+        (e["package-ecosystem"], d)
+        for e in config["updates"]
+        for d in {*e.get("directories", []), *([e["directory"]] if "directory" in e else [])}
+    }
+    assert folders == {
+        ("npm", "/web"),
+        ("pip", "/"),
+        ("pip", "/src/Loan Manager"),
+        ("github-actions", "/"),
+    }
+
+
+def test_the_dependabot_check_fails_when_an_entry_or_a_setting_goes():
+    def mutated(change) -> list[str]:
+        config = _dependabot()
+        change(config)
+        return dependabot_problems(config)
+
+    def drop_npm(c):
+        c["updates"] = [u for u in c["updates"] if u["package-ecosystem"] != "npm"]
+
+    def drop_actions(c):
+        c["updates"] = [u for u in c["updates"] if u["package-ecosystem"] != "github-actions"]
+
+    def drop_desktop_folder(c):
+        pip = next(u for u in c["updates"] if u["package-ecosystem"] == "pip")
+        pip["directories"] = ["/"]
+
+    def drop_root_folder(c):
+        pip = next(u for u in c["updates"] if u["package-ecosystem"] == "pip")
+        pip["directories"] = ["/src/Loan Manager"]
+
+    def daily(c):
+        c["updates"][0]["schedule"]["interval"] = "daily"
+
+    def main_branch(c):
+        c["updates"][0]["target-branch"] = "main"
+
+    def ten_prs(c):
+        c["updates"][0]["open-pull-requests-limit"] = 10
+
+    def no_group(c):
+        del c["updates"][0]["groups"]
+
+    def major_in_group(c):
+        c["updates"][0]["groups"]["npm-minor-and-patch"]["update-types"].append("major")
+
+    assert mutated(drop_npm) == ["npm: not covered"]
+    assert mutated(drop_actions) == ["github-actions: not covered"]
+    assert mutated(drop_desktop_folder) == ["pip: the folder /src/Loan Manager is not covered"]
+    assert mutated(drop_root_folder) == ["pip: the folder / is not covered"]
+    assert mutated(daily) == ["npm: the schedule is not weekly"]
+    assert mutated(main_branch) == ["npm: the target branch is not development"]
+    assert mutated(ten_prs) == ["npm: open-pull-requests-limit is not 5 or fewer"]
+    assert mutated(no_group) == ["npm: no group holds the minor and patch updates"]
+    assert mutated(major_in_group) == ["npm: no group holds the minor and patch updates"]
+
+
+def test_the_dependabot_check_reads_a_single_directory_entry_per_folder_too():
+    """`directory:` (one folder per entry) and `directories:` (a list) both count."""
+    config = _dependabot()
+    pip = next(u for u in config["updates"] if u["package-ecosystem"] == "pip")
+    config["updates"].remove(pip)
+    for folder in pip.pop("directories"):
+        config["updates"].append({**pip, "directory": folder})
+    assert dependabot_problems(config) == []
 
 
 if __name__ == "__main__" and "--write" in sys.argv:  # pragma: no cover

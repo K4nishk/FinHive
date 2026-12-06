@@ -47,6 +47,17 @@ jobs:
       - name: import-linter (architecture boundaries)
         run: lint-imports
 
+      # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known vulnerability in a Python dependency
+      # fails the build. The first command audits what is installed above (the root pyproject's
+      # dependencies and its dev and server extras); the second resolves the desktop app's
+      # requirements and audits them. pip-audit's own version is pinned. An ignore
+      # (`--ignore-vuln ID`) is allowed only with a written reason on the line above it.
+      - name: pip-audit (known vulnerabilities in the Python dependencies)
+        run: |
+          pip install "pip-audit==2.10.1"
+          pip-audit --skip-editable
+          pip-audit -r "src/Loan Manager/requirements.txt"
+
       # The WHOLE unit suite, not one file. Until KCH-230 this step ran only
       # test_blind_index_lint.py, so the other 20 modules in tests/unit -- and
       # every module in tests/integration -- were never executed by any CI job.
@@ -99,6 +110,11 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known high or critical vulnerability in any
+      # npm dependency fails the build. An override needs a written reason next to it.
+      - name: npm audit (high and critical)
+        run: npm audit --audit-level=high
 
       - name: typecheck
         run: npm run typecheck
