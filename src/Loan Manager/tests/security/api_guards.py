@@ -22,7 +22,18 @@ from loan_manager.api.app import get_principal
 PACKAGE_DIR = Path(__file__).resolve().parents[2] / "loan_manager"
 API_DIR = PACKAGE_DIR / "api"
 
-PUBLIC_ROUTES = {("GET", "/api/admin/health")}
+# Wave 4, lane W-S (Q85): the three sign-in routes are how a person GETS a token, so they take
+# none. They are the only routes besides health that may be public, and each is named here: a
+# fourth public route fails the principal guard until it is added with a reason.
+SIGN_IN_ROUTES = {
+    ("POST", "/api/auth/token"),
+    ("POST", "/api/auth/refresh"),
+    ("POST", "/api/auth/sign-out"),
+}
+PUBLIC_ROUTES = {("GET", "/api/admin/health")} | SIGN_IN_ROUTES
+# The one body field that names an account on a public route: the email a person signs in as.
+# It is how they say WHO is signing in, not a second way to say who the caller is.
+SIGN_IN_IDENTITY_FIELDS = {("POST", "/api/auth/token"): {"email"}}
 # FastAPI also mounts the Swagger OAuth redirect at /docs/oauth2-redirect, outside /api (see
 # test_gap_every_route_lives_under_api).
 FRAMEWORK_PATHS = {"/api/openapi.json", "/api/docs", "/docs/oauth2-redirect"}
@@ -69,9 +80,18 @@ SECRET_FIELD = re.compile(
     r"(password|passwd|hash|secret|salt|private|signing|credential|cookie|bearer|_bidx|_ct$|"
     r"rowid|^pk$|internal|(^|_)(token|tokens|key|keys|apikey|api_key|otp|pin)($|_))"
 )
-# A sign-in route legitimately returns tokens. It adds ("ModelName", "field") here, in the
-# same PR, with a reason; today nothing is allowed.
-ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = set()
+# A sign-in route legitimately takes a password and returns tokens. It adds ("ModelName",
+# "field") here, in the same PR, with a reason. Wave 4, lane W-S: the three sign-in routes
+# (api/routers/auth.py). Nothing else may carry a secret-looking field.
+ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
+    ("SignInRequest", "email"),  # who is signing in
+    ("SignInRequest", "password"),  # what they prove it with
+    ("RefreshRequest", "refresh_token"),  # the token being exchanged
+    ("SignOutRequest", "refresh_token"),  # the token being ended
+    ("TokenResponse", "access_token"),  # what signing in is for
+    ("TokenResponse", "refresh_token"),
+    ("TokenResponse", "token_type"),  # "bearer": a label, not a secret
+}
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(
     r"approv|reject|revert|undo|rollback|roll-back|roll_back|accept|decline|override|restore",
@@ -237,6 +257,8 @@ def identity_override_violations(app: FastAPI) -> list[str]:
         for where, name in request_names(op, components):
             if not IDENTITY_FIELD.search(norm(name)):
                 continue
+            if where == "body" and name in SIGN_IN_IDENTITY_FIELDS.get((method, path), ()):
+                continue
             route = by_key.get((method, path))
             if where != "path":
                 problems.append(
@@ -319,6 +341,8 @@ def secret_field_violations(app: FastAPI) -> list[str]:
                 problems.append(f"{model}.id: an internal integer id")
         if model.endswith("Request"):
             for name in schema.get("properties", {}):
+                if (model, name) in ALLOWED_SECRET_FIELDS:
+                    continue
                 if norm(name) in MASS_ASSIGNMENT_FIELDS or IDENTITY_FIELD.search(norm(name)):
                     problems.append(f"{model}.{name}: a client may not set this")
     for method, path, op, components in operations(app):
