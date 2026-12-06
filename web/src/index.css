@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+/* Tokens first (UI taste profile): every colour is a variable, no hex in components (ARD rule,
+   carried over from MVP1's ThemeManager). Two mains, near-black and white, plus one accent.
+   Status colours are MVP1's own (presentation/themes/themes/{light,dark}_config.json). */
+:root {
+  --background: #ffffff;
+  --foreground: #0b0b0c;
+  --muted: #f4f4f5;
+  --muted-foreground: #5b5b63;
+  --border: #e4e4e7;
+  --accent: #2f5bff;
+  --accent-foreground: #ffffff;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --ring: #2f5bff;
+
+  --status-active-bg: #d4edda;
+  --status-active-fg: #155724;
+  --status-overdue-bg: #f8d7da;
+  --status-overdue-fg: #721c24;
+  --status-pending-bg: #fff3cd;
+  --status-pending-fg: #856404;
+  --status-paidoff-bg: #d6d8db;
+  --status-paidoff-fg: #383d41;
+
+  /* The preference's `bold` flag, per status: 600 is bold, 400 is regular. */
+  --status-active-weight: 600;
+  --status-overdue-weight: 600;
+  --status-pending-weight: 600;
+  --status-paidoff-weight: 600;
+}
+
+/* Dark follows the system until a saved preference says otherwise (Preferences sets data-theme). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --background: #0b0b0c;
+    --foreground: #f4f4f5;
+    --muted: #17171a;
+    --muted-foreground: #a1a1aa;
+    --border: #27272a;
+    --accent: #5b7cff;
+    --accent-foreground: #ffffff;
+    --destructive: #f04438;
+    --destructive-foreground: #0b0b0c;
+    --ring: #5b7cff;
+
+    --status-active-bg: #025c33;
+    --status-active-fg: #ffffff;
+    --status-overdue-bg: #6b0307;
+    --status-overdue-fg: #ffffff;
+    --status-pending-bg: #804001;
+    --status-pending-fg: #ffffff;
+    --status-paidoff-bg: #022a52;
+    --status-paidoff-fg: #ffffff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --background: #0b0b0c;
+  --foreground: #f4f4f5;
+  --muted: #17171a;
+  --muted-foreground: #a1a1aa;
+  --border: #27272a;
+  --accent: #5b7cff;
+  --accent-foreground: #ffffff;
+  --destructive: #f04438;
+  --destructive-foreground: #0b0b0c;
+  --ring: #5b7cff;
+
+  --status-active-bg: #025c33;
+  --status-active-fg: #ffffff;
+  --status-overdue-bg: #6b0307;
+  --status-overdue-fg: #ffffff;
+  --status-pending-bg: #804001;
+  --status-pending-fg: #ffffff;
+  --status-paidoff-bg: #022a52;
+  --status-paidoff-fg: #ffffff;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-ring: var(--ring);
+  --radius-md: 6px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-feature-settings: "tnum"; /* tabular figures: amounts line up */
+}
+
+/* Status cells, by class from the grid's cellClassRules. */
+.status-active {
+  background: var(--status-active-bg);
+  color: var(--status-active-fg);
+  font-weight: var(--status-active-weight);
+}
+.status-overdue {
+  background: var(--status-overdue-bg);
+  color: var(--status-overdue-fg);
+  font-weight: var(--status-overdue-weight);
+}
+.status-pending {
+  background: var(--status-pending-bg);
+  color: var(--status-pending-fg);
+  font-weight: var(--status-pending-weight);
+}
+.status-paidoff {
+  background: var(--status-paidoff-bg);
+  color: var(--status-paidoff-fg);
+  font-weight: var(--status-paidoff-weight);
+}
+
+/* A small label in the same colours as a status cell. */
+.chip {
+  @apply inline-flex h-6 items-center rounded-md px-2 text-xs;
+}
+
+/* A loan named by a pending report (decision Q32: shown as pending, never as gone). */
+.row-pending-approval {
+  opacity: 0.55;
+  font-style: italic;
+}
+
+/* Printing a report (rules 15 and 16): A4 landscape. The print view is drawn into the page body as
+   `.print-overlay`; on paper everything else goes and the sheet flows over as many pages as it needs.
+   Paper is white with black ink whatever the theme. Page numbers are a margin box: browsers that do
+   not support @page margin boxes (Firefox, Safari) print without them. */
+@page {
+  size: A4 landscape;
+  margin: 10mm;
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-size: 8pt;
+  }
+}
+
+@media print {
+  body > :not(.print-overlay) {
+    display: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body {
+    height: auto !important;
+    background: white !important;
+  }
+  .print-overlay {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    background: white !important;
+  }
+  .print-sheet {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    font-size: 8pt;
+  }
+  .print-sheet thead {
+    display: table-header-group;
+  }
+  .print-sheet tr {
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,1125 @@
+// An in-memory stand-in for wave 3's routes (the OpenAPI snapshot of the stacked tree), so the
+// screens run before the web client talks to the real server. It follows the contracts the wave
+// 3 notes record:
+//   - the edit token is the row's `row_version`; the ETag is `"v<n>"`; no If-Match is 428
+//     `if_match_required`; a stale one is 409 `edit_conflict` with `current_version` only;
+//   - an archived (paid off) loan refuses writes: 409 `loan_not_active` (Q50);
+//   - bulk delete, multi-loan extend and a replacing import answer 202 with a report in the queue;
+//   - approve, reject and revert are owner only, each with If-Match on the report's row_version;
+//     409 `approval_conflicts` (reference ids and report ids only; `force: true` approves anyway),
+//     `loans_not_active`, `not_pending`, or the revert reasons; a rejected report keeps its rows (Q49);
+//   - preferences: the first PUT names `"v0"`; statuses recompute is owner only.
+// Mock data only. State lives in this module's memory and goes when the page closes (Q36).
+//
+// Demo triggers: an amount above 1,00,00,000 is refused with 422; a borrower name containing
+// "conflict" acts as if someone else edited the loan first (409); `simulateOtherEdit()` does it
+// on purpose.
+import { outcomeFor, type Action } from "@/auth/permissions";
+import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
+import { parseCsv, toCsv } from "@/lib/csv";
+import { todayIso } from "@/lib/dates";
+import { calcRow, parseRate, totalsOf, type Unit } from "@/lib/money";
+import { DEMO_DELETED_ID, seedLoans, type Stored } from "./mockSeed";
+import {
+  FEEDBACK_NOTE_MAX,
+  type ApiReportStatus,
+  type ApprovalConflicts,
+  type ApprovalSummary,
+  type ImportCommitAccepted,
+  type ImportCommitApplied,
+  type ImportCreated,
+  type Loan,
+  type LoanCreate,
+  type LoanDetail,
+  type LoanPatch,
+  type CalculatorBody,
+  type Preferences,
+  type ReportDetail,
+  type ReportMode,
+  type ReportRow,
+  type RowEdit,
+  type Role,
+  type StatusColours,
+} from "./types";
+
+let latencyMs = 220;
+
+/** Tests turn the delay off. */
+export function setMockLatency(ms: number): void {
+  latencyMs = ms;
+}
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // the 5 MiB route cap (W0)
+const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+
+// ---- State ----------------------------------------------------------------------------------
+
+interface MockReport {
+  report_id: string;
+  mode: ReportMode;
+  status: ApiReportStatus;
+  actor: "FORM" | "AGENT";
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+  records: ReportRow[];
+  /** Who made it, last modified it and decided it, by the prototype role's display name (a schema addition). */
+  created_by: string;
+  modified_by: string | null;
+  modified_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  /** Replace mode: the new field values per reference id. */
+  replacements: Record<string, Partial<Loan>>;
+  /** What each loan looked like before the report was applied, for a revert. */
+  before: Record<string, Pick<Loan, "due_date" | "due_period">>;
+  /** The loan's row_version right after the report was applied. A later edit blocks a revert. */
+  after: Record<string, number>;
+}
+
+interface MockState {
+  loans: Stored[];
+  deleted: Set<string>;
+  reports: MockReport[];
+  reportCounter: number;
+  prefs: Preferences;
+  imports: Map<string, { table: string[][]; counts: [number, number, number] }>;
+  turns: Map<string, { answered: boolean }>;
+}
+
+let state: MockState; // filled by resetMock() at the foot of the file, once every helper exists
+
+function initialState(): MockState {
+  state = {
+    loans: seedLoans(600),
+    deleted: new Set([DEMO_DELETED_ID]),
+    reports: [],
+    reportCounter: 0,
+    prefs: { theme: "dark", status_colours: {}, row_version: 0 },
+    imports: new Map(),
+    turns: new Map(),
+  };
+  // A small queue to start with, so the Approvals view has something to show. The first two
+  // reports share a loan (the 12th): approving one of them hits the conflict flow.
+  const at = (n: number) => state.loans[n]!;
+  queueExtend([at(4), at(5), at(11)], { months: 3, interest: "2" });
+  queueDelete([at(11), at(20)]);
+  const approved = queueExtend([at(12), at(13)], { months: 3, interest: "2" });
+  applyReport(approved);
+  mark(approved, "approved");
+  const rejected = queuePaidoff(at(16), { paidoff_date: todayIso(), interest_rate: "2" });
+  mark(rejected, "rejected");
+  return state;
+}
+
+/** Back to the first state. Tests use it; the page never does. */
+export function resetMock(): void {
+  state = initialState();
+}
+
+// ---- Entry point ----------------------------------------------------------------------------
+
+interface Ctx {
+  params: string[];
+  query: URLSearchParams;
+  body: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- each handler validates what it reads
+  ifMatch: string | null;
+  role: Role;
+}
+type Handler = (ctx: Ctx) => Response;
+type Route = [method: string, pattern: RegExp, action: Action | null, handler: Handler];
+
+export const mockFetch: typeof fetch = async (input, init) => {
+  await new Promise((resolve) => setTimeout(resolve, latencyMs));
+  const url = new URL(String(input), "http://mock.local");
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init?.headers);
+  const role = (headers.get("X-Prototype-Role") ?? "owner") as Role;
+  let body: unknown;
+  if (typeof FormData !== "undefined" && init?.body instanceof FormData) {
+    // The import upload: one `file` part, up to 5 MiB (W-I). Its text is read here, as the server would.
+    const parts = [...init.body.entries()];
+    const file = parts[0]?.[1];
+    if (parts.length !== 1 || parts[0]![0] !== "file" || file === undefined || typeof file === "string") {
+      return problem(422, "validation_failed", "The upload is not valid", {
+        errors: [{ loc: ["body", "file"], code: parts.length ? "unknown_part" : "file_required" }],
+      });
+    }
+    if (file.size > MAX_UPLOAD_BYTES) return problem(413, "payload_too_large", "Request too large");
+    const name = (file as File).name?.toLowerCase() ?? "";
+    if (!name.endsWith(".csv") && !name.endsWith(".xlsx")) {
+      return problem(422, "validation_failed", "The upload is not valid", {
+        errors: [{ loc: ["body", "file"], code: "file_type_not_allowed" }],
+      });
+    }
+    if (file.size === 0)
+      return problem(422, "validation_failed", "The upload is not valid", {
+        errors: [{ loc: ["body", "file"], code: "file_empty" }],
+      });
+    body = name.endsWith(".xlsx") ? { file: null } : { file: await readText(file) };
+  } else if (typeof init?.body === "string") {
+    if (init.body.length > MAX_UPLOAD_BYTES) return problem(413, "payload_too_large", "Request too large");
+    try {
+      body = JSON.parse(init.body);
+    } catch {
+      return problem(422, "validation_failed", "The request is not valid");
+    }
+  }
+  for (const [routeMethod, pattern, action, handler] of ROUTES) {
+    const match = pattern.exec(url.pathname);
+    if (routeMethod !== method || !match) continue;
+    if (action && outcomeFor(role, action) === "403") return problem(403, "forbidden", "Your role cannot do this");
+    return handler({
+      params: match.slice(1).map(decodeURIComponent),
+      query: url.searchParams,
+      body,
+      ifMatch: headers.get("If-Match"),
+      role,
+    });
+  }
+  return problem(404, "not_found", "Not found");
+};
+
+// ---- Loans ----------------------------------------------------------------------------------
+
+const findLoan = (ref: string) => state.loans.find((l) => l.reference_id === ref);
+const isArchived = (loan: Loan) => loan.status === "Paidoff";
+const etag = (version: number) => `"v${version}"`;
+
+function summary(loan: Stored): Loan {
+  const rest: Record<string, unknown> = { ...loan };
+  delete rest.created_at;
+  delete rest.updated_at;
+  return rest as Loan;
+}
+
+function detail(loan: Stored): LoanDetail {
+  return {
+    ...summary(loan),
+    is_active: !isArchived(loan),
+    created_at: loan.created_at,
+    updated_at: loan.updated_at,
+    paidoff_pending: pendingReports().some((r) => r.mode === "Paidoff" && refsOf(r).includes(loan.reference_id)),
+  };
+}
+
+function loanResponse(status: number, loan: Stored): Response {
+  return json(status, detail(loan), { ETag: etag(loan.row_version) });
+}
+
+function touch(loan: Stored, change: Partial<Loan>): void {
+  Object.assign(loan, change, { row_version: loan.row_version + 1, updated_at: new Date().toISOString() });
+}
+
+/** null when the If-Match header names the current version; otherwise the refusal. */
+function checkVersion(ifMatch: string | null, current: number): Response | null {
+  const named = /^"v(\d+)"$/.exec(ifMatch ?? "");
+  if (!named) return problem(428, "if_match_required", "If-Match header required");
+  if (Number(named[1]) !== current) {
+    return problem(409, "edit_conflict", "The row changed since you loaded it", { current_version: current });
+  }
+  return null;
+}
+
+const parseRateOrNull = (text: string) => parseRate(text);
+const notFound = () => problem(404, "loan_not_found", "Loan not found");
+const notActive = () => problem(409, "loan_not_active", "The loan is paid off and archived");
+
+function listPage({ query }: Ctx): Response {
+  const limit = Math.min(Number(query.get("limit") ?? 100), 1000);
+  const offset = query.get("cursor") ? Number(atob(query.get("cursor")!)) : 0;
+  const items = state.loans.slice(offset, offset + limit).map(summary);
+  const next = offset + limit < state.loans.length ? btoa(String(offset + limit)) : null;
+  return json(200, { items, total: state.loans.length, next_cursor: next });
+}
+
+function readLoan({ params }: Ctx): Response {
+  const loan = findLoan(params[0]!);
+  return loan ? loanResponse(200, loan) : notFound();
+}
+
+function patchLoan({ params, body, ifMatch }: Ctx): Response {
+  const loan = findLoan(params[0]!);
+  if (!loan) return notFound();
+  const stale = checkVersion(ifMatch, loan.row_version);
+  if (stale) return stale;
+  if (isArchived(loan)) return notActive();
+  const change = body as LoanPatch;
+  if (change.amount != null && (change.amount < 0 || change.amount > 10_000_000)) {
+    return problem(422, "validation_failed", "The request is not valid", {
+      errors: [{ loc: ["body", "amount"], code: "out_of_range" }],
+    });
+  }
+  if (change.borrower_name?.toLowerCase().includes("conflict")) {
+    touch(loan, {}); // someone else saved first
+    return problem(409, "edit_conflict", "The row changed since you loaded it", { current_version: loan.row_version });
+  }
+  touch(loan, normalise(change));
+  return loanResponse(200, loan);
+}
+
+function deleteLoan({ params, ifMatch }: Ctx): Response {
+  const loan = findLoan(params[0]!);
+  if (!loan) return notFound();
+  const stale = checkVersion(ifMatch, loan.row_version);
+  if (stale) return stale;
+  if (isArchived(loan)) return notActive();
+  removeLoan(loan);
+  return new Response(null, { status: 204 });
+}
+
+function removeLoan(loan: Stored): void {
+  state.loans.splice(state.loans.indexOf(loan), 1);
+  state.deleted.add(loan.reference_id); // the id is held: never minted again (Q51)
+}
+
+function createLoan({ body }: Ctx): Response {
+  const input = body as LoanCreate;
+  if (!input.borrower_name || !input.borrower_group || !input.depositor_name || input.amount < 0) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  return loanResponse(201, insertLoan(input, mintReferenceId(input.giving_date)));
+}
+
+function insertLoan(input: LoanCreate, referenceId: string): Stored {
+  const now = new Date().toISOString();
+  const normal = normalise(input);
+  const loan: Stored = {
+    reference_id: referenceId,
+    borrower_name: normal.borrower_name,
+    borrower_group: normal.borrower_group,
+    depositor_name: normal.depositor_name,
+    depositor_group: normal.depositor_group ?? null,
+    amount: input.amount,
+    giving_date: input.giving_date,
+    due_period: input.due_period ?? null,
+    due_date: input.due_date ?? null,
+    status: "Active",
+    row_version: 1,
+    created_at: now,
+    updated_at: now,
+  };
+  state.loans.unshift(loan);
+  return loan;
+}
+
+/** YYYY_MM_NNN, the next free number in the giving month (the server's job, never the client's). */
+function mintReferenceId(givingDate: string): string {
+  const prefix = givingDate.slice(0, 7).replace("-", "_");
+  const used = [...state.loans.map((l) => l.reference_id), ...state.deleted]
+    .filter((id) => id.startsWith(prefix))
+    .map((id) => Number(id.slice(8)));
+  return `${prefix}_${String(Math.max(0, ...used) + 1).padStart(3, "0")}`;
+}
+
+/** Names and groups are stored lowercase (CLAUDE.md). */
+function normalise<T extends LoanPatch>(change: T): T {
+  const out = { ...change };
+  for (const key of ["borrower_name", "borrower_group", "depositor_name", "depositor_group"] as const) {
+    const value = out[key];
+    if (typeof value === "string") out[key] = value.trim().toLowerCase();
+  }
+  return out;
+}
+
+/** Plays the part of a second user: bumps a loan's version behind the page's back. */
+export function simulateOtherEdit(referenceId: string): boolean {
+  const loan = findLoan(referenceId);
+  if (!loan) return false;
+  touch(loan, { amount: loan.amount + 1_000 });
+  return true;
+}
+
+// ---- Bulk writes that go to the queue --------------------------------------------------------
+
+function requireRefs(body: { reference_ids?: unknown } | undefined): string[] | Response {
+  const refs = body?.reference_ids;
+  if (!Array.isArray(refs) || refs.length === 0 || refs.some((r) => typeof r !== "string")) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  return [...new Set(refs as string[])];
+}
+
+/** Resolves reference ids to loans, or the 404 or 409 that refuses the whole request. */
+function resolveActive(refs: string[]): Stored[] | Response {
+  const found = refs.map(findLoan);
+  if (found.some((l) => !l)) return notFound();
+  const loans = found as Stored[];
+  return loans.some(isArchived) ? notActive() : loans;
+}
+
+function bulkDelete({ body }: Ctx): Response {
+  const refs = requireRefs(body);
+  if (refs instanceof Response) return refs;
+  const loans = resolveActive(refs);
+  if (loans instanceof Response) return loans;
+  return json(202, { report_id: queueDelete(loans).report_id, status: "pending" });
+}
+
+/** Every extension goes to approval as a report, one loan or several (Q74: one id is 202, not 200). */
+function extendLoans({ body, role }: Ctx): Response {
+  const refs = requireRefs(body);
+  if (refs instanceof Response) return refs;
+  const period = Number(body.extension_period);
+  if (!Number.isInteger(period) || period < 1 || period > 3650)
+    return problem(422, "validation_failed", "The request is not valid");
+  const unit: Unit = body.extension_period_unit === "days" ? "days" : "months";
+  const tds = body.tds_flag === true;
+  const commission = body.commission_rate == null ? "0" : String(body.commission_rate);
+  if (parseRateOrNull(commission) === null) return problem(422, "validation_failed", "The request is not valid");
+  const loans = resolveActive(refs);
+  if (loans instanceof Response) return loans;
+  const interest = body.interest_rate == null ? "0" : String(body.interest_rate);
+  const report = queueExtend(loans, { months: period, unit, interest, tds, commission, by: ROLE_NAME[role] });
+  return json(202, { report_id: report.report_id, status: "pending" });
+}
+
+function markPaidOff({ params, body }: Ctx): Response {
+  const loan = findLoan(params[0]!);
+  if (!loan) return notFound();
+  if (isArchived(loan)) return notActive();
+  if (typeof body?.paidoff_date !== "string" || body.interest_rate == null)
+    return problem(422, "validation_failed", "The request is not valid");
+  const report = queuePaidoff(loan, { paidoff_date: body.paidoff_date, interest_rate: String(body.interest_rate) });
+  return json(201, { report_id: report.report_id });
+}
+
+// ---- Reports and approvals -------------------------------------------------------------------
+
+/** The prototype role's display name, as "Modified by <name>" shows it. */
+const ROLE_NAME: Record<Role, string> = { owner: "Owner", bookkeeper: "Bookkeeper", viewer: "Viewer" };
+
+function newReport(mode: ReportMode, records: (id: string) => ReportRow[], by = "Bookkeeper"): MockReport {
+  state.reportCounter += 1;
+  const now = new Date().toISOString();
+  const report_id = `RPT_${todayIso().replaceAll("-", "")}_${state.reportCounter}`;
+  const report: MockReport = {
+    report_id,
+    mode,
+    status: "pending",
+    actor: "FORM",
+    created_at: now,
+    updated_at: now,
+    row_version: 1,
+    records: records(report_id),
+    created_by: by,
+    modified_by: null,
+    modified_at: null,
+    approved_by: null,
+    approved_at: null,
+    replacements: {},
+    before: {},
+    after: {},
+  };
+  state.reports.unshift(report);
+  return report;
+}
+
+function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<ReportRow> = {}): ReportRow {
+  return {
+    id,
+    report_id: reportId,
+    reference_id: loan.reference_id,
+    borrower_name: loan.borrower_name,
+    borrower_group: loan.borrower_group,
+    depositor_name: loan.depositor_name,
+    depositor_group: loan.depositor_group,
+    amount: loan.amount,
+    giving_date: loan.giving_date,
+    due_date: loan.due_date,
+    due_period: loan.due_period,
+    extension_period: 0,
+    extension_period_unit: "months",
+    interest_rate: "0",
+    commission_rate: "0",
+    tds_flag: false,
+    interest_amount: null,
+    commission_amount: null,
+    tds_amount: null,
+    chq_amount: null,
+    post_extension_giving_date: null,
+    post_extension_due_date: null,
+    paidoff_date: null,
+    row_version: loan.row_version,
+    ...extra,
+  };
+}
+
+function queueDelete(loans: Stored[]): MockReport {
+  return newReport("Delete", (id) => loans.map((l, i) => baseRecord(id, l, i + 1)));
+}
+
+interface ExtendTerms {
+  months: number;
+  unit?: Unit;
+  interest: string;
+  tds?: boolean;
+  commission?: string;
+  /** Per-row unit, for a Both report. */
+  units?: Record<string, Unit>;
+  mode?: ReportMode;
+  by?: string;
+}
+
+/** One report row for a loan, with every figure worked out by the shared sums (lib/money.ts). */
+function extendRecord(reportId: string, loan: Loan, id: number, p: ExtendTerms, unit: Unit): ReportRow {
+  const tds = p.tds === true;
+  const commission = p.commission ?? "0"; // the rate stands whether or not TDS is ticked (Q77)
+  const out = calcRow({
+    amount: loan.amount,
+    interestRate: p.interest,
+    commissionRate: commission,
+    tds,
+    period: p.months,
+    unit,
+    giving: loan.giving_date,
+    due: loan.due_date,
+  });
+  return baseRecord(reportId, loan, id, {
+    extension_period: p.months,
+    extension_period_unit: unit,
+    interest_rate: p.interest,
+    commission_rate: commission,
+    tds_flag: tds,
+    interest_amount: out.interest,
+    commission_amount: out.commission,
+    tds_amount: out.tds,
+    chq_amount: out.cheque,
+    post_extension_giving_date: out.newGiving,
+    post_extension_due_date: out.newDue,
+  });
+}
+
+function queueExtend(loans: Stored[], p: ExtendTerms): MockReport {
+  const unit = p.unit ?? "months";
+  return newReport(
+    p.mode ?? (unit === "days" ? "Daily" : "Monthly"),
+    (id) => loans.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit)),
+    p.by,
+  );
+}
+
+function queuePaidoff(loan: Stored, p: { paidoff_date: string; interest_rate: string }): MockReport {
+  return newReport("Paidoff", (id) => [
+    baseRecord(id, loan, 1, { interest_rate: p.interest_rate, paidoff_date: p.paidoff_date }),
+  ]);
+}
+
+const pendingReports = () => state.reports.filter((r) => r.status === "pending");
+const refsOf = (report: MockReport) => report.records.flatMap((r) => (r.reference_id ? [r.reference_id] : []));
+
+function conflictsOf(report: MockReport): ApprovalConflicts {
+  const shared = refsOf(report).flatMap((ref) => {
+    const others = pendingReports().filter((r) => r.report_id !== report.report_id && refsOf(r).includes(ref));
+    return others.length ? [{ reference_id: ref, report_ids: others.map((r) => r.report_id) }] : [];
+  });
+  const named = refsOf(report).map((ref) => ({ ref, loan: findLoan(ref) }));
+  const writesLoan = report.mode !== "Paidoff" && report.mode !== "Delete";
+  return {
+    shared_with_pending: shared,
+    deleted_reference_ids: named.filter((x) => !x.loan).map((x) => x.ref),
+    inactive_reference_ids: writesLoan ? named.filter((x) => x.loan && isArchived(x.loan)).map((x) => x.ref) : [],
+    changed_reference_ids: [],
+  };
+}
+
+const hasConflicts = (c: ApprovalConflicts) =>
+  (c.shared_with_pending?.length ?? 0) +
+    (c.deleted_reference_ids?.length ?? 0) +
+    (c.inactive_reference_ids?.length ?? 0) >
+  0;
+
+function summaryOf(report: MockReport): ApprovalSummary {
+  const shared =
+    report.status === "pending" ? (conflictsOf(report).shared_with_pending ?? []).map((s) => s.reference_id) : [];
+  return {
+    report_id: report.report_id,
+    mode: report.mode as ApprovalSummary["mode"],
+    status: report.status,
+    actor: report.actor,
+    record_count: report.records.length,
+    created_at: report.created_at,
+    updated_at: report.updated_at,
+    row_version: report.row_version,
+    conflict_ref_ids: shared,
+  };
+}
+
+function applyReport(report: MockReport): void {
+  for (const record of report.records) {
+    const ref = record.reference_id;
+    const loan = ref ? findLoan(ref) : undefined;
+    if (!ref || !loan) continue; // a deleted loan is skipped when an owner forces the approval
+    // A 0-day row ("Same day") is a record only: the loan keeps its dates and status (Q68).
+    if (isExtendMode(report.mode) && record.extension_period === 0) continue;
+    report.before[ref] = { due_date: loan.due_date, due_period: loan.due_period };
+    if (report.mode === "Delete") removeLoan(loan);
+    else if (report.mode === "Paidoff") touch(loan, { status: "Paidoff" });
+    else if (report.mode === "Replace") touch(loan, report.replacements[ref] ?? {});
+    else {
+      const months = record.extension_period_unit === "months" ? record.extension_period : 0;
+      touch(loan, { due_date: record.post_extension_due_date, due_period: (loan.due_period ?? 0) + months });
+    }
+    report.after[ref] = loan.row_version;
+  }
+}
+
+const isExtendMode = (mode: ReportMode) => mode === "Monthly" || mode === "Daily" || mode === "Both";
+
+/** Marks the report; its version rises by 2 (the claim, then the mark: W-A). */
+function mark(report: MockReport, status: ApiReportStatus, by?: Role) {
+  report.status = status;
+  if (status === "approved" && by) {
+    report.approved_by = ROLE_NAME[by];
+    report.approved_at = new Date().toISOString();
+  }
+  report.row_version += 2;
+  report.updated_at = new Date().toISOString();
+  return { report_id: report.report_id, status, row_version: report.row_version };
+}
+
+/** The 404, 428 or 409 that stops an approval action, or the report. */
+function loadForAction(ctx: Ctx): MockReport | Response {
+  const report = state.reports.find((r) => r.report_id === ctx.params[0]);
+  if (!report) return problem(404, "not_found", "Not found");
+  return checkVersion(ctx.ifMatch, report.row_version) ?? report;
+}
+
+const notPending = () => problem(409, "not_pending", "The report is not pending");
+
+function approve(ctx: Ctx): Response {
+  const report = loadForAction(ctx);
+  if (report instanceof Response) return report;
+  if (report.status !== "pending") return notPending();
+  const conflicts = conflictsOf(report);
+  if ((conflicts.inactive_reference_ids?.length ?? 0) > 0) {
+    return problem(409, "loans_not_active", "A loan in the report is paid off", { conflicts }); // `force` does not help
+  }
+  if (hasConflicts(conflicts) && ctx.body?.force !== true) {
+    return problem(409, "approval_conflicts", "Another report or a deletion conflicts with this one", { conflicts });
+  }
+  applyReport(report);
+  const result = mark(report, "approved", ctx.role);
+  return json(200, hasConflicts(conflicts) ? { ...result, overridden: conflicts } : result, {
+    ETag: etag(result.row_version),
+  });
+}
+
+function reject(ctx: Ctx): Response {
+  const report = loadForAction(ctx);
+  if (report instanceof Response) return report;
+  if (report.status !== "pending") return notPending();
+  const result = mark(report, "rejected"); // the rows stay readable (Q49)
+  return json(200, result, { ETag: etag(result.row_version) });
+}
+
+function revert(ctx: Ctx): Response {
+  const report = loadForAction(ctx);
+  if (report instanceof Response) return report;
+  if (report.status !== "approved") return problem(409, "not_approved", "Only an approved report can be reverted");
+  if (report.mode === "Paidoff") return problem(409, "paidoff_not_undoable", "A paid-off report cannot be undone");
+  if (!isExtendMode(report.mode))
+    return problem(409, "unrecognized_report_mode", "This kind of report cannot be undone");
+  const changed = refsOf(report).some((ref) => {
+    const loan = findLoan(ref);
+    return loan !== undefined && ref in report.after && loan.row_version !== report.after[ref];
+  });
+  if (changed) return problem(409, "changed_since_approval", "A loan changed after the approval");
+  for (const ref of refsOf(report)) {
+    const loan = findLoan(ref);
+    if (loan && report.before[ref]) touch(loan, report.before[ref]!); // a 0-day row never touched its loan
+  }
+  const result = mark(report, "reverted");
+  return json(200, result, { ETag: etag(result.row_version) });
+}
+
+function listApprovals({ query }: Ctx): Response {
+  const wanted = query.get("status");
+  if (wanted && !["pending", "approved", "rejected", "reverted"].includes(wanted)) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  const items = state.reports.filter((r) => !wanted || r.status === wanted).map(summaryOf);
+  return json(200, { items, total: items.length, next_cursor: null });
+}
+
+function readApproval({ params }: Ctx): Response {
+  const report = state.reports.find((r) => r.report_id === params[0]);
+  if (!report) return problem(404, "not_found", "Not found");
+  const body: ReportDetail = {
+    ...summaryOf(report),
+    records: report.records,
+    created_by: report.created_by,
+    modified_by: report.modified_by,
+    modified_at: report.modified_at,
+    approved_by: report.approved_by,
+    approved_at: report.approved_at,
+  };
+  return json(200, body, { ETag: etag(report.row_version) });
+}
+
+// ---- The calculator, report generation and the batch save of a modify ----------------------------
+
+const UNITS = ["months", "days"];
+
+/** The calculator's rows, or the 422 that refuses it. Period is 1 to 999 here: 0 only exists when changing a row (Q67). */
+function calculatorRows(body: CalculatorBody | undefined): { loan: Stored; unit: Unit }[] | Response {
+  const bad = () => problem(422, "validation_failed", "The request is not valid");
+  if (!body || !["Monthly", "Daily", "Both"].includes(body.mode)) return bad();
+  if (!Number.isInteger(body.extension_period) || body.extension_period < 1 || body.extension_period > 999)
+    return bad();
+  if (parseRate(String(body.interest_rate)) === null) return bad();
+  if (parseRate(String(body.commission_rate ?? "")) === null) return bad();
+  if (!Array.isArray(body.records) || body.records.length === 0) return bad();
+  const refs = [...new Set(body.records.map((r) => r.reference_id))];
+  const loans = resolveActive(refs);
+  if (loans instanceof Response) return loans;
+  return loans.map((loan) => {
+    const asked = body.records.find((r) => r.reference_id === loan.reference_id)?.extension_period_unit;
+    const unit: Unit =
+      body.mode === "Monthly"
+        ? "months"
+        : body.mode === "Daily"
+          ? "days"
+          : asked && UNITS.includes(asked)
+            ? asked
+            : body.extension_period_unit === "days"
+              ? "days"
+              : "months";
+    return { loan, unit };
+  });
+}
+
+function termsOf(body: CalculatorBody, units: Record<string, Unit>, by?: string): ExtendTerms {
+  return {
+    months: body.extension_period,
+    interest: String(body.interest_rate),
+    tds: body.tds_flag,
+    commission: String(body.commission_rate),
+    units,
+    mode: body.mode,
+    by,
+  };
+}
+
+function calculate({ body }: Ctx): Response {
+  const rows = calculatorRows(body);
+  if (rows instanceof Response) return rows;
+  const terms = termsOf(body, {});
+  const lines = rows.map(({ loan, unit }, i) => {
+    const r = extendRecord("calc", loan, i + 1, terms, unit);
+    return {
+      reference_id: loan.reference_id,
+      borrower_name: loan.borrower_name,
+      depositor_name: loan.depositor_name,
+      amount: loan.amount,
+      giving_date: loan.giving_date,
+      due_date: loan.due_date,
+      extension_period: r.extension_period,
+      extension_period_unit: r.extension_period_unit,
+      interest_rate: r.interest_rate,
+      commission_rate: r.commission_rate,
+      tds_flag: r.tds_flag,
+      interest_amount: r.interest_amount!,
+      commission_amount: r.commission_amount!,
+      tds_amount: r.tds_amount!,
+      chq_amount: r.chq_amount!,
+      post_extension_giving_date: r.post_extension_giving_date,
+      post_extension_due_date: r.post_extension_due_date,
+      depositor_group: loan.depositor_group,
+      borrower_group: loan.borrower_group,
+      due_period: loan.due_period,
+    };
+  });
+  const totals = totalsOf(
+    lines.map((l) => ({
+      amount: l.amount,
+      interest: l.interest_amount,
+      commission: l.commission_amount,
+      tds: l.tds_amount,
+      cheque: l.chq_amount,
+    })),
+  );
+  return json(200, {
+    mode: body.mode,
+    lines,
+    totals: {
+      amount: Number(totals.amount),
+      interest: totals.interest,
+      commission: totals.commission,
+      tds: totals.tds,
+    },
+  });
+}
+
+function generateReport({ body, role }: Ctx): Response {
+  const rows = calculatorRows(body);
+  if (rows instanceof Response) return rows;
+  const units: Record<string, Unit> = {};
+  for (const { loan, unit } of rows) units[loan.reference_id] = unit;
+  const report = queueExtend(
+    rows.map((r) => r.loan),
+    { ...termsOf(body, units, ROLE_NAME[role]), unit: body.extension_period_unit },
+  );
+  return json(
+    201,
+    { report_id: report.report_id, status: "pending" },
+    { Location: `/api/approvals/${report.report_id}` },
+  );
+}
+
+/** One transaction: every row is checked first, and nothing is written unless all pass. */
+function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
+  const report = state.reports.find((r) => r.report_id === params[0]);
+  if (!report) return problem(404, "not_found", "Not found");
+  const stale = checkVersion(ifMatch, report.row_version);
+  if (stale) return stale;
+  if (report.status !== "pending") return notPending();
+  if (!isExtendMode(report.mode) && report.mode !== "Paidoff") {
+    return problem(409, "mode_not_modifiable", "Only Monthly, Daily, Both and Paid-off reports can be modified");
+  }
+  const rows = body?.rows as RowEdit[] | undefined;
+  const invalid = (loc: string) =>
+    problem(422, "validation_failed", "The request is not valid", {
+      errors: [{ loc: ["body", "rows", loc], code: "invalid" }],
+    });
+  if (!Array.isArray(rows) || rows.length === 0) return invalid("rows");
+  const plan: { record: ReportRow; edit: RowEdit }[] = [];
+  for (const edit of rows) {
+    const record = report.records.find((r) => r.id === edit.record_id);
+    if (!record) return invalid("record_id");
+    if (!Number.isInteger(edit.extension_period) || edit.extension_period < 0 || edit.extension_period > 999)
+      return invalid("extension_period");
+    if (!UNITS.includes(edit.extension_period_unit)) return invalid("extension_period_unit");
+    plan.push({ record, edit });
+  }
+  for (const { record, edit } of plan) {
+    record.changed_from ??= {
+      extension_period: record.extension_period,
+      extension_period_unit: record.extension_period_unit,
+      tds_flag: record.tds_flag,
+      commission_rate: record.commission_rate,
+      post_extension_due_date: record.post_extension_due_date,
+    };
+    const commission = record.commission_rate; // locked in Modify (Q78): only period, unit and TDS change
+    const out = calcRow({
+      amount: record.amount,
+      interestRate: record.interest_rate, // never editable
+      commissionRate: commission,
+      tds: edit.tds_flag,
+      period: edit.extension_period,
+      unit: edit.extension_period_unit,
+      giving: record.giving_date,
+      due: record.due_date,
+    });
+    Object.assign(record, {
+      extension_period: edit.extension_period,
+      extension_period_unit: edit.extension_period_unit,
+      tds_flag: edit.tds_flag,
+      commission_rate: commission,
+      interest_amount: out.interest,
+      commission_amount: out.commission,
+      tds_amount: out.tds,
+      chq_amount: out.cheque,
+      row_version: record.row_version + 1,
+    });
+    if (report.mode !== "Paidoff") {
+      Object.assign(record, { post_extension_giving_date: out.newGiving, post_extension_due_date: out.newDue });
+    }
+  }
+  if (isExtendMode(report.mode)) {
+    const units = new Set(report.records.map((r) => r.extension_period_unit));
+    report.mode = units.size > 1 ? "Both" : units.has("days") ? "Daily" : "Monthly"; // mixed units: the label becomes Both (Q71)
+  }
+  report.modified_by = ROLE_NAME[role];
+  report.modified_at = new Date().toISOString();
+  report.row_version += 1;
+  report.updated_at = report.modified_at;
+  return readApproval({ params: [report.report_id] } as Ctx);
+}
+
+/** Plays the part of a second user: bumps a report's version behind the page's back, so Save changes meets a 409. */
+export function simulateOtherReportEdit(reportId: string): boolean {
+  const report = state.reports.find((r) => r.report_id === reportId);
+  if (!report || report.status !== "pending") return false;
+  report.row_version += 1;
+  return true;
+}
+
+// ---- Import ----------------------------------------------------------------------------------
+
+function ledgerView() {
+  return {
+    active: new Set(state.loans.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
+    archived: new Set(state.loans.filter(isArchived).map((l) => l.reference_id)),
+    deleted: state.deleted,
+  };
+}
+
+const FILE_ERROR = (code: string, title: string) =>
+  problem(422, "validation_failed", title, { errors: [{ loc: ["body", "file"], code }] });
+
+function createImport({ body }: Ctx): Response {
+  if (state.imports.size >= 5) return problem(429, "too_many_previews", "Too many previews are waiting", {});
+  if (body === undefined || !("file" in body)) return problem(415, "unsupported_media_type", "Unsupported media type"); // the upload must be multipart
+  if (typeof body.file !== "string") return FILE_ERROR("file_unreadable", "The file cannot be imported"); // .xlsx is not mocked
+  const table = parseCsv(body.file);
+  const result = previewImport(table, ledgerView());
+  if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
+  const created: ImportCreated = {
+    import_id: crypto.randomUUID().replace(/-/g, ""),
+    expires_in: 1800,
+    preview: result.preview,
+  };
+  const { total_new, total_replace, total_invalid } = result.preview;
+  state.imports.set(created.import_id, { table, counts: [total_new, total_replace, total_invalid] });
+  return json(201, created, { Location: `/api/imports/${created.import_id}` });
+}
+
+function commitImport({ params }: Ctx): Response {
+  const entry = state.imports.get(params[0]!);
+  if (!entry) return problem(404, "not_found", "Not found");
+  state.imports.delete(params[0]!); // a preview commits once
+  const result = previewImport(entry.table, ledgerView());
+  if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
+  const now = result.preview;
+  if (
+    now.total_new !== entry.counts[0] ||
+    now.total_replace !== entry.counts[1] ||
+    now.total_invalid !== entry.counts[2]
+  ) {
+    return problem(
+      409,
+      "ledger_changed",
+      "The loan book changed since the preview; nothing was imported. Preview again",
+    );
+  }
+  const [header = [], ...rows] = entry.table;
+  const names = header.map((h) => h.trim().toLowerCase());
+  const cell = (row: string[], name: string) => row[names.indexOf(name)]?.trim() ?? "";
+  const refused = new Set(now.problems.map((p) => p.line));
+  const replaceIds = new Set(result.replaceIds);
+  let inserted = 0;
+  const replacements: { ref: string; change: Partial<Loan> }[] = [];
+  rows.forEach((row, i) => {
+    if (refused.has(i + 2)) return;
+    const given = cell(row, "reference_id");
+    const reference = /^\d{4}_\d{2}_\d{3,}$/.test(given) ? given : null; // a legacy id is replaced by a new one
+    const fields: LoanCreate = {
+      borrower_name: cell(row, "borrower_name"),
+      borrower_group: cell(row, "borrower_group"),
+      depositor_name: cell(row, "depositor_name"),
+      depositor_group: cell(row, "depositor_group") || null,
+      amount: Number(cell(row, "amount")),
+      giving_date: cell(row, "giving_date") || todayIso(), // a blank giving date is only a note in the preview
+      due_date: cell(row, "due_date") || null,
+    };
+    if (reference && replaceIds.has(reference)) {
+      const normal = normalise(fields);
+      replacements.push({
+        ref: reference,
+        change: {
+          borrower_name: normal.borrower_name,
+          borrower_group: normal.borrower_group,
+          depositor_name: normal.depositor_name,
+          depositor_group: normal.depositor_group ?? null,
+          amount: fields.amount,
+          giving_date: fields.giving_date,
+          due_date: fields.due_date ?? null,
+        },
+      });
+    } else {
+      insertLoan(fields, reference ?? mintReferenceId(fields.giving_date));
+      inserted += 1;
+    }
+  });
+  const skipped = now.total_invalid;
+  const common = { inserted, skipped, skipped_items: now.problems, skipped_truncated: now.problems_truncated };
+  if (replacements.length > 0) {
+    const report = newReport("Replace", (id) =>
+      replacements.map((r, i) => baseRecord(id, { ...findLoan(r.ref)!, ...r.change }, i + 1)),
+    );
+    for (const r of replacements) report.replacements[r.ref] = r.change;
+    const accepted: ImportCommitAccepted = {
+      report_id: report.report_id,
+      status: "pending",
+      queued: replacements.length,
+      ...common,
+    };
+    return json(202, accepted, { Location: `/api/approvals/${report.report_id}` });
+  }
+  const applied: ImportCommitApplied = { queued: 0, ...common };
+  return json(201, applied);
+}
+
+function cancelImport({ params }: Ctx): Response {
+  return state.imports.delete(params[0]!)
+    ? new Response(null, { status: 204 })
+    : problem(404, "not_found", "Not found");
+}
+
+// ---- Export, preferences, admin, feedback ------------------------------------------------------
+
+function exportLoans({ query }: Ctx): Response {
+  if (query.get("format") === "xlsx") return problem(422, "validation_failed", "XLSX is not mocked here");
+  const csv = toCsv(IMPORT_COLUMNS, state.loans as unknown as Record<string, unknown>[]);
+  return new Response(csv, {
+    status: 200,
+    headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="loans.csv"' },
+  });
+}
+
+function readPreferences(): Response {
+  return json(200, state.prefs, { ETag: etag(state.prefs.row_version) });
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function putPreferences({ body, ifMatch }: Ctx): Response {
+  const stale = checkVersion(ifMatch, state.prefs.row_version);
+  if (stale) return stale;
+  const theme = body?.theme;
+  const colours = (body?.status_colours ?? {}) as StatusColours;
+  const valid = Object.values(colours).every((c) => !c || (HEX.test(c.background) && HEX.test(c.text)));
+  if ((theme !== "dark" && theme !== "light") || !valid)
+    return problem(422, "validation_failed", "The request is not valid");
+  const lowered: StatusColours = {};
+  for (const [status, c] of Object.entries(colours) as [keyof StatusColours, StatusColours[keyof StatusColours]][]) {
+    if (c)
+      lowered[status] = { background: c.background.toLowerCase(), text: c.text.toLowerCase(), bold: c.bold ?? true };
+  }
+  state.prefs = { theme, status_colours: lowered, row_version: state.prefs.row_version + 1 };
+  return json(200, state.prefs, { ETag: etag(state.prefs.row_version) });
+}
+
+function recompute(): Response {
+  const today = todayIso();
+  let changed = 0;
+  for (const loan of state.loans) {
+    if (loan.status !== "Active" && loan.status !== "Overdue") continue;
+    const wanted = loan.due_date && loan.due_date < today ? "Overdue" : "Active";
+    if (wanted !== loan.status) {
+      touch(loan, { status: wanted });
+      changed += 1;
+    }
+  }
+  return json(200, { changed });
+}
+
+function rateTurn({ params, body }: Ctx): Response {
+  const turn = state.turns.get(params[0]!);
+  if (!turn?.answered) return problem(404, "not_found", "None of your answers has that id"); // 404, never 403
+  const note = body?.note;
+  const badNote =
+    note != null && (typeof note !== "string" || note.length > FEEDBACK_NOTE_MAX || body?.rating !== "down");
+  if ((body?.rating !== "up" && body?.rating !== "down") || badNote)
+    return problem(422, "validation_failed", "The request is not valid");
+  return new Response(null, { status: 204 });
+}
+
+// ---- Ask FinHive: canned answers from the mock ledger -------------------------------------------
+// This is not a route of the API (the agent runs in the desktop worker); it stands in for the
+// answered turn the panel shows. Every number is computed from the ledger above.
+
+export interface MockTurn {
+  turn_id: string;
+  question: string;
+  state: "answered" | "abstained";
+  answer: string;
+}
+
+export const CANNED_QUESTIONS = [
+  "How many loans are overdue?",
+  "What is the total amount of active loans?",
+  "Which borrower group has the most loans?",
+  "Which three loans are the largest?",
+  "What will the repo rate be next year?",
+] as const;
+
+function answerFor(question: string): string | null {
+  const loans = state.loans;
+  switch (question) {
+    case CANNED_QUESTIONS[0]:
+      return `${loans.filter((l) => l.status === "Overdue").length} of the ${loans.length} loans in the ledger are Overdue.`;
+    case CANNED_QUESTIONS[1]: {
+      const active = loans.filter((l) => l.status === "Active");
+      return `${active.length} active loans add up to ${inr.format(active.reduce((sum, l) => sum + l.amount, 0))}.`;
+    }
+    case CANNED_QUESTIONS[2]: {
+      const counts = new Map<string, number>();
+      for (const l of loans) counts.set(l.borrower_group, (counts.get(l.borrower_group) ?? 0) + 1);
+      const [group, n] = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]!;
+      return `Borrower group ${group} has the most loans: ${n}.`;
+    }
+    case CANNED_QUESTIONS[3]: {
+      const top = [...loans]
+        .sort((a, b) => b.amount - a.amount || a.reference_id.localeCompare(b.reference_id))
+        .slice(0, 3);
+      return `The three largest loans are ${top.map((l) => `${l.reference_id} (${inr.format(l.amount)})`).join(", ")}.`;
+    }
+    default:
+      return null;
+  }
+}
+
+export async function askFinHive(question: string): Promise<MockTurn> {
+  await new Promise((resolve) => setTimeout(resolve, latencyMs * 3));
+  const turn_id = crypto.randomUUID();
+  const answer = answerFor(question);
+  state.turns.set(turn_id, { answered: answer !== null });
+  return answer
+    ? { turn_id, question, state: "answered", answer }
+    : {
+        turn_id,
+        question,
+        state: "abstained",
+        answer: "I can only answer from the loans in this ledger, so I will not guess at that.",
+      };
+}
+
+// ---- Routes ------------------------------------------------------------------------------------
+
+const ROUTES: Route[] = [
+  ["GET", /^\/api\/loans$/, null, listPage],
+  ["POST", /^\/api\/loans$/, "loan.write", createLoan],
+  ["GET", /^\/api\/loans\/export$/, "export", exportLoans],
+  ["POST", /^\/api\/loans\/bulk-delete$/, "loan.bulk", bulkDelete],
+  ["POST", /^\/api\/loans\/extend$/, "loan.write", extendLoans],
+  ["GET", /^\/api\/loans\/([^/]+)$/, null, readLoan],
+  ["PATCH", /^\/api\/loans\/([^/]+)$/, "loan.write", patchLoan],
+  ["DELETE", /^\/api\/loans\/([^/]+)$/, "loan.delete", deleteLoan],
+  ["POST", /^\/api\/loans\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
+  ["GET", /^\/api\/approvals$/, null, listApprovals],
+  ["GET", /^\/api\/approvals\/([^/]+)$/, null, readApproval],
+  ["POST", /^\/api\/approvals\/([^/]+)\/approve$/, "approval.decide", approve],
+  ["POST", /^\/api\/approvals\/([^/]+)\/reject$/, "approval.decide", reject],
+  ["POST", /^\/api\/approvals\/([^/]+)\/revert$/, "approval.decide", revert],
+  ["POST", /^\/api\/calculations$/, "report.write", calculate],
+  ["POST", /^\/api\/reports$/, "report.write", generateReport],
+  ["PUT", /^\/api\/reports\/([^/]+)\/records$/, "report.write", saveRecords],
+  ["POST", /^\/api\/imports$/, "import", createImport],
+  ["POST", /^\/api\/imports\/([^/]+)\/commit$/, "import", commitImport],
+  ["DELETE", /^\/api\/imports\/([^/]+)$/, "import", cancelImport],
+  ["GET", /^\/api\/me\/preferences$/, null, readPreferences],
+  ["PUT", /^\/api\/me\/preferences$/, "preferences", putPreferences],
+  ["POST", /^\/api\/admin\/statuses\/recompute$/, "admin.recompute", recompute],
+  ["POST", /^\/api\/agent\/turns\/([^/]+)\/feedback$/, "feedback", rateTurn],
+];
+
+// ---- Responses ---------------------------------------------------------------------------------
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+}
+
+function problem(status: number, code: string, title: string, extra: Record<string, unknown> = {}): Response {
+  return new Response(JSON.stringify({ type: "about:blank", title, status, code, ...extra }), {
+    status,
+    headers: { "Content-Type": "application/problem+json" },
+  });
+}
+
+resetMock();
+
+/** Blob.text() where the browser has it; a FileReader elsewhere. */
+async function readText(file: Blob): Promise<string> {
+  return typeof file.text === "function" ? file.text() : new Response(file).text();
+}

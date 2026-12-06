@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+// request(): the bearer token goes along; an expired access token refreshes once and the request is
+// repeated once; a session that cannot be refreshed ends (Q96).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getAccessToken, getSessionState, resetSessionForTests, startSession } from "@/auth/session";
+import { ApiError, request, setTransportForTests } from "./client";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+let sent: { url: string; authorization: string | null }[];
+let refreshes: number;
+let refreshAnswer: () => Response;
+let serverAccepts: string;
+
+beforeEach(async () => {
+  sent = [];
+  refreshes = 0;
+  serverAccepts = "tok-new";
+  let n = 0;
+  refreshAnswer = () =>
+    json({ access_token: n++ === 0 ? "tok-old" : "tok-new", expires_in: 3600, token_type: "bearer" });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/auth/refresh") {
+      refreshes += 1;
+      return refreshAnswer();
+    }
+    if (url === "/api/me") return json({ role: "owner" });
+    throw new TypeError("unexpected");
+  });
+  setTransportForTests(async (url, init) => {
+    const authorization = new Headers(init?.headers).get("Authorization");
+    sent.push({ url: String(url), authorization });
+    if (authorization !== `Bearer ${serverAccepts}`)
+      return json({ code: "token_expired", title: "Session expired", status: 401 }, 401);
+    return json({ ok: true });
+  });
+  resetSessionForTests();
+  await startSession(); // signed in with "tok-old", which the server no longer accepts
+});
+afterEach(() => {
+  setTransportForTests(null);
+  vi.unstubAllGlobals();
+});
+
+describe("request after the access token ran out", () => {
+  it("refreshes once, repeats the request once with the new token, and answers", async () => {
+    const response = await request("/api/loans");
+
+    expect(await response.json()).toEqual({ ok: true });
+    expect(sent.map((s) => s.authorization)).toEqual(["Bearer tok-old", "Bearer tok-new"]);
+    expect(refreshes).toBe(2); // one at page load, one for the expired token
+  });
+
+  it("shares one refresh between requests that fail together", async () => {
+    await Promise.all([request("/api/loans"), request("/api/lookups/groups"), request("/api/loans/export")]);
+    expect(refreshes).toBe(2);
+    expect(sent.filter((s) => s.authorization === "Bearer tok-new")).toHaveLength(3);
+  });
+
+  it("does not repeat a second time when the new token is refused too: the session is over", async () => {
+    serverAccepts = "nothing";
+    const failed = await request("/api/loans").catch((e: unknown) => e);
+
+    expect(failed).toBeInstanceOf(ApiError);
+    expect((failed as ApiError).status).toBe(401);
+    expect(sent).toHaveLength(2); // the first try and the one repeat
+    expect(getSessionState()).toMatchObject({ status: "signedOut", notice: "Your session ended. Sign in again." });
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it("ends the session without repeating when the cookie cannot be refreshed", async () => {
+    refreshAnswer = () => json({ code: "invalid_token" }, 401);
+    const failed = await request("/api/loans").catch((e: unknown) => e);
+
+    expect((failed as ApiError).status).toBe(401);
+    expect(sent).toHaveLength(1);
+    expect(getSessionState().status).toBe("signedOut");
+  });
+});
+
+describe("request otherwise", () => {
+  it("sends the bearer token and never refreshes for another refusal", async () => {
+    serverAccepts = "tok-old";
+    setTransportForTests(async (url, init) => {
+      sent.push({ url: String(url), authorization: new Headers(init?.headers).get("Authorization") });
+      return json({ code: "forbidden", title: "Your role cannot do this", status: 403 }, 403);
+    });
+    const failed = await request("/api/loans", { method: "POST", body: {} }).catch((e: unknown) => e);
+
+    expect((failed as ApiError).code).toBe("forbidden");
+    expect(sent).toEqual([{ url: "/api/loans", authorization: "Bearer tok-old" }]);
+    expect(refreshes).toBe(1); // the page load's
+    expect(getSessionState().status).toBe("signedIn");
+  });
+});

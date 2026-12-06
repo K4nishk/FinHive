@@ -1,0 +1,145 @@
+// The import preview's rules, as W-I's route answers them (lane-wi 2a8a36a): COUNTS and a list of
+// problems (code, line, field), never a verdict per row and never cell text. The mock server runs
+// this; the real check runs on the server (R6.3). Which row gets which code is read from W-I's
+// import_loans.py; the exact wording of rules the notes do not pin down (paise, ranges) is a guess.
+import type { ImportItem, ImportMessageCode, ImportPreview } from "@/api/types";
+import { isIsoDate } from "@/lib/dates";
+
+/** The export's columns (the mock's export writes these). */
+export const IMPORT_COLUMNS = [
+  "reference_id",
+  "borrower_name",
+  "borrower_group",
+  "depositor_name",
+  "depositor_group",
+  "amount",
+  "giving_date",
+  "due_date",
+  "status",
+] as const;
+
+/** W-I's required columns: only these two (REQUIRED_COLUMNS in import_service.py). */
+const REQUIRED = ["borrower_name", "amount"] as const;
+const FIELDS = [
+  "borrower_name",
+  "borrower_group",
+  "amount",
+  "giving_date",
+  "depositor_name",
+  "depositor_group",
+  "due_date",
+  "reference_id",
+];
+const REFERENCE_ID = /^(\d{4})_(\d{2})_(\d{3,})$/;
+const MAX_TEXT_LENGTH = 200;
+const MAX_AMOUNT = 10 ** 12;
+export const MAX_ITEMS = 200;
+
+/** What the ledger knows about reference ids. */
+export interface LedgerView {
+  active: ReadonlySet<string>;
+  /** Paid off, so archived: it refuses every write (Q50). */
+  archived: ReadonlySet<string>;
+  /** Ids that once belonged to a loan that was deleted: never reused (Q51). */
+  deleted: ReadonlySet<string>;
+}
+
+/** A whole-file refusal is a 422 whose `errors[0].code` is one of these. */
+export type FileCode = Extract<ImportMessageCode, "file_empty" | "header_missing_required" | "file_unreadable">;
+export type PreviewResult = { ok: true; preview: ImportPreview; replaceIds: string[] } | { ok: false; code: FileCode };
+
+export function previewImport(table: string[][], ledger: LedgerView): PreviewResult {
+  const [header, ...body] = table;
+  if (!header || body.length === 0) return { ok: false, code: "file_empty" };
+  const index = new Map(header.map((name, i) => [name.trim().toLowerCase(), i]));
+  if (REQUIRED.some((name) => !index.has(name))) return { ok: false, code: "header_missing_required" };
+  const cell = (row: string[], name: string) => row[index.get(name) ?? -1]?.trim() ?? "";
+
+  const problems: ImportItem[] = [];
+  const notes: ImportItem[] = [];
+  const replaceIds: string[] = [];
+  let total_new = 0;
+  let total_invalid = 0;
+  const seen = new Set<string>();
+
+  body.forEach((row, i) => {
+    const line = i + 2; // the header is line 1
+    const refuse = (code: ImportMessageCode, field: string) => {
+      problems.push({ code, line, field });
+      return true;
+    };
+    let reference: string | null = cell(row, "reference_id") || null;
+    let bad = false;
+
+    if (cell(row, "borrower_name") === "") bad = refuse("required_blank", "borrower_name");
+    const amount = cell(row, "amount");
+    if (!/^-?\d+(\.\d+)?$/.test(amount)) bad = refuse("amount_not_number", "amount") || bad;
+    else if (amount.startsWith("-")) bad = refuse("amount_negative", "amount") || bad;
+    else if (amount.includes(".")) bad = refuse("amount_has_paise", "amount") || bad;
+    const giving = cell(row, "giving_date");
+    if (giving === "") notes.push({ code: "giving_date_blank", line, field: "giving_date" });
+    else if (!isIsoDate(giving)) bad = refuse("date_unreadable", "giving_date") || bad;
+    const due = cell(row, "due_date");
+    if (due !== "" && !isIsoDate(due)) bad = refuse("date_unreadable", "due_date") || bad;
+
+    if (reference !== null && !REFERENCE_ID.test(reference)) {
+      // A legacy or free-text id is replaced, not refused: a new one is assigned.
+      notes.push({ code: "legacy_reference_id", line, field: "reference_id" });
+      reference = null;
+    } else if (reference !== null && seen.has(reference)) {
+      bad = refuse("reference_id_repeated", "reference_id") || bad;
+    } else if (reference !== null) {
+      seen.add(reference);
+    }
+
+    if (!bad) {
+      if (cell(row, "borrower_name").length > MAX_TEXT_LENGTH || Number(amount) > MAX_AMOUNT) {
+        bad = refuse("value_out_of_range", Number(amount) > MAX_AMOUNT ? "amount" : "borrower_name");
+      } else if (reference !== null) {
+        if (ledger.archived.has(reference)) bad = refuse("loan_not_active", "reference_id");
+        else if (ledger.deleted.has(reference)) bad = refuse("reference_id_retired", "reference_id");
+      }
+    }
+    if (bad) total_invalid += 1;
+    else if (reference !== null && ledger.active.has(reference)) replaceIds.push(reference);
+    else total_new += 1;
+  });
+
+  const columns = new Set(header.map((h) => h.trim().toLowerCase()));
+  return {
+    ok: true,
+    replaceIds,
+    preview: {
+      total_new,
+      total_replace: replaceIds.length,
+      replace_sample: replaceIds.slice(0, 10),
+      total_invalid,
+      problems: problems.slice(0, MAX_ITEMS),
+      problems_truncated: problems.length > MAX_ITEMS,
+      notes: notes.slice(0, MAX_ITEMS),
+      columns_read: FIELDS.filter((f) => columns.has(f)),
+      ignored_columns: [...columns].filter((c) => !FIELDS.includes(c)).length,
+    },
+  };
+}
+
+/** Plain words for each code (the UI's text; the API sends only the code, a line and a field). */
+export const MESSAGE_TEXT: Record<string, string> = {
+  required_blank: "A required value is empty.",
+  amount_not_number: "The amount is not a number.",
+  amount_negative: "The amount is below zero.",
+  amount_has_paise: "The amount has paise; whole rupees only.",
+  date_unreadable: "A date could not be read (use YYYY-MM-DD).",
+  reference_id_repeated: "The file names this reference id twice.",
+  reference_id_retired: "This id belonged to a deleted loan and is never reused.",
+  loan_not_active: "This loan is paid off (archived) and refuses changes.",
+  value_out_of_range: "A value is longer or larger than any loan could hold.",
+  giving_date_blank: "No giving date; the loan is added without one.",
+  legacy_reference_id: "The id is not in the form YYYY_MM_NNN; a new one is assigned.",
+  file_empty: "The file has no rows.",
+  header_missing_required: "The file lacks a required column (borrower_name and amount).",
+  file_unreadable: "The file could not be read.",
+  file_type_not_allowed: "Only .csv and .xlsx files can be imported.",
+};
+
+export const messageText = (code: string): string => MESSAGE_TEXT[code] ?? `Refused (${code}).`;

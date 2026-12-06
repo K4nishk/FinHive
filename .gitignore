@@ -267,3 +267,7 @@ dbt/logs/
 # logs and the approval recovery file. settings.json is the only file tracked there.
 /src/Loan Manager/data/*
 !/src/Loan Manager/data/settings.json
+# the root `lib/` rule above would hide the web app's own source folder
+!web/src/lib/
+web/test-results/
+web/playwright-report/

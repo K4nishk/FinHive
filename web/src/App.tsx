@@ -1,0 +1,323 @@
+import {
+  BarChart3,
+  CheckSquare,
+  ChevronsLeft,
+  ChevronsRight,
+  Download,
+  MessageSquare,
+  Presentation,
+  Settings,
+  ShieldCheck,
+  Table2,
+  Upload,
+  X,
+} from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { toast } from "sonner";
+import { recomputeStatuses } from "@/api/account";
+import type { Role } from "@/api/types";
+import { can, type Action } from "@/auth/permissions";
+import { useRole } from "@/auth/role";
+import { signOut } from "@/auth/session";
+import { Button } from "@/components/ui/button";
+import type { DemoContext, ScreenId } from "@/demo/steps";
+import { ExportTab } from "@/features/export/ExportTab";
+import { ImportTab } from "@/features/imports/ImportTab";
+import { SpreadsheetTab } from "@/features/loans/SpreadsheetTab";
+import { applyStatusColours, applyTheme } from "@/features/settings/preferences";
+import { useApplySavedPreferences } from "@/features/settings/usePreferences";
+import { cn } from "@/lib/utils";
+
+// Build-time switch: `VITE_API_MOCK=1` is the stand-in server with the demo (local development and
+// the vitest run). In every other build it is `false` here, so the lazy imports below, and with
+// them the demo panel, the presenter notes, the role switch, the stand-in server and the screens
+// of later lanes, are not in `web/dist` at all (checked by `npm run check:dist`).
+const MOCK = __API_MOCK__;
+
+const DemoPanel = MOCK ? lazy(() => import("@/demo/DemoPanel").then((m) => ({ default: m.DemoPanel }))) : null;
+const PresenterNotes = MOCK
+  ? lazy(() => import("@/demo/PresenterNotes").then((m) => ({ default: m.PresenterNotes })))
+  : null;
+const AdminTab = MOCK ? lazy(() => import("@/features/admin/AdminTab").then((m) => ({ default: m.AdminTab }))) : null;
+const ApprovalsTab = MOCK
+  ? lazy(() => import("@/features/approvals/ApprovalsTab").then((m) => ({ default: m.ApprovalsTab })))
+  : null;
+const AskPanel = MOCK ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel }))) : null;
+const ReportsTab = MOCK
+  ? lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })))
+  : null;
+const PreferencesTab = MOCK
+  ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
+  : null;
+
+/** Keeps the saved theme and status colours on the page (the preferences screen is a later lane's). */
+function SavedLook() {
+  useApplySavedPreferences();
+  return null;
+}
+
+interface Screen {
+  id: string;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  /** On the real API only the screens of this lane show; the rest wait for 4b-2 and 4b-3. */
+  ready: boolean;
+  /** Hidden from a role that could not use it. */
+  needs?: Action;
+}
+
+const SCREENS: Screen[] = [
+  { id: "loans", label: "Loans", icon: Table2, ready: true },
+  { id: "approvals", label: "Approvals", icon: CheckSquare, ready: MOCK },
+  { id: "import", label: "Import", icon: Upload, ready: true, needs: "import" },
+  { id: "export", label: "Export", icon: Download, ready: true, needs: "export" },
+  { id: "preferences", label: "Preferences", icon: Settings, ready: MOCK, needs: "preferences" },
+  { id: "admin", label: "Admin", icon: ShieldCheck, ready: MOCK, needs: "admin.recompute" },
+  { id: "reports", label: "Reports", icon: BarChart3, ready: MOCK },
+];
+
+const NARROW = 768; // Tailwind's md breakpoint, in px: below it the sidebar starts collapsed
+
+/** The shell: a sidebar that collapses, a header bar, a workspace of open tabs, and the Ask panel. */
+export function App() {
+  const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW);
+  const [tabs, setTabs] = useState<string[]>(["loans"]);
+  const [active, setActive] = useState("loans");
+  const [askOpen, setAskOpen] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
+  const [resetKey, setResetKey] = useState(0); // a new key remounts the screens, so the demo starts clean
+  const { role, setRole } = useRole();
+  const client = useQueryClient();
+
+  const open = (id: string) => {
+    setTabs((t) => (t.includes(id) ? t : [...t, id]));
+    setActive(id);
+  };
+  const close = (id: string) => {
+    const rest = tabs.filter((t) => t !== id);
+    setTabs(rest);
+    if (active === id) setActive(rest[rest.length - 1] ?? "");
+  };
+  const screen = (id: string) => SCREENS.find((s) => s.id === id)!;
+  const allowed = (id: string) => {
+    const needs = screen(id).needs;
+    return !needs || can(role, needs);
+  };
+
+  // A role switch closes the tabs the new role may not use.
+  function changeRole(next: Role) {
+    setRole(next);
+    const keep = (id: string) => {
+      const needs = screen(id).needs;
+      return !needs || can(next, needs);
+    };
+    setTabs((t) => t.filter(keep));
+    if (!keep(active)) setActive("loans");
+  }
+
+  // The demo drives the shell through one stable object; `latest` keeps it pointing at this render.
+  const latest = useRef({ changeRole, open });
+  latest.current = { changeRole, open };
+  const demoContext = useMemo<DemoContext>(
+    () => ({
+      role: (next) => latest.current.changeRole(next),
+      openScreen: (id: ScreenId) => latest.current.open(id),
+      setAsk: setAskOpen,
+    }),
+    [],
+  );
+
+  // After a reset the screens have unmounted (Preferences puts the saved look back as it goes), so
+  // the default look is applied last.
+  useEffect(() => {
+    if (resetKey === 0) return;
+    applyTheme(null);
+    applyStatusColours({});
+  }, [resetKey]);
+
+  /** Reseeds the made-up data and puts the shell back as it started. */
+  async function resetDemo() {
+    (await import("@/api/mockServer")).resetMock();
+    setRole("owner");
+    setTabs(["loans"]);
+    setActive("loans");
+    setAskOpen(false);
+    setNotesOn(false);
+    setResetKey((k) => k + 1);
+    void client.resetQueries();
+  }
+
+  // The 403 path: a forbidden write that is reached anyway is refused by the server and said plainly.
+  async function tryBlockedWrite() {
+    try {
+      await recomputeStatuses();
+    } catch {
+      toast.error("403: your role cannot recompute statuses. The control is hidden, and the server refuses it too.");
+    }
+  }
+
+  return (
+    <div className="flex h-full">
+      {MOCK ? <SavedLook /> : null}
+      <aside
+        className={cn(
+          "flex shrink-0 flex-col border-r border-border bg-muted transition-[width]",
+          collapsed ? "w-14" : "w-52",
+        )}
+      >
+        <div className="flex h-12 items-center justify-between px-3">
+          {collapsed ? null : <span className="text-sm font-semibold tracking-tight">FinHive</span>}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? <ChevronsRight /> : <ChevronsLeft />}
+          </Button>
+        </div>
+        <nav className="flex flex-col gap-1 px-2">
+          {SCREENS.filter((s) => s.ready && allowed(s.id)).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              title={label}
+              onClick={() => open(id)}
+              aria-current={active === id ? "page" : undefined}
+              className={cn(
+                "flex h-9 items-center gap-3 rounded-md px-2 text-sm hover:bg-background disabled:opacity-40",
+                active === id && "bg-background font-medium",
+              )}
+            >
+              <Icon className="size-4 shrink-0" />
+              {collapsed ? null : label}
+            </button>
+          ))}
+          {MOCK ? (
+            <button
+              onClick={() => setAskOpen((o) => !o)}
+              title="Ask FinHive"
+              aria-pressed={askOpen}
+              className={cn(
+                "flex h-9 items-center gap-3 rounded-md px-2 text-sm hover:bg-background",
+                askOpen && "bg-background font-medium",
+              )}
+            >
+              <MessageSquare className="size-4 shrink-0" />
+              {collapsed ? null : "Ask FinHive"}
+            </button>
+          ) : null}
+        </nav>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+          <div className="flex h-full min-w-0 items-end gap-1 overflow-x-auto">
+            {tabs.map((id) => (
+              <div
+                key={id}
+                className={cn(
+                  "flex h-9 shrink-0 items-center gap-2 rounded-t-md border border-b-0 border-border px-3 text-sm",
+                  active === id ? "bg-background" : "bg-muted text-muted-foreground",
+                )}
+              >
+                <button onClick={() => setActive(id)}>{screen(id).label}</button>
+                <button onClick={() => close(id)} aria-label={`Close ${screen(id).label}`}>
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">
+            {MOCK ? "Made-up data" : "Local API"}
+          </span>
+          {MOCK && role === "owner" ? (
+            <label
+              className="hidden shrink-0 items-center gap-2 text-xs text-muted-foreground sm:flex"
+              title="Notes for the person presenting, on each screen"
+            >
+              <input type="checkbox" checked={notesOn} onChange={(e) => setNotesOn(e.target.checked)} />
+              Presenter notes
+            </label>
+          ) : null}
+          {MOCK ? (
+            <Button
+              variant={demoOpen ? "default" : "outline"}
+              size="sm"
+              aria-pressed={demoOpen}
+              onClick={() => setDemoOpen((o) => !o)}
+            >
+              <Presentation /> Demo
+            </Button>
+          ) : null}
+          {MOCK && !can(role, "admin.recompute") ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden sm:inline-flex"
+              onClick={() => void tryBlockedWrite()}
+              title="Demo: sends a write this role is not allowed to make"
+            >
+              Try a blocked write
+            </Button>
+          ) : null}
+          {MOCK ? (
+            <label
+              className={cn(
+                "flex shrink-0 items-center gap-2 text-xs text-muted-foreground",
+                tabs.length === 0 && "ml-auto",
+              )}
+            >
+              <span className="hidden sm:inline">Prototype role</span>
+              <select
+                aria-label="Prototype role"
+                className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                value={role}
+                onChange={(e) => changeRole(e.target.value as Role)}
+              >
+                <option value="owner">Owner</option>
+                <option value="bookkeeper">Bookkeeper</option>
+                <option value="viewer">Viewer</option>
+              </select>
+            </label>
+          ) : (
+            <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+              <span data-testid="signed-in-role">Signed in as {role}</span>
+              <Button variant="outline" size="sm" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </div>
+          )}
+        </header>
+        <Suspense fallback={null}>
+          {MOCK && PresenterNotes && role === "owner" && notesOn ? (
+            <PresenterNotes screens={[active, ...(askOpen ? ["ask"] : [])]} />
+          ) : null}
+        </Suspense>
+        <div className="flex min-h-0 flex-1">
+          <main key={resetKey} className="min-h-0 min-w-0 flex-1">
+            {active === "loans" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
+            <Suspense fallback={null}>
+              {active === "approvals" && ApprovalsTab ? <ApprovalsTab /> : null}
+              {active === "reports" && ReportsTab ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}
+              {active === "preferences" && PreferencesTab ? <PreferencesTab /> : null}
+              {active === "admin" && AdminTab ? <AdminTab /> : null}
+            </Suspense>
+            {active === "import" ? <ImportTab /> : null}
+            {active === "export" ? <ExportTab /> : null}
+            {active === "" ? (
+              <p className="p-6 text-sm text-muted-foreground">Open a screen from the sidebar.</p>
+            ) : null}
+          </main>
+          <Suspense fallback={null}>
+            {MOCK && AskPanel && askOpen ? <AskPanel key={resetKey} onClose={() => setAskOpen(false)} /> : null}
+            {MOCK && DemoPanel && demoOpen ? (
+              <DemoPanel ctx={demoContext} onReset={() => void resetDemo()} onClose={() => setDemoOpen(false)} />
+            ) : null}
+          </Suspense>
+        </div>
+      </div>
+    </div>
+  );
+}
