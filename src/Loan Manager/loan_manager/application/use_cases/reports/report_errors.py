@@ -29,7 +29,7 @@ class UnknownLoansError(ValueError):
         super().__init__("A loan in the request does not exist or is not active.")
 
 
-class ReportNotFoundError(ValueError):
+class ReportNotFoundError(Exception):
     """No report with that id."""
 
     def __init__(self) -> None:
@@ -37,7 +37,16 @@ class ReportNotFoundError(ValueError):
 
 
 class ReportNotModifiableError(Exception):
-    """Only a Monthly, Daily, Both or Paid-off report can be modified (Q65)."""
+    """Only a Monthly, Daily or Both report can be modified (Q65, Q102: not a Paid-off one)."""
 
     def __init__(self) -> None:
         super().__init__("This kind of report cannot be modified.")
+
+
+class PeriodOutOfRange(ValueError):
+    """A Modify save changed a row's period to a value outside 0 to 999. `index` is the row's
+    place in the request (a number, never a value from it)."""
+
+    def __init__(self, index: int) -> None:
+        super().__init__("A period must be 0 to 999.")
+        self.index = index

@@ -2335,7 +2335,7 @@
           "reports"
         ],
         "summary": "Save Report Records",
-        "description": "Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).\n`If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,\ncheque and new dates are worked out again; the rates never change here (Q78). Period 0 is\n\"Same day\" (Q67). A report whose rows mix months and days becomes Both (Q71). The first change\nof a row keeps what it said before, as `original_period`, `original_unit` and `original_tds`\n(Q70). Owner and bookkeeper only; a viewer is refused before `If-Match` is read.",
+        "description": "Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).\n`If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,\ncheque and new dates are worked out again; the rates never change here (Q78). Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
         "operationId": "save_report_records_api_reports__report_id__records_put",
         "parameters": [
           {
@@ -2414,7 +2414,7 @@
             }
           },
           "422": {
-            "description": "The body is not valid, or a row is not in this report",
+            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar",
             "content": {
               "application/json": {
                 "schema": {
@@ -2444,7 +2444,7 @@
             }
           },
           "409": {
-            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). `not_pending`: it was decided already. `mode_not_modifiable`: it is a Create, Update, Delete or Replace report",
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). `not_pending`: it was decided already. `mode_not_modifiable`: it is a Create, Update, Delete, Replace or Paid-off report",
             "content": {
               "application/json": {
                 "schema": {
@@ -2482,7 +2482,7 @@
           "reports"
         ],
         "summary": "Update Report Record",
-        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit.",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
         "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
         "parameters": [
           {
@@ -2564,7 +2564,7 @@
             }
           },
           "422": {
-            "description": "Validation failed",
+            "description": "The body is not valid, or a date leaves the calendar",
             "content": {
               "application/json": {
                 "schema": {
@@ -2594,11 +2594,11 @@
             }
           },
           "409": {
-            "description": "The record changed since it was read; `current_version` says to what",
+            "description": "`edit_conflict`, `not_pending`, or `mode_not_modifiable` (a Paid-off report cannot be modified, Q102)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "$ref": "#/components/schemas/ApprovalProblem"
                 }
               }
             }
@@ -3814,7 +3814,8 @@
           "row_version",
           "records"
         ],
-        "title": "ApprovalResponse"
+        "title": "ApprovalResponse",
+        "description": "A report with its records. `modified_by_role` and `decided_by_role` are the role the person\nholds TODAY (from the memberships), not the role they had when they acted; they are null when\nthe person has no active membership any more."
       },
       "ApprovalSummary": {
         "properties": {
@@ -6040,8 +6041,8 @@
           },
           "extension_period": {
             "type": "integer",
-            "maximum": 999.0,
-            "minimum": 0.0,
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
             "title": "Extension Period"
           },
           "extension_period_unit": {
@@ -6061,7 +6062,7 @@
           "tds_flag"
         ],
         "title": "RecordSaveRow",
-        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save. Interest % and Commission % are not accepted (Q78): a body that names either is a\n422, like any other field the route does not declare. Strict types, so `\"yes\"` and `1` do\nnot tick TDS and `3.0` is not a period."
+        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save. Period is 0 to 999 when it changes; a row may be sent back with the period it\nalready has. Interest % and Commission % are not accepted (Q78): a body that names either is a\n422, like any other field the route does not declare. Strict types, so `\"yes\"` and `1` do\nnot tick TDS and `3.0` is not a period."
       },
       "RecordsSave": {
         "properties": {

@@ -160,15 +160,17 @@ class RecordPatch(Strict):
         return self
 
 
-
 class RecordSaveRow(Strict):
     """One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
-    the save. Interest % and Commission % are not accepted (Q78): a body that names either is a
+    the save. Period is 0 to 999 when it changes; a row may be sent back with the period it
+    already has. Interest % and Commission % are not accepted (Q78): a body that names either is a
     422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
     not tick TDS and `3.0` is not a period."""
 
     record_id: Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
-    extension_period: Annotated[StrictInt, Field(ge=0, le=999)]
+    # Any whole number up to the database's: a row may be sent back with the period it holds now,
+    # even outside 0 to 999 (N3). A row CHANGED to such a period is a 422 (the use case).
+    extension_period: Annotated[StrictInt, Field(ge=-2_147_483_648, le=2_147_483_647)]
     extension_period_unit: ExtensionPeriodUnit
     tds_flag: StrictBool
 

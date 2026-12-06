@@ -71,6 +71,10 @@ class ApprovalSummary(ReportSummary):
 
 
 class ApprovalResponse(ApprovalSummary):
+    """A report with its records. `modified_by_role` and `decided_by_role` are the role the person
+    holds TODAY (from the memberships), not the role they had when they acted; they are null when
+    the person has no active membership any more."""
+
     records: list[ReportRecordDTO]
     # Who last modified the report and who decided it (W-M, Q70, Q98): the ROLE that person
     # holds (owner, bookkeeper or viewer) and when, never an email, a name or a user id (the

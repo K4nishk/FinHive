@@ -19,16 +19,19 @@ import pytest
 from loan_manager import config
 from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
 from loan_manager.application.interfaces.identity import Role
+from loan_manager.application.use_cases.reports import approve_report as approve_module
 from loan_manager.application.use_cases.reports import update_report_records as update_module
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.get_reports import (
     UpdateReportRecord,
     recalculate_record,
 )
+from loan_manager.application.use_cases.reports.undo_approved_report import UndoApprovedReport
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     LoanStatus,
+    ReportActor,
     ReportStatus,
 )
 from loan_manager.infrastructure.auth.models import MembershipModel
@@ -276,13 +279,57 @@ def test_a_daily_report_that_gets_a_month_row_becomes_both(stack):
     assert r.json()["mode"] == "Both"
 
 
-def test_a_paid_off_report_can_be_modified_and_keeps_its_label(stack):
-    rid, first, second = two_loan_report(stack, mode=CalculationMode.PAIDOFF)
+def test_a_monthly_report_whose_rows_all_become_days_becomes_daily(stack):
+    """Q103: the label follows the units the rows hold after the save."""
+    rid, first, second = two_loan_report(stack)
 
-    r = put(stack, rid, [row(first, period=2, unit="months")])
+    r = put(stack, rid, [row(first, period=10, unit="days"), row(second, period=5, unit="days")])
 
-    assert r.status_code == 200
-    assert r.json()["mode"] == "Paidoff"  # approval archives the loans, whatever a unit says
+    assert r.json()["mode"] == "Daily"
+
+
+def test_a_report_that_became_both_goes_back_to_monthly_when_every_row_is_in_months_again(stack):
+    rid, first, _second = two_loan_report(stack)
+    assert put(stack, rid, [row(first, period=10, unit="days")]).json()["mode"] == "Both"
+
+    r = put(stack, rid, [row(first, period=3, unit="months")])
+
+    assert r.status_code == 200 and r.json()["mode"] == "Monthly"
+
+
+def test_a_daily_report_whose_rows_all_hold_months_becomes_monthly(stack):
+    rid, first, second = two_loan_report(stack, mode=CalculationMode.DAILY)
+
+    r = put(stack, rid, [row(first, period=2, unit="months"), row(second, period=2, unit="months")])
+
+    assert r.json()["mode"] == "Monthly"
+
+
+@pytest.mark.parametrize("mode", [CalculationMode.PAIDOFF, CalculationMode.DELETE])
+def test_a_save_refused_for_the_kind_leaves_its_label_alone(stack, mode):
+    add_loans(stack, REF_A, REF_B)
+    rid = add_report(stack, refs=(REF_A, REF_B), mode=mode)
+    first, _second = sorted(report(stack, rid).records, key=lambda r: r.id)
+
+    r = put(stack, rid, [row(first, period=10, unit="days")])
+
+    assert r.status_code == 409 and r.json()["code"] == "mode_not_modifiable"
+    assert stored_report(stack, rid).report_mode == mode.value
+
+
+def test_a_delete_report_keeps_its_label_when_a_row_is_patched(stack):
+    """Q103: Delete and Paid-off keep their label. The row PATCH still takes a Delete report's
+    row (it did before this lane); it never relabels it."""
+    add_loans(stack, REF_A, REF_B)
+    rid = add_report(stack, refs=(REF_A, REF_B), mode=CalculationMode.DELETE)
+    first, _second = sorted(report(stack, rid).records, key=lambda r: r.id)
+
+    patched = patch_row(
+        stack, rid, first, {"extension_period": 10, "extension_period_unit": "days"}
+    )
+
+    assert patched.status_code == 200, patched.text
+    assert stored_report(stack, rid).report_mode == CalculationMode.DELETE.value
 
 
 # ---- period 0, "Same day" (Q67, Q68, Q79) ----------------------------------------------
@@ -513,7 +560,13 @@ def test_a_decided_report_is_409_not_pending_and_keeps_its_rows(stack):
 
 
 @pytest.mark.parametrize(
-    "mode", [CalculationMode.DELETE, CalculationMode.UPDATE, CalculationMode.REPLACE]
+    "mode",
+    [
+        CalculationMode.DELETE,
+        CalculationMode.UPDATE,
+        CalculationMode.REPLACE,
+        CalculationMode.PAIDOFF,  # Q102
+    ],
 )
 def test_a_report_of_another_kind_is_409_mode_not_modifiable(stack, mode):
     add_loans(stack, REF_A)
@@ -1059,6 +1112,14 @@ def etag_of_record(stack, rid, record) -> str:
     return f'"v{mine["row_version"]}"'
 
 
+def patch_row(stack, rid, record, body, role=Role.BOOKKEEPER):
+    return stack.client.patch(
+        f"/api/reports/{rid}/records/{record.id}",
+        json=body,
+        headers={**stack.auth(role), "If-Match": etag_of_record(stack, rid, record)},
+    )
+
+
 def two_loan_report_again(stack):
     add_loans(stack, "2026_07_001", "2026_07_002")
     rid = add_report(stack, refs=("2026_07_001", "2026_07_002"))
@@ -1082,3 +1143,263 @@ def sqlite3_dump() -> list[str]:
         return list(conn.iterdump())
     finally:
         conn.close()
+
+
+# ---- fix cycle (Opus review of 9247526; Q100 to Q103) ----------------------------------
+
+
+def set_records(stack, rid, **values) -> None:
+    with stack.container.get_uow() as uow:
+        for model in uow.session.query(ReportRecordModel).filter_by(report_id=rid):
+            for field, value in values.items():
+                setattr(model, field, value)
+        uow.commit()
+
+
+def test_the_save_answers_with_the_conflicts_and_the_etag_the_approval_read_gives(stack):
+    """S1: the save's answer is the report as the approval read gives it, so the "shares a loan
+    with another pending report" warning does not vanish after a save."""
+    rid, first, _second = two_loan_report(stack)
+    add_report(stack, refs=(REF_A,))  # another pending report on the same loan
+    before = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth())
+
+    saved = put(stack, rid, [row(first, period=5)])
+    after = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth())
+
+    assert before.json()["conflict_ref_ids"] == [REF_A]
+    assert saved.json()["conflict_ref_ids"] == [REF_A] == after.json()["conflict_ref_ids"]
+    assert saved.headers["etag"] == after.headers["etag"] != before.headers["etag"]
+
+
+def test_undo_restores_a_same_day_row_that_an_older_approval_moved(stack, monkeypatch):
+    """S2: before the same-day rule the desktop could type 0, and approval moved that loan (new
+    giving date = due date = its old due date). Undo of such a report still restores it."""
+    add_loans(stack, REF_A, giving=date(2026, 5, 1), due=date(2026, 9, 1),
+              status=LoanStatus.ACTIVE)
+    rid = add_report(stack, refs=(REF_A,))
+    set_records(stack, rid, extension_period=0,
+                giving_date=date(2026, 5, 1), due_date=date(2026, 9, 1),
+                post_extension_giving_date=date(2026, 9, 1),
+                post_extension_due_date=date(2026, 9, 1))
+    with monkeypatch.context() as older:  # approval as it was before this lane
+        older.setattr(approve_module, "writes_loan_dates", lambda rec: bool(
+            rec.post_extension_giving_date and rec.post_extension_due_date))
+        approving = ApproveReport(stack.container.get_uow, stack.container.recovery_service,
+                                  stack.container.backup_service, stack.container.event_bus,
+                                  clock=stack.container.clock)
+        assert approving.execute(rid).success
+    moved = loan(stack, REF_A)
+    assert (moved.giving_date, moved.due_date) == (date(2026, 9, 1), date(2026, 9, 1))
+
+    result = UndoApprovedReport(stack.container.get_uow, stack.container.event_bus,
+                                clock=stack.container.clock).execute(rid)
+
+    assert result.success is True
+    after = loan(stack, REF_A)
+    assert (after.giving_date, after.due_date) == (date(2026, 5, 1), date(2026, 9, 1))
+
+
+def test_undo_of_a_desktop_typed_zero_that_is_approved_now_leaves_the_loan_and_is_not_refused(
+    stack,
+):
+    """S5 (M16): the other half of the same-day rule. The desktop's typed 0 keeps new dates
+    (due, due); approval leaves the loan at its own dates; the revert must neither refuse that as
+    `changed_since_approval` nor move the loan."""
+    rid, first, second = two_loan_report(stack)
+    UpdateReportRecord(stack.container.get_uow).execute(
+        rid, first.id, ReportRecordUpdateDTO(extension_period=0)
+    )
+    assert act(stack, rid, "approve").status_code == 200
+    kept = loan(stack, REF_A)
+    assert (kept.giving_date, kept.due_date) == (date(2026, 1, 1), date(2026, 4, 1))
+
+    reverted = act(stack, rid, "revert")
+
+    assert reverted.status_code == 200, reverted.text
+    still = loan(stack, REF_A)
+    assert (still.giving_date, still.due_date) == (date(2026, 1, 1), date(2026, 4, 1))
+    assert loan(stack, REF_B).due_date == date(2026, 4, 1)  # the other row was restored
+
+
+def test_a_revert_records_the_reverter_even_when_someone_else_decided_before(stack):
+    """S5 (M6): the old test approved and reverted as the same owner, so `decided_by` held that
+    id already. Here another person holds it when the owner reverts."""
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,))
+    assert act(stack, rid, "approve").status_code == 200
+    someone_else = me(stack, Role.BOOKKEEPER)
+    with stack.container.get_uow() as uow:
+        uow.session.query(ReportModel).filter_by(report_id=rid).update(
+            {"decided_by": someone_else}
+        )
+        uow.commit()
+    assert stored_report(stack, rid).decided_by == someone_else
+
+    assert act(stack, rid, "revert").status_code == 200
+
+    assert stored_report(stack, rid).decided_by == me(stack)
+
+
+def test_a_modify_marks_a_tracked_agent_proposal_owner_edited(stack):
+    """S5 (M24, D-19 item 21)."""
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,), actor=ReportActor.AGENT)
+    with stack.container.get_uow() as uow:
+        uow.session.query(ReportModel).filter_by(report_id=rid).update({"owner_edited": False})
+        uow.commit()
+    (rec,) = report(stack, rid).records
+    assert stored_report(stack, rid).owner_edited is False
+
+    assert put(stack, rid, [row(rec, period=5)]).status_code == 200
+
+    assert stored_report(stack, rid).owner_edited is True
+
+
+# ---- Q102: a Paid-off report cannot be modified ----------------------------------------
+
+
+def paid_off_report(stack):
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,), mode=CalculationMode.PAIDOFF)
+    (rec,) = report(stack, rid).records
+    return rid, rec
+
+
+def test_a_paid_off_report_is_409_on_the_modify_save(stack):
+    rid, rec = paid_off_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(rec, tds=True)])
+
+    assert r.status_code == 409 and r.json()["code"] == "mode_not_modifiable"
+    assert dump() == before
+
+
+def test_a_paid_off_report_is_409_on_the_api_row_patch(stack):
+    rid, rec = paid_off_report(stack)
+    before = dump()
+
+    r = patch_row(stack, rid, rec, {"tds_flag": True})
+
+    assert r.status_code == 409 and r.json()["code"] == "mode_not_modifiable"
+    assert NAME not in r.text and str(AMOUNT) not in r.text
+    assert dump() == before
+
+
+def test_the_desktops_cell_edit_still_edits_a_paid_off_report(stack):
+    """Q102 binds the API only: the desktop's own cell edit does not change."""
+    rid, rec = paid_off_report(stack)
+
+    updated = UpdateReportRecord(stack.container.get_uow).execute(
+        rid, rec.id, ReportRecordUpdateDTO(tds_flag=True)
+    )
+
+    assert updated.tds_flag is True
+
+
+# ---- S4 and Q103: the row PATCH is a Modify too -----------------------------------------
+
+
+def test_the_row_patch_records_who_modified_and_when_and_relabels_the_report(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    patched = patch_row(
+        stack, rid, first, {"extension_period": 10, "extension_period_unit": "days"}
+    )
+    read = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+
+    assert patched.status_code == 200 and patched.json()["original_period"] == 3
+    assert read["modified_by_role"] == "bookkeeper" and read["modified_at"] is not None
+    assert "modified_by" not in read
+    assert read["mode"] == "Both"
+    assert stored_report(stack, rid).modified_by == me(stack, Role.BOOKKEEPER)
+
+    back = patch_row(stack, rid, first, {"extension_period_unit": "months"})
+    assert back.status_code == 200
+    read = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+    assert read["mode"] == "Monthly"
+
+
+def test_a_row_patch_that_changes_nothing_does_not_mark_the_report_modified(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = patch_row(stack, rid, first, {"extension_period": first.extension_period})
+
+    assert r.status_code == 200
+    read = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+    assert read["modified_by_role"] is None and read["modified_at"] is None
+
+
+def test_the_desktops_cell_edit_marks_nothing_and_keeps_the_label(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    UpdateReportRecord(stack.container.get_uow).execute(
+        rid, first.id, ReportRecordUpdateDTO(extension_period_unit=ExtensionPeriodUnit.DAYS)
+    )
+
+    stored = stored_report(stack, rid)
+    assert stored.modified_by is None and stored.modified_at is None
+    assert stored.report_mode == CalculationMode.MONTHLY.value  # no principal, no relabel
+
+
+def test_modified_at_follows_the_containers_clock_on_the_save_and_on_the_patch(stack):
+    """N1: the day comes from the container's clock (the stack pins 2026-06-01)."""
+    rid, first, second = two_loan_report(stack)
+
+    put(stack, rid, [row(first, period=4)])
+    saved_on = stored_report(stack, rid).modified_at
+    patch_row(stack, rid, second, {"extension_period": 4})
+    patched_on = stored_report(stack, rid).modified_at
+
+    assert saved_on.date() == date(2026, 6, 1) == patched_on.date()
+
+
+# ---- N3: a row may keep the period it has, even outside 0 to 999 -----------------------
+
+
+def test_a_row_keeps_a_period_outside_0_to_999_when_it_is_sent_back_and_cannot_change_to_one(stack):
+    add_loans(stack, REF_A)
+    made = stack.client.post(
+        "/api/loans/extend",
+        json={"reference_ids": [REF_A], "extension_period": 1200,
+              "extension_period_unit": "days", "interest_rate": "12"},
+        headers=stack.auth(),
+    )
+    assert made.status_code == 202
+    rid = made.json()["report_id"]
+    (rec,) = report(stack, rid).records
+
+    toggled = put(stack, rid, [row(rec, tds=True)])
+    before = dump()
+    refused = put(stack, rid, [row(rec, period=1000, tds=True)])
+    after_refused = dump()
+    lowered = put(stack, rid, [row(rec, period=999, tds=True)])
+
+    assert toggled.status_code == 200 and toggled.json()["records"][0]["extension_period"] == 1200
+    assert Decimal(toggled.json()["records"][0]["tds_amount"]) > 0
+    assert refused.status_code == 422 and refused.json()["code"] == "validation_failed"
+    assert refused.json()["errors"] == [
+        {"loc": ["body", "rows", 0, "extension_period"], "code": "period_out_of_range"}
+    ]
+    assert after_refused == before  # a refused save writes nothing
+    assert lowered.status_code == 200 and lowered.json()["records"][0]["extension_period"] == 999
+
+
+# ---- N4: a date that leaves the calendar is a 422, not a 500 ---------------------------
+
+
+def test_a_period_that_takes_a_date_out_of_the_calendar_is_422_on_both_routes(stack):
+    rid, first, second = two_loan_report(stack)
+    set_records(stack, rid, due_date=date(9999, 6, 1))
+    before = dump()
+
+    saved = put(stack, rid, [row(first, period=999, unit="months")])
+    patched = patch_row(stack, rid, second, {"extension_period": 999})
+
+    assert saved.status_code == 422 and patched.status_code == 422
+    assert saved.json()["errors"] == [{"loc": ["body", "rows"], "code": "date_out_of_range"}]
+    assert patched.json()["errors"] == [
+        {"loc": ["body", "extension_period"], "code": "date_out_of_range"}
+    ]
+    assert NAME not in saved.text and NAME not in patched.text
+    assert dump() == before  # nothing half written

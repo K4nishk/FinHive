@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for
 from loan_manager.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
+from loan_manager.api.errors import problem_response
 from loan_manager.api.models.approvals import (
     MODE_NOT_MODIFIABLE,
     NOT_PENDING,
@@ -31,7 +32,7 @@ from loan_manager.api.models.calculations import (
     RecordsSave,
     ReportCreated,
 )
-from loan_manager.api.models.common import Page, Problem
+from loan_manager.api.models.common import FieldProblem, Page, Problem
 from loan_manager.api.models.reports import (
     NOT_FOUND,
     READ_ERRORS,
@@ -49,6 +50,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.application.interfaces.identity import Role
+from loan_manager.application.loan_errors import DateOutOfRange
 from loan_manager.application.use_cases.reports.generate_calculated_report import (
     GenerateCalculatedReport,
 )
@@ -58,6 +60,7 @@ from loan_manager.application.use_cases.reports.read_reports import (
     ListReports,
 )
 from loan_manager.application.use_cases.reports.report_errors import (
+    PeriodOutOfRange,
     RecordNotFoundError,
     ReportNotFoundError,
     ReportNotModifiableError,
@@ -83,6 +86,16 @@ def role_lookup(container: Any) -> Callable[[str | None], Role | None]:
         return membership.role if membership is not None and membership.active else None
 
     return role_of
+
+def _out_of_range(code: str, loc: list[str | int]) -> Response:
+    """A 422 that names the field and a stable code, never a value from the request (rule 9)."""
+    return problem_response(
+        422,
+        "validation_failed",
+        "The request is not valid",
+        errors=[FieldProblem(loc=loc, code=code)],
+    )
+
 
 ReportIdPath = Annotated[str, Path(pattern=r"^RPT_\d{8}_\d{1,6}$", max_length=24)]
 
@@ -222,6 +235,15 @@ def generate_report(
         **_WRITE_AUTH,
         **WRITE_ERRORS,
         404: {"model": Problem, "description": "No such record in that report"},
+        409: {
+            "model": ApprovalProblem,
+            "description": "`edit_conflict`, `not_pending`, or `mode_not_modifiable` (a "
+            "Paid-off report cannot be modified, Q102)",
+        },
+        422: {
+            "model": Problem,
+            "description": "The body is not valid, or a date leaves the calendar",
+        },
     },
 )
 def update_report_record(
@@ -235,7 +257,9 @@ def update_report_record(
 ) -> ReportRecordDTO:
     """Edit one record of a Pending report in line (R5.7). `If-Match` names the record's
     version (`"v<n>"`); a stale one is 409 `edit_conflict`. A report already decided is 409
-    `conflict`. The parent report's version goes up with the edit."""
+    `conflict`. The parent report's version goes up with the edit. Like the Modify save, it
+    records who modified the report and when, and a Monthly, Daily or Both report takes the label
+    of the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102)."""
     try:
         record = UpdateReportRecord(container.get_uow).execute(
             report_id,
@@ -243,11 +267,17 @@ def update_report_record(
             ReportRecordUpdateDTO(**body.model_dump(exclude_none=True)),
             expected_version=version,
             require_pending=True,
+            modified_by=principal.user_id,
+            clock=container.clock,
         )
     except RecordNotFoundError:
         raise HTTPException(status_code=404) from None
     except ReportNotPendingError:
         raise HTTPException(status_code=409) from None
+    except ReportNotModifiableError:
+        return refusal_response(MODE_NOT_MODIFIABLE)
+    except DateOutOfRange as exc:
+        return _out_of_range(exc.code, ["body", "extension_period"])
     response.headers["ETag"] = etag_for(record.row_version)
     return record
 
@@ -272,11 +302,12 @@ def update_report_record(
             "model": ApprovalProblem,
             "description": "`edit_conflict`: the report changed since it was read "
             "(`current_version` says to what). `not_pending`: it was decided already. "
-            "`mode_not_modifiable`: it is a Create, Update, Delete or Replace report",
+            "`mode_not_modifiable`: it is a Create, Update, Delete, Replace or Paid-off report",
         },
         422: {
             "model": Problem,
-            "description": "The body is not valid, or a row is not in this report",
+            "description": "The body is not valid, a row is not in this report, a row is "
+            "changed to a period outside 0 to 999, or a new date leaves the calendar",
         },
     },
 )
@@ -291,9 +322,14 @@ def save_report_records(
     """Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
     `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
     cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
-    "Same day" (Q67). A report whose rows mix months and days becomes Both (Q71). The first change
-    of a row keeps what it said before, as `original_period`, `original_unit` and `original_tds`
-    (Q70). Owner and bookkeeper only; a viewer is refused before `If-Match` is read."""
+    "Same day" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its
+    rows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is
+    refused (Q102). A row may be sent back with the period it already has, even outside 0 to
+    999. The first change of a row keeps what it said before, as `original_period`,
+    `original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the
+    answer are the person's role today, not the role they had at the time. Owner and bookkeeper
+    only; a viewer is refused before `If-Match` is read. The answer is the report as
+    `GET /api/approvals/{id}` gives it, with `conflict_ref_ids`."""
     changes = [
         RecordChange(
             record_id=row.record_id,
@@ -304,18 +340,23 @@ def save_report_records(
         for row in body.rows
     ]
     try:
-        report = UpdateReportRecords(container.get_uow).execute(
+        saved = UpdateReportRecords(container.get_uow, container.clock).execute(
             report_id, changes, version, modified_by=principal.user_id
         )
     except ReportNotFoundError:
         raise HTTPException(status_code=404) from None
     except RecordNotFoundError:
         raise HTTPException(status_code=422) from None
+    except PeriodOutOfRange as exc:
+        return _out_of_range("period_out_of_range", ["body", "rows", exc.index, "extension_period"])
+    except DateOutOfRange as exc:
+        return _out_of_range(exc.code, ["body", "rows"])
     except ReportNotPendingError:
-        return refusal_response(
-            NOT_PENDING, title="Only a pending report can be modified"
-        )
+        return refusal_response(NOT_PENDING, title="Only a pending report can be modified")
     except ReportNotModifiableError:
         return refusal_response(MODE_NOT_MODIFIABLE)
+    # The answer is the report as the approval read gives it, with the other pending reports'
+    # shared loans (`conflict_ref_ids`, S1) and the version that read gives.
+    report = GetReportById(container.get_uow).execute(report_id) or saved
     response.headers["ETag"] = etag_for(report.row_version)
     return approval_response(report, role_lookup(container))

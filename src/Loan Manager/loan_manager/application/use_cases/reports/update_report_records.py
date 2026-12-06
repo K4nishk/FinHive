@@ -19,12 +19,17 @@ from datetime import datetime
 
 from loan_manager.application.dtos.report_dto import ReportDTO
 from loan_manager.application.errors import StaleVersionError
+from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.use_cases.reports.get_reports import (
+    SAME_DAY,
+    label_for_units,
+    modified_stamp,
     recalculate_record,
     remember_original,
     report_to_dto,
 )
 from loan_manager.application.use_cases.reports.report_errors import (
+    PeriodOutOfRange,
     RecordNotFoundError,
     ReportNotFoundError,
     ReportNotModifiableError,
@@ -37,13 +42,12 @@ from loan_manager.domain.value_objects.status import (
     ReportStatus,
 )
 
-# Q65: Monthly, Daily, Both and Paid-off. Not Create, Update, Delete or Replace.
-MODIFIABLE_MODES = frozenset(
-    {CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH, CalculationMode.PAIDOFF}
-)
-# Q71: a Monthly or Daily report whose rows mix months and days becomes Both. A Paid-off report
-# keeps its mode: approval archives its loans, whatever the unit of a row says.
-_RELABELLED = frozenset({CalculationMode.MONTHLY, CalculationMode.DAILY})
+# Q65 as amended by Q102: Monthly, Daily and Both. Not Create, Update, Delete, Replace or
+# Paid-off (a Paid-off row's period is a result of its paid-off date, not an input).
+MODIFIABLE_MODES = frozenset({CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH})
+# A period is 0 to 999 when a row is CHANGED to it. A row sent back as it already is may keep a
+# period outside that (a one-loan extend allows up to 3650 days, N3).
+MIN_PERIOD, MAX_PERIOD = SAME_DAY, 999
 
 
 @dataclass(frozen=True)
@@ -57,8 +61,9 @@ class RecordChange:
 
 
 class UpdateReportRecords:
-    def __init__(self, uow_factory: Callable) -> None:
+    def __init__(self, uow_factory: Callable, clock: Clock | None = None) -> None:
         self._uow_factory = uow_factory
+        self._clock = clock
 
     def execute(
         self,
@@ -73,8 +78,9 @@ class UpdateReportRecords:
         nothing is written at all.
 
         Raises `ReportNotFoundError`, `StaleVersionError`, `ReportNotPendingError`,
-        `ReportNotModifiableError` or `RecordNotFoundError` (a row that is not in this report),
-        each before anything is written."""
+        `ReportNotModifiableError`, `RecordNotFoundError` (a row that is not in this report) or
+        `PeriodOutOfRange` (a row changed to a period outside 0 to 999), each before anything is
+        written. After a change, the report takes the label of the units its rows hold (Q103)."""
         from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
         from loan_manager.infrastructure.database.versioning import compare_and_swap
 
@@ -103,6 +109,10 @@ class UpdateReportRecords:
             wanted = {change.record_id: change for change in changes}
             if len(wanted) != len(changes) or not set(wanted) <= set(rows):
                 raise RecordNotFoundError
+            for index, change in enumerate(changes):
+                kept = rows[change.record_id].extension_period == change.extension_period
+                if not kept and not MIN_PERIOD <= change.extension_period <= MAX_PERIOD:
+                    raise PeriodOutOfRange(index)
             changed = [
                 change
                 for change in wanted.values()
@@ -117,15 +127,15 @@ class UpdateReportRecords:
             if changed:
                 after = {row_id: row.extension_period_unit for row_id, row in rows.items()}
                 after.update({c.record_id: c.extension_period_unit.value for c in changed})
-                units = set(after.values())
                 now = datetime.now()
+                stamp = modified_stamp(self._clock)
+                label = label_for_units(mode, after.values())
 
                 def claim() -> None:
                     parent.updated_at = now
                     parent.modified_by = modified_by
-                    parent.modified_at = now
-                    if len(units) > 1 and mode in _RELABELLED:
-                        parent.report_mode = CalculationMode.BOTH.value
+                    parent.modified_at = stamp
+                    parent.report_mode = label.value
                     # D-19 item 21: an AGENT proposal the owner edited (tracked reports only).
                     if parent.actor == "AGENT" and parent.owner_edited is not None:
                         parent.owner_edited = True

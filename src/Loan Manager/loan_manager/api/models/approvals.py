@@ -78,13 +78,14 @@ class ApproveResult(ApprovalActionResult):
 
 # `code` of a 409 that is not the stale `edit_conflict` of the platform.
 NOT_PENDING = "not_pending"
-MODE_NOT_MODIFIABLE = "mode_not_modifiable"  # a Modify save on a Create, Update, Delete or Replace
+# A Modify on a Create, Update, Delete, Replace or Paid-off report
+MODE_NOT_MODIFIABLE = "mode_not_modifiable"
 APPROVAL_CONFLICTS = "approval_conflicts"
 LOANS_NOT_ACTIVE = "loans_not_active"
 
 _TITLES = {
     NOT_PENDING: "Only a pending report can be approved or rejected",
-    MODE_NOT_MODIFIABLE: "Only a Monthly, Daily, Both or Paid-off report can be modified",
+    MODE_NOT_MODIFIABLE: "Only a Monthly, Daily or Both report can be modified",
     APPROVAL_CONFLICTS: "Another pending report shares a loan, or a loan was deleted",
     LOANS_NOT_ACTIVE: "A loan in this report is no longer active",
     # the reasons UndoApprovedReport gives
