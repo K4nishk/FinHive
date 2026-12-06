@@ -18,6 +18,13 @@ const MARKERS = [
   "Ask FinHive",
   "Recompute statuses",
   "Awaiting approval queue",
+  // Review N9, N10: demo wording and wiring that the first build still carried.
+  "names a paid-off loan", // the sample CSV's rows
+  "2025_01_900", // the sample CSV's deleted id
+  "openScreen", // the demo panel's way into the shell
+  "setAsk",
+  "not mocked",
+  "Downloads are blocked in this frame",
 ];
 
 function* files(dir) {

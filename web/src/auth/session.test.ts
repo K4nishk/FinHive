@@ -8,10 +8,12 @@ import {
   onSignedOut,
   refreshOnce,
   resetSessionForTests,
+  retrySession,
   sessionLost,
   signIn,
   signOut,
   startSession,
+  TRY_AGAIN,
 } from "./session";
 
 type Call = { url: string; init: RequestInit };
@@ -84,7 +86,7 @@ describe("refreshing", () => {
   it("is one call at a time, so the cookie is rotated once", async () => {
     answerSignedIn();
     const [a, b, c] = await Promise.all([refreshOnce(), refreshOnce(), refreshOnce()]);
-    expect([a, b, c]).toEqual([true, true, true]);
+    expect([a, b, c]).toEqual(["ok", "ok", "ok"]);
     expect(calls).toHaveLength(1);
   });
 
@@ -92,7 +94,7 @@ describe("refreshing", () => {
     answerSignedIn();
     await refreshOnce();
     answers.set("POST /api/auth/refresh", () => json({ code: "invalid_token" }, 401));
-    expect(await refreshOnce()).toBe(false);
+    expect(await refreshOnce()).toBe("refused");
     expect(getAccessToken()).toBeNull();
   });
 });
@@ -180,5 +182,133 @@ describe("signing out", () => {
       role: null,
       notice: "Your session ended. Sign in again.",
     });
+  });
+});
+
+describe("a server that cannot be asked", () => {
+  it("keeps the cookie and offers another try when the page load cannot reach the server", async () => {
+    await startSession(); // no answer set: the fetch throws
+
+    expect(getSessionState()).toMatchObject({ status: "unavailable", notice: TRY_AGAIN });
+    expect(calls.map((c) => c.url)).toEqual(["/api/auth/refresh"]); // nothing signed out
+  });
+
+  it.each([429, 500, 503])("keeps the session when the page load's refresh answers %i", async (status) => {
+    answers.set("POST /api/auth/refresh", () => json({ code: "x" }, status));
+    await startSession();
+
+    expect(getSessionState().status).toBe("unavailable");
+    expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false);
+  });
+
+  it("keeps the session when /api/me fails after a good refresh, and signs out only on a 403", async () => {
+    answers.set("POST /api/auth/refresh", () =>
+      json({ access_token: "tok-1", expires_in: 3600, token_type: "bearer" }),
+    );
+    answers.set("GET /api/me", () => json({ code: "boom" }, 503));
+    await startSession();
+
+    expect(getSessionState()).toMatchObject({ status: "unavailable", notice: TRY_AGAIN });
+    expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false);
+
+    answers.set("GET /api/me", () => json({ code: "no_membership" }, 403));
+    answers.set("POST /api/auth/sign-out", () => new Response(null, { status: 204 }));
+    await retrySession();
+
+    expect(getSessionState()).toMatchObject({ status: "signedOut", notice: "This account cannot use FinHive." });
+    expect(calls.at(-1)?.url).toBe("/api/auth/sign-out");
+  });
+
+  it("signs in once the server answers again", async () => {
+    await startSession();
+    answerSignedIn("bookkeeper");
+    await retrySession();
+
+    expect(getSessionState()).toMatchObject({ status: "signedIn", role: "bookkeeper" });
+  });
+
+  it("does not revoke the cookie when sign-in cannot read the role", async () => {
+    answers.set("POST /api/auth/token", () => json({ access_token: "tok-3", expires_in: 3600, token_type: "bearer" }));
+    answers.set("GET /api/me", () => json({ code: "boom" }, 500));
+    const result = await signIn("a@b.example", "pw");
+
+    expect(result.ok).toBe(false);
+    expect(getAccessToken()).toBeNull();
+    expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false);
+  });
+});
+
+describe("the other tabs", () => {
+  let other: BroadcastChannel;
+  beforeEach(() => {
+    other = new BroadcastChannel("finhive-session");
+  });
+  afterEach(() => other.close());
+
+  const heard = () =>
+    new Promise<unknown>((resolve) => {
+      other.onmessage = (event) => resolve(event.data);
+    });
+
+  it("signing out here tells the other tabs", async () => {
+    answerSignedIn();
+    await startSession();
+    answers.set("POST /api/auth/sign-out", () => new Response(null, { status: 204 }));
+    const message = heard();
+
+    await signOut();
+
+    expect(await message).toEqual({ type: "signed-out" });
+  });
+
+  it("a sign-out in another tab ends this session, forgets the token and empties the cache", async () => {
+    answerSignedIn();
+    await startSession();
+    const emptied = vi.fn();
+    const off = onSignedOut(emptied);
+
+    other.postMessage({ type: "signed-out" });
+    await vi.waitFor(() => expect(getSessionState().status).toBe("signedOut"));
+
+    off();
+    expect(getAccessToken()).toBeNull();
+    expect(emptied).toHaveBeenCalledTimes(1);
+    expect(getSessionState().notice).toBe("You signed out in another tab.");
+    expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false); // the other tab did that
+  });
+
+  it("a sign-in in another tab makes this one read its role again", async () => {
+    answerSignedIn("owner");
+    await startSession();
+    expect(getSessionState().role).toBe("owner");
+    answerSignedIn("viewer"); // the shared cookie now belongs to someone else
+
+    other.postMessage({ type: "signed-in" });
+    await vi.waitFor(() => expect(getSessionState().role).toBe("viewer"));
+
+    expect(getSessionState().status).toBe("signedIn");
+  });
+
+  it("signing in here tells the other tabs", async () => {
+    await startSession(); // refused: signed out
+    answers.set("POST /api/auth/refresh", () => json({ code: "invalid_token" }, 401));
+    answers.set("POST /api/auth/token", () => json({ access_token: "tok-3", expires_in: 3600, token_type: "bearer" }));
+    answers.set("GET /api/me", () => json({ role: "owner" }));
+    const message = heard();
+
+    await signIn("a@b.example", "pw");
+
+    expect(await message).toEqual({ type: "signed-in" });
+  });
+
+  it("ignores a message it does not know", async () => {
+    answerSignedIn();
+    await startSession();
+
+    other.postMessage({ type: "something-else" });
+    other.postMessage("signed-out");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(getSessionState().status).toBe("signedIn");
   });
 });

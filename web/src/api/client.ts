@@ -25,6 +25,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The `code` of the error `request()` throws when the session could not be renewed but is still good. */
+export const SESSION_UNAVAILABLE = "session_unavailable";
+
 // The access token is the session's (auth/session.ts): in memory only (Q96).
 
 /** The prototype's role switch, sent to the stand-in server as a header (the real API reads the token). */
@@ -81,10 +84,21 @@ function send(path: string, options: RequestOptions): Promise<Response> {
 export async function request(path: string, options: RequestOptions = {}): Promise<Response> {
   let response = await send(path, options);
   if (response.status === 401) {
-    if (await refreshOnce()) {
+    const refreshed = await refreshOnce();
+    if (refreshed === "ok") {
       response = await send(path, options);
+      if (response.status === 401) sessionLost();
+    } else if (refreshed === "refused") {
+      sessionLost(); // the server says the cookie is no good: the session is over
+    } else {
+      // No answer, a 429 or a 5xx: the cookie may be fine, so keep the session and let the caller say so.
+      throw new ApiError({
+        type: "about:blank",
+        title: "Could not renew the sign-in. Your session is kept. Try again.",
+        status: 503,
+        code: SESSION_UNAVAILABLE,
+      });
     }
-    if (response.status === 401) sessionLost();
   }
   if (!response.ok) {
     throw new ApiError(await readProblem(response));

@@ -22,26 +22,28 @@ page cannot use it.
 
 Use these commands in the `web` folder.
 
-| Goal | Command |
-|---|---|
-| Install | `npm ci` |
-| Build the app for the desktop | `npm run build` |
-| Open it | Start the desktop app, then open `http://127.0.0.1:8765/` |
-| Work on it with hot reload | `npm run dev` (needs the desktop running; it proxies `/api` to port 8765) |
-| Run the demo with made-up data | `VITE_API_MOCK=1 npm run dev` |
-| Regenerate the API types | Copy `tests/api/openapi.json` to `src/api/openapi.json`, then `npm run gen:api` |
+| Goal                           | Command                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------- |
+| Install                        | `npm ci`                                                                        |
+| Build the app for the desktop  | `npm run build`                                                                 |
+| Open it                        | Start the desktop app, then open `http://127.0.0.1:8765/`                       |
+| Work on it with hot reload     | `npm run dev` (needs the desktop running; it proxies `/api` to port 8765)       |
+| Run the demo with made-up data | `VITE_API_MOCK=1 npm run dev`                                                   |
+| Regenerate the API types       | Copy `tests/api/openapi.json` to `src/api/openapi.json`, then `npm run gen:api` |
+
+`npm run dev` rewrites the `Origin` header of every proxied request to the desktop's own address, so the API's cross-site check (`Origin` must match the server) does not run in that mode. Test the real check against the desktop's own page, not the dev server.
 
 The desktop looks for `web/dist` at the repository root. Set `FINHIVE_WEB_DIST` to use another
 folder.
 
 ## Check it
 
-| Check | Command |
-|---|---|
-| Types | `npm run typecheck` |
-| Unit and component tests | `npm test` |
-| Lint and format | `npm run lint` and `npm run format:check` |
-| No demo code in the build | `npm run check:dist` (run it after `npm run build`) |
+| Check                                  | Command                                                                          |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| Types                                  | `npm run typecheck`                                                              |
+| Unit and component tests               | `npm test`                                                                       |
+| Lint and format                        | `npm run lint` and `npm run format:check`                                        |
+| No demo code in the build              | `npm run check:dist` (run it after `npm run build`)                              |
 | Smokes in a real browser, one per role | `npm run e2e` (needs Playwright browsers and the Python app; see `e2e/serve.py`) |
 
 ## Mock data and the real API

@@ -120,12 +120,15 @@ export function App() {
   // The demo drives the shell through one stable object; `latest` keeps it pointing at this render.
   const latest = useRef({ changeRole, open });
   latest.current = { changeRole, open };
-  const demoContext = useMemo<DemoContext>(
-    () => ({
-      role: (next) => latest.current.changeRole(next),
-      openScreen: (id: ScreenId) => latest.current.open(id),
-      setAsk: setAskOpen,
-    }),
+  const demoContext = useMemo<DemoContext | null>(
+    () =>
+      __API_MOCK__
+        ? {
+            role: (next) => latest.current.changeRole(next),
+            openScreen: (id: ScreenId) => latest.current.open(id),
+            setAsk: setAskOpen,
+          }
+        : null,
     [],
   );
 
@@ -313,7 +316,7 @@ export function App() {
           <Suspense fallback={null}>
             {MOCK && AskPanel && askOpen ? <AskPanel key={resetKey} onClose={() => setAskOpen(false)} /> : null}
             {MOCK && DemoPanel && demoOpen ? (
-              <DemoPanel ctx={demoContext} onReset={() => void resetDemo()} onClose={() => setDemoOpen(false)} />
+              <DemoPanel ctx={demoContext!} onReset={() => void resetDemo()} onClose={() => setDemoOpen(false)} />
             ) : null}
           </Suspense>
         </div>

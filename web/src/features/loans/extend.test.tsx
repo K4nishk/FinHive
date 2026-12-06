@@ -29,7 +29,7 @@ const undated: Loan = {
 function show(loans: Loan[]) {
   const onSubmit = vi.fn();
   render(<ExtendDialog loans={loans} onOpenChange={() => undefined} onSubmit={onSubmit} busy={false} />);
-  const send = screen.getByRole("button", { name: "Send for approval" }) as HTMLButtonElement;
+  const send = screen.getByRole("button", { name: "Extend" }) as HTMLButtonElement;
   return { onSubmit, send };
 }
 
@@ -42,6 +42,15 @@ describe("the Extend dialog", () => {
     expect(screen.queryByText(/New due date/)).toBeNull();
     fireEvent.submit(send.closest("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("does not say what the server will do before it has answered", () => {
+    show([dated]);
+
+    // One loan is 200 (applied) on this base and 202 (queued) after W-M: the toast says which.
+    const text = screen.getByRole("dialog").textContent ?? "";
+    expect(text).toContain("This page says which");
+    expect(text).not.toContain("Extending goes to an owner for approval");
   });
 
   it("shows the new due date from the loan's due date and sends it for approval", () => {

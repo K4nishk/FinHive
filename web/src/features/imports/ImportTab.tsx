@@ -16,7 +16,6 @@ import { approvalsKey } from "@/features/approvals/useApprovals";
 import { loansKey, useLoans } from "@/features/loans/useLoans";
 import { cn } from "@/lib/utils";
 import { messageText } from "./importPreview";
-import { buildSampleCsv } from "./sample";
 
 const MAX_BYTES = 5 * 1024 * 1024; // the route's 5 MiB cap
 
@@ -109,6 +108,8 @@ export function ImportTab() {
   }
 
   async function loadSample() {
+    if (!__API_MOCK__) return; // the sample file is the demo's: not in a real build
+    const { buildSampleCsv } = await import("./sample");
     const all = loans.data ?? [];
     const active = all.find((l) => l.status === "Active");
     const archived = all.find((l) => l.status === "Paidoff");

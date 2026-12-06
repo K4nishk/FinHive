@@ -48,7 +48,7 @@ export function ExportTab() {
             <Download /> Download loans.csv
           </Button>
         ) : (
-          <span className="text-sm text-muted-foreground">Downloads are blocked in this frame, so copy the text.</span>
+          <span className="text-sm text-muted-foreground">This page cannot save a file here, so use Copy CSV.</span>
         )}
         <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
           {exported.isPending
@@ -75,7 +75,7 @@ export function ExportTab() {
       )}
       <p className="text-xs text-muted-foreground">
         A cell that starts with = + - @ a tab or a carriage return gets a leading &apos; so a spreadsheet reads it as
-        text, not a formula. XLSX exists on the server and is not mocked here.
+        text, not a formula.
       </p>
     </section>
   );

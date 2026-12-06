@@ -3,7 +3,7 @@
 // repeated once; a session that cannot be refreshed ends (Q96).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAccessToken, getSessionState, resetSessionForTests, startSession } from "@/auth/session";
-import { ApiError, request, setTransportForTests } from "./client";
+import { ApiError, request, SESSION_UNAVAILABLE, setTransportForTests } from "./client";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -69,13 +69,38 @@ describe("request after the access token ran out", () => {
     expect(getAccessToken()).toBeNull();
   });
 
-  it("ends the session without repeating when the cookie cannot be refreshed", async () => {
+  it("ends the session without repeating when the server says the cookie is no good (401)", async () => {
     refreshAnswer = () => json({ code: "invalid_token" }, 401);
     const failed = await request("/api/loans").catch((e: unknown) => e);
 
     expect((failed as ApiError).status).toBe(401);
     expect(sent).toHaveLength(1);
     expect(getSessionState().status).toBe("signedOut");
+  });
+
+  it.each([
+    ["a 429 (the shared body limit)", () => json({ code: "rate_limited" }, 429)],
+    ["a 503", () => json({ code: "unavailable" }, 503)],
+    ["a 500", () => json({ code: "boom" }, 500)],
+  ])("keeps the session and says to try again when the refresh answers %s", async (_name, answer) => {
+    refreshAnswer = answer;
+    const failed = await request("/api/loans").catch((e: unknown) => e);
+
+    expect(failed).toBeInstanceOf(ApiError);
+    expect((failed as ApiError).code).toBe(SESSION_UNAVAILABLE);
+    expect((failed as ApiError).message).toContain("Try again");
+    expect(sent).toHaveLength(1); // no repeat with a token that was not renewed
+    expect(getSessionState().status).toBe("signedIn");
+  });
+
+  it("keeps the session when the refresh cannot reach the server at all", async () => {
+    refreshAnswer = () => {
+      throw new TypeError("network down");
+    };
+    const failed = await request("/api/loans").catch((e: unknown) => e);
+
+    expect((failed as ApiError).code).toBe(SESSION_UNAVAILABLE);
+    expect(getSessionState().status).toBe("signedIn");
   });
 });
 

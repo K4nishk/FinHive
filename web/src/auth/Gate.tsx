@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { SignIn } from "./SignIn";
-import { startSession, useSession } from "./session";
+import { Button } from "@/components/ui/button";
+import { retrySession, startSession, useSession } from "./session";
 
 /**
  * What the page shows before the app: on the real API a silent sign-in through the cookie (a page
@@ -13,5 +14,17 @@ export function Gate({ mock, children }: { mock: boolean; children: ReactNode })
   }, [mock]);
   if (mock || session.status === "signedIn") return <>{children}</>;
   if (session.status === "loading") return <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
+  if (session.status === "unavailable") {
+    return (
+      <main className="flex h-full items-center justify-center p-4">
+        <div className="grid max-w-sm gap-3">
+          <p role="alert" className="text-sm">
+            {session.notice}
+          </p>
+          <Button onClick={() => void retrySession()}>Try again</Button>
+        </div>
+      </main>
+    );
+  }
   return <SignIn notice={session.notice} />;
 }

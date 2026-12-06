@@ -116,7 +116,7 @@ export function ExtendDialog(props: {
       open={count > 0}
       onOpenChange={props.onOpenChange}
       title={count === 1 ? `Extend ${first?.reference_id}` : `Extend ${count} loans`}
-      description={`Extending goes to an owner for approval, for one loan or several. The loans stay as they are until it is approved.${count > 1 ? ` ${loanIdsText(props.loans)}` : ""}`}
+      description={`The server decides what happens next: the loans are extended at once, or the request goes to an owner for approval. This page says which, after you send it.${count > 1 ? ` ${loanIdsText(props.loans)}` : ""}`}
     >
       <form onSubmit={submit} className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">
@@ -164,7 +164,7 @@ export function ExtendDialog(props: {
             Cancel
           </Button>
           <Button type="submit" disabled={!valid || props.busy}>
-            Send for approval
+            Extend
           </Button>
         </div>
       </form>

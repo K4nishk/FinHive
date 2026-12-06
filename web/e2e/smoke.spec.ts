@@ -18,6 +18,10 @@ async function signIn(page: Page, role: RoleName) {
 
 const firstAmountCell = (page: Page) => page.locator('.ag-row[row-index="0"] [col-id="amount"]').first();
 
+// Each role types a value of its own. The roles share one ledger and one first row, so a value that
+// two of them typed would be "no change" for the second: the grid sends no PATCH for it (review S1).
+const TYPED = { owner: { typed: "123456", shown: "1,23,456" }, bookkeeper: { typed: "234567", shown: "2,34,567" } };
+
 for (const role of ["owner", "bookkeeper"] as const) {
   test(`${role}: signs in, loads the grid, edits a cell, signs out`, async ({ page }) => {
     const csp = await watchCsp(page);
@@ -27,7 +31,7 @@ for (const role of ["owner", "bookkeeper"] as const) {
     await firstAmountCell(page).dblclick();
     const editor = page.locator(".ag-cell-inline-editing input");
     const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/api/loans/"));
-    await editor.fill("123456");
+    await editor.fill(TYPED[role].typed);
     await editor.press("Enter");
     expect((await saved).status()).toBe(200);
     await expect(firstAmountCell(page)).not.toHaveText(before);
@@ -35,7 +39,7 @@ for (const role of ["owner", "bookkeeper"] as const) {
     // The write is on the server: a reload signs in again through the cookie and shows it.
     await page.reload();
     await expect(page.getByTestId("signed-in-role")).toHaveText(`Signed in as ${role}`);
-    await expect(firstAmountCell(page)).toContainText("1,23,456");
+    await expect(firstAmountCell(page)).toContainText(TYPED[role].shown);
     expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
     expect(await page.evaluate(() => document.cookie)).toBe(""); // the refresh cookie is HttpOnly
 
@@ -69,10 +73,11 @@ test("viewer: signs in, loads the grid, has no write control and a forced write 
   };
   const headers = { Authorization: `Bearer ${token.access_token}` };
   const list = (await (await request.get("/api/loans?limit=1", { headers })).json()) as {
-    items: { reference_id: string }[];
+    items: { reference_id: string; row_version: number }[];
   };
-  const forced = await request.patch(`/api/loans/${list.items[0]!.reference_id}`, {
-    headers: { ...headers, "If-Match": '"v1"' },
+  const loan = list.items[0]!;
+  const forced = await request.patch(`/api/loans/${loan.reference_id}`, {
+    headers: { ...headers, "If-Match": `"v${loan.row_version}"` }, // a current version: only the role can refuse
     data: { amount: 1 },
   });
   expect(forced.status()).toBe(403);

@@ -89,3 +89,29 @@ describe("the gate in front of the app", () => {
     expect(document.body.textContent).not.toContain("wrong-pass");
   });
 });
+
+describe("a server that cannot be reached", () => {
+  it("does not show the sign-in form: it says to try again, and the retry signs in", async () => {
+    let up = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!up) throw new TypeError("network down");
+      if (url === "/api/auth/refresh") return json({ access_token: "tok", expires_in: 3600, token_type: "bearer" });
+      if (url === "/api/me") return json({ role: "bookkeeper" });
+      return json({}, 404);
+    });
+    resetSessionForTests();
+    render(
+      <Gate mock={false}>
+        <p>the app</p>
+      </Gate>,
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Try again");
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    expect(screen.queryByText("the app")).toBeNull();
+
+    up = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("the app")).toBeTruthy();
+  });
+});

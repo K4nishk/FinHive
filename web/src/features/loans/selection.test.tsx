@@ -92,7 +92,7 @@ describe("select all selects only the rows in view (Q80)", () => {
     expect(dialog.textContent).toMatch(/Loans: \d{4}_\d{2}_\d{3}/);
     const made = await reportsAfter(async () => {
       await act(async () => {
-        fireEvent.click(within(dialog).getByRole("button", { name: "Send for approval" }));
+        fireEvent.click(within(dialog).getByRole("button", { name: "Extend" }));
       });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });

@@ -457,14 +457,14 @@ describe("the Extend dialog (Q73, Q74)", () => {
     expect(screen.getByText("Interest %")).toBeTruthy();
     expect(screen.getByText("Commission %")).toBeTruthy();
     fireEvent.change(screen.getByRole("spinbutton", { name: /Commission/ }), { target: { value: "1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extend" }));
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tds_flag: false, commission_rate: "1" }));
     fireEvent.click(screen.getByLabelText("TDS"));
     expect(screen.getByText("Commission %")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Send for approval" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extend" }));
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tds_flag: true, commission_rate: "1" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: /Commission/ }), { target: { value: "" } });
-    expect((screen.getByRole("button", { name: "Send for approval" }) as HTMLButtonElement).disabled).toBe(true); // a rate is needed
+    expect((screen.getByRole("button", { name: "Extend" }) as HTMLButtonElement).disabled).toBe(true); // a rate is needed
   });
 });
 
