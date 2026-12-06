@@ -224,15 +224,18 @@ def create_app(
     *,
     metrics: Any = None,
     cursor_key: bytes | None = None,
+    docs: bool = True,
 ) -> FastAPI:
     """Build the app. With no `container`, the lifespan builds the real one on start-up.
     `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
-    it from the real Container. `cursor_key` is for tests; by default a fresh key per app."""
+    it from the real Container. `cursor_key` is for tests; by default a fresh key per app.
+    `docs=False` serves no `/api/docs` and no `/api/openapi.json` (the desktop's app: see
+    `create_embedded_app`); the default keeps both, as before."""
     app = FastAPI(
         title="FinHive Loan Manager API",
         version=API_VERSION,
-        openapi_url="/api/openapi.json",
-        docs_url="/api/docs",
+        openapi_url="/api/openapi.json" if docs else None,
+        docs_url="/api/docs" if docs else None,
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,  # no /docs/oauth2-redirect outside /api
         lifespan=_lifespan,
@@ -274,8 +277,13 @@ def create_embedded_app(
     single-page fallback, a Content-Security-Policy on HTML, and a plain "not built" page when the
     folder holds no build (`static_web`). `create_app`, the headless `uvicorn` run, serves none."""
     container.build_shared_objects()
+    # No Swagger page and no OpenAPI route here: the page loads script from a CDN with no
+    # Content-Security-Policy, and it would share an origin with the session cookie (review S2).
     app = create_app(
-        container, extra_routers=service_routers(), metrics=container.metrics_store()
+        container,
+        extra_routers=service_routers(),
+        metrics=container.metrics_store(),
+        docs=False,
     )
     app.state.recovery_pending = recovery_pending
     app.add_middleware(StaticWebMiddleware, dist=web_dist)

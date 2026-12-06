@@ -4,7 +4,8 @@ The owner opens `http://127.0.0.1:8765/` while the desktop runs. The page and th
 origin, so there is no CORS and the Host guard (`host_guard`) covers both.
 
 - A GET or HEAD for a path that is not under `/api/` is answered here, before routing:
-  a real file under the `dist` folder is served with its content type; any other path gets
+  a real file under the `dist` folder is served with its content type; a missing path that
+  looks like a file (under `/assets/`, or with an extension) is 404; any other path gets
   `index.html` (the single-page app's fallback). `/api` and everything under it is never touched:
   an unknown API path keeps the API's JSON 404 and a wrong method on it keeps its 405.
 - Any other method on a non-API path is 405.
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Awaitable, Callable, MutableMapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi.responses import FileResponse, PlainTextResponse, Response
@@ -114,6 +115,14 @@ def _unsafe(parts: list[str]) -> bool:
     )
 
 
+def _looks_like_file(parts: list[str]) -> bool:
+    """A path the page would only ask for as a file: under `/assets/`, or ending in an extension.
+    Client routes have neither, so they keep the single-page fallback."""
+    if not parts:
+        return False
+    return parts[0] == "assets" or bool(PurePosixPath(parts[-1]).suffix)
+
+
 def _file_response(path: Path, content_type: str, *, with_csp: bool) -> Response:
     headers = dict(STATIC_HEADERS)
     if with_csp:
@@ -176,7 +185,10 @@ class StaticWebMiddleware:
                 CONTENT_TYPES.get(suffix, OCTET_STREAM),
                 with_csp=suffix in CSP_SUFFIXES,
             )
-        # Not a file: the single-page app's fallback (a folder name or a made-up path alike).
+        if _looks_like_file(parts):
+            # A stale asset name after a rebuild, a favicon: a 404, not an HTML page in its place.
+            return problem_response(404, "not_found", "Not found", headers=dict(STATIC_HEADERS))
+        # A client route (`/loans`, `/loans/2026_01_001`): the single-page app's fallback.
         return _file_response(index, CONTENT_TYPES[".html"], with_csp=True)
 
 

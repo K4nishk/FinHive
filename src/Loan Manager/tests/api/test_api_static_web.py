@@ -114,11 +114,29 @@ def test_html_and_svg_carry_the_policy_and_scripts_and_styles_do_not(served):
         assert ("content-security-policy" in served.get(path).headers) is has, path
 
 
-def test_a_path_that_is_not_a_file_gets_index_html(served):
-    for path in ("/loans", "/loans/42/edit", "/assets", "/assets/missing.js", "/no/such/page"):
+def test_a_client_route_gets_index_html(served):
+    for path in ("/loans", "/loans/42/edit", "/loans/2026_01_001", "/no/such/page"):
         got = served.get(path)
         assert got.status_code == 200 and got.text == INDEX, path
         assert "content-security-policy" in got.headers
+
+
+def test_a_missing_file_is_404_not_index_html(served):
+    # A stale tab after a rebuild asks for `/assets/index-OLDHASH.js`; a browser asks for a favicon.
+    # An HTML page in their place is a MIME error in the console, so they get a plain 404.
+    for path in (
+        "/assets/index-OLDHASH.js",
+        "/assets/missing.css",
+        "/assets/no-extension",
+        "/assets",
+        "/favicon.ico",
+        "/loans/report.pdf",
+    ):
+        got = served.get(path)
+        assert got.status_code == 404, path
+        assert got.headers["content-type"].startswith("application/problem"), path
+        assert got.json()["code"] == "not_found" and INDEX not in got.text, path
+        assert got.headers["x-content-type-options"] == "nosniff", path
 
 
 def test_head_answers_the_headers_and_no_body(served):
@@ -159,6 +177,27 @@ def test_the_host_guard_covers_the_pages_too(served):
     got = served.get("/", headers={"Host": "evil.example"})
     assert got.status_code == 400 and got.json()["code"] == "bad_host"
     assert INDEX not in got.text
+
+
+def test_the_desktops_app_serves_no_swagger_page_or_openapi_route(served):
+    # The Swagger page loads script from a CDN with no CSP and would share an origin with the
+    # session cookie (review S2). Every method on these paths is the API's JSON 404.
+    for path in ("/api/docs", "/api/redoc", "/api/openapi.json", "/api/docs/oauth2-redirect"):
+        for method in ("GET", "HEAD"):
+            got = served.request(method, path)
+            assert got.status_code == 404, (method, path)
+            assert "swagger" not in got.text.lower() and "cdn.jsdelivr" not in got.text
+
+
+def test_the_headless_app_still_has_its_docs(desktop_container):
+    from loan_manager.api.app import service_routers
+
+    client = TestClient(
+        create_app(desktop_container, extra_routers=service_routers()),
+        raise_server_exceptions=False,
+    )
+    assert client.get("/api/docs").status_code == 200
+    assert client.get("/api/openapi.json").status_code == 200
 
 
 def test_the_headless_app_serves_no_web_app(desktop_container):
@@ -256,6 +295,9 @@ def test_with_no_build_the_root_says_so_and_the_api_keeps_running(desktop_contai
     assert got.headers["content-type"].startswith("text/plain")
     assert "not built" in got.text
     assert str(tmp_path) not in got.text  # no folder name
+    assert got.headers["x-content-type-options"] == "nosniff"
+    assert got.headers["cache-control"] == "no-store"
+    assert got.headers["referrer-policy"] == "no-referrer"
     assert client.get("/anything/else").status_code == 503
     assert client.get("/api/admin/health").status_code == 200
 

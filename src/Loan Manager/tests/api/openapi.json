@@ -215,7 +215,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -228,6 +228,14 @@
                     }
                   ],
                   "title": "Response Sign In Api Auth Token Post"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -244,6 +252,16 @@
           },
           "401": {
             "description": "Email or password is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set",
             "content": {
               "application/json": {
                 "schema": {
@@ -320,7 +338,7 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Tokens refreshed",
             "content": {
               "application/json": {
                 "schema": {
@@ -333,6 +351,14 @@
                     }
                   ],
                   "title": "Response Refresh Api Auth Refresh Post"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -348,7 +374,25 @@
             }
           },
           "401": {
-            "description": "The refresh token is unknown, used or expired",
+            "description": "The refresh token is unknown, used or expired (cookie mode: and the cookie is cleared)",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set",
             "content": {
               "application/json": {
                 "schema": {
@@ -406,10 +450,28 @@
         },
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "Signed out (cookie mode: the cookie is cleared)",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set",
             "content": {
               "application/json": {
                 "schema": {

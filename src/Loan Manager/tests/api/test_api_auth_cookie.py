@@ -244,7 +244,14 @@ def test_sign_out_is_204_with_no_cookie_a_bogus_cookie_or_a_used_one(stack):
 
 
 @pytest.mark.parametrize(
-    "origin", ["https://evil.example", "http://testserver.evil.example", "null"]
+    "origin",
+    [
+        "https://evil.example",
+        "http://testserver.evil.example",
+        "null",
+        "https://testserver",  # the right host with the wrong scheme
+        "http://testserver:9999",  # the right host with another port
+    ],
 )
 def test_a_cookie_mode_request_from_another_origin_is_403_on_every_route(stack, origin):
     client = stack.client()

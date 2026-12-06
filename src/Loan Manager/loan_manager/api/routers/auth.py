@@ -122,8 +122,26 @@ class TokenResponse(BaseModel):
 
 
 # Descriptions are ours, never `http.HTTPStatus` phrases (see app.py).
+_CROSS_SITE = {
+    "model": Problem,
+    "description": (
+        "Cookie mode: the request names another origin (`cross_site_refused`). "
+        "Nothing is used up and no cookie is set"
+    ),
+}
+_SET_COOKIE = {
+    "Set-Cookie": {
+        "description": (
+            "Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, "
+            "Max-Age as long as the refresh token; Secure on https). A refusal clears it"
+        ),
+        "schema": {"type": "string"},
+    }
+}
 _SIGN_IN_ERRORS: dict[int | str, dict] = {
     401: {"model": Problem, "description": "Email or password is wrong"},
+    403: _CROSS_SITE,
+    200: {"description": "Signed in", "headers": _SET_COOKIE},
     429: {
         "model": Problem,
         "description": "Too many sign-in attempts; wait for `Retry-After` seconds",
@@ -133,7 +151,16 @@ _SIGN_IN_ERRORS: dict[int | str, dict] = {
     },
 }
 _REFRESH_ERRORS: dict[int | str, dict] = {
-    401: {"model": Problem, "description": "The refresh token is unknown, used or expired"},
+    401: {
+        "model": Problem,
+        "description": (
+            "The refresh token is unknown, used or expired "
+            "(cookie mode: and the cookie is cleared)"
+        ),
+        "headers": _SET_COOKIE,
+    },
+    403: _CROSS_SITE,
+    200: {"description": "Tokens refreshed", "headers": _SET_COOKIE},
 }
 
 _throttle_lock = threading.Lock()
@@ -301,7 +328,18 @@ def refresh(
     return answer
 
 
-@router.post("/sign-out", status_code=204, summary="Sign out")
+@router.post(
+    "/sign-out",
+    status_code=204,
+    summary="Sign out",
+    responses={
+        204: {
+            "description": "Signed out (cookie mode: the cookie is cleared)",
+            "headers": _SET_COOKIE,
+        },
+        403: _CROSS_SITE,
+    },
+)
 def sign_out(
     request: Request,
     container: ContainerDep,
