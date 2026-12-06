@@ -7,6 +7,7 @@ has already pointed every data path at tmp_path), on a free loopback port instea
 
 from __future__ import annotations
 
+import errno
 import logging
 import socket
 import sys
@@ -207,8 +208,12 @@ def test_the_desktop_starts_anyway_and_its_status_bar_says_the_port_is_in_use(
 def test_a_socket_failure_other_than_port_in_use_also_leaves_the_desktop_running(
     api, monkeypatch, caplog
 ):
+    # EPERM, not EACCES: on Windows the exclusive bind reports a port clash as EACCES, so
+    # `_IN_USE` counts EACCES as "in use" there (#139's Windows job).
     def refused(self, port):
-        raise PermissionError(13, "Permission denied for Ravi Sharma on /Users/x/loans.db")
+        raise PermissionError(
+            errno.EPERM, "Permission denied for Ravi Sharma on /Users/x/loans.db"
+        )
 
     monkeypatch.setattr(EmbeddedApi, "_bind", refused)
     server = api()

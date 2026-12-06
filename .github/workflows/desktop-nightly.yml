@@ -19,6 +19,14 @@ on:
       - "src/Loan Manager/run_windows.bat"
       - "src/Loan Manager/loan_manager/selfcheck.py"
       - "src/Loan Manager/loan_manager/config.py"
+      # Key access on Windows (#105, wave 4 W-S): the real access-list tests run on a PR that
+      # touches the code or the tests. Dispatch the workflow on the branch to run them without a PR.
+      - "src/Loan Manager/loan_manager/infrastructure/security/windows_acl.py"
+      - "src/Loan Manager/loan_manager/infrastructure/security/key_provider.py"
+      - "src/Loan Manager/loan_manager/infrastructure/auth/local_provider.py"
+      - "src/Loan Manager/tests/unit/infrastructure/test_windows_acl.py"
+      - "src/Loan Manager/tests/unit/infrastructure/auth/test_signing_key_acl.py"
+      - "src/Loan Manager/tests/unit/windows_acl_probe.py"
       - ".github/workflows/desktop-nightly.yml"
 
 permissions:
