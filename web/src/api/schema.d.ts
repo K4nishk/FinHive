@@ -235,8 +235,8 @@ export interface paths {
         put?: never;
         /**
          * Extend Loans
-         * @description Extend loans (R4.4, D-C). One id: applied at once, with `If-Match` (200). Several ids:
-         *     a report goes to the approval queue (202), the one the agent's batch extend writes.
+         * @description Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
+         *     the one the agent's batch extend writes. Nothing is extended until the owner approves.
          */
         post: operations["extend_loans_api_loans_extend_post"];
         delete?: never;
@@ -427,7 +427,21 @@ export interface paths {
         };
         /** List Report Records */
         get: operations["list_report_records_api_reports__report_id__records_get"];
-        put?: never;
+        /**
+         * Save Report Records
+         * @description Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
+         *     `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
+         *     cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
+         *     "Same day" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its
+         *     rows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is
+         *     refused (Q102). A row may be sent back with the period it already has, even outside 0 to
+         *     999. The first change of a row keeps what it said before, as `original_period`,
+         *     `original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the
+         *     answer are the person's role today, not the role they had at the time. Owner and bookkeeper
+         *     only; a viewer is refused before `If-Match` is read. The answer is the report as
+         *     `GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.
+         */
+        put: operations["save_report_records_api_reports__report_id__records_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -452,7 +466,9 @@ export interface paths {
          * Update Report Record
          * @description Edit one record of a Pending report in line (R5.7). `If-Match` names the record's
          *     version (`"v<n>"`); a stale one is 409 `edit_conflict`. A report already decided is 409
-         *     `conflict`. The parent report's version goes up with the edit.
+         *     `conflict`. The parent report's version goes up with the edit. Like the Modify save, it
+         *     records who modified the report and when, and a Monthly, Daily or Both report takes the label
+         *     of the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).
          */
         patch: operations["update_report_record_api_reports__report_id__records__record_id__patch"];
         trace?: never;
@@ -669,7 +685,12 @@ export interface components {
             current_version?: number | null;
             conflicts?: components["schemas"]["ApprovalConflicts"] | null;
         };
-        /** ApprovalResponse */
+        /**
+         * ApprovalResponse
+         * @description A report with its records. `modified_by_role` and `decided_by_role` are the role the person
+         *     holds TODAY (from the memberships), not the role they had when they acted; they are null when
+         *     the person has no active membership any more.
+         */
         ApprovalResponse: {
             /** Report Id */
             report_id: string;
@@ -694,6 +715,10 @@ export interface components {
             conflict_ref_ids?: string[];
             /** Records */
             records: components["schemas"]["ReportRecordDTO"][];
+            modified_by_role?: components["schemas"]["Role"] | null;
+            /** Modified At */
+            modified_at?: string | null;
+            decided_by_role?: components["schemas"]["Role"] | null;
         };
         /**
          * ApprovalSummary
@@ -880,10 +905,10 @@ export interface components {
         };
         /**
          * ExtendRequest
-         * @description `POST /api/loans/extend`. One reference id: the loan is extended at once (needs
-         *     `If-Match`; the rates are not used; a loan with no due date needs `new_due_date`, any other
-         *     must not send one). Several ids: a report goes to the approval queue (202); `interest_rate`
-         *     is required, and each loan needs a due date.
+         * @description `POST /api/loans/extend`. One loan or several, the same way (Q74): nothing is extended
+         *     yet, a report goes to the approval queue (202) with each loan's interest, commission, TDS and
+         *     cheque amount worked out, and the owner approves it. `interest_rate` is required, and each
+         *     loan needs a due date (a loan with none cannot be extended in a report).
          */
         ExtendRequest: {
             /** Reference Ids */
@@ -892,10 +917,8 @@ export interface components {
             extension_period: number;
             /** @default months */
             extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
-            /** New Due Date */
-            new_due_date?: string | null;
             /** Interest Rate */
-            interest_rate?: number | string | null;
+            interest_rate: number | string;
             /**
              * Commission Rate
              * @default 0
@@ -1500,6 +1523,32 @@ export interface components {
             /** Tds Flag */
             tds_flag?: boolean | null;
         };
+        /**
+         * RecordSaveRow
+         * @description One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
+         *     the save. Period is 0 to 999 when it changes; a row may be sent back with the period it
+         *     already has. Interest % and Commission % are not accepted (Q78): a body that names either is a
+         *     422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
+         *     not tick TDS and `3.0` is not a period.
+         */
+        RecordSaveRow: {
+            /** Record Id */
+            record_id: number;
+            /** Extension Period */
+            extension_period: number;
+            extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
+            /** Tds Flag */
+            tds_flag: boolean;
+        };
+        /**
+         * RecordsSave
+         * @description `PUT /api/reports/{report_id}/records`: the rows of a pending report to change, saved
+         *     together, all or none (Q69). A row may be sent once.
+         */
+        RecordsSave: {
+            /** Rows */
+            rows: components["schemas"]["RecordSaveRow"][];
+        };
         /** RefreshRequest */
         RefreshRequest: {
             /** Refresh Token */
@@ -1576,6 +1625,11 @@ export interface components {
              * @default 1
              */
             row_version: number;
+            /** Original Period */
+            original_period?: number | null;
+            original_unit?: components["schemas"]["ExtensionPeriodUnit"] | null;
+            /** Original Tds */
+            original_tds?: boolean | null;
         };
         /**
          * ReportSummary
@@ -1852,9 +1906,11 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Signed in */
             200: {
                 headers: {
+                    /** @description Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1863,6 +1919,15 @@ export interface operations {
             };
             /** @description Email or password is wrong */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1908,17 +1973,30 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Tokens refreshed */
             200: {
                 headers: {
+                    /** @description Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["CookieTokenResponse"];
                 };
             };
-            /** @description The refresh token is unknown, used or expired */
+            /** @description The refresh token is unknown, used or expired (cookie mode: and the cookie is cleared) */
             401: {
+                headers: {
+                    /** @description Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1953,12 +2031,23 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Signed out (cookie mode: the cookie is cleared) */
             204: {
                 headers: {
+                    /** @description Cookie mode only: `finhive_refresh` (HttpOnly, SameSite=Strict, Path=/api/auth, Max-Age as long as the refresh token; Secure on https). A refusal clears it */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             /** @description Validation failed */
             422: {
@@ -2353,8 +2442,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Required for ONE loan: its version, as `"v<n>"` */
-                "if-match"?: string | null;
                 authorization?: string | null;
             };
             path?: never;
@@ -2366,17 +2453,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description One loan, extended at once; `ETag` is its new version */
-            200: {
-                headers: {
-                    /** @description `"v<n>"` */
-                    ETag?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LoanDetail"];
-                };
-            };
             /** @description Waiting for the owner's approval; `Location` is the approval's URL */
             202: {
                 headers: {
@@ -2426,15 +2502,6 @@ export interface operations {
             };
             /** @description The request is refused by a loan rule */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description If-Match is missing or not a version tag */
-            428: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3245,6 +3312,92 @@ export interface operations {
             };
         };
     };
+    save_report_records_api_reports__report_id__records_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordsSave"];
+            };
+        };
+        responses: {
+            /** @description The report with its records, as `GET /api/approvals/{id}` gives it */
+            200: {
+                headers: {
+                    /** @description The report's new version as `"v<n>"` */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No report with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `edit_conflict`: the report changed since it was read (`current_version` says to what). `not_pending`: it was decided already. `mode_not_modifiable`: it is a Create, Update, Delete, Replace or Paid-off report */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalProblem"];
+                };
+            };
+            /** @description The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     update_report_record_api_reports__report_id__records__record_id__patch: {
         parameters: {
             query?: never;
@@ -3301,16 +3454,16 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The record changed since it was read; `current_version` says to what */
+            /** @description `edit_conflict`, `not_pending`, or `mode_not_modifiable` (a Paid-off report cannot be modified, Q102) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["ApprovalProblem"];
                 };
             };
-            /** @description Validation failed */
+            /** @description The body is not valid, or a date leaves the calendar */
             422: {
                 headers: {
                     [name: string]: unknown;

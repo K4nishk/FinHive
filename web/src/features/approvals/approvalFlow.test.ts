@@ -161,6 +161,7 @@ describe("the grid writes, as wave 3's routes answer them", () => {
         extendLoans([archived], {
           extension_period: 1,
           extension_period_unit: "months",
+          interest_rate: "12",
           commission_rate: "0",
           tds_flag: false,
         }),
@@ -188,6 +189,7 @@ describe("the grid writes, as wave 3's routes answer them", () => {
     const one = await extendLoans([loans[12]!], {
       extension_period: 2,
       extension_period_unit: "months",
+      interest_rate: "12",
       commission_rate: "0",
       tds_flag: false,
     });
@@ -196,6 +198,7 @@ describe("the grid writes, as wave 3's routes answer them", () => {
     const many = await extendLoans([loans[13]!, loans[14]!], {
       extension_period: 2,
       extension_period_unit: "months",
+      interest_rate: "12",
       commission_rate: "0",
       tds_flag: false,
     });
