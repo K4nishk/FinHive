@@ -12,14 +12,20 @@ Two nullable columns on `reports`, both UTC without the zone (the repository add
 
 The upgrade gives every report that has no expiry yet one counted FROM THE UPGRADE TIME, because
 no decision time is known (Q122): pending + 3 calendar months, rejected (`Declined`) + 7 days,
-approved and reverted + 6 calendar months. A calendar month clamps to the month's end. The rule
+approved and reverted + 6 calendar months. A calendar month clamps to the month's end, and is
+counted on India's calendar (IST, UTC+05:30, no daylight saving), as the app counts it. The rule
 is written out here and not imported, so this step means the same thing whatever the app code
 says later.
 
-Neither column is a name, a group or an amount, so neither is encrypted. Idempotent like 0003 to
-0010: a ledger that `create_all` already gave a column or the index is left alone, a report that
-already has an expiry keeps it, and a table that is not there yet is skipped. Every column is
-added in place, so no encrypted byte is touched, and the downgrade drops them in place.
+One new table, `agent_decision_tally` (outcome, reports): how many decided AGENT reports were
+deleted, per outcome, so the agent's all-time approval rate survives the purge (fix cycle, N2).
+It starts empty: nothing has been deleted before this step.
+
+Neither column is a name, a group or an amount, so neither is encrypted; the table holds counts.
+Idempotent like 0003 to 0010: a ledger that `create_all` already gave a column or the index is
+left alone, a report that already has an expiry keeps it, the tally is made only if missing, and a
+ledger with no `reports` table yet is skipped. Every column is added in place, so no encrypted
+byte is touched, and the downgrade drops them (and the tally) in place.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -34,6 +40,7 @@ branch_labels = None
 depends_on = None
 
 TABLE = "reports"
+TALLY = "agent_decision_tally"
 EXPIRES_INDEX = "ix_reports_expires_at"
 NEW_COLUMNS: list[tuple[str, sa.types.TypeEngine]] = [
     ("decided_at", sa.DateTime()),
@@ -48,9 +55,17 @@ LIFE = {
 }
 
 
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
 def upgrade_time() -> datetime:
-    """The moment of the upgrade, in UTC without the zone (as the column keeps it)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    """The moment of the upgrade, timezone-aware UTC."""
+    return datetime.now(timezone.utc)
+
+
+def expiry_from(now: datetime, life: relativedelta | timedelta) -> datetime:
+    """`now` + `life` on India's calendar, as the column keeps it: UTC without the zone."""
+    return (now.astimezone(IST) + life).astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _present() -> set[str]:
@@ -70,6 +85,12 @@ def upgrade() -> None:
             op.add_column(TABLE, sa.Column(name, column_type, nullable=True))
     if EXPIRES_INDEX not in _indexes():
         op.create_index(EXPIRES_INDEX, TABLE, ["expires_at"])
+    if TALLY not in set(sa.inspect(op.get_bind()).get_table_names()):
+        op.create_table(
+            TALLY,
+            sa.Column("outcome", sa.String(16), primary_key=True),
+            sa.Column("reports", sa.Integer(), nullable=False),
+        )
 
     # Every report with no expiry yet: counted from now, by its status. One UPDATE per status,
     # through SQLAlchemy Core (parameterised), touching only `expires_at`.
@@ -79,12 +100,15 @@ def upgrade() -> None:
         op.execute(
             reports.update()
             .where(reports.c.status == status, reports.c.expires_at.is_(None))
-            .values(expires_at=now + life)
+            .values(expires_at=expiry_from(now, life))
         )
 
 
 def downgrade() -> None:
-    if TABLE not in set(sa.inspect(op.get_bind()).get_table_names()):
+    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    if TALLY in tables:
+        op.drop_table(TALLY)
+    if TABLE not in tables:
         return
     # The index first: SQLite refuses to drop a column that an index uses.
     if EXPIRES_INDEX in _indexes():

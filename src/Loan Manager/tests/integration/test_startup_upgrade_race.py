@@ -38,6 +38,7 @@ def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
     engine.dispose()
     with sqlite3.connect(db) as raw:
         raw.execute(f"DROP INDEX {INDEX}")
+        raw.execute("DROP TABLE agent_decision_tally")  # 0011 (lane DEL, N2)
         raw.execute("DROP INDEX ix_reports_expires_at")  # 0011 (lane DEL)
         for column in ("decided_at", "expires_at"):
             raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")

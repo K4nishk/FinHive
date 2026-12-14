@@ -234,7 +234,9 @@ def generate_report(
     ids = [r.reference_id for r in body.records]
     request = to_request_dto(body, body.records, reference_ids=ids)
     try:
-        report = GenerateCalculatedReport(container.get_uow, container.event_bus).execute(request)
+        report = GenerateCalculatedReport(
+            container.get_uow, container.event_bus, container.clock
+        ).execute(request)
     except UnknownLoansError:
         raise HTTPException(status_code=422) from None
     response.headers["Location"] = f"/api/approvals/{report.report_id}"

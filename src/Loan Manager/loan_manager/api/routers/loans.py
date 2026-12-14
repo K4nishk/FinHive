@@ -377,9 +377,8 @@ def bulk_delete_loans(principal: BookkeeperDep, body: BulkDeleteRequest, contain
     """Delete several loans: nothing is deleted yet, a report waits for the owner (Q33). An
     archived loan cannot be named (409)."""
     try:
-        report = ProposeLoanDeletion(container.get_uow, container.event_bus).execute(
-            body.reference_ids, refuse_archived=REFUSE_ARCHIVED_DELETES
-        )
+        propose = ProposeLoanDeletion(container.get_uow, container.event_bus, container.clock)
+        report = propose.execute(body.reference_ids, refuse_archived=REFUSE_ARCHIVED_DELETES)
     except LoanWriteRefused as exc:
         return _refused(exc)
     return accepted_for_approval(report.report_id)
@@ -399,7 +398,7 @@ def extend_loans(principal: BookkeeperDep, body: ExtendRequest, container: Conta
     """Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
     the one the agent's batch extend writes. Nothing is extended until the owner approves."""
     try:
-        report = ProposeBulkExtend(container.get_uow, container.event_bus).execute(
+        report = ProposeBulkExtend(container.get_uow, container.event_bus, container.clock).execute(
             body.reference_ids,
             extension_period=body.extension_period,
             unit=body.extension_period_unit,
@@ -525,7 +524,7 @@ def mark_paid_off(
     """Mark a loan Paidoff (R3.3): a Daily report goes to approval, and the loan is archived
     only when the owner approves. 422 with no due date; 409 when one is already waiting."""
     try:
-        report = MarkPaidOff(container.get_uow, container.event_bus).execute(
+        report = MarkPaidOff(container.get_uow, container.event_bus, container.clock).execute(
             reference_id, PaidOffRequestDTO(**body.model_dump())
         )
     except LoanWriteRefused as exc:

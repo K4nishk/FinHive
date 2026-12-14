@@ -46,6 +46,7 @@ from loan_manager.application.interfaces.metrics import (
 from loan_manager.application.interfaces.turn_recorder import TurnRecord
 from loan_manager.domain.value_objects.status import ReportStatus
 from loan_manager.infrastructure.database.models import (
+    AgentDecisionTallyModel,
     AgentTurnModel,
     MetricsDailyModel,
     MetricsEventModel,
@@ -374,11 +375,22 @@ class SqlAlchemyMetricsStore:
                     ),
                 )
             ).all()
+            # Decided AGENT reports deleted since (expiry purge, owner's Delete): counted when they
+            # went, so the rate stays all-time (lane DEL fix cycle, N2).
+            gone = dict(
+                session.execute(
+                    select(AgentDecisionTallyModel.outcome, AgentDecisionTallyModel.reports)
+                ).all()
+            )
         finally:
             with contextlib.suppress(Exception):
                 session.close()
-        decisions: list[ProposalDecision] = []
-        untracked = 0
+        decisions: list[ProposalDecision] = (
+            [ProposalDecision(ProposalStatus.APPROVED, False)] * gone.get("approved", 0)
+            + [ProposalDecision(ProposalStatus.APPROVED, True)] * gone.get("approved_edited", 0)
+            + [ProposalDecision(ProposalStatus.REJECTED)] * gone.get("rejected", 0)
+        )
+        untracked = gone.get("untracked", 0)
         for status, edited in rows:
             if edited is None:
                 untracked += (

@@ -415,6 +415,7 @@ class ViewTab(QWidget):
                     paidoff_uc = MarkPaidOff(
                         self._container.get_uow,
                         self._container.event_bus,
+                        self._container.clock,
                     )
                     paidoff_uc.execute(loan.reference_id, result)
                     if self._main_window:

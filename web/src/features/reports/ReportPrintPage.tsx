@@ -59,7 +59,9 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
       {report.status === "pending" ? (
         <p className="my-2 border border-black px-2 py-1 text-sm font-semibold">
           Pending approval: not final
-          {report.expires_at ? `, expires ${new Date(report.expires_at).toLocaleDateString("en-IN")}` : null}
+          {report.expires_at
+            ? `, expires ${new Date(report.expires_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`
+            : null}
         </p>
       ) : null}
       <dl className="my-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">

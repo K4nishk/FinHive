@@ -72,6 +72,26 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _plus_in_ist(naive_utc: datetime, life) -> datetime:
+    """`life` added on India's calendar, back as naive UTC (how the column keeps it)."""
+    moment = naive_utc.replace(tzinfo=timezone.utc).astimezone(IST) + life
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _migration_module():
+    """0011's own module, loaded from its file (Alembic loads it the same way)."""
+    import importlib.util
+
+    path = SCRIPT_LOCATION / "versions" / "0011_report_decided_and_expires.py"
+    spec = importlib.util.spec_from_file_location("lane_del_0011", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _backups() -> list:
     folder = backup_service.BACKUP_DIR
     return sorted(folder.glob("*.db")) if folder.exists() else []
@@ -122,7 +142,60 @@ def test_0011_counts_each_existing_reports_expiry_from_the_upgrade_by_its_status
     decided_at, expires_at = _lifecycle(ledger)
     assert decided_at is None  # no decision time is known for a report made before 0011
     assert expires_at is not None
-    assert start + life <= expires_at <= end + life
+    assert _plus_in_ist(start, life) <= expires_at <= _plus_in_ist(end, life)
+
+
+@pytest.mark.parametrize(
+    ("upgraded_utc", "stored", "expected_utc"),
+    [
+        # 02:00 IST on 1 Mar 2027 is still 28 Feb in UTC: India's calendar gives 1 Sep, not 28 Aug
+        (datetime(2027, 2, 28, 20, 30), "Approved", datetime(2027, 8, 31, 20, 30)),
+        # 28 Feb 20:00 UTC is 1 Mar 01:30 IST: + 3 months is 1 Jun IST (31 May UTC), not 28 May
+        (datetime(2027, 2, 28, 20, 0), "Pending", datetime(2027, 5, 31, 20, 0)),
+        # 7 days are 7 x 24 hours on either calendar
+        (datetime(2026, 12, 31, 19, 0), "Declined", datetime(2027, 1, 7, 19, 0)),
+    ],
+)
+def test_0011_counts_its_months_on_indias_calendar_not_utcs(upgraded_utc, stored, expected_utc):
+    module = _migration_module()
+    when = upgraded_utc.replace(tzinfo=timezone.utc)
+
+    assert module.expiry_from(when, module.LIFE[stored]) == expected_utc
+
+
+TALLY = "agent_decision_tally"
+
+
+def _tally_columns(path) -> list[tuple]:
+    """(name, type, notnull, pk) of each tally column."""
+    with sqlite3.connect(path) as raw:
+        info = raw.execute("PRAGMA table_info(agent_decision_tally)").fetchall()
+    return [(r[1], r[2].upper(), r[3], r[5]) for r in info]
+
+
+def _tables(ledger: SimpleLedger) -> set[str]:
+    return set(inspect(ledger.engine).get_table_names())
+
+
+def test_0011_adds_the_empty_agent_decision_tally_and_the_downgrade_drops_it(ledger):
+    """N2: the counts of decided agent reports deleted later. Counts only, so nothing encrypted;
+    it starts empty (nothing was deleted before 0011), and create_all makes the same table."""
+    assert TALLY not in _tables(ledger)
+
+    upgrade_to(ledger.engine, R0011)
+
+    columns = _tally_columns(ledger.path)
+    with sqlite3.connect(ledger.path) as raw:
+        assert raw.execute("SELECT COUNT(*) FROM agent_decision_tally").fetchone() == (0,)
+    assert columns == [("outcome", "VARCHAR(16)", 1, 1), ("reports", "INTEGER", 1, 0)]
+    fresh = create_sqlite_engine(ledger.path.parent / "fresh.db")
+    Base.metadata.create_all(fresh)
+    fresh.dispose()
+    assert _tally_columns(ledger.path.parent / "fresh.db") == columns
+
+    downgrade_to(ledger.engine, R0010)
+
+    assert TALLY not in _tables(ledger)
 
 
 def test_0011_columns_are_plaintext_times_so_nothing_new_is_encrypted(ledger):

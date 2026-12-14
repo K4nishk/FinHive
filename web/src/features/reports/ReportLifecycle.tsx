@@ -26,21 +26,25 @@ const MONTHS_FROM = 30 * DAY;
 
 type Lifecycle = Pick<ReportSummary, "report_id" | "status" | "row_version" | "expires_at">;
 
-/** `start` plus `months` calendar months in UTC, clamped to the month's end (31 Aug + 6 = 28 Feb), as the server counts. */
-function addMonthsUtc(start: Date, months: number): Date {
-  const day = start.getUTCDate();
-  const out = new Date(start.getTime());
-  out.setUTCDate(1);
-  out.setUTCMonth(out.getUTCMonth() + months);
-  const last = new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate();
-  out.setUTCDate(Math.min(day, last));
-  return out;
+// The ledger's calendar is India's (Asia/Kolkata, UTC+05:30, no daylight saving), as the server
+// counts: 02:00 IST on 1 Mar is still 28 Feb in UTC, and its months run from 1 Mar.
+const IST_OFFSET = 5.5 * HOUR;
+
+/** `start` plus `months` calendar months on India's calendar, clamped to the month's end (31 Aug + 6 = 28 Feb), as the server counts. */
+export function addMonthsIst(start: Date, months: number): Date {
+  const local = new Date(start.getTime() + IST_OFFSET); // its UTC fields read as IST wall time
+  const day = local.getUTCDate();
+  local.setUTCDate(1);
+  local.setUTCMonth(local.getUTCMonth() + months);
+  const last = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate();
+  local.setUTCDate(Math.min(day, last));
+  return new Date(local.getTime() - IST_OFFSET);
 }
 
 /** Whole calendar months from `now` to `end` (at least 1: it is only asked with 30 days or more left). */
 function wholeMonths(now: Date, end: Date): number {
   let months = 0;
-  while (addMonthsUtc(now, months + 1).getTime() <= end.getTime()) months += 1;
+  while (addMonthsIst(now, months + 1).getTime() <= end.getTime()) months += 1;
   return Math.max(months, 1);
 }
 

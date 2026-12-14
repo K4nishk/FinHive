@@ -9,6 +9,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordDTO,
 )
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.loan_errors import LoanNotActive, LoanNotFound
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
 from loan_manager.domain.value_objects.status import (
@@ -30,9 +31,11 @@ class ProposeLoanDeletion:
     Every read and the report's id run under one write lock (`GenerateReport.execute_locked`).
     """
 
-    def __init__(self, uow_factory: Callable, event_bus: EventBus) -> None:
+    def __init__(
+        self, uow_factory: Callable, event_bus: EventBus, clock: Clock | None = None
+    ) -> None:
         self._uow_factory = uow_factory
-        self._generate = GenerateReport(uow_factory, event_bus)
+        self._generate = GenerateReport(uow_factory, event_bus, clock)  # sets the expiry
 
     def execute(self, reference_ids: list[str], refuse_archived: bool = False) -> ReportDTO:
         return self._generate.execute_locked(
