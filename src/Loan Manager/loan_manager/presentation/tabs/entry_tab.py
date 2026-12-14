@@ -2,7 +2,7 @@ from datetime import date
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QHBoxLayout,
-    QLineEdit, QSpinBox, QPushButton, QLabel, QCompleter, QMessageBox,
+    QLineEdit, QPushButton, QLabel, QCompleter, QMessageBox,
 )
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QIntValidator
@@ -14,6 +14,9 @@ from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocom
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.presentation.widgets.date_edit import DateEditFixed
 from loan_manager.presentation.errors import surfacing_storage_errors
+from loan_manager.presentation.widgets.whole_number_spin_box import (
+    WholeNumberSpinBox, confirm_whole_number,
+)
 
 
 class EntryTab(QWidget):
@@ -58,7 +61,7 @@ class EntryTab(QWidget):
         self._giving_date = DateEditFixed()
         form.addRow("Giving Date:", self._giving_date)
 
-        self._due_period = QSpinBox()
+        self._due_period = WholeNumberSpinBox("Due Period (months)")
         self._due_period.setRange(0, 999)
         self._due_period.setValue(0)
         self._due_period.setSpecialValueText("Not set")
@@ -165,6 +168,9 @@ class EntryTab(QWidget):
 
         qd_giving = self._giving_date.date()
         giving_date = date(qd_giving.year(), qd_giving.month(), qd_giving.day())
+
+        if not confirm_whole_number(self._due_period, self):
+            return
 
         due_period = self._due_period.value() if self._due_period.value() > 0 else None
 

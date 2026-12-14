@@ -17,9 +17,10 @@ from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.presentation.dialogs.extend_dialog import ExtendDialog
 from loan_manager.presentation.dialogs.paidoff_dialog import PaidOffDialog
 from loan_manager.presentation.tabs.calculator_tab import CalculatorTab
+from loan_manager.presentation.tabs.entry_tab import EntryTab
 from PySide6.QtCore import QLocale, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QSpinBox
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QMessageBox, QSpinBox, QToolTip
 
 
 @pytest.fixture(scope="module")
@@ -30,6 +31,9 @@ def qapp():
 
 class _Repo:
     def get_unique_values(self, field, active_only=True):
+        return []
+
+    def get_all_active(self, filters=None):
         return []
 
 
@@ -138,6 +142,7 @@ RATE_BOXES = {
 PERIOD_BOXES = {
     "Calculator: extension period": lambda: _box(_calculator, "_extension_period"),
     "Extend: extension period": lambda: _box(lambda: ExtendDialog(_loan()), "_period_spin"),
+    "New loan: due period": lambda: _box(lambda: EntryTab(_Container()), "_due_period"),
 }
 
 
@@ -175,17 +180,88 @@ def test_a_period_box_takes_a_whole_number(qapp, name, text, expected):
 @pytest.mark.parametrize("name", PERIOD_BOXES)
 def test_a_period_box_holds_its_limits_and_an_empty_field_keeps_the_value(qapp, name):
     owner, box = PERIOD_BOXES[name]()
-    assert (box.minimum(), box.maximum()) == (1, 999)
-    assert 1 <= _typed(box, "1000") <= 999
-    assert 1 <= _typed(box, "0") <= 999
+    assert box.minimum() in (0, 1)  # the new-loan due period may be 0, "Not set"
+    assert box.maximum() == 999
+    assert box.minimum() <= _typed(box, "1000") <= 999
+    assert box.minimum() <= _typed(box, "0") <= 999
     box.setValue(7)
     assert _typed(box, "") == 7
 
 
 @pytest.mark.parametrize("name", PERIOD_BOXES)
-def test_a_period_box_has_no_decimal_point_so_12_5_reads_as_125(qapp, name):
-    # A whole-number box ignores the "." key, so "12.5" becomes 125 with no message. It is not a
-    # refusal of a valid value (a period is whole), so it is a note for the owner (INSIGHTS), not a
-    # fix (Q132).
+@pytest.mark.parametrize(("text", "kept"), [("12.5", 12), ("1,5", 1), ("12.", 12)])
+def test_a_period_box_refuses_a_decimal_instead_of_reading_it_as_a_bigger_number(
+    qapp, name, text, kept
+):
+    # Owner decision (after the sweep): "12.5" used to read as 125 with no message. Now the box says
+    # so and never builds a number out of the digits around the mark: the value it keeps is the one
+    # typed before the mark (12 for "12.5", 1 for "1,5"), and the refusal stays until a clean entry.
     owner, box = PERIOD_BOXES[name]()
-    assert _typed(box, "12.5") == 125
+    box.setValue(7)
+    QToolTip.hideText()
+
+    assert _typed(box, text) == kept  # never 125, never 15
+    assert "whole number" in QToolTip.text()
+    assert text in box.refusal
+
+
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+def test_a_period_box_takes_the_next_clean_entry_after_a_refusal(qapp, name):
+    owner, box = PERIOD_BOXES[name]()
+    _typed(box, "12.5")
+    assert box.refusal
+    assert _typed(box, "12") == 12
+    assert box.refusal is None
+
+
+@pytest.fixture
+def warnings(monkeypatch):
+    """Every QMessageBox the screens raise, as (kind, text); nothing really opens."""
+    seen: list[tuple[str, str]] = []
+    for kind in ("warning", "critical", "information"):
+        monkeypatch.setattr(
+            QMessageBox, kind, staticmethod(lambda _p, _t, text, _k=kind: seen.append((_k, text)))
+        )
+    return seen
+
+
+def test_the_extend_dialog_will_not_extend_by_a_refused_period(qapp, warnings):
+    dialog = ExtendDialog(_loan())
+    _typed(dialog._period_spin, "12.5")
+    dialog._on_accept()
+
+    assert dialog.get_result() is None
+    assert [k for k, _ in warnings] == ["warning"]
+    assert "12.5" in warnings[0][1] and "whole number" in warnings[0][1]
+    assert "Extension Period" in warnings[0][1]
+
+
+def test_the_calculator_will_not_calculate_with_a_refused_period(qapp, warnings):
+    tab = CalculatorTab(_Container())
+    _typed(tab._extension_period, "12.5")
+    tab._on_calculate()
+
+    assert [k for k, _ in warnings] == ["warning"]  # no "No Results", no "Calculation failed"
+    assert "12.5" in warnings[0][1]
+
+
+def test_a_new_loan_will_not_be_saved_with_a_refused_due_period(qapp, warnings):
+    tab = EntryTab(_Container())
+    tab._borrower_name.setText("b1")
+    tab._borrower_group.setText("bg1")
+    tab._depositor_name.setText("d1")
+    tab._amount.setText("1000")
+    _typed(tab._due_period, "12.5")
+    tab._on_save()
+
+    assert [k for k, _ in warnings] == ["warning"]
+    assert "12.5" in warnings[0][1] and "Due Period" in warnings[0][1]
+
+
+def test_the_boxes_still_work_when_nothing_was_refused(qapp, warnings):
+    dialog = ExtendDialog(_loan())
+    _typed(dialog._period_spin, "12")
+    dialog._on_accept()
+
+    assert dialog.get_result().extension_period == 12
+    assert warnings == []
