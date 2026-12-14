@@ -61,6 +61,8 @@ from loan_manager.application.use_cases.reports.read_reports import (
 )
 from loan_manager.application.use_cases.reports.report_errors import (
     PeriodOutOfRange,
+    RateOutOfRange,
+    RateSplitMismatch,
     RecordNotFoundError,
     ReportNotFoundError,
     ReportNotModifiableError,
@@ -307,7 +309,9 @@ def update_report_record(
         422: {
             "model": Problem,
             "description": "The body is not valid, a row is not in this report, a row is "
-            "changed to a period outside 0 to 999, or a new date leaves the calendar",
+            "changed to a period outside 0 to 999, a new date leaves the calendar, an interest "
+            "rate is above the row's total rate (`rate_out_of_range`), or a commission rate is "
+            "not the total less the interest (`rate_split_mismatch`)",
         },
     },
 )
@@ -319,9 +323,13 @@ def save_report_records(
     principal: BookkeeperDep,
     version: IfMatchDep,
 ) -> Any:
-    """Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
-    `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
-    cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
+    """Modify a pending report: save the Period, Unit, TDS and Interest % of its rows, all or none
+    (Q69). `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS
+    amount, cheque and new dates are worked out again. A report has one total rate (interest +
+    commission): a row's `interest_rate` moves its split of it, and the server sets the row's
+    commission rate to the total less the interest (Q113, which reverses Q78's lock). An
+    interest rate below 0 or above the total is 422 `rate_out_of_range`; a `commission_rate`
+    that is not the total less the interest is 422 `rate_split_mismatch`. Period 0 is
     "Same day" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its
     rows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is
     refused (Q102). A row may be sent back with the period it already has, even outside 0 to
@@ -336,6 +344,8 @@ def save_report_records(
             extension_period=row.extension_period,
             extension_period_unit=row.extension_period_unit,
             tds_flag=row.tds_flag,
+            interest_rate=row.interest_rate,
+            commission_rate=row.commission_rate,
         )
         for row in body.rows
     ]
@@ -349,6 +359,10 @@ def save_report_records(
         raise HTTPException(status_code=422) from None
     except PeriodOutOfRange as exc:
         return _out_of_range("period_out_of_range", ["body", "rows", exc.index, "extension_period"])
+    except RateOutOfRange as exc:
+        return _out_of_range("rate_out_of_range", ["body", "rows", exc.index, "interest_rate"])
+    except RateSplitMismatch as exc:
+        return _out_of_range("rate_split_mismatch", ["body", "rows", exc.index, "commission_rate"])
     except DateOutOfRange as exc:
         return _out_of_range(exc.code, ["body", "rows"])
     except ReportNotPendingError:

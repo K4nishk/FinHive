@@ -30,6 +30,9 @@ from loan_manager.domain.value_objects.status import CalculationMode, ExtensionP
 REFERENCE_ID_PATTERN = r"^\d{4}_\d{2}_\d{1,6}$"
 ReferenceIdStr = Annotated[str, StringConstraints(pattern=REFERENCE_ID_PATTERN, max_length=16)]
 Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=4)]
+# The rates a Modify save may send: two decimals at most, because the ledger stores a rate in
+# `NUMERIC(5, 2)` (a third decimal would be rounded away silently). Q113.
+SplitRate = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 Period = Annotated[int, Field(ge=1, le=999)]
 # A row of a pending report may also say 0: "Same day" (Q67). A report is never CREATED with 0.
 RowPeriod = Annotated[int, Field(ge=0, le=999)]
@@ -162,10 +165,16 @@ class RecordPatch(Strict):
 
 class RecordSaveRow(Strict):
     """One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
-    the save. Period is 0 to 999 when it changes; a row may be sent back with the period it
-    already has. Interest % and Commission % are not accepted (Q78): a body that names either is a
-    422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
-    not tick TDS and `3.0` is not a period."""
+    the save, and optionally the row's Interest % (Q113, which reverses Q78's lock). Period is 0
+    to 999 when it changes; a row may be sent back with the period it already has.
+
+    A report has ONE total rate (interest + commission), fixed when it was made. `interest_rate`
+    moves the row's split of it: the server sets the commission rate to the row's current total
+    less the new interest rate, and answers 422 `rate_out_of_range` when the interest rate is
+    below 0 or above that total. `commission_rate` is accepted only together with `interest_rate`
+    and only when it equals the total less the interest (else 422 `rate_split_mismatch`); it is
+    never a way to change the total. Rates have at most two decimals, as the ledger stores them.
+    Strict types, so `"yes"` and `1` do not tick TDS and `3.0` is not a period."""
 
     record_id: Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]
     # Any whole number up to the database's: a row may be sent back with the period it holds now,
@@ -173,6 +182,14 @@ class RecordSaveRow(Strict):
     extension_period: Annotated[StrictInt, Field(ge=-2_147_483_648, le=2_147_483_647)]
     extension_period_unit: ExtensionPeriodUnit
     tds_flag: StrictBool
+    interest_rate: SplitRate | None = None
+    commission_rate: SplitRate | None = None
+
+    @model_validator(mode="after")
+    def _commission_follows_interest(self) -> RecordSaveRow:
+        if self.commission_rate is not None and self.interest_rate is None:
+            raise ValueError("a commission rate follows the interest rate: send both or neither")
+        return self
 
 
 class RecordsSave(Strict):

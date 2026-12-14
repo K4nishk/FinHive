@@ -78,13 +78,18 @@ def put(stack, rid, rows, version="current", role=Role.OWNER, body=None):
     )
 
 
-def row(record, period=None, unit=None, tds=None) -> dict:
-    return {
+def row(record, period=None, unit=None, tds=None, interest_rate=None, commission_rate=None) -> dict:
+    sent = {
         "record_id": record.id,
         "extension_period": record.extension_period if period is None else period,
         "extension_period_unit": unit or record.extension_period_unit.value,
         "tds_flag": record.tds_flag if tds is None else tds,
     }
+    if interest_rate is not None:  # Q113: the row's own split of the report's total rate
+        sent["interest_rate"] = interest_rate
+    if commission_rate is not None:
+        sent["commission_rate"] = commission_rate
+    return sent
 
 
 def money(value: Decimal) -> Decimal:
@@ -410,17 +415,208 @@ def test_a_period_outside_0_to_999_is_422(stack, period):
 # ---- the body --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("field", ["interest_rate", "commission_rate"])
-def test_a_body_that_sends_a_rate_is_422_and_nothing_is_saved(stack, field):
-    """Q78: Interest % and Commission % are not accepted by a Modify save."""
-    rid, first, _second = two_loan_report(stack)
-    before = dump()
-    sent = {**row(first, period=10), field: "9"}
+def rates_of(stack, rid) -> list[tuple[Decimal, Decimal]]:
+    with stack.container.get_uow() as uow:
+        rows = (
+            uow.session.query(ReportRecordModel)
+            .filter_by(report_id=rid)
+            .order_by(ReportRecordModel.id)
+            .all()
+        )
+        return [(r.interest_rate, r.commission_rate) for r in rows]
 
-    r = put(stack, rid, [sent])
+
+# ---- Q113: a row's interest rate may change; its commission is the total less the interest -----
+
+
+def test_a_row_interest_rate_is_saved_with_commission_as_total_less_interest(stack):
+    """Total 18 (12 + 6): row 1 becomes 13.5 + 4.5, row 2 stays 12 + 6. Q113 reverses Q78."""
+    rid, first, second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, interest_rate="13.5")])
+
+    assert r.status_code == 200, r.text
+    one, two = sorted(r.json()["records"], key=lambda x: x["id"])
+    assert (Decimal(one["interest_rate"]), Decimal(one["commission_rate"])) == (
+        Decimal("13.5"),
+        Decimal("4.5"),
+    )
+    assert (Decimal(two["interest_rate"]), Decimal(two["commission_rate"])) == (12, 6)
+    assert rates_of(stack, rid) == [
+        (Decimal("13.5"), Decimal("4.5")),
+        (Decimal("12"), Decimal("6")),
+    ]
+    # the amounts are worked out again from the new split, exactly, and the other row is untouched
+    assert Decimal(one["interest_amount"]) == interest("13.5", 3, 1200)
+    assert Decimal(one["commission_amount"]) == interest("4.5", 3, 1200)
+    assert Decimal(one["chq_amount"]) == interest("13.5", 3, 1200)
+    assert (two["interest_amount"], two["commission_amount"]) == ("300.00", "150.00")  # untouched
+    assert one["row_version"] == 2 and two["row_version"] == 1
+
+
+def test_a_rate_change_counts_as_a_modification(stack):
+    rid, first, _second = two_loan_report(stack)
+    version = stored_report(stack, rid).row_version
+
+    r = put(stack, rid, [row(first, interest_rate="10")], role=Role.BOOKKEEPER)
+
+    body = r.json()
+    assert r.status_code == 200
+    assert body["row_version"] == version + 1 and r.headers["etag"] == f'"v{version + 1}"'
+    assert body["modified_by_role"] == "bookkeeper" and body["modified_at"] is not None
+    assert stored_report(stack, rid).modified_by == me(stack, Role.BOOKKEEPER)
+
+
+def test_the_total_stays_the_same_across_repeated_rate_edits(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    put(stack, rid, [row(first, interest_rate="13.5")])
+    again = put(stack, rid, [row(first, interest_rate="7.25")]).json()["records"][0]
+
+    assert (Decimal(again["interest_rate"]), Decimal(again["commission_rate"])) == (
+        Decimal("7.25"),
+        Decimal("10.75"),
+    )
+    assert Decimal(again["interest_rate"]) + Decimal(again["commission_rate"]) == 18
+
+
+@pytest.mark.parametrize("new, commission", [("0", "18"), ("18", "0")])
+def test_the_interest_rate_may_be_zero_or_the_whole_total(stack, new, commission):
+    rid, first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, interest_rate=new)])
+
+    one = r.json()["records"][0]
+    assert r.status_code == 200, r.text
+    assert (Decimal(one["interest_rate"]), Decimal(one["commission_rate"])) == (
+        Decimal(new),
+        Decimal(commission),
+    )
+    assert Decimal(one["interest_amount"]) == interest(new, 3, 1200)
+    assert Decimal(one["commission_amount"]) == interest(commission, 3, 1200)
+
+
+@pytest.mark.parametrize("bad", ["18.01", "100", "19"])
+def test_an_interest_rate_above_the_total_is_422_rate_out_of_range_and_nothing_is_saved(stack, bad):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(second, interest_rate="9"), row(first, interest_rate=bad)])
 
     assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert r.json()["errors"] == [
+        {"loc": ["body", "rows", 1, "interest_rate"], "code": "rate_out_of_range"}
+    ]
+    assert dump() == before  # all or none: the valid row 0 was not written either
+
+
+def test_a_negative_or_over_precise_interest_rate_is_422_and_nothing_is_saved(stack):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    for bad in ("-1", "12.345", "abc"):
+        r = put(stack, rid, [row(first, interest_rate=bad)])
+        assert r.status_code == 422 and r.json()["code"] == "validation_failed", bad
     assert dump() == before
+
+
+def test_a_commission_rate_is_accepted_only_when_it_is_the_total_less_the_interest(stack):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+
+    refused = put(stack, rid, [row(first, interest_rate="13", commission_rate="6")])
+    assert refused.status_code == 422
+    assert refused.json()["errors"] == [
+        {"loc": ["body", "rows", 0, "commission_rate"], "code": "rate_split_mismatch"}
+    ]
+    assert dump() == before
+
+    ok = put(stack, rid, [row(first, interest_rate="13", commission_rate="5.00")])
+    assert ok.status_code == 200, ok.text
+    assert Decimal(ok.json()["records"][0]["commission_rate"]) == 5
+    assert Decimal(ok.json()["records"][0]["interest_rate"]) == 13
+
+
+def test_a_commission_rate_without_an_interest_rate_is_refused(stack):
+    """The split is named by the interest rate; a lone commission rate has nothing to follow."""
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [{**row(first, period=10), "commission_rate": "6"}])
+
+    assert r.status_code == 422
+    assert dump() == before
+
+
+def test_an_interest_rate_equal_to_the_current_one_changes_nothing(stack):
+    rid, first, second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(first, interest_rate="12"), row(second, interest_rate="12.00")])
+
+    assert r.status_code == 200 and r.json()["modified_at"] is None
+    assert dump() == before
+
+
+def test_a_rate_and_a_period_change_together_are_worked_out_together(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    r = put(stack, rid, [row(first, period=10, unit="days", interest_rate="15")])
+
+    one = r.json()["records"][0]
+    assert Decimal(one["interest_amount"]) == interest("15", 10, 36500)
+    assert Decimal(one["commission_amount"]) == interest("3", 10, 36500)
+    assert (one["original_period"], one["original_unit"]) == (3, "months")  # Q70, unchanged
+
+
+def test_a_rate_change_alone_keeps_no_period_original(stack):
+    rid, first, _second = two_loan_report(stack)
+
+    one = put(stack, rid, [row(first, interest_rate="15")]).json()["records"][0]
+
+    assert (one["original_period"], one["original_unit"], one["original_tds"]) == (None, None, None)
+
+
+def test_a_rate_change_on_a_same_day_row_keeps_every_amount_zero(stack):
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, period=0)])
+
+    one = put(stack, rid, [row(first, period=0, interest_rate="15")]).json()["records"][0]
+
+    assert Decimal(one["interest_rate"]) == 15 and Decimal(one["commission_rate"]) == 3
+    assert one["interest_amount"] == one["commission_amount"] == "0.00"
+
+
+def test_a_stale_version_is_409_and_the_rate_is_not_saved(stack):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = put(stack, rid, [row(first, interest_rate="15")], version='"v99"')
+
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+    assert dump() == before
+
+
+def test_a_viewer_cannot_change_a_rate_and_a_decided_report_refuses_it(stack):
+    rid, first, _second = two_loan_report(stack)
+    assert put(stack, rid, [row(first, interest_rate="15")], role=Role.VIEWER).status_code == 403
+    assert act(stack, rid, "approve").status_code == 200
+
+    r = put(stack, rid, [row(first, interest_rate="15")])
+
+    assert r.status_code == 409 and r.json()["code"] == "not_pending"
+
+
+def test_the_approval_uses_the_rows_own_split_and_the_loan_is_not_changed_by_it(stack):
+    """A row's split is report data: approving writes the row's dates, never its rates."""
+    rid, first, _second = two_loan_report(stack)
+    put(stack, rid, [row(first, interest_rate="15")])
+    before_loan = loan(stack, first.reference_id)
+
+    assert act(stack, rid, "approve").status_code == 200
+
+    assert rates_of(stack, rid)[0] == (Decimal("15"), Decimal("3"))
+    assert loan(stack, first.reference_id).due_date != before_loan.due_date
 
 
 @pytest.mark.parametrize(
@@ -1005,7 +1201,7 @@ def test_the_raw_log_holds_nothing_from_any_outcome_of_the_modify_route(stack, m
     keep(put(stack, rid, [row(first, period=4)], role=Role.VIEWER))  # 403
     keep(put(stack, rid, [row(first, period=4)], version=None))  # 428
     keep(put(stack, rid, [row(first, period=4)], version='"v99"'))  # 409 stale
-    keep(put(stack, rid, [{**row(first), "interest_rate": "9"}]))  # 422 rate
+    keep(put(stack, rid, [row(first, interest_rate="99")]))  # 422 rate out of range
     keep(put(stack, rid, [row(foreign, period=3)]))  # 422 foreign row
     keep(put(stack, other, [row(foreign, period=3)]))  # 409 mode
     keep(put(stack, rid, [row(first, period=0), row(second, period=10, unit="days", tds=True)]))
@@ -1056,7 +1252,7 @@ def test_no_response_of_a_new_or_changed_route_carries_an_email(stack):
     keep(put(stack, rid, [row(first, period=4)], role=Role.VIEWER))  # 403
     keep(put(stack, rid, [row(first, period=5)], version=None))  # 428
     keep(put(stack, rid, [row(first, period=5)], version='"v1"'))  # 409
-    keep(put(stack, rid, [{**row(first), "interest_rate": "9"}]))  # 422
+    keep(put(stack, rid, [row(first, interest_rate="99")]))  # 422
     for role in Role:
         keep(stack.client.get(f"/api/approvals/{rid}", headers=stack.auth(role)))
         keep(stack.client.get("/api/approvals", headers=stack.auth(role)))

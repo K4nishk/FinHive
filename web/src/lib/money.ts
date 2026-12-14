@@ -15,6 +15,26 @@ export function parseRate(text: string): bigint | null {
   return BigInt(match[1]!) * 10000n + BigInt((match[2] ?? "").padEnd(4, "0") || "0");
 }
 
+/** A rate as typed in a Modify row: a plain decimal with at most two places (the ledger keeps two), as ten-thousandths. */
+export function parseInterestInput(text: string): bigint | null {
+  return /^\d+(?:\.\d{1,2})?$/.test(text.trim()) ? parseRate(text) : null;
+}
+
+/** Ten-thousandths back to a rate without trailing zeros: 150000n -> "15", 135000n -> "13.5". */
+export function formatRate(scaled: bigint): string {
+  const fraction = String(scaled % 10000n)
+    .padStart(4, "0")
+    .replace(/0+$/, "");
+  return fraction ? `${scaled / 10000n}.${fraction}` : String(scaled / 10000n);
+}
+
+/** A row's total rate (interest + commission) in ten-thousandths, or null if either is not a plain decimal. */
+export function totalRateOf(row: { interest_rate: string; commission_rate: string }): bigint | null {
+  const interest = parseRate(row.interest_rate);
+  const commission = parseRate(row.commission_rate);
+  return interest === null || commission === null ? null : interest + commission;
+}
+
 /** Half up for non-negative values. */
 function divRound(numerator: bigint, denominator: bigint): bigint {
   return (2n * numerator + denominator) / (2n * denominator);

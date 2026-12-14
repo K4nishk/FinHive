@@ -2,6 +2,8 @@
 // Modify, the Reports tab, the Extend dialog and the print view, against the stand-in server (which
 // answers as the real API's snapshot does: filters for the calculator, `records` for a report,
 // `modified_by_role`, `original_*`).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,9 +17,11 @@ import type { CalculatorBody, ReportDetail, RowEdit } from "@/api/types";
 import { RoleProvider } from "@/auth/role";
 import { ExtendDialog } from "@/features/loans/ActionDialogs";
 import { printIdOf } from "@/lib/route";
+import { addToDate } from "@/lib/dates";
 import { calcRow, showMoney, totalsOf } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import { ReportPrintPage } from "./ReportPrintPage";
+import { totalsOfRows } from "./sections";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -121,8 +125,8 @@ describe("Modify, as a draft", () => {
     );
     expect(screen.getByTestId("modified-by").textContent).not.toMatch(/@|user/i); // a role, never an email or an id
     expect(screen.getByLabelText("Report mode").textContent).toBe("Both"); // the label the server sent (Q103)
-    expect(rowOf(a!.reference_id!).textContent).toContain("3 months → 10 days");
-    expect(rowOf(b!.reference_id!).textContent).toContain("3 months → Same day");
+    expect(rowOf(a!.reference_id!).textContent).toContain("3M → 10D");
+    expect(rowOf(b!.reference_id!).textContent).toContain("3M → Same day");
     expect(button(/Approve/).disabled).toBe(false);
     const saved = await getApproval(report.report_id);
     expect(saved.mode).toBe("Both");
@@ -165,23 +169,136 @@ describe("Modify, as a draft", () => {
     expect(button(/Reject/).disabled).toBe(false);
   });
 
-  it("Interest % and Comm % are locked in Modify; ticking TDS changes only that row's TDS amount and cheque", async () => {
+  it("ticking TDS changes only that row's TDS Amount and CHQ Amount (the commission is not touched, Q77)", async () => {
     const report = await seedExtension();
     const rec = report.records[0]!;
     const ref = rec.reference_id!;
     await openScreen("Approvals");
     await openReport(report.report_id);
     fireEvent.click(button(/Modify/));
-    expect(screen.queryByLabelText(`Commission rate for ${ref}`)).toBeNull(); // no input: the rate is shown, not editable
-    expect(screen.queryByLabelText(`Interest rate for ${ref}`)).toBeNull();
     const cells = () => [...rowOf(ref).querySelectorAll("td")].map((c) => c.textContent);
     const before = cells();
     fireEvent.click(screen.getByLabelText(`TDS for ${ref}`));
     await waitFor(() => {
       const now = cells();
-      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([15, 16]); // TDS Amt and CHQ Amt only
+      // Depositor, Amount, New Giving, New Due, Period, Interest %, Commission %, TDS (a tick: no text), Interest, Commission, CHQ, TDS Amount
+      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([10, 11]); // CHQ Amount and TDS Amount only
     });
     expect(button(/Save changes/).disabled).toBe(false); // nothing about commission blocks the save
+  });
+
+  describe("the row's Annual Interest Rate (Q113)", () => {
+    const interestBox = (ref: string) =>
+      screen.getByLabelText(`Annual Interest Rate (%) for ${ref}`) as HTMLInputElement;
+    const commissionOf = (ref: string) => screen.getByLabelText(`Annual Commission Rate (%) for ${ref}`).textContent;
+
+    it("the rate inputs exist only while Modify is open", async () => {
+      const report = await seedExtension();
+      const ref = report.records[0]!.reference_id!;
+      await openScreen("Approvals");
+      await openReport(report.report_id);
+      expect(screen.queryByLabelText(`Annual Interest Rate (%) for ${ref}`)).toBeNull();
+      expect(screen.queryByText("Annual Interest Rate (%)")).toBeNull(); // not even a header
+      fireEvent.click(button(/Modify/));
+      expect(interestBox(ref).value).toBe(String(Number(report.records[0]!.interest_rate)));
+      expect(screen.getByText("Annual Interest Rate (%)")).toBeTruthy();
+      fireEvent.click(button("Cancel"));
+      expect(screen.queryByLabelText(`Annual Interest Rate (%) for ${ref}`)).toBeNull();
+    });
+
+    it("the commission shows total less interest, read-only, and updates as you type", async () => {
+      const report = await seedExtension();
+      const rec = report.records[0]!;
+      const ref = rec.reference_id!;
+      const total = Number(rec.interest_rate) + Number(rec.commission_rate);
+      await openScreen("Approvals");
+      await openReport(report.report_id);
+      fireEvent.click(button(/Modify/));
+      expect(screen.queryByLabelText(`Annual Commission Rate (%) for ${ref}`)!.tagName).toBe("TD"); // text, not an input
+      expect(commissionOf(ref)).toBe(String(Number(rec.commission_rate)));
+      type(`Annual Interest Rate (%) for ${ref}`, "0.5");
+      expect(commissionOf(ref)).toBe(String(total - 0.5));
+      type(`Annual Interest Rate (%) for ${ref}`, String(total));
+      expect(commissionOf(ref)).toBe("0");
+      type(`Annual Interest Rate (%) for ${ref}`, String(total + 1)); // above the total: no commission to show
+      expect(commissionOf(ref)).toBe("-");
+    });
+
+    it("recalculates that row from the server's calculator, and Save sends the new rate in the same PUT; the other rows are left alone", async () => {
+      const report = await seedExtension();
+      const [a, b] = report.records;
+      const ref = a!.reference_id!;
+      const total = Number(a!.interest_rate) + Number(a!.commission_rate);
+      const newInterest = Math.round((total / 3) * 100) / 100;
+      await openScreen("Approvals");
+      await openReport(report.report_id);
+      const sent: { method: string; url: string; body: unknown }[] = [];
+      setTransportForTests((input, init) => {
+        sent.push({
+          method: init?.method ?? "GET",
+          url: String(input),
+          body: init?.body ? JSON.parse(String(init.body)) : null,
+        });
+        return mockFetch(input, init);
+      });
+      fireEvent.click(button(/Modify/));
+      type(`Annual Interest Rate (%) for ${ref}`, String(newInterest));
+      const expected = calcRow({
+        amount: a!.amount,
+        interestRate: String(newInterest),
+        commissionRate: String(Math.round((total - newInterest) * 100) / 100),
+        tds: false,
+        period: 3,
+        unit: "months",
+        giving: a!.giving_date,
+        due: a!.due_date,
+      });
+      await waitFor(() => expect(rowOf(ref).textContent).toContain(showMoney(expected.interest)));
+      expect(rowOf(ref).textContent).toContain(showMoney(expected.commission));
+      const calc = sent.filter((s) => s.method === "POST" && s.url.startsWith("/api/calculations")).at(-1)!;
+      expect(calc.body).toMatchObject({ interest_rate: String(newInterest) });
+      expect(sent.some((s) => s.method === "PUT")).toBe(false); // a draft only
+      await waitFor(() => expect(button(/Save changes/).disabled).toBe(false));
+      fireEvent.click(button(/Save changes/));
+      await screen.findByTestId("modified-by");
+      const puts = sent.filter((s) => s.method === "PUT");
+      expect(puts).toHaveLength(1);
+      expect(puts[0]!.body).toEqual({
+        rows: [
+          {
+            record_id: a!.id,
+            extension_period: 3,
+            extension_period_unit: "months",
+            tds_flag: false,
+            interest_rate: String(newInterest), // no commission rate: the server sets it
+          },
+        ],
+      });
+      const saved = await getApproval(report.report_id);
+      expect(Number(saved.records[0]!.interest_rate)).toBe(newInterest);
+      expect(Number(saved.records[0]!.interest_rate) + Number(saved.records[0]!.commission_rate)).toBeCloseTo(total, 4);
+      expect(saved.records[0]!.interest_amount).toBe(expected.interest);
+      expect(saved.records[1]).toMatchObject({ interest_rate: b!.interest_rate, interest_amount: b!.interest_amount });
+      expect(saved.modified_by_role).toBe("owner");
+    });
+
+    it("an interest rate above the total, or one that is not a number, blocks Save with the reason", async () => {
+      const report = await seedExtension();
+      const rec = report.records[0]!;
+      const ref = rec.reference_id!;
+      const total = Number(rec.interest_rate) + Number(rec.commission_rate);
+      await openScreen("Approvals");
+      await openReport(report.report_id);
+      fireEvent.click(button(/Modify/));
+      for (const bad of [String(total + 0.5), "-1", "1.234", ""]) {
+        type(`Annual Interest Rate (%) for ${ref}`, bad);
+        expect(screen.getByRole("alert").textContent).toMatch(/Annual Interest Rate must be a number from 0 to /);
+        expect(button(/Save changes/).disabled).toBe(true);
+      }
+      type(`Annual Interest Rate (%) for ${ref}`, String(total / 2)); // inside the range and different from the row's own
+      expect(screen.queryByRole("alert")).toBeNull();
+      await waitFor(() => expect(button(/Save changes/).disabled).toBe(false));
+    });
   });
 
   it("a note shows above 30 days and does not block the save", async () => {
@@ -337,25 +454,60 @@ describe("the batch save, on the server", () => {
     expect((await getApproval(report.report_id)).records[0]!.extension_period).toBe(3);
   });
 
-  it("refuses a viewer (403) and any row that names Interest % or Comm % (422, Q78)", async () => {
+  it("refuses a viewer (403)", async () => {
     const report = await seedExtension();
     setPrototypeRole("viewer");
     expect(await caught(saveModifications(report, [edit(report, 0, { extension_period: 2 })]))).toMatchObject({
       status: 403,
     });
-    setPrototypeRole("bookkeeper");
-    for (const rate of [{ commission_rate: "1" }, { interest_rate: "3" }]) {
-      const body = { rows: [{ ...edit(report, 0, { extension_period: 2 }), ...rate }] };
-      const error = await caught(
+    expect((await getApproval(report.report_id)).records[0]!.extension_period).toBe(3);
+  });
+
+  it("takes a row's interest rate (Q113): the commission becomes the total less it, the other row is untouched, and the report counts as modified", async () => {
+    const report = await seedExtension();
+    const a = report.records[0]!;
+    const total = Number(a.interest_rate) + Number(a.commission_rate);
+    const saved = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
+    expect(Number(saved.records[0]!.interest_rate)).toBe(0.5);
+    expect(Number(saved.records[0]!.commission_rate)).toBeCloseTo(total - 0.5, 4);
+    expect(saved.records[1]).toMatchObject({ interest_rate: report.records[1]!.interest_rate });
+    expect(saved.modified_by_role).toBe("owner");
+    expect(saved.row_version).toBe(report.row_version + 1);
+    expect(saved.records[0]!.original_period ?? null).toBeNull(); // no period original for a rate-only change
+  });
+
+  it("refuses an interest rate above the total (422 rate_out_of_range), a commission that is not total less interest (422 rate_split_mismatch) or alone (422), and saves nothing", async () => {
+    const report = await seedExtension();
+    const a = report.records[0]!;
+    const total = Number(a.interest_rate) + Number(a.commission_rate);
+    const refused = async (rows: Record<string, unknown>[]) =>
+      caught(
         request(`/api/reports/${report.report_id}/records`, {
           method: "PUT",
-          body,
+          body: { rows },
           ifMatch: `"v${report.row_version}"`,
         }),
       );
-      expect(error).toMatchObject({ status: 422 });
-    }
-    expect((await getApproval(report.report_id)).records[0]!.extension_period).toBe(3);
+    expect(await refused([{ ...edit(report, 0), interest_rate: String(total + 1) }])).toMatchObject({
+      status: 422,
+      code: "rate_out_of_range",
+    });
+    expect(await refused([{ ...edit(report, 0), interest_rate: "0.5", commission_rate: "99" }])).toMatchObject({
+      status: 422,
+      code: "rate_split_mismatch",
+    });
+    expect(await refused([{ ...edit(report, 0), commission_rate: "1" }])).toMatchObject({ status: 422 });
+    expect(
+      await refused([
+        { ...edit(report, 1, { extension_period: 5 }) },
+        { ...edit(report, 0), interest_rate: String(total + 1) },
+      ]),
+    ).toMatchObject({ status: 422 });
+    const after = await getApproval(report.report_id);
+    expect(after.records.map((r) => [r.interest_rate, r.extension_period])).toEqual(
+      report.records.map((r) => [r.interest_rate, r.extension_period]),
+    );
+    expect(after.row_version).toBe(report.row_version);
   });
 
   it("works every figure out again, keeps what a row said before, and relabels mixed units Both", async () => {
@@ -520,7 +672,7 @@ describe("the Reports tab", () => {
     const second = mine[1]!.reference_id;
     await screen.findByLabelText(`Unit for ${second}`);
     fireEvent.change(screen.getByLabelText(`Unit for ${second}`), { target: { value: "days" } });
-    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3 days"));
+    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3D"));
     fireEvent.click(button(/Send for approval/));
     await screen.findByRole("status");
     const sent = (await listApprovals("pending")).find((r) => r.record_count === mine.length && r.mode === "Both")!;
@@ -579,6 +731,129 @@ describe("the Extend dialog (Q73, Q74)", () => {
   });
 });
 
+/** Three active loans: two of one borrower, one of another, sent as one pending report. */
+async function twoBorrowerReport() {
+  const active = (await listAllLoans()).filter((l) => l.status === "Active" && l.reference_id && l.due_date);
+  const first = active[0]!;
+  const sameBorrower = active.find((l) => l !== first && l.borrower_name === first.borrower_name);
+  const other = active.find((l) => l.borrower_name !== first.borrower_name)!;
+  const refs = [first, sameBorrower ?? active.find((l) => l !== first && l !== other)!, other].map(
+    (l) => l.reference_id!,
+  );
+  const { report_id } = await sendForApproval({
+    mode: "Monthly",
+    interest_rate: "12",
+    commission_rate: "3",
+    extension_period: 3,
+    extension_period_unit: "months",
+    tds_flag: false,
+    records: refs.map((reference_id) => ({ reference_id })),
+  });
+  const report = await getApproval(report_id);
+  expect(new Set(report.records.map((r) => r.borrower_name.trim().toLowerCase())).size).toBeGreaterThan(1); // two borrowers, not one
+  return report;
+}
+
+const TEXT_COLUMNS = [
+  "Depositor",
+  "Amount",
+  "New Giving Date",
+  "New Due Date",
+  "Period",
+  "Interest Amount",
+  "Commission Amount",
+  "CHQ Amount",
+  "TDS Amount",
+];
+
+describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
+  it("shows the nine columns in that order and no Ref ID, Borrower, old date, Unit or rate column", async () => {
+    const report = await seedExtension();
+    await openScreen("Approvals");
+    await openReport(report.report_id);
+    const heads = [
+      ...screen.getByRole("region", { name: `Rows of ${report.report_id}` }).querySelectorAll("thead th"),
+    ].map((th) => th.textContent);
+    expect(heads).toEqual(TEXT_COLUMNS);
+    const row = rowOf(report.records[0]!.reference_id!);
+    expect(row.querySelectorAll("td")).toHaveLength(9);
+    expect(row.textContent).not.toContain(report.records[0]!.reference_id!); // the Ref ID stays in labels and attributes
+    expect(row.textContent).toContain("3M"); // Period reads 3M, not "3 months"
+  });
+
+  it("groups by borrower A to Z: a header with the name and the total rate, the rows, a subtotal, then one grand total that is the sum", async () => {
+    const report = await twoBorrowerReport();
+    await openScreen("Approvals");
+    await openReport(report.report_id);
+    const names = [...new Set(report.records.map((r) => r.borrower_name))];
+    const headers = screen.getAllByTestId("section-header");
+    expect(headers.map((h) => h.querySelector("span")!.textContent)).toEqual(
+      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+    );
+    for (const h of headers) expect(h.textContent).toContain("Total Interest Rate 15% p.a."); // 12 + 3
+    const subtotals = screen.getAllByTestId("subtotal-row");
+    expect(subtotals).toHaveLength(names.length);
+    const bodies = [...document.querySelectorAll("tbody[data-section]")];
+    for (const body of bodies) {
+      const key = body.getAttribute("data-section")!;
+      const mine = report.records.filter((r) => r.borrower_name.trim().toLowerCase() === key);
+      expect(body.querySelectorAll("tr[data-record]")).toHaveLength(mine.length);
+      const expected = totalsOfRows(mine);
+      expect(body.querySelector("[data-testid=subtotal-row]")!.textContent).toContain(showMoney(expected.interest));
+      expect(body.querySelector("[data-testid=subtotal-row]")!.textContent).toContain(showMoney(expected.amount));
+    }
+    const grand = totalsOfRows(report.records);
+    const grandRow = screen.getByTestId("totals-row");
+    expect(grandRow.textContent).toContain("Grand total");
+    expect(grandRow.textContent).toContain(showMoney(grand.interest));
+    expect(grandRow.textContent).toContain(showMoney(grand.cheque));
+    // the grand total is the last thing in the table
+    const table = grandRow.closest("table")!;
+    expect(table.lastElementChild!.contains(grandRow)).toBe(true);
+  });
+
+  it("in Modify the rate inputs and the TDS tick join the Period cell's number box and months/days picker, which stay in the Period cell", async () => {
+    const report = await seedExtension();
+    const ref = report.records[0]!.reference_id!;
+    await openScreen("Approvals");
+    await openReport(report.report_id);
+    fireEvent.click(button(/Modify/));
+    const heads = [
+      ...screen.getByRole("region", { name: `Rows of ${report.report_id}` }).querySelectorAll("thead th"),
+    ].map((th) => th.textContent);
+    expect(heads).toEqual([
+      "Depositor",
+      "Amount",
+      "New Giving Date",
+      "New Due Date",
+      "Period",
+      "Annual Interest Rate (%)",
+      "Annual Commission Rate (%)",
+      "TDS",
+      "Interest Amount",
+      "Commission Amount",
+      "CHQ Amount",
+      "TDS Amount",
+    ]);
+    const periodCell = screen.getByLabelText(`Period for ${ref}`).closest("td")!;
+    expect(periodCell.contains(screen.getByLabelText(`Unit for ${ref}`))).toBe(true);
+  });
+
+  it("a changed row still shows old -> new for its due date and period where it did before", async () => {
+    const report = await seedExtension();
+    const saved = await saveModifications(report, [
+      edit(report, 0, { extension_period: 10, extension_period_unit: "days" }),
+    ]);
+    await openScreen("Approvals");
+    await openReport(saved.report_id);
+    const text = rowOf(saved.records[0]!.reference_id!).textContent!;
+    expect(text).toContain("3M → 10D");
+    expect(text).toContain(
+      `${formatDate(addToDate(saved.records[0]!.due_date!, 3, "months"))} → ${formatDate(saved.records[0]!.post_extension_due_date)}`,
+    );
+  });
+});
+
 describe("the print view (rules 15 and 16)", () => {
   async function modifiedPending(): Promise<ReportDetail> {
     const report = await seedExtension();
@@ -623,7 +898,59 @@ describe("the print view (rules 15 and 16)", () => {
     expect(sheet.getByText("* changed after the report was made")).toBeTruthy();
     const untouched = document.querySelector(`.print-sheet tr[data-record="${report.records[2]!.reference_id}"]`)!;
     expect(untouched.textContent).not.toContain("*");
-    expect(sheet.getByText("Totals")).toBeTruthy();
+    expect(sheet.getByText("Grand total")).toBeTruthy();
+  });
+
+  it("prints the nine columns, one section per borrower, then the grand total, then the reference block ONCE, with no rates in it (Q105 to Q109)", async () => {
+    const report = await twoBorrowerReport();
+    renderPrint(report.report_id);
+    const sheet = await screen.findByRole("article", { name: "Loan interest report" });
+    const heads = [...sheet.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent);
+    expect(heads).toEqual(TEXT_COLUMNS);
+    const names = [...new Set(report.records.map((r) => r.borrower_name))];
+    const sections = [...sheet.querySelectorAll("tbody.print-section")];
+    expect(sections).toHaveLength(names.length); // each after the first starts a page (index.css)
+    expect(sections.map((s) => s.querySelector("[data-testid=section-header] span")!.textContent)).toEqual(
+      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+    );
+    for (const section of sections) {
+      expect(section.querySelector("[data-testid=section-header]")!.textContent).toContain(
+        "Total Interest Rate 15% p.a.",
+      );
+      expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(1);
+      expect(section.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row"); // the section ends with its subtotal
+    }
+    const grand = sheet.querySelector("[data-testid=totals-row]")!;
+    const reference = screen.getAllByTestId("report-reference");
+    expect(reference).toHaveLength(1); // once
+    expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(sections[sections.length - 1]!, grand)).toBe(true);
+    expect(follows(grand, reference[0]!)).toBe(true); // the reference block comes after the grand total
+    expect(follows(reference[0]!, sheet.querySelector("h1")!)).toBe(false); // and no longer heads the page
+    const text = reference[0]!.textContent!;
+    for (const label of ["Report", "Mode", "Status", "Created", "Last modified", "Approved"])
+      expect(text).toContain(label);
+    expect(text).not.toMatch(/%|rate/i); // no rates in the footer
+    expect(sheet.textContent).not.toContain(report.records[0]!.reference_id!); // no Ref ID on paper
+    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
+  });
+
+  it("the pending banner is one element in the table header, so it repeats on every printed page; an approved report has none", async () => {
+    const report = await twoBorrowerReport();
+    renderPrint(report.report_id);
+    const sheet = await screen.findByRole("article", { name: "Loan interest report" });
+    const banners = within(sheet).getAllByText("Pending approval: not final");
+    expect(banners).toHaveLength(1);
+    expect(banners[0]!.closest("thead")).not.toBeNull();
+  });
+
+  it("the print rules put each borrower after the first on a new page and repeat the table header (index.css)", () => {
+    const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
+    expect(css).toMatch(/\.print-sheet tbody\.print-section \+ tbody\.print-section\s*\{[^}]*break-before:\s*page/);
+    expect(css).toMatch(/\.print-sheet thead\s*\{[^}]*display:\s*table-header-group/);
+    expect(css).toMatch(/size:\s*A4 landscape/);
   });
 
   it("an approved report has no pending banner and names the role that approved it", async () => {

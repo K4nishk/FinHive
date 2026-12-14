@@ -429,9 +429,13 @@ export interface paths {
         get: operations["list_report_records_api_reports__report_id__records_get"];
         /**
          * Save Report Records
-         * @description Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
-         *     `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
-         *     cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
+         * @description Modify a pending report: save the Period, Unit, TDS and Interest % of its rows, all or none
+         *     (Q69). `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS
+         *     amount, cheque and new dates are worked out again. A report has one total rate (interest +
+         *     commission): a row's `interest_rate` moves its split of it, and the server sets the row's
+         *     commission rate to the total less the interest (Q113, which reverses Q78's lock). An
+         *     interest rate below 0 or above the total is 422 `rate_out_of_range`; a `commission_rate`
+         *     that is not the total less the interest is 422 `rate_split_mismatch`. Period 0 is
          *     "Same day" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its
          *     rows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is
          *     refused (Q102). A row may be sent back with the period it already has, even outside 0 to
@@ -1526,10 +1530,16 @@ export interface components {
         /**
          * RecordSaveRow
          * @description One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
-         *     the save. Period is 0 to 999 when it changes; a row may be sent back with the period it
-         *     already has. Interest % and Commission % are not accepted (Q78): a body that names either is a
-         *     422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
-         *     not tick TDS and `3.0` is not a period.
+         *     the save, and optionally the row's Interest % (Q113, which reverses Q78's lock). Period is 0
+         *     to 999 when it changes; a row may be sent back with the period it already has.
+         *
+         *     A report has ONE total rate (interest + commission), fixed when it was made. `interest_rate`
+         *     moves the row's split of it: the server sets the commission rate to the row's current total
+         *     less the new interest rate, and answers 422 `rate_out_of_range` when the interest rate is
+         *     below 0 or above that total. `commission_rate` is accepted only together with `interest_rate`
+         *     and only when it equals the total less the interest (else 422 `rate_split_mismatch`); it is
+         *     never a way to change the total. Rates have at most two decimals, as the ledger stores them.
+         *     Strict types, so `"yes"` and `1` do not tick TDS and `3.0` is not a period.
          */
         RecordSaveRow: {
             /** Record Id */
@@ -1539,6 +1549,10 @@ export interface components {
             extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
             /** Tds Flag */
             tds_flag: boolean;
+            /** Interest Rate */
+            interest_rate?: number | string | null;
+            /** Commission Rate */
+            commission_rate?: number | string | null;
         };
         /**
          * RecordsSave
@@ -3378,7 +3392,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApprovalProblem"];
                 };
             };
-            /** @description The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar */
+            /** @description The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, a new date leaves the calendar, an interest rate is above the row's total rate (`rate_out_of_range`), or a commission rate is not the total less the interest (`rate_split_mismatch`) */
             422: {
                 headers: {
                     [name: string]: unknown;

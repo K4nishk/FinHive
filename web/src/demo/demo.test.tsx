@@ -219,7 +219,7 @@ describe("the report flow in the demo (steps 11 to 13)", () => {
       [3, "months", true],
     ]);
     expect(await screen.findByText(/^Modified by owner, /)).toBeTruthy();
-    expect(document.body.textContent).toContain("3 months → 10 days");
+    expect(document.body.textContent).toContain("3M → 10D");
     await press(/Print view/);
     await waitFor(() => expect(window.location.pathname).toBe("/")); // the print route closes itself again
 

@@ -55,7 +55,41 @@ export const LOANS = {
   viewer: { refs: ["2026_01_002", "2026_02_003"] },
   print: { refs: ["2026_02_005", "2026_02_006"] },
   pdf: { refs: ["2026_03_003", "2026_03_004"] },
+  rate: { refs: ["2026_02_001", "2026_02_002"] }, // lane RPT: a row's Annual Interest Rate in Modify (borrowers b3, b4)
+  sections: { refs: ["2026_02_007", "2026_02_008", "2026_02_004"] }, // lane RPT: three borrowers (b9, b10, b6) in one report
 } as const;
+
+/** The report as `GET /api/approvals/{id}` gives it (the owner's token). */
+export async function detailOf(
+  request: APIRequestContext,
+  id: string,
+): Promise<{
+  records: {
+    reference_id: string;
+    amount: number;
+    borrower_name: string;
+    interest_rate: string;
+    commission_rate: string;
+    interest_amount: string;
+    commission_amount: string;
+    chq_amount: string;
+    tds_amount: string;
+  }[];
+}> {
+  const answer = await request.get(`/api/approvals/${id}`, { headers: await tokenFor(request, "owner") });
+  expect(answer.status()).toBe(200);
+  return answer.json();
+}
+
+/** Paise as the screen writes them ("1,234.50", Indian grouping). */
+export const inr = (paise: bigint): string =>
+  new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(paise) / 100);
+
+/** "123.45" -> 12345n */
+export const toPaise = (money: string): bigint => {
+  const [whole, fraction = ""] = money.split(".");
+  return BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0").slice(0, 2));
+};
 
 /** Makes a pending Monthly report of the given loans, as the bookkeeper, through the API. */
 export async function createReport(

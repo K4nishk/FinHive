@@ -1,5 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { createReport, LOANS, openApproval, openScreen, signInAs, tokenFor, watchCsp } from "./support";
+import {
+  createReport,
+  detailOf,
+  inr,
+  LOANS,
+  openApproval,
+  openScreen,
+  signInAs,
+  toPaise,
+  tokenFor,
+  watchCsp,
+} from "./support";
 
 // Q97, lane 4b-2: Modify and save, approve, the viewer's read-only view, and the print view. Every
 // spec makes its OWN report (the first through the screens, the others through the API) from a pair
@@ -36,7 +47,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   expect((await saved).status()).toBe(200);
   await expect(page.getByTestId("modified-by")).toHaveText(/^Modified by bookkeeper, \d{2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
   await expect(page.getByLabel("Report mode")).toHaveText("Both"); // months and days together (Q103)
-  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3 months → 10 days");
+  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3M → 10D");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0); // the bookkeeper cannot decide
   await page.getByRole("button", { name: "Sign out" }).click();
 
@@ -94,13 +105,29 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByText("Pending approval: not final")).toBeVisible();
+  await expect(sheet.getByText("Pending approval: not final")).toHaveCount(1); // one element (lane DEL adds the expiry date to it)
+  // The reference block is small text AFTER the grand total, once, and carries no rate (Q109).
+  const reference = sheet.getByTestId("report-reference");
+  await expect(reference).toHaveCount(1);
   for (const label of ["Report", "Mode", "Status", "Created", "Last modified", "Approved"]) {
-    await expect(sheet.locator("dt", { hasText: new RegExp(`^${label}$`) })).toBeVisible();
+    await expect(reference.locator("dt", { hasText: new RegExp(`^${label}$`) })).toBeVisible();
   }
-  await expect(sheet.getByText(id, { exact: true })).toBeVisible();
+  await expect(reference.getByText(id, { exact: true })).toBeVisible();
+  await expect(reference).not.toContainText(/%|rate/i);
   for (const ref of refs) await expect(sheet.locator(`tr[data-record="${ref}"]`)).toBeVisible();
-  await expect(sheet.getByText("Totals")).toBeVisible();
+  await expect(sheet.getByText("Grand total")).toBeVisible();
+  await expect(sheet.locator("thead tr:last-child th")).toHaveText([
+    "Depositor",
+    "Amount",
+    "New Giving Date",
+    "New Due Date",
+    "Period",
+    "Interest Amount",
+    "Commission Amount",
+    "CHQ Amount",
+    "TDS Amount",
+  ]);
+  for (const ref of refs) await expect(sheet).not.toContainText(ref); // no Ref ID on paper
   // On paper the toolbar is gone.
   await page.emulateMedia({ media: "print" });
   await expect(page.getByRole("button", { name: "Back" })).toBeHidden();
@@ -130,4 +157,148 @@ test("the print view's page size is A4 landscape, in the PDF Chromium makes from
   expect(width).toBeGreaterThan(height); // landscape
   expect(Math.round(width)).toBeGreaterThanOrEqual(841); // A4: 841.9 x 595.3 points
   expect(Math.round(width)).toBeLessThanOrEqual(842);
+});
+
+test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commission follows, the row is worked out again, and one PUT saves it", async ({
+  page,
+  request,
+}) => {
+  const csp = await watchCsp(page);
+  const { id, refs } = await createReport(request, LOANS.rate.refs); // 2 + 1: a total rate of 3
+  const [first, second] = refs;
+  const before = await detailOf(request, id);
+  const amount = before.records.find((r) => r.reference_id === first)!.amount;
+  await signInAs(page, "bookkeeper");
+  await openApproval(page, id);
+
+  // The rate inputs exist only while Modify is open.
+  await expect(page.getByLabel(`Annual Interest Rate (%) for ${first}`)).toHaveCount(0);
+  await page.getByRole("button", { name: /Modify/ }).click();
+  await expect(page.getByLabel(`Annual Interest Rate (%) for ${first}`)).toHaveValue("2");
+  await expect(page.getByLabel(`Annual Commission Rate (%) for ${first}`)).toHaveText("1");
+
+  // The commission shows total less interest as you type, and the row is worked out by the server.
+  await page.getByLabel(`Annual Interest Rate (%) for ${first}`).fill("1.5");
+  await expect(page.getByLabel(`Annual Commission Rate (%) for ${first}`)).toHaveText("1.5");
+  await expect(page.locator(`tr[data-record="${first}"]`)).not.toContainText("…");
+  const interest = ((amount * 1.5 * 3) / 1200).toFixed(2); // 3 months at 1.5% p.a.
+  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText(inr(toPaise(interest)));
+
+  // An interest rate above the total blocks Save, with the reason.
+  await page.getByLabel(`Annual Interest Rate (%) for ${first}`).fill("3.5");
+  await expect(page.getByRole("alert")).toContainText("Annual Interest Rate must be a number from 0 to 3");
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await page.getByLabel(`Annual Interest Rate (%) for ${first}`).fill("1.5");
+
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes(`/api/reports/${id}/records`),
+  );
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const answer = await saved;
+  expect(answer.status()).toBe(200);
+  expect(answer.request().postDataJSON()).toEqual({
+    rows: [
+      {
+        record_id: expect.any(Number),
+        extension_period: 3,
+        extension_period_unit: "months",
+        tds_flag: false,
+        interest_rate: "1.5", // no commission rate: the server sets it
+      },
+    ],
+  });
+  await expect(page.getByTestId("modified-by")).toHaveText(/^Modified by bookkeeper, /);
+
+  // The server holds the new split, the total unchanged, and only this row moved.
+  const after = await detailOf(request, id);
+  const one = after.records.find((r) => r.reference_id === first)!;
+  const two = after.records.find((r) => r.reference_id === second)!;
+  expect([one.interest_rate, one.commission_rate]).toEqual(["1.50", "1.50"]);
+  expect(one.interest_amount).toBe(interest);
+  expect(one.commission_amount).toBe(interest);
+  expect([two.interest_rate, two.commission_rate]).toEqual(["2.00", "1.00"]);
+  // Out of Modify the rate inputs are gone again.
+  await expect(page.getByLabel(`Annual Interest Rate (%) for ${first}`)).toHaveCount(0);
+  expect(await csp()).toEqual([]);
+});
+
+test("the print view of a three-borrower report: sections A to Z with their subtotals, the grand total, the reference block after it, and each borrower after the first on a new page", async ({
+  page,
+  request,
+  browserName,
+}) => {
+  const csp = await watchCsp(page);
+  const { id, refs } = await createReport(request, LOANS.sections.refs); // b9, b10, b6: one row each
+  const detail = await detailOf(request, id);
+  const names = detail.records
+    .map((r) => r.borrower_name)
+    .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
+  await signInAs(page, "owner");
+  await page.goto(`/reports/${id}/print`);
+  const sheet = page.getByRole("article", { name: "Loan interest report" });
+  await expect(sheet).toBeVisible();
+
+  // One section per borrower, A to Z, each with the total rate (2 + 1) and a subtotal that ends it.
+  const headers = sheet.getByTestId("section-header");
+  await expect(headers).toHaveCount(3);
+  await expect(headers.locator("span:first-child")).toHaveText(names);
+  for (const text of await headers.allTextContents()) expect(text).toContain("Total Interest Rate 3% p.a.");
+  const subtotals = sheet.getByTestId("subtotal-row");
+  await expect(subtotals).toHaveCount(3);
+  for (const record of detail.records) {
+    const section = sheet.locator("tbody.print-section", {
+      has: page.locator(`tr[data-record="${record.reference_id}"]`),
+    });
+    await expect(section.getByTestId("subtotal-row")).toContainText(inr(toPaise(record.interest_amount)));
+    await expect(section.getByTestId("subtotal-row")).toContainText(inr(BigInt(record.amount) * 100n));
+  }
+  // The grand total is the sum, and the reference block comes once, after it.
+  const sum = (pick: (r: (typeof detail.records)[number]) => string) =>
+    detail.records.reduce((total, r) => total + toPaise(pick(r)), 0n);
+  const grand = sheet.getByTestId("totals-row");
+  await expect(grand).toContainText(inr(sum((r) => r.interest_amount)));
+  await expect(grand).toContainText(inr(sum((r) => r.chq_amount)));
+  await expect(sheet.getByTestId("report-reference")).toHaveCount(1);
+  const order = await sheet.evaluate((root) => {
+    const at = (selector: string) => root.querySelector(selector)!;
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const sections = [...root.querySelectorAll("tbody.print-section")];
+    return {
+      grandAfterSections: follows(sections[sections.length - 1]!, at("[data-testid=totals-row]")),
+      referenceAfterGrand: follows(at("[data-testid=totals-row]"), at("[data-testid=report-reference]")),
+      referenceBeforeTitle: follows(at("[data-testid=report-reference]"), at("h1")),
+    };
+  });
+  expect(order).toEqual({ grandAfterSections: true, referenceAfterGrand: true, referenceBeforeTitle: false });
+  for (const ref of refs) await expect(sheet).not.toContainText(ref);
+
+  // The print rules, as the browser computes them (Chromium and WebKit): a break before each section
+  // after the first, and a header group that repeats when a table runs onto another page.
+  await page.emulateMedia({ media: "print" });
+  const rules = await sheet.evaluate((root) => {
+    const sections = [...root.querySelectorAll("tbody.print-section")];
+    const before = (el: Element) => {
+      const style = getComputedStyle(el) as CSSStyleDeclaration & { breakBefore?: string; pageBreakBefore?: string };
+      return style.breakBefore || style.pageBreakBefore || "";
+    };
+    return {
+      first: before(sections[0]!),
+      rest: sections.slice(1).map(before),
+      thead: getComputedStyle(root.querySelector("thead")!).display,
+    };
+  });
+  expect(["auto", ""]).toContain(rules.first);
+  for (const value of rules.rest) expect(["page", "always"]).toContain(value);
+  expect(rules.thead).toBe("table-header-group");
+  await page.emulateMedia({ media: "screen" });
+
+  // Chromium can print to PDF: three sections cannot fit on fewer than three pages.
+  if (browserName === "chromium") {
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
+    const counts = [...pdf.matchAll(/\/Count\s+(\d+)/g)].map((m) => Number(m[1]));
+    const objects = (pdf.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
+    expect(Math.max(0, objects, ...counts)).toBeGreaterThanOrEqual(3);
+  }
+  expect(await csp()).toEqual([]);
 });

@@ -172,10 +172,24 @@ body {
     box-shadow: none !important;
     font-size: 8pt;
   }
+  /* The column headers (and, on a pending report, the banner above them) repeat on every page a
+     table runs onto (Q108, Q110). */
   .print-sheet thead {
     display: table-header-group;
   }
   .print-sheet tr {
+    break-inside: avoid;
+  }
+  /* Each borrower after the first starts on a new page (Q108). The grand total is not a section, so it
+     follows the last borrower on the same page when it fits. */
+  .print-sheet tbody.print-section + tbody.print-section {
+    break-before: page;
+    page-break-before: always;
+  }
+  .print-sheet tr.section-header {
+    break-after: avoid;
+  }
+  .print-sheet .print-reference {
     break-inside: avoid;
   }
 }
