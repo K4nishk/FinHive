@@ -738,11 +738,13 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
     # Wave 4: W-S adds the three sign-in routes (email and password, refresh token), which take
     # no bearer token, so the size and rate limits are all that stand in front of them. W-M adds
-    # the Modify save, PUT /api/reports/{report_id}/records (a body of rows, with If-Match).
+    # the Modify save, PUT /api/reports/{report_id}/records (a body of rows, with If-Match). DEL
+    # adds the owner's report delete, DELETE /api/reports/{report_id} (changes state, no body).
     # Every one was sent the 8 MB body and the burst.
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/imports/{import_id}",
         "DELETE /api/loans/{reference_id}",
+        "DELETE /api/reports/{report_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
         "POST /api/admin/statuses/recompute",

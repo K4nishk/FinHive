@@ -50,3 +50,10 @@ class PeriodOutOfRange(ValueError):
     def __init__(self, index: int) -> None:
         super().__init__("A period must be 0 to 999.")
         self.index = index
+
+
+class ReportStillPendingError(Exception):
+    """A pending report cannot be deleted: reject it first (Q117)."""
+
+    def __init__(self) -> None:
+        super().__init__("A pending report cannot be deleted. Reject it first.")

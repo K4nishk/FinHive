@@ -29,6 +29,7 @@ from .test_wave3_migrations import (
     R0008,
     R0009,
     R0010,
+    R0011,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -172,13 +173,14 @@ def test_round_trip_up_down_up_leaves_every_row_and_decrypted_value_unchanged(le
     assert _revision(ledger) == R0010 and set(NEW) <= set(ledger.columns("report_records"))
 
 
-def test_there_is_exactly_one_alembic_head_and_it_is_0010():
+def test_there_is_exactly_one_alembic_head_and_0010_sits_under_0011():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0010]
-    assert script.get_revision(R0010).down_revision == R0009  # the chain stays linear
+    assert script.get_heads() == [R0011]  # 0011 is lane DEL's, on top
+    assert script.get_revision(R0011).down_revision == R0010  # the chain stays linear
+    assert script.get_revision(R0010).down_revision == R0009
 
 
 @pytest.fixture
@@ -195,9 +197,9 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
     container.upgrade_ledger()  # first start on a ledger at 0009
 
     made = _backups()
-    assert len(made) == 1, f"expected one backup before 0009 -> 0010, found {len(made)}"
+    assert len(made) == 1, f"expected one backup before 0009 -> 0011, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0009-to-0010-")
+    assert copy.name.startswith("pre-migration-0009-to-0011-")  # to the head, 0011 (DEL)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -205,18 +207,18 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0010
+    assert _revision(ledger) == R0011
 
     container.upgrade_ledger()  # second start: already at head
 
     assert _backups() == [copy]
 
 
-def test_0008_still_upgrades_through_0009_to_0010_in_one_start(ledger_at_0004):
+def test_0008_still_upgrades_through_0009_and_0010_to_the_head_in_one_start(ledger_at_0004):
     upgrade_to(ledger_at_0004.engine, R0008)
 
     upgrade_to_head(ledger_at_0004.engine)
 
-    assert _revision(ledger_at_0004) == R0010
+    assert _revision(ledger_at_0004) == R0011
     assert set(NEW) <= set(ledger_at_0004.columns("report_records"))
     assert "asked_by" in ledger_at_0004.columns("agent_turns")

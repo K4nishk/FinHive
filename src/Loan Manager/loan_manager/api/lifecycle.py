@@ -11,7 +11,9 @@ Nothing here runs at import time. `loan_manager.api.app` imports this module, an
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import FastAPI
@@ -114,3 +116,34 @@ def stop_runtime(app: FastAPI, container: Any) -> None:
     container.shutdown()
     app.state.metrics = None
 
+
+
+# ---- the report expiry purge (wave 4, lane DEL; Q121 to Q123) ------------------------------
+
+# About once an hour while the API runs. A report whose time ran out while nothing was running
+# goes at the next start (the lifespan runs the purge once before it serves).
+PURGE_EVERY_SECONDS = 3600.0
+
+
+def purge_expired(container: Any) -> int:
+    """Delete every expired report once (`PurgeExpiredReports`, with the container's clock).
+    Returns how many went. Never raises: a purge that fails (the ledger busy past its timeout,
+    say) logs the error TYPE only and is tried again at the next tick."""
+    from loan_manager.application.use_cases.reports.purge_expired_reports import (
+        purge_expired_reports,
+    )
+
+    try:
+        return len(purge_expired_reports(container.get_uow, container.clock))
+    except Exception as exc:  # noqa: BLE001 - the API keeps serving; the next tick tries again
+        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
+        return 0
+
+
+async def purge_on_timer(purge: Callable[[], Any], wait: Callable[[], Awaitable[Any]]) -> None:
+    """After each `wait()`, run `purge` on a worker thread (it does ledger I/O), until the task
+    is cancelled. `wait` is injected: the app passes an hour's `asyncio.sleep`, a test passes a
+    function that moves its own clock on and returns at once."""
+    while True:
+        await wait()
+        await asyncio.to_thread(purge)

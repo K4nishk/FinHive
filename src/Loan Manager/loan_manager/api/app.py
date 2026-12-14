@@ -20,6 +20,8 @@ Hosted phase (later): a Vercel Python entry point, api/index.py, re-exports `app
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -47,7 +49,14 @@ from loan_manager.api.errors import (
 from loan_manager.api.host_guard import LoopbackHostGuard
 from loan_manager.api.import_store import ImportStore
 from loan_manager.api.ledger_revision import current_ledger_revision
-from loan_manager.api.lifecycle import StartupError, start_runtime, stop_runtime
+from loan_manager.api.lifecycle import (
+    PURGE_EVERY_SECONDS,
+    StartupError,
+    purge_expired,
+    purge_on_timer,
+    start_runtime,
+    stop_runtime,
+)
 from loan_manager.api.middleware import ApiPlatformMiddleware
 from loan_manager.api.models.common import (
     FieldProblem,
@@ -210,9 +219,23 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     owns_container = app.state.container is None
     if owns_container:
         app.state.container = start_runtime(app)  # raises StartupError: nothing serves
+    purge_task = None
+    every = app.state.purge_every
+    if every is not None:
+        # Expired reports go before the first request is served (the app may have been closed
+        # when their time ran out), then about once an hour (lane DEL, Q122).
+        container = app.state.container
+        await asyncio.to_thread(purge_expired, container)
+        purge_task = asyncio.create_task(
+            purge_on_timer(lambda: purge_expired(container), lambda: asyncio.sleep(every))
+        )
     try:
         yield
     finally:
+        if purge_task is not None:
+            purge_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purge_task
         if owns_container:
             container, app.state.container = app.state.container, None
             stop_runtime(app, container)
@@ -225,12 +248,15 @@ def create_app(
     metrics: Any = None,
     cursor_key: bytes | None = None,
     docs: bool = True,
+    purge_every: float | None = None,
 ) -> FastAPI:
     """Build the app. With no `container`, the lifespan builds the real one on start-up.
     `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
     it from the real Container. `cursor_key` is for tests; by default a fresh key per app.
     `docs=False` serves no `/api/docs` and no `/api/openapi.json` (the desktop's app: see
-    `create_embedded_app`); the default keeps both, as before."""
+    `create_embedded_app`); the default keeps both, as before. `purge_every` (seconds) runs the
+    report expiry purge at start-up and then on that period (lane DEL); None runs none, so a
+    test's app deletes nothing it was not asked to."""
     app = FastAPI(
         title="FinHive Loan Manager API",
         version=API_VERSION,
@@ -244,6 +270,7 @@ def create_app(
     app.state.container = container
     app.state.metrics = metrics
     app.state.recovery_pending = False
+    app.state.purge_every = purge_every
     app.state.cursor_codec = CursorCodec(cursor_key)
     app.state.import_store = ImportStore()  # previews waiting for a commit: memory only (W-I)
     install_error_handlers(app)
@@ -284,6 +311,7 @@ def create_embedded_app(
         extra_routers=service_routers(),
         metrics=container.metrics_store(),
         docs=False,
+        purge_every=PURGE_EVERY_SECONDS,  # the desktop's API hosts the expiry purge (Q122)
     )
     app.state.recovery_pending = recovery_pending
     app.add_middleware(StaticWebMiddleware, dist=web_dist)
@@ -293,4 +321,4 @@ def create_embedded_app(
 
 # `uvicorn loan_manager.api.app:app`. Built with no Container: importing this module opens
 # nothing; the lifespan does the work.
-app = create_app(extra_routers=service_routers())
+app = create_app(extra_routers=service_routers(), purge_every=PURGE_EVERY_SECONDS)

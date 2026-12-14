@@ -57,7 +57,10 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
     >
       <h1 className="text-lg font-semibold">Loan interest report</h1>
       {report.status === "pending" ? (
-        <p className="my-2 border border-black px-2 py-1 text-sm font-semibold">Pending approval: not final</p>
+        <p className="my-2 border border-black px-2 py-1 text-sm font-semibold">
+          Pending approval: not final
+          {report.expires_at ? `, expires ${new Date(report.expires_at).toLocaleDateString("en-IN")}` : null}
+        </p>
       ) : null}
       <dl className="my-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
         <dt className="font-semibold">Report</dt>

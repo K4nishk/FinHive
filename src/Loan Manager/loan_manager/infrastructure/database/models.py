@@ -158,6 +158,11 @@ class ReportModel(Base):
     modified_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     modified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Alembic 0011 (lane DEL, Q121, Q122): when the report was approved, rejected or reverted, and
+    # when it deletes itself. Both UTC, stored without the zone (the repository adds it back).
+    # A report that existed at the upgrade has no `decided_at`; its expiry counts from the upgrade.
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk

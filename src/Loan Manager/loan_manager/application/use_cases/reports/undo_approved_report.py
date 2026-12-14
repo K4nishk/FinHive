@@ -127,7 +127,7 @@ class UndoApprovedReport:
             else:
                 self._undo_extend(uow, report)
 
-            uow.reports.mark_reverted(report_id)
+            uow.reports.mark_reverted(report_id, self._clock.now())  # its 6-month clock (Q121)
             uow.commit()
 
         self._event_bus.publish(ReportReverted(report_id=report_id))

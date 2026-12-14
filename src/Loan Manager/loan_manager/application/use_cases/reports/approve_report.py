@@ -321,7 +321,7 @@ class ApproveReport:
                 if status_updates:
                     uow.loans.bulk_update_status(status_updates)
 
-            uow.reports.mark_approved(report_id)
+            uow.reports.mark_approved(report_id, self._clock.now())  # its 6-month clock (Q121)
             uow.commit()
 
             self._recovery_service.clear()

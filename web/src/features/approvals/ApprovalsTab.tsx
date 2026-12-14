@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { loansKey } from "@/features/loans/useLoans";
+import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
   blockingMessage,
@@ -374,6 +375,7 @@ export function ApprovalsTab() {
                 ) : null}
               </div>
             </header>
+            <ReportLifecycle report={report} onDeleted={() => select(null)} />
 
             {report.modified_by_role && report.modified_at ? (
               <p className="text-sm" data-testid="modified-by">
