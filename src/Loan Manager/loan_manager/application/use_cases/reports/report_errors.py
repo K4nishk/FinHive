@@ -68,3 +68,10 @@ class RateSplitMismatch(ValueError):
     def __init__(self, index: int) -> None:
         super().__init__("The commission rate must be the total rate less the interest rate.")
         self.index = index
+
+
+class ReportStillPendingError(Exception):
+    """A pending report cannot be deleted: reject it first (Q117)."""
+
+    def __init__(self) -> None:
+        super().__init__("A pending report cannot be deleted. Reject it first.")

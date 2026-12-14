@@ -14,6 +14,16 @@ class DuplicateReportIdError(Exception):
         self.report_id = report_id
 
 
+class ReportGoneError(Exception):
+    """A decision (approve, reject, revert) found no report to write: it was deleted (by the
+    owner or by its expiry) after it was read. Carries the report id only. The caller's unit of
+    work rolls back, so nothing of the decision lands (lane DEL)."""
+
+    def __init__(self, report_id: str) -> None:
+        super().__init__("The report is no longer there.")
+        self.report_id = report_id
+
+
 class IReportRepository(ABC):
     @abstractmethod
     def get_by_report_id(self, report_id: str) -> Report | None: ...
@@ -36,14 +46,28 @@ class IReportRepository(ABC):
     @abstractmethod
     def save(self, report: Report) -> Report: ...
 
+    # Each decision also sets `decided_at` (= `at`, default now in UTC) and `expires_at` (Q121),
+    # and raises `ReportGoneError` when the report is no longer there.
     @abstractmethod
-    def mark_approved(self, report_id: str) -> None: ...
+    def mark_approved(self, report_id: str, at: datetime | None = None) -> None: ...
 
     @abstractmethod
-    def mark_declined(self, report_id: str) -> None: ...
+    def mark_declined(self, report_id: str, at: datetime | None = None) -> None: ...
 
     @abstractmethod
-    def mark_reverted(self, report_id: str) -> None: ...
+    def mark_reverted(self, report_id: str, at: datetime | None = None) -> None: ...
+
+    @abstractmethod
+    def delete(self, report_id: str, expected_version: int) -> bool:
+        """Delete the report and its records when its version is `expected_version`; False
+        when there is no such report."""
+        ...
+
+    @abstractmethod
+    def expired_report_ids(self, now: datetime) -> list[str]: ...
+
+    @abstractmethod
+    def delete_if_expired(self, report_id: str, now: datetime) -> bool: ...
 
     @abstractmethod
     def get_pending_reference_ids(self) -> set[str]: ...

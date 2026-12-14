@@ -34,7 +34,7 @@ from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
     R0008,
     R0009,
-    R0010,
+    R0011,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -186,13 +186,20 @@ def test_0009_skips_a_ledger_that_has_no_tables_yet(tmp_path):
 def test_upgrading_to_0009_twice_with_the_stamp_forgotten_changes_nothing(ledger):
     upgrade_to(ledger.engine, R0009)
     before = ledger.snapshot()
-    shape = {t: list(ledger.columns(t)) for t in ("agent_turns", "reports")}
+    later = {"decided_at", "expires_at"}  # 0011 (lane DEL) adds these on the way to the head
+
+    def shape_now() -> dict:
+        return {
+            t: [c for c in ledger.columns(t) if c not in later] for t in ("agent_turns", "reports")
+        }
+
+    shape = shape_now()
     with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)
 
-    assert {t: list(ledger.columns(t)) for t in shape} == shape
+    assert shape_now() == shape
     assert list(_index_columns(ledger)).count(INDEX) == 1
     _check_untouched(ledger, before)
 
@@ -224,7 +231,7 @@ def test_there_is_still_exactly_one_alembic_head():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
 
-    assert ScriptDirectory.from_config(cfg).get_heads() == [R0010]  # 0010 is W-M's, on top
+    assert ScriptDirectory.from_config(cfg).get_heads() == [R0011]  # 0010 W-M's, 0011 DEL's
 
 
 # --- the turn recorder ------------------------------------------------------------------
@@ -302,7 +309,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0010-")  # to the head, 0010 (W-M)
+    assert copy.name.startswith("pre-migration-0008-to-0011-")  # to the head, 0011 (DEL)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -310,7 +317,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
         assert "asked_by" not in names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0010
+    assert _revision(ledger) == R0011
 
     container.upgrade_ledger()  # second start: already at head
 

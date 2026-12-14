@@ -111,6 +111,8 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
         modified_by=r.modified_by,
         modified_at=r.modified_at,
         decided_by=r.decided_by,
+        decided_at=r.decided_at,
+        expires_at=r.expires_at,
     )
 
 

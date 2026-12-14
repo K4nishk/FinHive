@@ -59,13 +59,16 @@ R0007 = "0007_drop_ledger_spend_table"
 R0008 = "0008_user_preferences"
 R0009 = "0009_who_asked_modified_decided"
 R0010 = "0010_report_record_originals"
+R0011 = "0011_report_decided_and_expires"
 
 VERSIONED = ("loans", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
 # others.
 NEW_COLUMNS = {
     "loans": {"row_version"},
-    "reports": {"row_version", "modified_by", "modified_at", "decided_by"},
+    "reports": {
+        "row_version", "modified_by", "modified_at", "decided_by", "decided_at", "expires_at"
+    },
     "report_records": {"row_version", "original_period", "original_unit", "original_tds"},
     "agent_turns": {"feedback_note_ct", "asked_by"},
 }
@@ -144,12 +147,16 @@ def _seed_report_and_turn(factory) -> None:
 
 
 def _strip_wave3(path: Path) -> None:
-    """Make the file look like a ledger from before wave 3 (and so before 0009 and 0010 as well)."""
+    """Make the file look like a ledger from before wave 3 (so before 0009, 0010 and 0011 too)."""
     with sqlite3.connect(path) as raw:
         # SQLite will not drop a column that an index uses
         raw.execute("DROP INDEX ix_agent_turns_asked_by_created_at")
         raw.execute("ALTER TABLE agent_turns DROP COLUMN asked_by")
         for column in ("modified_by", "modified_at", "decided_by"):
+            raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
+        raw.execute("DROP TABLE agent_decision_tally")  # 0011 (lane DEL, N2)
+        raw.execute("DROP INDEX ix_reports_expires_at")  # 0011 (lane DEL)
+        for column in ("decided_at", "expires_at"):
             raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
         for column in ("original_period", "original_unit", "original_tds"):  # 0010 (W-M)
             raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
@@ -255,9 +262,9 @@ def test_there_is_one_alembic_head_and_it_is_the_wave_4_migration():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0010]
+    assert script.get_heads() == [R0011]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:7] == [R0010, R0009, R0008, R0007, R0006, R0005, R0004]
+    assert chain[:8] == [R0011, R0010, R0009, R0008, R0007, R0006, R0005, R0004]
 
 
 # --- 0005: row_version -------------------------------------------------------------------

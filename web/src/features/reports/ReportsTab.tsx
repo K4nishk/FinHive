@@ -30,6 +30,7 @@ import { approvalsKey, useApproval } from "@/features/approvals/useApprovals";
 import { parseRate } from "@/lib/money";
 import { navigate, printPathOf } from "@/lib/route";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
+import { ReportLifecycle } from "./ReportLifecycle";
 import { ReportTable } from "./ReportTable";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -453,6 +454,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
             </div>
             {detail.data ? (
               <>
+                <ReportLifecycle report={detail.data} onDeleted={() => setOpenId(null)} />
                 {detail.data.modified_by_role && detail.data.modified_at ? (
                   <p className="text-sm">
                     Modified by {detail.data.modified_by_role}, {formatWhen(detail.data.modified_at)}

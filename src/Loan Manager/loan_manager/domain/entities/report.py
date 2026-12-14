@@ -72,6 +72,10 @@ class Report:
     modified_by: Optional[str] = None
     modified_at: Optional[datetime] = None
     decided_by: Optional[str] = None
+    # Alembic 0011 (lane DEL, Q121, Q122): when the report was decided (approve, reject or
+    # revert) and when it deletes itself. Timezone-aware UTC; None until set.
+    decided_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
 
     def report_id_str(self) -> str:
         return str(self.report_id)

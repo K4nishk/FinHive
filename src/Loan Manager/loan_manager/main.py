@@ -201,6 +201,22 @@ def recompute_statuses(container: Container) -> int:
     return updated
 
 
+def purge_expired_at_start(container: Container) -> int:
+    """Step 4a (Q130): delete every report whose time ran out while the app was closed, before
+    any tab reads the ledger, with or without the web API. Returns how many went. Never raises:
+    a purge that fails logs the error TYPE only and the app starts; the next start (or the API's
+    hourly purge) tries again."""
+    from loan_manager.application.use_cases.reports.purge_expired_reports import (
+        purge_expired_reports,
+    )
+
+    try:
+        return len(purge_expired_reports(container.get_uow, container.clock))
+    except Exception as exc:  # noqa: BLE001 - an expiry purge must never stop the app
+        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
+        return 0
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     setup_logging()
@@ -418,6 +434,8 @@ What to do:
     try:
         # Step 4: Recompute statuses on launch
         recompute_statuses(container)
+        # Step 4a (Q130): expired reports go before the window lists them, in both modes
+        purge_expired_at_start(container)
 
         # Step 5: Launch UI
         from PySide6.QtWidgets import QApplication

@@ -480,6 +480,30 @@ export interface paths {
         patch: operations["update_report_record_api_reports__report_id__records__record_id__patch"];
         trace?: never;
     };
+    "/api/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Report
+         * @description Delete an approved, rejected or reverted report for good, with its records (Q117). The
+         *     owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
+         *     report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+         *     approved report's new dates stay, and its Revert goes with it, here and on the desktop
+         *     (Q119). One security log line names the report and the role, never a name or an amount.
+         */
+        delete: operations["delete_report_api_reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/approvals": {
         parameters: {
             query?: never;
@@ -718,6 +742,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Conflict Ref Ids */
             conflict_ref_ids?: string[];
             /** Records */
@@ -752,6 +780,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Conflict Ref Ids */
             conflict_ref_ids?: string[];
         };
@@ -1670,6 +1702,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
         };
         /**
          * Role
@@ -3479,6 +3515,84 @@ export interface operations {
                 };
             };
             /** @description The body is not valid, or a date leaves the calendar */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_report_api_reports__report_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can delete a report */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No report with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `edit_conflict`: the report changed since it was read (`current_version` says to what). `reject_first`: a pending report cannot be deleted; reject it first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalProblem"];
+                };
+            };
+            /** @description Validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;

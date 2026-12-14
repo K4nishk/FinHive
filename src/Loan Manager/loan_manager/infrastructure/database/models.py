@@ -158,6 +158,11 @@ class ReportModel(Base):
     modified_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     modified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Alembic 0011 (lane DEL, Q121, Q122): when the report was approved, rejected or reverted, and
+    # when it deletes itself. Both UTC, stored without the zone (the repository adds it back).
+    # A report that existed at the upgrade has no `decided_at`; its expiry counts from the upgrade.
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
@@ -244,6 +249,21 @@ class ReportMetaModel(Base):
 
     report_date: Mapped[str] = mapped_column(String(8), primary_key=True)
     last_order: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AgentDecisionTallyModel(Base):
+    """Alembic 0011 (lane DEL fix cycle, N2): how many decided AGENT reports were deleted (by the
+    expiry purge or the owner's Delete), per outcome. The agent's all-time approval rate reads the
+    live `reports` rows plus these counts, so a purge never changes it. Written in the delete's own
+    transaction. Counts only: no report id, name or amount.
+
+    `outcome`: `approved`, `approved_edited`, `rejected` or `untracked` (owner_edited NULL).
+    Left to Alembic 0011 (`ALEMBIC_ONLY_TABLES`), so two starts cannot race to create it."""
+
+    __tablename__ = "agent_decision_tally"
+
+    outcome: Mapped[str] = mapped_column(String(16), primary_key=True)
+    reports: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class AgentTurnModel(Base):

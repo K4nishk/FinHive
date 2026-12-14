@@ -73,6 +73,9 @@ class ReportDTO(BaseModel):
     modified_by: Optional[str] = None
     modified_at: Optional[datetime] = None
     decided_by: Optional[str] = None
+    # Alembic 0011 (lane DEL): when it was decided, and when it deletes itself (UTC, aware).
+    decided_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 

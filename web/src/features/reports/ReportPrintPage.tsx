@@ -54,11 +54,16 @@ export function headerLines(report: ReportDetail): { label: string; value: strin
 
 /**
  * "Pending approval: not final", ONE element. It sits in the table's header group, so the browser prints
- * it at the top of every page (Q110) with the column headers. Lane DEL adds the expiry date to this
- * component; keep it one element.
+ * it at the top of every page (Q110) with the column headers, with the report's expiry date (lane DEL,
+ * Q121), shown on India's calendar. Keep it one element.
  */
-export function PendingBanner() {
-  return <p className="my-2 border border-black px-2 py-1 text-sm font-semibold">Pending approval: not final</p>;
+export function PendingBanner({ expiresAt }: { expiresAt?: string | null }) {
+  return (
+    <p className="my-2 border border-black px-2 py-1 text-sm font-semibold">
+      Pending approval: not final
+      {expiresAt ? `, expires ${new Date(expiresAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}` : null}
+    </p>
+  );
 }
 
 const MONEY_HEADS = ["Interest Amount", "Commission Amount", "CHQ Amount", "TDS Amount"] as const;
@@ -96,7 +101,7 @@ function SectionTable(props: {
           {report.status === "pending" ? (
             <tr>
               <th colSpan={WIDTH} className="p-0 text-left font-normal">
-                <PendingBanner />
+                <PendingBanner expiresAt={report.expires_at} />
               </th>
             </tr>
           ) : null}

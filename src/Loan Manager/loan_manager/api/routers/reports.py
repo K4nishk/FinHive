@@ -10,6 +10,7 @@ bookkeeper (a viewer gets 403). There is no submit route (Q45): generating queue
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -18,7 +19,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep, etag_for
-from loan_manager.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
+from loan_manager.api.deps import (
+    BookkeeperDep,
+    ContainerDep,
+    CursorsDep,
+    OwnerDep,
+    PrincipalDep,
+)
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.approvals import (
     MODE_NOT_MODIFIABLE,
@@ -51,6 +58,7 @@ from loan_manager.application.dtos.report_dto import (
 )
 from loan_manager.application.interfaces.identity import Role
 from loan_manager.application.loan_errors import DateOutOfRange
+from loan_manager.application.use_cases.reports.delete_report import DeleteReport
 from loan_manager.application.use_cases.reports.generate_calculated_report import (
     GenerateCalculatedReport,
 )
@@ -67,6 +75,7 @@ from loan_manager.application.use_cases.reports.report_errors import (
     ReportNotFoundError,
     ReportNotModifiableError,
     ReportNotPendingError,
+    ReportStillPendingError,
     UnknownLoansError,
 )
 from loan_manager.application.use_cases.reports.update_report_records import (
@@ -75,6 +84,10 @@ from loan_manager.application.use_cases.reports.update_report_records import (
 )
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+logger = logging.getLogger(__name__)
+
+# The 409 `code` of a delete of a pending report (Q117): reject it first.
+REJECT_FIRST = "reject_first"
 
 
 def role_lookup(container: Any) -> Callable[[str | None], Role | None]:
@@ -223,7 +236,9 @@ def generate_report(
     ids = [r.reference_id for r in body.records]
     request = to_request_dto(body, body.records, reference_ids=ids)
     try:
-        report = GenerateCalculatedReport(container.get_uow, container.event_bus).execute(request)
+        report = GenerateCalculatedReport(
+            container.get_uow, container.event_bus, container.clock
+        ).execute(request)
     except UnknownLoansError:
         raise HTTPException(status_code=422) from None
     response.headers["Location"] = f"/api/approvals/{report.report_id}"
@@ -379,3 +394,44 @@ def save_report_records(
     report = GetReportById(container.get_uow).execute(report_id) or saved
     response.headers["ETag"] = etag_for(report.row_version)
     return approval_response(report, role_lookup(container))
+
+
+@router.delete(
+    "/{report_id}",
+    status_code=204,
+    response_class=Response,
+    responses={
+        **READ_ERRORS,
+        403: {"model": Problem, "description": "Only the owner can delete a report"},
+        404: {"model": Problem, "description": "No report with that id"},
+        409: {
+            "model": ApprovalProblem,
+            "description": "`edit_conflict`: the report changed since it was read "
+            "(`current_version` says to what). `reject_first`: a pending report cannot be "
+            "deleted; reject it first",
+        },
+        428: WRITE_ERRORS[428],
+    },
+)
+def delete_report(
+    report_id: ReportIdPath,
+    principal: OwnerDep,
+    version: IfMatchDep,
+    container: ContainerDep,
+) -> Response:
+    """Delete an approved, rejected or reverted report for good, with its records (Q117). The
+    owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
+    report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+    approved report's new dates stay, and its Revert goes with it, here and on the desktop
+    (Q119). One security log line names the report and the role, never a name or an amount."""
+    try:
+        DeleteReport(container.get_uow).execute(report_id, version)
+    except ReportNotFoundError:
+        raise HTTPException(status_code=404) from None
+    except ReportStillPendingError:
+        return refusal_response(
+            REJECT_FIRST, title="A pending report cannot be deleted. Reject it first."
+        )
+    # OWASP A09: the report id and the role; the time is the log record's own.
+    logger.warning("report_deleted report=%s role=%s", report_id, principal.role.value)
+    return Response(status_code=204)
