@@ -1,0 +1,48 @@
+# Dependabot version updates (wave 4b, lane W-SEC; OWASP Top 10:2025 A03, the owner's decision of
+# 2026-12-07). One pull request a week for each ecosystem at most: the minor and patch updates
+# of an ecosystem are grouped into one pull request, and a major update is a pull request of its own.
+# Every pull request goes to `development` and runs the same CI as any other. Pull requests are
+# capped at 5 open per ecosystem. `tests/security/test_supply_chain.py` checks this file.
+#
+# Dependabot ALERTS (the security advisories) are a setting of the repository, not of this file:
+# the owner turns them on under Settings > Advanced Security.
+version: 2
+updates:
+  # The web app: web/package.json and web/package-lock.json.
+  - package-ecosystem: "npm"
+    directory: "/web"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Python: the repository root (pyproject.toml, the finhive package) and the desktop app
+  # (src/Loan Manager/requirements.txt). One entry with two folders, so one group spans both.
+  - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/src/Loan Manager"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pip-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The actions the workflows use (.github/workflows/*.yml).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

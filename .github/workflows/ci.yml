@@ -14,6 +14,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known vulnerability in a Python dependency
+  # fails the build. Its own job, not a fast-gates step: `pip-audit -r` installs the desktop
+  # app's requirements (PySide6 among them) into a temporary environment, which does not fit
+  # the fast gates' two-minute budget.
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install the root package with its dev and server extras
+        run: pip install -e ".[dev,server]"
+
+      # The first command audits what is installed above (the root pyproject's dependencies and
+      # its dev and server extras); the second resolves the desktop app's requirements and audits
+      # them. pip-audit's own version is pinned. An ignore (`--ignore-vuln ID`) is allowed only
+      # with a written reason on the line above it.
+      - name: pip-audit (known vulnerabilities in the Python dependencies)
+        run: |
+          pip install "pip-audit==2.10.1"
+          pip-audit --skip-editable
+          pip-audit -r "src/Loan Manager/requirements.txt"
+
   fast-gates:
     name: Fast gates
     runs-on: ubuntu-latest
@@ -99,6 +128,11 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known high or critical vulnerability in any
+      # npm dependency fails the build. An override needs a written reason next to it.
+      - name: npm audit (high and critical)
+        run: npm audit --audit-level=high
 
       - name: typecheck
         run: npm run typecheck

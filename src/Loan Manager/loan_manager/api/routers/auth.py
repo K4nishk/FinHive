@@ -40,6 +40,7 @@ logged or put in a body.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Annotated
@@ -61,6 +62,11 @@ from loan_manager.infrastructure.auth.local_provider import REFRESH_TTL_S
 from loan_manager.infrastructure.auth.throttle import SignInThrottle
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# OWASP Top 10:2025 A09 (wave 4b, lane W-SEC): a refused sign-in and a lockout each write one
+# WARNING line, the fixed event name and nothing else. Never an email, password, token, cookie
+# value, user id or address: the tests feed real values and search the log for them.
+logger = logging.getLogger(__name__)
 
 MAX_EMAIL_CHARS = 254
 MAX_PASSWORD_CHARS = 1024  # far above any real password; keeps a hostile one from costing time
@@ -279,10 +285,12 @@ def sign_in(
         client = _client_of(request)
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:
+            logger.warning("sign_in_locked_out")
             return _too_many(wait or BUSY_RETRY_AFTER_S)
         try:
             tokens = container.identity_provider().sign_in(body.email, body.password)
         except InvalidCredentialsError:
+            logger.warning("sign_in_refused")  # wrong password or unknown email: one wording
             raise  # the failure was counted by `begin`
         except BaseException:
             throttle.abandon(client, body.email, stamp)

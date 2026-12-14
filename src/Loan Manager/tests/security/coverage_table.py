@@ -15,6 +15,7 @@ cell, as a labelled open gap; a gap is never coverage on its own.
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -32,11 +33,14 @@ EXPECTED_ITEMS: tuple[str, ...] = (
     *(f"LLM{n:02d}" for n in range(1, 11)),
     *(f"ASI{n:02d}" for n in range(1, 11)),
     *(f"API{n}" for n in range(1, 11)),
+    # OWASP Top 10:2025 for the web app (wave 4b, lane W-SEC): A01 to A10.
+    *(f"A{n:02d}" for n in range(1, 11)),
 )
+WEB_ITEMS: tuple[str, ...] = tuple(k for k in EXPECTED_ITEMS if re.fullmatch(r"A\d{2}", k))
 
 CHECKED_BY = "Checked by"
 MIN_REASON_CHARS = 25
-_ITEM_RE = re.compile(r"^(LLM\d{2}|ASI\d{2}|API\d{1,2})\b")
+_ITEM_RE = re.compile(r"^(LLM\d{2}|ASI\d{2}|API\d{1,2}|A(?:0[1-9]|10))\b")
 _ID_RE = re.compile(r"`([^`\s]+\.py::[^`\s]+)`")
 _NODE_ID_SHAPE = re.compile(r"^tests/[\w/.\-]+\.py::[\w:\[\]\-.,= ]+$")
 
@@ -192,6 +196,110 @@ def run_node_ids(ids: list[str]) -> str:
     return ""
 
 
+_PLATFORM_TOKENS = ("sys.platform", "os.name", "platform.system", "win32", "darwin", "linux")
+_SKIP_CALLS = {"skip", "importorskip", "xfail"}
+
+
+def _find_node(tree: ast.Module, parts: list[str]) -> tuple[list[ast.AST], ast.AST | None]:
+    """The class(es) on the way to, and the function of, the node id `parts` (class names then
+    the test name; a `[param]` suffix is already dropped)."""
+    scope: ast.AST = tree
+    owners: list[ast.AST] = []
+    for name in parts:
+        found = next(
+            (
+                n
+                for n in getattr(scope, "body", [])
+                if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                and n.name == name
+            ),
+            None,
+        )
+        if found is None:
+            return owners, None
+        if isinstance(found, ast.ClassDef):
+            owners.append(found)
+        scope = found
+    return owners, scope
+
+
+def _module_assignments(tree: ast.Module) -> dict[str, ast.AST]:
+    """Module-level `NAME = value` and `NAME: T = value`, by name."""
+    found: dict[str, ast.AST] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    found[target.id] = stmt.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and stmt.value is not None
+            and isinstance(stmt.target, ast.Name)
+        ):
+            found[stmt.target.id] = stmt.value
+    return found
+
+
+def _resolved_source(node: ast.AST, names: dict[str, ast.AST]) -> str:
+    """The source of `node` plus, for each module-level name in it, the source of the value that
+    name is assigned (followed through further names). The repo writes a platform skip as an
+    alias (`WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, ...)`, `ON_WINDOWS = sys.platform
+    == "win32"`), so the decorator `@WINDOWS_ONLY` carries the platform test only in its value."""
+    parts: list[str] = []
+    todo = [node]
+    seen: set[str] = set()
+    while todo:
+        current = todo.pop()
+        parts.append(ast.unparse(current))
+        for sub in ast.walk(current):
+            if isinstance(sub, ast.Name) and sub.id in names and sub.id not in seen:
+                seen.add(sub.id)
+                todo.append(names[sub.id])
+    return " ".join(parts)
+
+
+def platform_skip_problems(text: str, keys: tuple[str, ...] = WEB_ITEMS) -> list[str]:
+    """Lane rule 19: the table may name no test that skips on a platform. macOS never runs the
+    Windows branch, so a skip that only Windows meets would make the table fail there alone
+    (#149). For each test named in the `keys` rows this reads the test's own source: a skip,
+    xfail or importorskip call in its body, and a platform test (`sys.platform`, `os.name`,
+    `platform.system`, a platform name) in its decorators, its class decorators or the module's
+    `pytestmark`. A fixture's own skip is not seen here; the run in `find_problems` shows it on the
+    platform where it happens."""
+    problems = []
+    for row in parse_rows(text):
+        if row.key not in keys:
+            continue
+        for node_id in row.test_ids:
+            path_text, _, rest = node_id.partition("::")
+            file = SRC_DIR / path_text
+            if not file.is_file():
+                continue  # `find_problems` reports a missing file
+            tree = ast.parse(file.read_text(encoding="utf-8"))
+            parts = [p.split("[", 1)[0] for p in rest.split("::")]
+            owners, func = _find_node(tree, parts)
+            if func is None:
+                continue  # `find_problems` reports a test pytest cannot collect
+            guards: list[ast.AST] = [*owners, func]
+            names = _module_assignments(tree)
+            sources = [
+                _resolved_source(d, names) for g in guards for d in getattr(g, "decorator_list", [])
+            ]
+            if "pytestmark" in names:
+                sources.append(_resolved_source(names["pytestmark"], names))
+            if any(tok in src for src in sources for tok in _PLATFORM_TOKENS):
+                problems.append(f"{row.key}: '{node_id}' has a platform condition on it")
+            for node in ast.walk(func):
+                if isinstance(node, ast.Call):
+                    callee = node.func
+                    is_attr = isinstance(callee, ast.Attribute)
+                    name = callee.attr if is_attr else getattr(callee, "id", "")
+                    if name in _SKIP_CALLS:
+                        problems.append(f"{row.key}: '{node_id}' can skip at run time ({name})")
+                        break
+    return problems
+
+
 def find_problems(text: str, *, check_ids: bool = True) -> list[str]:
     """Everything wrong with the coverage table in `text`. Empty list means the
     table is complete, every named test ran and passed, and every gap is a strict xfail."""
@@ -207,7 +315,7 @@ def find_problems(text: str, *, check_ids: bool = True) -> list[str]:
         if count > 1:
             problems.append(f"{key}: listed {count} times")
         if key not in EXPECTED_ITEMS:
-            problems.append(f"{key}: not one of the 30 OWASP items")
+            problems.append(f"{key}: not one of the 40 OWASP items")
 
     named: list[tuple[str, str, bool]] = []  # (row key, id, is a labelled gap)
     for row in rows:

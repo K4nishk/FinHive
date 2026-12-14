@@ -264,6 +264,8 @@ class LocalIdentityProvider:
                         delete(RefreshTokenModel).where(RefreshTokenModel.user_id == user_id)
                     )
                     session.commit()
+                    # A fixed event name only (OWASP A09): no token, user id or address.
+                    logger.warning("refresh_token_reuse")
                     raise InvalidTokenError("refresh token already used")
                 # Within the grace window (two requests raced): fall through and
                 # hand this caller a fresh pair too.
