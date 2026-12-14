@@ -21,7 +21,7 @@ class WholeNumberSpinBox(QSpinBox):
         self._label = label
         self.refusal: str | None = None
         # `textEdited` fires for what a person types or pastes, never for the box putting a value
-        # back, so only a new clean entry clears a refusal.
+        # back, so a new clean entry or a step clears a refusal.
         self.lineEdit().textEdited.connect(self._on_typed)
 
     def _on_typed(self, text: str) -> None:
@@ -47,6 +47,13 @@ class WholeNumberSpinBox(QSpinBox):
     def setValue(self, value: int) -> None:
         self.refusal = None
         super().setValue(value)
+
+    def stepBy(self, steps: int) -> None:
+        # The arrows, the keys and the wheel step through Qt's own `stepBy`, which never calls the
+        # Python `setValue`. A step puts a valid number on screen, so it replaces the refusal
+        # (review N1, owner-approved): no screen may warn about a value the box no longer shows.
+        self.refusal = None
+        super().stepBy(steps)
 
 
 def confirm_whole_number(box: WholeNumberSpinBox, parent: QWidget) -> bool:

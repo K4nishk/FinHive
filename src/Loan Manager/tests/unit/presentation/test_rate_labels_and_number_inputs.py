@@ -214,6 +214,52 @@ def test_a_period_box_takes_the_next_clean_entry_after_a_refusal(qapp, name):
     assert box.refusal is None
 
 
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+@pytest.mark.parametrize(
+    "how", ["stepUp", "stepDown", "key_up", "key_down", "setValue", "wheel_step"]
+)
+def test_a_period_box_drops_the_refusal_when_a_valid_value_replaces_it(qapp, name, how):
+    # Review N1 (owner-approved, Q155): after "12.5" the box shows 12 with a refusal set. Stepping
+    # with the arrows, or any other new valid value, replaces what was refused, so no screen may
+    # warn about a value the box no longer shows.
+    owner, box = PERIOD_BOXES[name]()
+    box.setValue(7)
+    _typed(box, "12.5")
+    assert box.refusal and box.value() == 12
+
+    if how == "stepUp":
+        box.stepUp()
+    elif how == "stepDown":
+        box.stepDown()
+    elif how == "key_up":
+        QTest.keyClick(box, Qt.Key.Key_Up)
+    elif how == "key_down":
+        QTest.keyClick(box, Qt.Key.Key_Down)
+    elif how == "wheel_step":
+        box.stepBy(3)
+    else:
+        box.setValue(30)
+
+    assert box.refusal is None
+
+
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+def test_a_period_box_keeps_the_refusal_while_nothing_valid_replaced_it(qapp, name):
+    owner, box = PERIOD_BOXES[name]()
+    box.setValue(7)
+    _typed(box, "12.5")
+    box.interpretText()
+    assert box.refusal and "12.5" in box.refusal
+
+
+def test_a_stepped_period_box_is_not_warned_about_by_the_screens(qapp, warnings):
+    dialog = ExtendDialog(_loan())
+    _typed(dialog._period_spin, "12.5")
+    dialog._period_spin.stepUp()
+    dialog._on_accept()
+    assert warnings == []
+
+
 @pytest.fixture
 def warnings(monkeypatch):
     """Every QMessageBox the screens raise, as (kind, text); nothing really opens."""
