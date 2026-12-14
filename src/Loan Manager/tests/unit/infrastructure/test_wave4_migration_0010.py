@@ -30,6 +30,7 @@ from .test_wave3_migrations import (
     R0009,
     R0010,
     R0011,
+    R0012,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -148,7 +149,8 @@ def test_upgrading_to_0010_twice_with_the_stamp_forgotten_changes_nothing(ledger
 
     upgrade_to_head(ledger.engine)
 
-    assert list(ledger.columns("report_records")) == shape
+    later = {"original_interest_rate", "original_commission_rate"}  # 0012 adds these on the way
+    assert [c for c in ledger.columns("report_records") if c not in later] == shape
     _check_untouched(ledger, before)
 
 
@@ -178,7 +180,7 @@ def test_there_is_exactly_one_alembic_head_and_0010_sits_under_0011():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0011]  # 0011 is lane DEL's, on top
+    assert script.get_heads() == [R0012]  # 0011 is lane DEL's, 0012 the stack's, on top
     assert script.get_revision(R0011).down_revision == R0010  # the chain stays linear
     assert script.get_revision(R0010).down_revision == R0009
 
@@ -197,9 +199,9 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
     container.upgrade_ledger()  # first start on a ledger at 0009
 
     made = _backups()
-    assert len(made) == 1, f"expected one backup before 0009 -> 0011, found {len(made)}"
+    assert len(made) == 1, f"expected one backup before 0009 -> 0012, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0009-to-0011-")  # to the head, 0011 (DEL)
+    assert copy.name.startswith("pre-migration-0009-to-0012-")  # to the head, 0012 (stack)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -207,7 +209,7 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0011
+    assert _revision(ledger) == R0012
 
     container.upgrade_ledger()  # second start: already at head
 
@@ -219,6 +221,6 @@ def test_0008_still_upgrades_through_0009_and_0010_to_the_head_in_one_start(ledg
 
     upgrade_to_head(ledger_at_0004.engine)
 
-    assert _revision(ledger_at_0004) == R0011
+    assert _revision(ledger_at_0004) == R0012
     assert set(NEW) <= set(ledger_at_0004.columns("report_records"))
     assert "asked_by" in ledger_at_0004.columns("agent_turns")

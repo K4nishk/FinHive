@@ -98,6 +98,8 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
                 original_period=rec.original_period,
                 original_unit=rec.original_unit,
                 original_tds=rec.original_tds,
+                original_interest_rate=rec.original_interest_rate,
+                original_commission_rate=rec.original_commission_rate,
             )
             for rec in r.records
         ],
@@ -209,6 +211,8 @@ def record_model_to_dto(record_model) -> ReportRecordDTO:
             else None
         ),
         original_tds=record_model.original_tds,
+        original_interest_rate=record_model.original_interest_rate,
+        original_commission_rate=record_model.original_commission_rate,
     )
 
 

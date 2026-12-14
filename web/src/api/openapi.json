@@ -6885,6 +6885,28 @@
               }
             ],
             "title": "Original Tds"
+          },
+          "original_interest_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Interest Rate"
+          },
+          "original_commission_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Commission Rate"
           }
         },
         "type": "object",

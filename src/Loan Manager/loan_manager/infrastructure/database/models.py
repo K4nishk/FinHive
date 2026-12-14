@@ -234,6 +234,13 @@ class ReportRecordModel(Base):
     original_period: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     original_unit: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     original_tds: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    # Alembic 0012 (stack step, Q131): the rate pair the row was made with, so a rate change in
+    # Modify (Q113) shows old -> new. Set when the row is written, never changed after; rows that
+    # existed at the upgrade got their current pair. Plaintext like the rates themselves.
+    original_interest_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
+    original_commission_rate: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(5, 2), nullable=True
+    )
     # Q43 / KCH-121: raised by 1 on every write (the ORM does it through `version_id_col`; a bulk
     # `Query.update()` goes through `checked_update`, which adds the bump). The API's ETag is
     # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.

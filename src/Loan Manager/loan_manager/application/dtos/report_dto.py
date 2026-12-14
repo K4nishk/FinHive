@@ -41,6 +41,9 @@ class ReportRecordDTO(BaseModel):
     original_period: Optional[int] = None
     original_unit: Optional[ExtensionPeriodUnit] = None
     original_tds: Optional[bool] = None
+    # Alembic 0012 (Q131): the rate pair the row was made with; old -> new after a rate change.
+    original_interest_rate: Optional[Decimal] = None
+    original_commission_rate: Optional[Decimal] = None
 
     model_config = {"from_attributes": True}
 

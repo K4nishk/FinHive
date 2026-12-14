@@ -28,7 +28,14 @@ from loan_manager.infrastructure.recovery import backup_service
 from sqlalchemy import inspect, select, text
 
 from . import test_wave3_migrations as wave3
-from .test_wave3_migrations import R0010, R0011, SimpleLedger, _check_untouched, _same_shape
+from .test_wave3_migrations import (
+    R0010,
+    R0011,
+    R0012,
+    SimpleLedger,
+    _check_untouched,
+    _same_shape,
+)
 
 ledger_at_0004 = wave3.ledger  # the seeded ledger fixture, under its own name here
 
@@ -285,12 +292,13 @@ def test_round_trip_up_down_up_leaves_every_old_row_and_decrypted_value_unchange
     assert _lifecycle(ledger)[1] is not None
 
 
-def test_there_is_exactly_one_alembic_head_and_it_is_0011():
+def test_there_is_exactly_one_alembic_head_and_0011_sits_under_0012():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0011]
+    assert script.get_heads() == [R0012]  # 0012 is the stack's (Q131), on top
+    assert script.get_revision(R0012).down_revision == R0011
     assert script.get_revision(R0011).down_revision == R0010  # the chain stays linear
 
 
@@ -308,9 +316,9 @@ def test_first_start_makes_one_backup_before_0010_to_0011_and_the_second_makes_n
     container.upgrade_ledger()  # first start on a ledger at 0010
 
     made = _backups()
-    assert len(made) == 1, f"expected one backup before 0010 -> 0011, found {len(made)}"
+    assert len(made) == 1, f"expected one backup before 0010 -> 0012, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0010-to-0011-")
+    assert copy.name.startswith("pre-migration-0010-to-0012-")  # to the head, 0012 (stack)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -318,7 +326,7 @@ def test_first_start_makes_one_backup_before_0010_to_0011_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0011
+    assert _revision(ledger) == R0012
 
     container.upgrade_ledger()  # second start: already at head
 

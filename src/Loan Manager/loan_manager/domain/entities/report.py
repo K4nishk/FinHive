@@ -48,6 +48,10 @@ class ReportRecord:
     original_period: Optional[int] = None
     original_unit: Optional[ExtensionPeriodUnit] = None
     original_tds: Optional[bool] = None
+    # Alembic 0012 (Q131): the rate pair the row was made with. None on a row not yet written:
+    # the repository then stores the row's own pair.
+    original_interest_rate: Optional[Decimal] = None
+    original_commission_rate: Optional[Decimal] = None
 
 
 @dataclass

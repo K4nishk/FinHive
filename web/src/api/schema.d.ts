@@ -1677,6 +1677,10 @@ export interface components {
             original_unit?: components["schemas"]["ExtensionPeriodUnit"] | null;
             /** Original Tds */
             original_tds?: boolean | null;
+            /** Original Interest Rate */
+            original_interest_rate?: string | null;
+            /** Original Commission Rate */
+            original_commission_rate?: string | null;
         };
         /**
          * ReportSummary

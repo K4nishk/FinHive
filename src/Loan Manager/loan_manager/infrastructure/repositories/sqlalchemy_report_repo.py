@@ -95,6 +95,8 @@ def report_model_to_entity(model: ReportModel) -> Report:
                 ExtensionPeriodUnit(r.original_unit) if r.original_unit is not None else None
             ),
             original_tds=r.original_tds,
+            original_interest_rate=r.original_interest_rate,
+            original_commission_rate=r.original_commission_rate,
         )
         for r in model.records
     ]
@@ -144,6 +146,17 @@ def report_record_to_model(record: ReportRecord) -> ReportRecordModel:
         paidoff_date=record.paidoff_date,
         borrower_group=record.borrower_group,
         due_period=record.due_period,
+        # Q131: a row is written with the rate pair it is made with, unless it already names one.
+        original_interest_rate=(
+            record.original_interest_rate
+            if record.original_interest_rate is not None
+            else record.interest_rate
+        ),
+        original_commission_rate=(
+            record.original_commission_rate
+            if record.original_commission_rate is not None
+            else record.commission_rate
+        ),
     )
 
 
