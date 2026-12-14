@@ -216,7 +216,8 @@ def install_close_handler(
     if kernel32 is None or make_callback is None:  # pragma: no cover - the real Windows objects
         import ctypes
 
-        kernel32 = kernel32 or ctypes.windll.kernel32
+        # By name, as `windows_acl.py` does (`ctypes.windll` is banned by the supply-chain test).
+        kernel32 = kernel32 or ctypes.WinDLL("kernel32", use_last_error=True)
         make_callback = make_callback or ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
 
     def on_console_event(ctrl_type: int) -> int:
@@ -244,8 +245,8 @@ def show_window(
         if kernel32 is None or user32 is None:  # pragma: no cover - the real Windows objects
             import ctypes
 
-            kernel32 = kernel32 or ctypes.windll.kernel32
-            user32 = user32 or ctypes.windll.user32
+            kernel32 = kernel32 or ctypes.WinDLL("kernel32", use_last_error=True)
+            user32 = user32 or ctypes.WinDLL("user32", use_last_error=True)
         window = kernel32.GetConsoleWindow()
         if not window:
             return False
