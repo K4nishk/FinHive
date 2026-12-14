@@ -36,6 +36,56 @@ def port_in_use_message(port: int) -> str:
     return f"Web API not started: port {port} is in use."
 
 
+def port_in_use(exc: OSError) -> bool:
+    """True when a failed bind means another program already holds the port."""
+    return exc.errno in _IN_USE
+
+
+def bind_loopback(port: int, host: str = _LOOPBACK) -> socket.socket:
+    """A listening socket on `127.0.0.1:port` (0 = any free port), made in the calling thread so a
+    clash is known at once. Any other host is refused. Raises the bind's OSError (`port_in_use`
+    tells a clash from the rest). Shared by the desktop's API and the web service (lane SYNC)."""
+    if host != _LOOPBACK:
+        raise ValueError("the web API binds 127.0.0.1 only")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":  # pragma: no cover - Windows only
+            # SO_REUSEADDR on Windows lets a second program share the port: refuse that.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a port in TIME_WAIT
+        sock.bind((host, port))
+        sock.listen(128)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def server_config(app: Any, *, graceful_seconds: float | None = None) -> Any:
+    """The uvicorn settings of every FinHive web server on this PC (the desktop's API and the web
+    service): imports uvicorn, so call it inside the caller's own guard.
+
+    log_config=None: uvicorn must not replace the app's logging. No access log: it prints each URL
+    with its query string, and a query can carry a borrower name. `proxy_headers=False`: no proxy
+    stands in front; with the default (True) uvicorn takes the client address from X-Forwarded-For
+    when the caller is 127.0.0.1, which is every local program, and a changing header would defeat
+    the per-client 429 (S3). `graceful_seconds` caps the wait for open requests at shutdown (None:
+    uvicorn waits for them; the desktop's own `stop()` caps it instead)."""
+    import uvicorn
+
+    return uvicorn.Config(
+        app,
+        log_config=None,
+        log_level="warning",
+        access_log=False,
+        loop="asyncio",
+        ws="none",
+        proxy_headers=False,
+        timeout_graceful_shutdown=graceful_seconds,
+    )
+
+
 class EmbeddedApi:
     """The HTTP API, served by the desktop process on `127.0.0.1:8765` from a background thread.
 
@@ -90,19 +140,7 @@ class EmbeddedApi:
         return LOCAL_PORT
 
     def _bind(self, port: int) -> socket.socket:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            if sys.platform == "win32":  # pragma: no cover - Windows only
-                # SO_REUSEADDR on Windows lets a second program share the port: refuse that.
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            else:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a port in TIME_WAIT
-            sock.bind((self._host, port))
-            sock.listen(128)
-        except BaseException:
-            sock.close()
-            raise
-        return sock
+        return bind_loopback(port, self._host)
 
     def start(self) -> str:
         port = self.requested_port
@@ -118,7 +156,7 @@ class EmbeddedApi:
         try:
             self._socket = self._bind(port)
         except OSError as exc:
-            if exc.errno in _IN_USE:
+            if port_in_use(exc):
                 logger.warning("Web API not started: port %d is in use", port)
                 return "port_in_use"
             logger.warning("Web API not started: the socket failed (%s)", type(exc).__name__)
@@ -131,20 +169,7 @@ class EmbeddedApi:
                 recovery_pending=self._recovery_pending,
                 port=self._socket.getsockname()[1],
             )
-            # log_config=None: uvicorn must not replace the app's logging. No access log: it
-            # prints each URL with its query string, and a query can carry a borrower name.
-            config = uvicorn.Config(
-                app,
-                log_config=None,
-                log_level="warning",
-                access_log=False,
-                loop="asyncio",
-                ws="none",
-                # No proxy stands in front of the desktop. With the default (True) uvicorn takes
-                # the client address from X-Forwarded-For when the caller is 127.0.0.1, which is
-                # every local program: a changing header would defeat the per-client 429 (S3).
-                proxy_headers=False,
-            )
+            config = server_config(app)  # no proxy headers, no access log (S3)
             self._server = uvicorn.Server(config)
             self._thread = threading.Thread(
                 target=self._serve, name="finhive-web-api", daemon=True
