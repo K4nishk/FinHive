@@ -6,6 +6,7 @@ import {
   LOANS,
   openApproval,
   openScreen,
+  pdfPageCount,
   signInAs,
   toPaise,
   tokenFor,
@@ -105,7 +106,10 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByText("Pending approval: not final")).toHaveCount(1); // one element (lane DEL adds the expiry date to it)
+  // One element in each section's header group (lane DEL adds the expiry date to it); this report has one borrower.
+  await expect(sheet.getByText("Pending approval: not final")).toHaveCount(
+    await sheet.getByTestId("section-header").count(),
+  );
   // The reference block is small text AFTER the grand total, once, and carries no rate (Q109).
   const reference = sheet.getByTestId("report-reference");
   await expect(reference).toHaveCount(1);
@@ -116,7 +120,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(reference).not.toContainText(/%|rate/i);
   for (const ref of refs) await expect(sheet.locator(`tr[data-record="${ref}"]`)).toBeVisible();
   await expect(sheet.getByText("Grand total")).toBeVisible();
-  await expect(sheet.locator("thead tr:last-child th")).toHaveText([
+  await expect(sheet.locator("section.print-section").first().locator("thead tr:last-child th")).toHaveText([
     "Depositor",
     "Amount",
     "New Giving Date",
@@ -246,7 +250,7 @@ test("the print view of a three-borrower report: sections A to Z with their subt
   const subtotals = sheet.getByTestId("subtotal-row");
   await expect(subtotals).toHaveCount(3);
   for (const record of detail.records) {
-    const section = sheet.locator("tbody.print-section", {
+    const section = sheet.locator("section.print-section", {
       has: page.locator(`tr[data-record="${record.reference_id}"]`),
     });
     await expect(section.getByTestId("subtotal-row")).toContainText(inr(toPaise(record.interest_amount)));
@@ -263,9 +267,11 @@ test("the print view of a three-borrower report: sections A to Z with their subt
     const at = (selector: string) => root.querySelector(selector)!;
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const sections = [...root.querySelectorAll("tbody.print-section")];
+    const sections = [...root.querySelectorAll("section.print-section")];
     return {
-      grandAfterSections: follows(sections[sections.length - 1]!, at("[data-testid=totals-row]")),
+      grandAfterSections:
+        follows([...root.querySelectorAll("[data-testid=subtotal-row]")].pop()!, at("[data-testid=totals-row]")) &&
+        sections[sections.length - 1]!.contains(at("[data-testid=totals-row]")),
       referenceAfterGrand: follows(at("[data-testid=totals-row]"), at("[data-testid=report-reference]")),
       referenceBeforeTitle: follows(at("[data-testid=report-reference]"), at("h1")),
     };
@@ -277,7 +283,7 @@ test("the print view of a three-borrower report: sections A to Z with their subt
   // after the first, and a header group that repeats when a table runs onto another page.
   await page.emulateMedia({ media: "print" });
   const rules = await sheet.evaluate((root) => {
-    const sections = [...root.querySelectorAll("tbody.print-section")];
+    const sections = [...root.querySelectorAll("section.print-section")];
     const before = (el: Element) => {
       const style = getComputedStyle(el) as CSSStyleDeclaration & { breakBefore?: string; pageBreakBefore?: string };
       return style.breakBefore || style.pageBreakBefore || "";
@@ -295,10 +301,8 @@ test("the print view of a three-borrower report: sections A to Z with their subt
 
   // Chromium can print to PDF: three sections cannot fit on fewer than three pages.
   if (browserName === "chromium") {
-    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
-    const counts = [...pdf.matchAll(/\/Count\s+(\d+)/g)].map((m) => Number(m[1]));
-    const objects = (pdf.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length;
-    expect(Math.max(0, objects, ...counts)).toBeGreaterThanOrEqual(3);
+    const pages = pdfPageCount(await page.pdf({ preferCSSPageSize: true }));
+    expect(pages, "one page per borrower").toBeGreaterThanOrEqual(3);
   }
   expect(await csp()).toEqual([]);
 });

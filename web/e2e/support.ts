@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 
 export type RoleName = "owner" | "bookkeeper" | "viewer";
@@ -130,4 +131,29 @@ export async function openApproval(page: PageType, id: string): Promise<void> {
   await openScreen(page, "Approvals");
   await page.getByRole("button", { name: new RegExp(id) }).click();
   await expect(page.getByRole("heading", { name: id })).toBeVisible();
+}
+
+/**
+ * The number of pages in a PDF. It counts the `/Type /Page` objects and reads the page tree's
+ * `/Count`, in the file as written and again in every Flate-compressed stream, so a PDF that keeps
+ * its page objects in an object stream is counted too.
+ */
+export function pdfPageCount(pdf: Buffer): number {
+  const texts = [pdf.toString("latin1")];
+  for (const match of texts[0]!.matchAll(/stream\r?\n/g)) {
+    const start = match.index! + match[0].length;
+    const end = pdf.indexOf("endstream", start, "latin1");
+    if (end < 0) continue;
+    try {
+      texts.push(inflateSync(pdf.subarray(start, end)).toString("latin1"));
+    } catch {
+      // not a Flate stream (an image, a font): nothing to read
+    }
+  }
+  let most = 0;
+  for (const text of texts) {
+    most = Math.max(most, (text.match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length);
+    for (const m of text.matchAll(/\/Count\s+(\d+)/g)) most = Math.max(most, Number(m[1]));
+  }
+  return most;
 }

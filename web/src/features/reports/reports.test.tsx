@@ -881,7 +881,7 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await modifiedPending();
     renderPrint(report.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
-    expect(sheet.getByText("Pending approval: not final")).toBeTruthy();
+    expect(sheet.getAllByText("Pending approval: not final").length).toBeGreaterThan(0); // one per section
     expect(sheet.getByText(report.report_id)).toBeTruthy();
     expect(sheet.getByText("Created", { selector: "dt" })).toBeTruthy();
     expect(sheet.getByText("Last modified", { selector: "dt" }).nextElementSibling!.textContent).toMatch(
@@ -905,10 +905,10 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
-    const heads = [...sheet.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent);
-    expect(heads).toEqual(TEXT_COLUMNS);
     const names = [...new Set(report.records.map((r) => r.borrower_name))];
-    const sections = [...sheet.querySelectorAll("tbody.print-section")];
+    const heads = [...sheet.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent);
+    expect(heads).toEqual(names.flatMap(() => TEXT_COLUMNS)); // every section's table has the same header group
+    const sections = [...sheet.querySelectorAll("section.print-section")];
     expect(sections).toHaveLength(names.length); // each after the first starts a page (index.css)
     expect(sections.map((s) => s.querySelector("[data-testid=section-header] span")!.textContent)).toEqual(
       [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
@@ -918,7 +918,9 @@ describe("the print view (rules 15 and 16)", () => {
         "Total Interest Rate 15% p.a.",
       );
       expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(1);
-      expect(section.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row"); // the section ends with its subtotal
+      expect(section.querySelectorAll("table")).toHaveLength(1); // its own table, so its own header group
+      expect(section.querySelectorAll("thead")).toHaveLength(1);
+      expect(section.querySelector("tbody")!.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row"); // the section ends with its subtotal
     }
     const grand = sheet.querySelector("[data-testid=totals-row]")!;
     const reference = screen.getAllByTestId("report-reference");
@@ -926,7 +928,9 @@ describe("the print view (rules 15 and 16)", () => {
     expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(sections[sections.length - 1]!, grand)).toBe(true);
+    const subtotals = sheet.querySelectorAll("[data-testid=subtotal-row]");
+    expect(follows(subtotals[subtotals.length - 1]!, grand)).toBe(true); // the grand total ends the last table
+    expect(sections[sections.length - 1]!.contains(grand)).toBe(true);
     expect(follows(grand, reference[0]!)).toBe(true); // the reference block comes after the grand total
     expect(follows(reference[0]!, sheet.querySelector("h1")!)).toBe(false); // and no longer heads the page
     const text = reference[0]!.textContent!;
@@ -937,18 +941,21 @@ describe("the print view (rules 15 and 16)", () => {
     expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
   });
 
-  it("the pending banner is one element in the table header, so it repeats on every printed page; an approved report has none", async () => {
+  it("the pending banner is in the table header of every section, so it repeats on every printed page; an approved report has none", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
     const banners = within(sheet).getAllByText("Pending approval: not final");
-    expect(banners).toHaveLength(1);
-    expect(banners[0]!.closest("thead")).not.toBeNull();
+    const sections = within(sheet).getAllByTestId("section-header");
+    expect(banners).toHaveLength(sections.length); // one per section: each starts a page
+    for (const banner of banners) expect(banner.closest("thead")).not.toBeNull();
+    // The notes and the reference block are a row of the last table, under its header group.
+    expect(within(sheet).getByTestId("report-reference").closest("table")!.querySelector("thead")).not.toBeNull();
   });
 
   it("the print rules put each borrower after the first on a new page and repeat the table header (index.css)", () => {
     const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
-    expect(css).toMatch(/\.print-sheet tbody\.print-section \+ tbody\.print-section\s*\{[^}]*break-before:\s*page/);
+    expect(css).toMatch(/\.print-sheet section\.print-section \+ section\.print-section\s*\{[^}]*break-before:\s*page/);
     expect(css).toMatch(/\.print-sheet thead\s*\{[^}]*display:\s*table-header-group/);
     expect(css).toMatch(/size:\s*A4 landscape/);
   });

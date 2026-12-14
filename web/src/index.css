@@ -180,9 +180,11 @@ body {
   .print-sheet tr {
     break-inside: avoid;
   }
-  /* Each borrower after the first starts on a new page (Q108). The grand total is not a section, so it
-     follows the last borrower on the same page when it fits. */
-  .print-sheet tbody.print-section + tbody.print-section {
+  /* Each borrower after the first starts on a new page (Q108). A borrower is a block-level `section`
+     with its own table: Chromium did not break before a table row group (its PDF of three borrowers
+     had one page), and a block box is what `break-before` is defined for. The grand total ends the
+     last borrower's table, so it follows the last subtotal on the same page when it fits. */
+  .print-sheet section.print-section + section.print-section {
     break-before: page;
     page-break-before: always;
   }
