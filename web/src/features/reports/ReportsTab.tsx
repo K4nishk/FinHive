@@ -98,7 +98,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const interestProblem = rateProblem(interest, "interest");
   const commissionProblem = rateProblem(commission, "commission");
   const effectiveUnit: ReportUnit = mode === "Monthly" ? "months" : mode === "Daily" ? "days" : unit;
-  const problem = periodProblem ?? interestProblem ?? commissionProblem;
+  const problems = [periodProblem, interestProblem, commissionProblem].filter((p): p is string => p !== null);
 
   /** A loan's own unit in Both mode, when it differs from the one chosen above. */
   const overrides: RowOverride[] =
@@ -110,7 +110,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
       : [];
 
   const body: CalculatorBody | null =
-    (hasFilter || allLoans) && !problem
+    (hasFilter || allLoans) && problems.length === 0
       ? {
           mode,
           interest_rate: rateToSend(interest)!,
@@ -376,11 +376,13 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 </ul>
               ) : null}
 
-              {problem && (hasFilter || allLoans) ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {problem}
-                </p>
-              ) : null}
+              {hasFilter || allLoans
+                ? problems.map((problem) => (
+                    <p key={problem} role="alert" className="text-sm text-destructive">
+                      {problem}
+                    </p>
+                  ))
+                : null}
               {tooMany ? (
                 <p role="alert" className="text-sm text-destructive">
                   A report holds at most {MAX_ROWS} loans. Narrow the choice.

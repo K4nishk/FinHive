@@ -644,6 +644,8 @@ describe("the Reports tab", () => {
   it("period 0 is not allowed when creating a report (Q67): a message, no Send, and the server says 422", async () => {
     await openScreen("Reports");
     type("Borrower group", "bg2");
+    type("Annual Interest Rate (%)", "2");
+    type("Annual Commission Rate (%)", "0");
     type("Period", "0");
     expect(screen.getByRole("alert").textContent).toMatch(/Period must be 1 to 999/);
     expect(button(/Send for approval/).disabled).toBe(true);

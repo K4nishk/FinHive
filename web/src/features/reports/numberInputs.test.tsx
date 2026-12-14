@@ -74,41 +74,58 @@ describe("the calculator: labels and empty rate fields (Q114, Q115)", () => {
   });
 });
 
+describe("the calculator names every problem at once, as the dialogs do (review N3)", () => {
+  it("shows the interest and the commission message together while both boxes are empty", async () => {
+    await openScreen("Reports");
+    typeInto("Borrower group", "bg2");
+    expect(alerts()).toEqual(["Enter the annual interest rate.", "Enter the annual commission rate."]);
+  });
+
+  it("shows the period message beside a rate message", async () => {
+    await openScreen("Reports");
+    typeInto("Borrower group", "bg2");
+    typeInto("Period", "0");
+    typeInto(INTEREST, "101");
+    typeInto(COMMISSION, "0");
+    expect(alerts()).toEqual([
+      "Period must be 1 to 999. A same-day row (0) can only be set later, with Modify.",
+      "Annual interest rate must be a number from 0 to 100, with at most two decimals.",
+    ]);
+  });
+});
+
 describe("the calculator's number boxes take what the server takes (Q116)", () => {
   it.each([INTEREST, COMMISSION])(
-    "%s: the browser's own check takes whole numbers and decimals up to four places",
+    "%s: the browser's own check takes whole numbers and decimals up to two places",
     async (label) => {
       await openScreen("Reports");
-      for (const value of ["12", "12.5", "2.25", "2.2575", "0", "100", ".5"]) {
+      for (const value of ["12", "12.5", "2.25", "0", "100", ".5"]) {
         typeInto(label, value);
         expect(field(label).validity.valid, `the browser refuses "${value}"`).toBe(true);
       }
     },
   );
 
-  it.each(["101", "-1", "2.25575"])(
+  it.each(["101", "-1", "2.255", "2.2575"])(
     "an interest rate of %j is refused with the limits, and nothing is sent",
     async (value) => {
       await openScreen("Reports");
       typeInto("Borrower group", "bg2");
       typeInto(COMMISSION, "0");
       typeInto(INTEREST, value);
-      expect(alerts()).toContain("Annual interest rate must be a number from 0 to 100, with at most four decimals.");
+      expect(alerts()).toContain("Annual interest rate must be a number from 0 to 100, with at most two decimals.");
       expect(send().disabled).toBe(true);
     },
   );
 
-  it.each(["12", "12.5", "2.25", "2.2575", "100", ".5"])(
-    "interest and commission of %j are worked out",
-    async (value) => {
-      await openScreen("Reports");
-      typeInto("Borrower group", "bg2");
-      typeInto(INTEREST, value);
-      typeInto(COMMISSION, value);
-      await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Include / }).length).toBeGreaterThan(0));
-      expect(alerts()).toEqual([]);
-    },
-  );
+  it.each(["12", "12.5", "2.25", "100", ".5"])("interest and commission of %j are worked out", async (value) => {
+    await openScreen("Reports");
+    typeInto("Borrower group", "bg2");
+    typeInto(INTEREST, value);
+    typeInto(COMMISSION, value);
+    await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Include / }).length).toBeGreaterThan(0));
+    expect(alerts()).toEqual([]);
+  });
 
   it.each(["1", "12", "999"])("Period takes %j", async (value) => {
     await openScreen("Reports");

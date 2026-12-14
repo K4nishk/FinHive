@@ -30,20 +30,21 @@ const MAX_RATE = 100n * 10000n;
 
 /**
  * Why a typed Annual Interest or Commission Rate cannot be sent, in the field's own words, or null.
- * The API takes 0 to 100 with at most four decimals on every route a person types a rate into.
+ * The API takes 0 to 100 with at most two decimals on every route a person types a rate into: the
+ * ledger keeps two, so a third would be rounded away beside amounts worked out at the unrounded rate.
  */
 export function rateProblem(text: string, kind: "interest" | "commission"): string | null {
   if (text.trim() === "") return `Enter the annual ${kind} rate.`;
-  const value = parseRate(text);
+  const value = parseInterestInput(text);
   if (value === null || value > MAX_RATE) {
-    return `Annual ${kind} rate must be a number from 0 to 100, with at most four decimals.`;
+    return `Annual ${kind} rate must be a number from 0 to 100, with at most two decimals.`;
   }
   return null;
 }
 
 /** The rate as the API wants it ("0.5" for ".5", no spaces or leading zeros), or null when `rateProblem` has a complaint. */
 export function rateToSend(text: string): string | null {
-  const value = parseRate(text);
+  const value = parseInterestInput(text);
   return value === null || value > MAX_RATE ? null : formatRate(value);
 }
 

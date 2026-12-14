@@ -79,7 +79,7 @@ describe("labels and empty rate fields (Q114, Q115)", () => {
 });
 
 describe("rate boxes take what the server takes (Q116)", () => {
-  // [label, dialog opener]. Interest and commission take 0 to 100 with up to four decimals on the server.
+  // [label, dialog opener]. Interest and commission take 0 to 100 with up to two decimals on the server (the ledger keeps two).
   const boxes: [string, () => ReturnType<typeof vi.fn>, string][] = [
     ["Extend: Annual Interest Rate (%)", extend, "Annual Interest Rate (%)"],
     ["Extend: Annual Commission Rate (%)", extend, "Annual Commission Rate (%)"],
@@ -87,11 +87,11 @@ describe("rate boxes take what the server takes (Q116)", () => {
   ];
 
   it.each(boxes)(
-    "%s: the browser's own check accepts whole numbers and decimals up to four places",
+    "%s: the browser's own check accepts whole numbers and decimals up to two places",
     (_n, open, label) => {
       open();
       const box = field(label);
-      for (const value of ["12", "12.5", "2.25", "2.2575", "0", "100", ".5"]) {
+      for (const value of ["12", "12.5", "2.25", "0", "100", ".5"]) {
         typeInto(label, value);
         expect(box.validity.valid, `the browser refuses "${value}"`).toBe(true);
       }
@@ -101,10 +101,10 @@ describe("rate boxes take what the server takes (Q116)", () => {
   it.each(boxes)("%s: a rate over 100 is refused before it is sent", (_n, open, label) => {
     open();
     typeInto(label, "101");
-    expect(screen.getByText(/must be a number from 0 to 100, with at most four decimals/)).toBeTruthy();
+    expect(screen.getByText(/must be a number from 0 to 100, with at most two decimals/)).toBeTruthy();
   });
 
-  it("Extend sends each rate as typed, and 100 and 4 decimals go through", () => {
+  it("Extend sends each rate as typed, and 100 and 2 decimals go through", () => {
     const onSubmit = extend();
     typeInto("Annual Interest Rate (%)", "12.25");
     typeInto("Annual Commission Rate (%)", "100");
@@ -113,15 +113,15 @@ describe("rate boxes take what the server takes (Q116)", () => {
       expect.objectContaining({ interest_rate: "12.25", commission_rate: "100" }),
     );
 
-    typeInto("Annual Interest Rate (%)", "2.2575");
+    typeInto("Annual Interest Rate (%)", "2.25");
     typeInto("Annual Commission Rate (%)", ".5");
     fireEvent.click(sendButton("Extend"));
     expect(onSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ interest_rate: "2.2575", commission_rate: "0.5" }),
+      expect.objectContaining({ interest_rate: "2.25", commission_rate: "0.5" }),
     );
   });
 
-  it.each(["100.0001", "-1", "2.25575"])("Extend refuses %j", (value) => {
+  it.each(["100.01", "-1", "2.255", "2.2575"])("Extend refuses %j", (value) => {
     const onSubmit = extend();
     typeInto("Annual Commission Rate (%)", "0");
     typeInto("Annual Interest Rate (%)", value);
@@ -130,7 +130,7 @@ describe("rate boxes take what the server takes (Q116)", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it.each(["12", "12.5", "2.25", "2.2575", "100", ".5"])("Paid off takes %j and sends it", (value) => {
+  it.each(["12", "12.5", "2.25", "100", ".5"])("Paid off takes %j and sends it", (value) => {
     const onSubmit = paidOff();
     typeInto("Annual Interest Rate (%)", value);
     expect(sendButton("Send for approval").disabled).toBe(false);
@@ -138,7 +138,7 @@ describe("rate boxes take what the server takes (Q116)", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["101", "-1", "2.25575"])("Paid off refuses %j", (value) => {
+  it.each(["101", "-1", "2.255", "2.2575"])("Paid off refuses %j", (value) => {
     const onSubmit = paidOff();
     typeInto("Annual Interest Rate (%)", value);
     expect(sendButton("Send for approval").disabled).toBe(true);

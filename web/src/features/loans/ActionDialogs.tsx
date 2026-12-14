@@ -10,7 +10,7 @@ import { addToDate, todayIso } from "@/lib/dates";
 import { rateProblem, rateToSend, wholeNumber } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 
-/** A rate box. "any" keeps the browser's own check from refusing 2.25 (the API takes four decimals); `rateProblem` states the limits. */
+/** A rate box. "any" keeps the browser's own check from refusing 2.25 (the API takes two decimals); `rateProblem` states the limits. */
 function RateField(props: {
   label: string;
   kind: "interest" | "commission";

@@ -1,7 +1,6 @@
 // Lane RATE (Q116): the text of a number field, read the way the server reads it.
-// The server's limits: a rate is 0 to 100 with at most four decimals on every route a person types a
-// rate into (Extend, Paid off, the calculator); a Modify row's interest rate has two (the ledger keeps
-// two). A whole number is a plain integer inside the route's range.
+// The server's limits: a rate is 0 to 100 with at most two decimals on every route a person types a
+// rate into (Extend, Paid off, the calculator, Modify): the ledger keeps two, so the API refuses a third. A whole number is a plain integer inside the route's range.
 import { describe, expect, it } from "vitest";
 import { parseInterestInput, parseRate, rateProblem, rateToSend, wholeNumber } from "./money";
 
@@ -45,7 +44,7 @@ describe("rateProblem and rateToSend: the rate the server takes", () => {
     ["12", "12"],
     ["12.5", "12.5"],
     ["2.25", "2.25"],
-    ["2.2575", "2.2575"],
+    ["2.25", "2.25"],
     ["0", "0"],
     ["100", "100"],
     [" 12 ", "12"],
@@ -61,9 +60,9 @@ describe("rateProblem and rateToSend: the rate the server takes", () => {
     expect(rateProblem("  ", "commission")).toBe("Enter the annual commission rate.");
   });
 
-  it.each(["101", "100.0001", "-1", "2.25575", "abc", "1e1"])("refuses %j with the limits", (text) => {
+  it.each(["101", "100.01", "-1", "2.255", "2.2575", "abc", "1e1"])("refuses %j with the limits", (text) => {
     expect(rateProblem(text, "commission")).toBe(
-      "Annual commission rate must be a number from 0 to 100, with at most four decimals.",
+      "Annual commission rate must be a number from 0 to 100, with at most two decimals.",
     );
     expect(rateToSend(text)).toBeNull();
   });
