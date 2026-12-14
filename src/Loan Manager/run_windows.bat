@@ -10,6 +10,10 @@ REM                                inside the app on 127.0.0.1:8765 by default; 
 REM                                accepted and does nothing
 REM   run_windows.bat --smoke      set up, run a self-check offscreen against a
 REM                                throwaway data folder, exit 0 if it passes
+REM   run_windows.bat web          start the web app WITHOUT the desktop window: the service
+REM                                runs in a minimised window titled "FinHive Web - close to
+REM                                stop", and the browser opens at http://127.0.0.1:8765/ once it
+REM                                answers. Close that window to stop it. Combines with demo.
 REM
 REM Every step checks its exit code and stops with a plain message that names
 REM the step. Each step is logged to data\logs\launcher.log (no secrets: values
@@ -29,6 +33,7 @@ set "VPY=%VENV_DIR%\Scripts\python.exe"
 set "SMOKE=0"
 set "MODE="
 set "NOAPI="
+set "WEB="
 set "FAIL_STEP="
 set "VENV_RECREATED=0"
 
@@ -42,11 +47,12 @@ if /i "%~1"=="--smoke" set "SMOKE=1"
 if /i "%~1"=="--no-api" set "NOAPI=--no-api"
 if /i "%~1"=="demo" set "MODE=demo"
 if /i "%~1"=="demo-reset" set "MODE=demo-reset"
+if /i "%~1"=="web" set "WEB=1"
 exit /b 0
 :args_done
 if "%SMOKE%"=="1" set "FINHIVE_NO_PAUSE=1"
 
-call :log "---- launcher start, smoke=%SMOKE% noapi=%NOAPI% mode=%MODE%"
+call :log "---- launcher start, smoke=%SMOKE% noapi=%NOAPI% mode=%MODE% web=%WEB%"
 
 REM ---- Step 1: folder path length -------------------------------------------
 set "LEN_S=%APP_DIR%"
@@ -225,6 +231,7 @@ REM The desktop hosts the HTTP API itself (wave 4, decisions Q9 and Q84): one pr
 REM 127.0.0.1:8765 only, never every interface. --no-api turns it off. --api (wave 2: serve the
 REM API INSTEAD of the desktop) is accepted and does nothing now.
 :run_app
+if "%WEB%"=="1" goto :run_web
 echo Starting Loan Manager...
 call :log "starting app noapi=%NOAPI%"
 "%VPY%" -m loan_manager.main %NOAPI%
@@ -233,6 +240,20 @@ call :log "app exited with code %APP_RC%"
 if not "%APP_RC%"=="0" echo The app exited with code %APP_RC%. The message above, and data\logs\app.log, say why.
 if not defined FINHIVE_NO_PAUSE pause
 exit /b %APP_RC%
+
+REM ---- Step 10, web: the web app without the desktop (lane SYNC, decisions Q124, Q125) ------
+REM The service gets its own window, started minimised; it opens the browser once it answers
+REM (--open-browser) and, if it cannot start, shows its window again and waits for Enter
+REM (--keep-window). Closing that window stops the service. This window closes now. Nothing
+REM here makes it start with Windows.
+:run_web
+echo Starting FinHive Web in its own window, "FinHive Web - close to stop".
+echo The browser opens at http://127.0.0.1:8765/ when it is ready.
+call :log "starting web service"
+start "FinHive Web - close to stop" /min "%VPY%" -m loan_manager.web_service --open-browser --keep-window
+if errorlevel 1 set "FAIL_STEP=starting the FinHive Web window" & goto :die
+call :log "web service window started"
+exit /b 0
 
 :die
 echo.

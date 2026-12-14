@@ -162,6 +162,16 @@ if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     echo "Using the demo ledger: $FINHIVE_DB_PATH"
 fi
 
+# `./run_mac.sh web` (lane SYNC, Q125): the web app WITHOUT the desktop window, for the owner's own
+# tests. The service runs in this Terminal on 127.0.0.1:8765 and opens the browser once it
+# answers; Ctrl+C stops it. It may stand with `demo`. No shortcut and no start at log-in.
+for arg in "$@"; do
+    if [ "$arg" = "web" ]; then
+        echo "Starting FinHive Web (press Ctrl+C to stop)..."
+        exec python -m loan_manager.web_service --open-browser
+    fi
+done
+
 echo "Starting Loan Manager..."
 # $NO_API is empty or exactly --no-api: left unquoted so that empty adds no argument.
 python -m loan_manager.main $NO_API
