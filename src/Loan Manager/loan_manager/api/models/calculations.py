@@ -33,6 +33,9 @@ Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=4)]
 # The rates a Modify save may send: two decimals at most, because the ledger stores a rate in
 # `NUMERIC(5, 2)` (a third decimal would be rounded away silently). Q113.
 SplitRate = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
+# A row's interest rate in Modify: up to the largest total a row can hold (two rates of 100 each),
+# so a value above the row's own total is 422 `rate_out_of_range`, not `validation_failed`.
+InterestRate = Annotated[Decimal, Field(ge=0, le=200, max_digits=5, decimal_places=2)]
 Period = Annotated[int, Field(ge=1, le=999)]
 # A row of a pending report may also say 0: "Same day" (Q67). A report is never CREATED with 0.
 RowPeriod = Annotated[int, Field(ge=0, le=999)]
@@ -150,8 +153,9 @@ class RecordPatch(Strict):
 
     extension_period: RowPeriod | None = None
     extension_period_unit: ExtensionPeriodUnit | None = None
-    interest_rate: Rate | None = None
-    commission_rate: Rate | None = None
+    # Q113: a report has one total rate, so the commission rate is not edited on its own. A new
+    # `interest_rate` moves the split and the commission follows (as in the Modify save).
+    interest_rate: InterestRate | None = None
     tds_flag: bool | None = None
 
     @model_validator(mode="after")
@@ -182,7 +186,7 @@ class RecordSaveRow(Strict):
     extension_period: Annotated[StrictInt, Field(ge=-2_147_483_648, le=2_147_483_647)]
     extension_period_unit: ExtensionPeriodUnit
     tds_flag: StrictBool
-    interest_rate: SplitRate | None = None
+    interest_rate: InterestRate | None = None
     commission_rate: SplitRate | None = None
 
     @model_validator(mode="after")

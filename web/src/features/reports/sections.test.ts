@@ -49,6 +49,17 @@ describe("grouping on the borrower name (Q107)", () => {
     expect(borrowerKey("  Acme LTD ")).toBe(borrowerKey("acme ltd"));
   });
 
+  it("names that differ only in the spaces inside are one section, shown with single spaces (review N3)", () => {
+    const sections = groupBorrowers([
+      row({ borrower_name: "Acme  Ltd" }),
+      row({ borrower_name: "Acme Ltd" }),
+      row({ borrower_name: "acme \t  ltd" }),
+      row({ borrower_name: "Acme Ltd " }),
+    ]);
+    expect(sections.map((s) => [s.name, s.rows.length])).toEqual([["Acme Ltd", 4]]);
+    expect(borrowerKey("Acme   Ltd")).toBe(borrowerKey(" acme ltd "));
+  });
+
   it("a tie takes the spelling that comes first in due-date order", () => {
     const sections = groupBorrowers([
       row({ borrower_name: "acme ltd", post_extension_due_date: "2026-09-01" }),

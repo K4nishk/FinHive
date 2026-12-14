@@ -1599,3 +1599,96 @@ def test_a_period_that_takes_a_date_out_of_the_calendar_is_422_on_both_routes(st
     ]
     assert NAME not in saved.text and NAME not in patched.text
     assert dump() == before  # nothing half written
+
+
+# ---- review S1 and N5: the row PATCH keeps the one-total rule too ----------------------
+
+
+def test_the_row_patch_refuses_a_commission_rate_on_its_own(stack):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = patch_row(stack, rid, first, {"commission_rate": "50"})
+    both = patch_row(stack, rid, first, {"interest_rate": "10", "commission_rate": "8"})
+
+    assert r.status_code == 422 and both.status_code == 422
+    assert r.json()["code"] == "validation_failed"
+    assert dump() == before  # the total of every row is still 18
+    assert rates_of(stack, rid) == [(Decimal("12.00"), Decimal("6.00"))] * 2
+
+
+def test_the_row_patch_moves_the_split_and_keeps_the_total(stack):
+    rid, first, second = two_loan_report(stack)
+
+    r = patch_row(stack, rid, first, {"interest_rate": "11.99"})
+
+    assert r.status_code == 200
+    body = r.json()
+    assert (Decimal(body["interest_rate"]), Decimal(body["commission_rate"])) == (
+        Decimal("11.99"),
+        Decimal("6.01"),
+    )
+    assert rates_of(stack, rid) == [
+        (Decimal("11.99"), Decimal("6.01")),
+        (Decimal("12.00"), Decimal("6.00")),
+    ]
+    assert Decimal(body["interest_amount"]) == interest("11.99", 3, 1200)
+    assert Decimal(body["commission_amount"]) == interest("6.01", 3, 1200)
+
+
+@pytest.mark.parametrize("bad", ["18.01", "100", "150"])
+def test_the_row_patch_refuses_an_interest_rate_above_the_total(stack, bad):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = patch_row(stack, rid, first, {"interest_rate": bad})
+
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert r.json()["errors"] == [{"loc": ["body", "interest_rate"], "code": "rate_out_of_range"}]
+    assert dump() == before
+
+
+def test_the_row_patch_never_rounds_a_four_decimal_rate_away(stack):
+    rid, first, _second = two_loan_report(stack)
+    before = dump()
+
+    r = patch_row(stack, rid, first, {"interest_rate": "1.2345"})
+
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert dump() == before
+
+
+def test_an_interest_rate_above_100_on_a_total_above_100_is_rate_out_of_range(stack):
+    """N5: a report made from two rates of up to 100 each may total up to 200."""
+    rid, first, second = two_loan_report(stack)
+    set_records(stack, rid, interest_rate=Decimal("100"), commission_rate=Decimal("80"))
+    before = dump()
+
+    over = put(stack, rid, [row(first, interest_rate="180.01")])
+    patched = patch_row(stack, rid, second, {"interest_rate": "180.01"})
+    inside = put(stack, rid, [row(first, interest_rate="150")])
+
+    for refused, loc in (
+        (over, ["body", "rows", 0, "interest_rate"]),
+        (patched, ["body", "interest_rate"]),
+    ):
+        assert refused.status_code == 422
+        assert refused.json()["errors"] == [{"loc": loc, "code": "rate_out_of_range"}]
+    assert dump() != before  # only the valid save below wrote anything
+    assert inside.status_code == 200
+    assert rates_of(stack, rid)[0] == (Decimal("150.00"), Decimal("30.00"))
+
+
+def test_a_stale_row_patch_is_409_before_a_bad_rate_is_looked_at(stack):
+    rid, first, _second = two_loan_report(stack)
+    assert patch_row(stack, rid, first, {"interest_rate": "10"}).status_code == 200
+    before = dump()
+
+    r = stack.client.patch(
+        f"/api/reports/{rid}/records/{first.id}",
+        json={"interest_rate": "20"},  # above the total, and the version it names is old
+        headers={**stack.auth(Role.BOOKKEEPER), "If-Match": '"v1"'},
+    )
+
+    assert r.status_code == 409 and r.json()["code"] == "edit_conflict"
+    assert dump() == before

@@ -27,7 +27,10 @@ export interface Figures {
   cheque: string | null;
 }
 
-export const borrowerKey = (name: string): string => name.trim().toLowerCase();
+/** A name with its outer spaces cut and every run of spaces inside it made one (review N3). */
+const tidy = (name: string): string => name.trim().replace(/\s+/g, " ");
+
+export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 
 /** `3M` for months, `10D` for days; a 0-day row keeps "Same day" (Q106). */
 export const periodShort = (period: number, unit: ReportUnit): string =>
@@ -79,7 +82,7 @@ export function groupBorrowers(records: ReportRow[]): Section[] {
 function mostCommonSpelling(rows: ReportRow[]): string {
   const counts = new Map<string, number>(); // insertion order = first met first
   for (const row of rows) {
-    const spelling = row.borrower_name.trim();
+    const spelling = tidy(row.borrower_name);
     counts.set(spelling, (counts.get(spelling) ?? 0) + 1);
   }
   let best = "";

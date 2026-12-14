@@ -259,7 +259,10 @@ def update_report_record(
 ) -> ReportRecordDTO:
     """Edit one record of a Pending report in line (R5.7). `If-Match` names the record's
     version (`"v<n>"`); a stale one is 409 `edit_conflict`. A report already decided is 409
-    `conflict`. The parent report's version goes up with the edit. Like the Modify save, it
+    `conflict`. The parent report's version goes up with the edit. A report has one total rate
+    (interest + commission): `interest_rate` moves the row's split, the commission rate becomes the
+    total less it, and a value outside 0 to that total is 422 `rate_out_of_range` (Q113). The
+    commission rate cannot be sent. Like the Modify save, it
     records who modified the report and when, and a Monthly, Daily or Both report takes the label
     of the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102)."""
     try:
@@ -280,6 +283,8 @@ def update_report_record(
         return refusal_response(MODE_NOT_MODIFIABLE)
     except DateOutOfRange as exc:
         return _out_of_range(exc.code, ["body", "extension_period"])
+    except RateOutOfRange:
+        return _out_of_range("rate_out_of_range", ["body", "interest_rate"])
     response.headers["ETag"] = etag_for(record.row_version)
     return record
 

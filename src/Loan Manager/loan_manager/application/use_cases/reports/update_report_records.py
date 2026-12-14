@@ -30,10 +30,10 @@ from loan_manager.application.use_cases.reports.get_reports import (
     recalculate_record,
     remember_original,
     report_to_dto,
+    split_commission,
 )
 from loan_manager.application.use_cases.reports.report_errors import (
     PeriodOutOfRange,
-    RateOutOfRange,
     RateSplitMismatch,
     RecordNotFoundError,
     ReportNotFoundError,
@@ -53,9 +53,6 @@ MODIFIABLE_MODES = frozenset({CalculationMode.MONTHLY, CalculationMode.DAILY, Ca
 # A period is 0 to 999 when a row is CHANGED to it. A row sent back as it already is may keep a
 # period outside that (a one-loan extend allows up to 3650 days, N3).
 MIN_PERIOD, MAX_PERIOD = SAME_DAY, 999
-# A row's rates are worked out at four places, exactly (`Decimal`, never a float). The ledger
-# stores two, and both of a row's rates have at most two, so nothing is ever rounded away.
-RATE_PLACES = Decimal("0.0001")
 
 
 @dataclass(frozen=True)
@@ -79,11 +76,7 @@ def commission_after(row, change: RecordChange, index: int) -> Decimal | None:
     for a commission rate that is not the total less the interest."""
     if change.interest_rate is None:
         return None
-    total = Decimal(row.interest_rate) + Decimal(row.commission_rate)
-    interest = change.interest_rate
-    if not Decimal(0) <= interest <= total:
-        raise RateOutOfRange(index)
-    commission = (total - interest).quantize(RATE_PLACES)
+    commission = split_commission(row, change.interest_rate, index)
     if change.commission_rate is not None and change.commission_rate != commission:
         raise RateSplitMismatch(index)
     return commission
@@ -117,9 +110,7 @@ class UpdateReportRecords:
         with self._uow_factory() as uow:
             lock_for_write(uow)
             session = uow.session
-            parent = (
-                session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
-            )
+            parent = session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
             if parent is None:
                 raise ReportNotFoundError
             if parent.row_version != expected_version:

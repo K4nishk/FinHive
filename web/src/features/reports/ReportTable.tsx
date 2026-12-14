@@ -106,7 +106,14 @@ export function ReportTable(props: {
   const modify = Boolean(draft && onRow);
   const sections = groupBorrowers(records);
   const figures = figuresFor(draft, previews);
-  const waitingIn = (rows: ReportRow[]) => rows.some((r) => previews?.[r.id!] && previews[r.id!]!.state !== "ready");
+  // A changed row counts as waiting until the server's figures for it are ready. That includes a row
+  // with no preview at all (a half-typed period, a rate above the total: none is asked for), so a
+  // subtotal never shows a sum with that row's figures missing (review S2).
+  const waitingIn = (rows: ReportRow[]) =>
+    rows.some((r) => {
+      const d = draft?.[r.id!];
+      return d && isChanged(r, d) ? previews?.[r.id!]?.state !== "ready" : false;
+    });
   const shown = (text: string, waiting: boolean) => (waiting ? "…" : showMoney(text));
   const grand = totalsOfRows(records, figures);
   const grandWaiting = waitingIn(records);

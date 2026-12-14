@@ -12,6 +12,7 @@ from loan_manager.application.dtos.report_dto import (
 from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.loan_dates import add_to_date
 from loan_manager.application.use_cases.reports.report_errors import (
+    RateOutOfRange,
     RecordNotFoundError,
     ReportNotModifiableError,
     ReportNotPendingError,
@@ -25,6 +26,9 @@ from loan_manager.domain.value_objects.status import (
 
 # Period 0 is "Same day" (Q67): the payment arrived the day the report was made.
 SAME_DAY = 0
+# A row's rates are worked out at four places, exactly (`Decimal`, never a float). The ledger
+# stores two, and both of a row's rates have at most two, so nothing is ever rounded away.
+RATE_PLACES = Decimal("0.0001")
 
 # Q103 (clarifies Q71): after a change through the API, a report of one of these labels takes the
 # label of the units its rows hold. Delete and Paid-off (and the other kinds) keep theirs.
@@ -237,6 +241,16 @@ class GetPendingReports:
         return result
 
 
+def split_commission(row, interest: Decimal, index: int = 0) -> Decimal:
+    """The commission rate a row has when its interest rate becomes `interest` (Q113): the row's
+    current total (interest + commission) less `interest`, exact, at four places. Raises
+    `RateOutOfRange(index)` for an interest rate below 0 or above that total."""
+    total = Decimal(row.interest_rate) + Decimal(row.commission_rate)
+    if not Decimal(0) <= interest <= total:
+        raise RateOutOfRange(index)
+    return (total - interest).quantize(RATE_PLACES)
+
+
 def _changes_row(record_model, dto: ReportRecordUpdateDTO) -> bool:
     """True when `dto` names a value that differs from what the row holds now."""
     named = {
@@ -310,6 +324,18 @@ class UpdateReportRecord:
                 if parent.report_mode == CalculationMode.PAIDOFF.value:
                     raise ReportNotModifiableError
                 parent_version = parent.row_version
+
+            # The API's one-total rule (Q113): the interest rate moves the split and the
+            # commission follows. Worked out before anything is written. The desktop branch
+            # (no `require_pending`) keeps setting each rate on its own. A stale version is
+            # answered first (the compare-and-swap below), as a conflict beats a bad value.
+            version_is_current = (
+                expected_version is None or record_model.row_version == expected_version
+            )
+            if require_pending and dto.interest_rate is not None and version_is_current:
+                dto = dto.model_copy(
+                    update={"commission_rate": split_commission(record_model, dto.interest_rate)}
+                )
 
             before = (
                 record_model.extension_period,

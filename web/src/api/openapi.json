@@ -2789,7 +2789,7 @@
           "reports"
         ],
         "summary": "Update Report Record",
-        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. A report has one total rate\n(interest + commission): `interest_rate` moves the row's split, the commission rate becomes the\ntotal less it, and a value outside 0 to that total is 422 `rate_out_of_range` (Q113). The\ncommission rate cannot be sent. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
         "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
         "parameters": [
           {
@@ -6319,7 +6319,7 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 100.0,
+                "maximum": 200.0,
                 "minimum": 0.0
               },
               {
@@ -6330,22 +6330,6 @@
               }
             ],
             "title": "Interest Rate"
-          },
-          "commission_rate": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commission Rate"
           },
           "tds_flag": {
             "anyOf": [
@@ -6389,7 +6373,7 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 100.0,
+                "maximum": 200.0,
                 "minimum": 0.0
               },
               {
