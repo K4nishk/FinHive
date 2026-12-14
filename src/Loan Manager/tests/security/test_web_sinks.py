@@ -2,7 +2,8 @@
 
 React escapes every text it renders. That holds only while no code writes HTML by hand, so this
 test scans `web/src` (not its tests) and fails on every way to do so: `dangerouslySetInnerHTML`,
-`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(` and `new Function`, and
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval` (called, aliased or
+indirect), `new Function` and `Function(`, and
 on an AG Grid `cellRenderer` that is not a named component (a string or a function can return
 HTML, a component cannot). The scan is raw text on purpose: a comment that names a sink fails it
 too, so no sink can hide behind a clever comment strip. Each self-test below feeds the scan a
@@ -35,6 +36,11 @@ SINKS: dict[str, re.Pattern[str]] = {
     "document.write": re.compile(r"\bdocument\s*\.\s*write(ln)?\b"),
     "eval(": re.compile(r"\beval\s*\("),
     "new Function": re.compile(r"\bnew\s+Function\b"),
+    # `Function(code)` without `new` builds the same function; `(?<!new )` leaves `new Function(`
+    # to the pattern above, so a plain `new Function(` stays one finding.
+    "Function(": re.compile(r"(?<!new )(?<![\w$])Function\s*\("),
+    # Any `eval` that is not a direct call: `(0, eval)(x)`, `window["eval"](x)`, `const e = globalThis.eval`.
+    "eval reference": re.compile(r"\beval\b(?!\s*\()"),
 }
 # `cellRenderer: <value>`. `\b` after the name keeps `cellRendererParams` out of this pattern.
 CELL_RENDERER = re.compile(r"\bcellRenderer\b\s*[:=]\s*(?P<value>[^,}\n]*)")
@@ -102,6 +108,11 @@ def _tree(tmp_path: Path, **files: str) -> Path:
         ("eval(", "eval(name);"),
         ("eval(", "window.eval (name);"),
         ("new Function", "const f = new Function(name);"),
+        ("Function(", "const f = Function(name);"),
+        ("Function(", "globalThis.Function (name)();"),
+        ("eval reference", "(0, eval)(name);"),
+        ("eval reference", 'window["eval"](name);'),
+        ("eval reference", "const e = globalThis.eval;"),
     ],
 )
 def test_the_scan_finds_each_sink_in_a_mutated_copy(tmp_path, label, line):
@@ -169,6 +180,10 @@ def test_eslint_refuses_dangerously_set_inner_html_and_the_other_sinks_as_errors
     for selector in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"):
         assert selector in config, selector
     assert "eval" in config and "Function" in config and "document" in config
+    # review S2: `Function(x)` without `new`, and an `eval` that is not a plain call
+    assert "CallExpression[callee.name='Function']" in config
+    assert "Identifier[name='eval']" in config
+    assert "MemberExpression[computed=true][property.value='eval']" in config
 
 
 def test_the_hostile_text_rendering_test_exists_and_names_both_payloads():

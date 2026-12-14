@@ -282,3 +282,18 @@ def test_the_platform_skip_check_finds_a_skipif_a_runtime_skip_and_a_platform_ma
     older = _replace_checked_by(DOC_TEXT, "API7", f"`{skipif}`")
     assert ct.platform_skip_problems(older) == []
     assert ct.platform_skip_problems(older, keys=("API7",)) != []
+
+
+def test_the_platform_skip_check_follows_an_alias_and_a_named_condition():
+    """Review S1: the repo writes a platform skip as a named mark or a named constant, never
+    as the bare `sys.platform` text, so the check must resolve the name to its assignment."""
+    for node in (
+        "tests/unit/infrastructure/test_windows_acl.py"
+        "::test_windows_a_second_restriction_changes_nothing",  # @WINDOWS_ONLY
+        "tests/unit/infrastructure/test_windows_acl.py"
+        "::test_off_windows_it_does_nothing_and_says_so",  # @NOT_WINDOWS
+        "tests/unit/tools/test_feedback_review.py"
+        "::test_the_drafts_file_is_private",  # @pytest.mark.skipif(not POSIX_BITS, ...)
+    ):
+        problems = ct.platform_skip_problems(_replace_checked_by(DOC_TEXT, "A05", f"`{node}`"))
+        assert problems == [f"A05: '{node}' has a platform condition on it"], node

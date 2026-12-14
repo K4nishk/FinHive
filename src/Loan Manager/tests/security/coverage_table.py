@@ -223,6 +223,38 @@ def _find_node(tree: ast.Module, parts: list[str]) -> tuple[list[ast.AST], ast.A
     return owners, scope
 
 
+def _module_assignments(tree: ast.Module) -> dict[str, ast.AST]:
+    """Module-level `NAME = value` and `NAME: T = value`, by name."""
+    found: dict[str, ast.AST] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    found[target.id] = stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            if isinstance(stmt.target, ast.Name):
+                found[stmt.target.id] = stmt.value
+    return found
+
+
+def _resolved_source(node: ast.AST, names: dict[str, ast.AST]) -> str:
+    """The source of `node` plus, for each module-level name in it, the source of the value that
+    name is assigned (followed through further names). The repo writes a platform skip as an
+    alias (`WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, ...)`, `ON_WINDOWS = sys.platform
+    == "win32"`), so the decorator `@WINDOWS_ONLY` carries the platform test only in its value."""
+    parts: list[str] = []
+    todo = [node]
+    seen: set[str] = set()
+    while todo:
+        current = todo.pop()
+        parts.append(ast.unparse(current))
+        for sub in ast.walk(current):
+            if isinstance(sub, ast.Name) and sub.id in names and sub.id not in seen:
+                seen.add(sub.id)
+                todo.append(names[sub.id])
+    return " ".join(parts)
+
+
 def platform_skip_problems(text: str, keys: tuple[str, ...] = WEB_ITEMS) -> list[str]:
     """Lane rule 19: the table may name no test that skips on a platform. macOS never runs the
     Windows branch, so a skip that only Windows meets would make the table fail there alone
@@ -246,12 +278,14 @@ def platform_skip_problems(text: str, keys: tuple[str, ...] = WEB_ITEMS) -> list
             if func is None:
                 continue  # `find_problems` reports a test pytest cannot collect
             guards: list[ast.AST] = [*owners, func]
-            sources = [ast.unparse(d) for g in guards for d in getattr(g, "decorator_list", [])]
-            for stmt in tree.body:
-                if isinstance(stmt, ast.Assign) and any(
-                    isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets
-                ):
-                    sources.append(ast.unparse(stmt.value))
+            names = _module_assignments(tree)
+            sources = [
+                _resolved_source(d, names)
+                for g in guards
+                for d in getattr(g, "decorator_list", [])
+            ]
+            if "pytestmark" in names:
+                sources.append(_resolved_source(names["pytestmark"], names))
             if any(tok in src for src in sources for tok in _PLATFORM_TOKENS):
                 problems.append(f"{row.key}: '{node_id}' has a platform condition on it")
             for node in ast.walk(func):

@@ -24,8 +24,8 @@ export default tseslint.config(
   // as plain text, and `hostileText.test.tsx` proves hostile text renders as text. Tests are left out: they
   // may read `innerHTML` to assert what was drawn.
   {
-    files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/**/*.test.{ts,tsx}"],
+    files: ["src/**/*.{js,jsx,ts,tsx}"],
+    ignores: ["src/**/*.test.{js,jsx,ts,tsx}"],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -46,8 +46,26 @@ export default tseslint.config(
           message: "document.write writes HTML by hand (OWASP A05).",
         },
         {
-          selector: "CallExpression[callee.name='eval'], CallExpression[callee.property.name='eval']",
+          // Any `eval` name: a call, `window.eval`, `(0, eval)(x)` and `const e = globalThis.eval`.
+          selector: "Identifier[name='eval']",
           message: "eval runs text as code (OWASP A05).",
+        },
+        {
+          selector: "MemberExpression[computed=true][property.value='eval']",
+          message: "eval runs text as code (OWASP A05).",
+        },
+        {
+          selector: "CallExpression[callee.name='Function']",
+          message: "Function(...) runs text as code, with or without new (OWASP A05).",
+        },
+        {
+          selector:
+            "MemberExpression[computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML)$/]",
+          message: "innerHTML, outerHTML and insertAdjacentHTML write HTML by hand (OWASP A05).",
+        },
+        {
+          selector: "Property[key.value=/^(dangerouslySetInnerHTML|innerHTML|outerHTML)$/]",
+          message: "Do not hand over HTML to be written (OWASP A05).",
         },
         {
           selector: "NewExpression[callee.name='Function']",

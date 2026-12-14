@@ -29,7 +29,10 @@ beforeEach(() => {
   setMockLatency(0);
   resetMock();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals(); // also after a failed assertion, so `alert` is never left stubbed
+});
 
 function renderApp() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -78,7 +81,6 @@ describe("hostile text stays text", () => {
     // ... and nothing else came out of it
     expectNoElementFromText(document.body);
     expect(alert).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("keeps the hostile text as typed in the New loan dialog, and the saved loan reads back as text", async () => {
@@ -109,6 +111,5 @@ describe("hostile text stays text", () => {
     expect(textOf(grid)).toContain(SCRIPT);
     expectNoElementFromText(document.body);
     expect(alert).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 });
