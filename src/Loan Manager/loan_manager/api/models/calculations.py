@@ -29,7 +29,10 @@ from loan_manager.domain.value_objects.status import CalculationMode, ExtensionP
 # The same shape the ledger uses (`ReferenceId`): 2026_05_001.
 REFERENCE_ID_PATTERN = r"^\d{4}_\d{2}_\d{1,6}$"
 ReferenceIdStr = Annotated[str, StringConstraints(pattern=REFERENCE_ID_PATTERN, max_length=16)]
-Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=7, decimal_places=4)]
+# Two decimals at most, because the report row keeps a rate in `NUMERIC(5, 2)` while its amounts are
+# worked out at the rate as sent: a third decimal would leave a row whose rate and amounts disagree
+# (lane RATE review S2), so the API refuses it instead of rounding it away.
+Rate = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 # The rates a Modify save may send: two decimals at most, because the ledger stores a rate in
 # `NUMERIC(5, 2)` (a third decimal would be rounded away silently). Q113.
 SplitRate = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
