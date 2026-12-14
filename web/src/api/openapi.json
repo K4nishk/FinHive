@@ -2642,7 +2642,7 @@
           "reports"
         ],
         "summary": "Save Report Records",
-        "description": "Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).\n`If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,\ncheque and new dates are worked out again; the rates never change here (Q78). Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
+        "description": "Modify a pending report: save the Period, Unit, TDS and Interest % of its rows, all or none\n(Q69). `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS\namount, cheque and new dates are worked out again. A report has one total rate (interest +\ncommission): a row's `interest_rate` moves its split of it, and the server sets the row's\ncommission rate to the total less the interest (Q113, which reverses Q78's lock). An\ninterest rate below 0 or above the total is 422 `rate_out_of_range`; a `commission_rate`\nthat is not the total less the interest is 422 `rate_split_mismatch`. Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
         "operationId": "save_report_records_api_reports__report_id__records_put",
         "parameters": [
           {
@@ -2721,7 +2721,7 @@
             }
           },
           "422": {
-            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar",
+            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, a new date leaves the calendar, an interest rate is above the row's total rate (`rate_out_of_range`), or a commission rate is not the total less the interest (`rate_split_mismatch`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2789,7 +2789,7 @@
           "reports"
         ],
         "summary": "Update Report Record",
-        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. A report has one total rate\n(interest + commission): `interest_rate` moves the row's split, the commission rate becomes the\ntotal less it, and a value outside 0 to that total is 422 `rate_out_of_range` (Q113). The\ncommission rate cannot be sent. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
         "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
         "parameters": [
           {
@@ -6319,7 +6319,7 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 100.0,
+                "maximum": 200.0,
                 "minimum": 0.0
               },
               {
@@ -6330,22 +6330,6 @@
               }
             ],
             "title": "Interest Rate"
-          },
-          "commission_rate": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commission Rate"
           },
           "tds_flag": {
             "anyOf": [
@@ -6384,6 +6368,38 @@
           "tds_flag": {
             "type": "boolean",
             "title": "Tds Flag"
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Rate"
           }
         },
         "additionalProperties": false,
@@ -6395,7 +6411,7 @@
           "tds_flag"
         ],
         "title": "RecordSaveRow",
-        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save. Period is 0 to 999 when it changes; a row may be sent back with the period it\nalready has. Interest % and Commission % are not accepted (Q78): a body that names either is a\n422, like any other field the route does not declare. Strict types, so `\"yes\"` and `1` do\nnot tick TDS and `3.0` is not a period."
+        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save, and optionally the row's Interest % (Q113, which reverses Q78's lock). Period is 0\nto 999 when it changes; a row may be sent back with the period it already has.\n\nA report has ONE total rate (interest + commission), fixed when it was made. `interest_rate`\nmoves the row's split of it: the server sets the commission rate to the row's current total\nless the new interest rate, and answers 422 `rate_out_of_range` when the interest rate is\nbelow 0 or above that total. `commission_rate` is accepted only together with `interest_rate`\nand only when it equals the total less the interest (else 422 `rate_split_mismatch`); it is\nnever a way to change the total. Rates have at most two decimals, as the ledger stores them.\nStrict types, so `\"yes\"` and `1` do not tick TDS and `3.0` is not a period."
       },
       "RecordsSave": {
         "properties": {

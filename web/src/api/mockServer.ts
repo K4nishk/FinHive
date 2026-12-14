@@ -18,7 +18,7 @@ import { outcomeFor, type Action } from "@/auth/permissions";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
-import { calcRow, parseRate, totalsOf, type Unit } from "@/lib/money";
+import { calcRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
 import { DEMO_DELETED_ID, seedLoans, type Stored } from "./mockSeed";
 import {
   FEEDBACK_NOTE_MAX,
@@ -803,6 +803,15 @@ function generateReport({ body }: Ctx): Response {
 }
 
 const SAVE_KEYS = ["record_id", "extension_period", "extension_period_unit", "tds_flag"];
+/** Q113: a row may also name its new `interest_rate`; `commission_rate` only with it, and only as the total less it. */
+const RATE_KEYS = ["interest_rate", "commission_rate"];
+
+/** Ten-thousandths as the two-place text the ledger keeps: 135000n -> "13.50". */
+const twoPlaces = (scaled: bigint): string => `${scaled / 10000n}.${String((scaled % 10000n) / 100n).padStart(2, "0")}`;
+
+/** Does this edit name an interest rate other than the row's own? */
+const rateMoved = (record: ReportRow, edit: RowEdit): boolean =>
+  edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate);
 
 /** One transaction: every row is checked first, and nothing is written unless all pass (Q69). */
 function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
@@ -819,12 +828,24 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
   if (!Array.isArray(rows) || rows.length === 0) return invalid(["rows"]);
   const plan: { record: ReportRow; edit: RowEdit }[] = [];
   for (const raw of rows) {
-    // The rates are not accepted (Q78): a row that names either, or anything else, is a 422.
-    if (Object.keys(raw).some((k) => !SAVE_KEYS.includes(k)) || SAVE_KEYS.some((k) => !(k in raw)))
+    // Anything but the three cells and the two rates is a 422; a commission rate comes only with an interest rate.
+    if (
+      Object.keys(raw).some((k) => !SAVE_KEYS.includes(k) && !RATE_KEYS.includes(k)) ||
+      SAVE_KEYS.some((k) => !(k in raw)) ||
+      ("commission_rate" in raw && !("interest_rate" in raw))
+    )
       return invalid(["rows"]);
     const edit = raw as unknown as RowEdit;
     const record = report.records.find((r) => r.id === edit.record_id);
     if (!record || plan.some((p) => p.record === record)) return invalid(["rows", "record_id"]);
+    if (edit.interest_rate != null) {
+      const total = totalRateOf(record);
+      const interest = parseInterestInput(String(edit.interest_rate));
+      if (interest === null || total === null) return invalid(["rows", "interest_rate"]);
+      if (interest > total) return problem(422, "rate_out_of_range", "Interest rate is above the total rate");
+      if (edit.commission_rate != null && parseRate(String(edit.commission_rate)) !== total - interest)
+        return problem(422, "rate_split_mismatch", "Commission rate is not the total less the interest");
+    }
     if (
       !Number.isInteger(edit.extension_period) ||
       typeof edit.tds_flag !== "boolean" ||
@@ -834,7 +855,8 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     const changed =
       edit.extension_period !== record.extension_period ||
       edit.extension_period_unit !== record.extension_period_unit ||
-      edit.tds_flag !== record.tds_flag;
+      edit.tds_flag !== record.tds_flag ||
+      rateMoved(record, edit);
     if (changed && (edit.extension_period < 0 || edit.extension_period > 999))
       return problem(422, "period_out_of_range", "Period must be 0 to 999");
     plan.push({ record, edit });
@@ -844,18 +866,31 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     if (
       edit.extension_period === record.extension_period &&
       edit.extension_period_unit === record.extension_period_unit &&
-      edit.tds_flag === record.tds_flag
+      edit.tds_flag === record.tds_flag &&
+      !rateMoved(record, edit)
     )
       continue; // sent back as it is: no change, no "original"
     touched = true;
-    if (record.original_period == null) {
+    if (
+      record.original_period == null &&
+      (edit.extension_period !== record.extension_period ||
+        edit.extension_period_unit !== record.extension_period_unit ||
+        edit.tds_flag !== record.tds_flag)
+    ) {
       record.original_period = record.extension_period;
       record.original_unit = record.extension_period_unit;
       record.original_tds = record.tds_flag;
     }
+    if (rateMoved(record, edit)) {
+      // Q113: the total (interest + commission) stays; the commission follows the interest.
+      const total = totalRateOf(record)!;
+      const interest = parseInterestInput(String(edit.interest_rate))!;
+      record.interest_rate = twoPlaces(interest);
+      record.commission_rate = twoPlaces(total - interest);
+    }
     const out = calcRow({
       amount: record.amount,
-      interestRate: record.interest_rate, // never editable (Q78)
+      interestRate: record.interest_rate,
       commissionRate: record.commission_rate,
       tds: edit.tds_flag,
       period: edit.extension_period,

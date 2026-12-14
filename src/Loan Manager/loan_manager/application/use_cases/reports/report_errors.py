@@ -50,3 +50,21 @@ class PeriodOutOfRange(ValueError):
     def __init__(self, index: int) -> None:
         super().__init__("A period must be 0 to 999.")
         self.index = index
+
+
+class RateOutOfRange(ValueError):
+    """A Modify save gave a row an interest rate below 0 or above the row's total rate (its
+    interest plus its commission, Q113). `index` is the row's place in the request."""
+
+    def __init__(self, index: int) -> None:
+        super().__init__("An interest rate must be between 0 and the report's total rate.")
+        self.index = index
+
+
+class RateSplitMismatch(ValueError):
+    """A Modify row named a commission rate that is not the total rate less its interest rate
+    (Q113): the total never changes in Modify. `index` is the row's place in the request."""
+
+    def __init__(self, index: int) -> None:
+        super().__init__("The commission rate must be the total rate less the interest rate.")
+        self.index = index

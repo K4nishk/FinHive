@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// OWASP A05 (lane 4b-2): a borrower named like markup shows as text on each screen this lane adds,
-// and never becomes an element. One test per screen: Approvals, Reports, the print view.
+// OWASP A05 (lane 4b-2, lane RPT): a borrower named like markup shows as text on each screen this lane
+// adds, and never becomes an element. One test per screen: Approvals, Reports, the print view. The
+// borrower is a section header now (Q107), so the name is checked there, and in the Modify header too.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -74,6 +75,11 @@ describe("hostile borrower names stay text", () => {
     await screen.findByRole("heading", { name: id });
     const cell = await screen.findByText(HOSTILE);
     expect(cell.textContent).toBe(HOSTILE);
+    expect(cell.closest("tr[data-testid=section-header]")).not.toBeNull(); // the section header shows it
+    noElementFromText();
+    // Modify opens the same table with inputs: the header still holds the name as text
+    fireEvent.click(screen.getByRole("button", { name: /Modify/ }));
+    expect((await screen.findByText(HOSTILE)).textContent).toBe(HOSTILE);
     noElementFromText();
   });
 
@@ -94,7 +100,8 @@ describe("hostile borrower names stay text", () => {
     render(wrap(<ReportPrintPage reportId={id} />));
     const cell = await screen.findByText(HOSTILE);
     expect(cell.textContent).toBe(HOSTILE);
-    expect(cell.tagName).toBe("TD");
+    expect(cell.closest("tr")!.getAttribute("data-testid")).toBe("section-header"); // text in the section header
+    expect(document.querySelectorAll(".print-sheet th span")).toHaveLength(2); // the name and the total rate: text nodes only
     noElementFromText();
   });
 });

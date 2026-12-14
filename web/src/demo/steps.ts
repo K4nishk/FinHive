@@ -201,7 +201,7 @@ export const DEMO_STEPS: DemoStep[] = [
   {
     id: "report-modify",
     title: "Correct a report before approving it",
-    text: "One borrower wants 10 days instead, another paid the same day, and a third has TDS ticked (its interest and commission rates stay locked as entered). Change those rows, save them together, and each row shows what it was and what it is now. The report is now marked Both, because it mixes months and days.",
+    text: "One borrower wants 10 days instead, another paid the same day, and a third has TDS ticked (its interest and commission rates stay as entered). Change those rows, save them together, and each row shows what it was and what it is now. The report is now marked Both, because it mixes months and days.",
     screen: "approvals",
     actions: [
       show(async (ctx) => {
