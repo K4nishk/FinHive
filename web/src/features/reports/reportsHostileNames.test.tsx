@@ -88,6 +88,8 @@ describe("hostile borrower names stay text", () => {
     render(wrap(<App />));
     await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+    fireEvent.change(await screen.findByLabelText("Annual Interest Rate (%)"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Annual Commission Rate (%)"), { target: { value: "0" } });
     fireEvent.change(await screen.findByLabelText("Borrower"), { target: { value: HOSTILE } });
     await waitFor(() => expect(screen.getAllByText(HOSTILE).length).toBeGreaterThan(0));
     for (const found of screen.getAllByText(HOSTILE)) expect(found.textContent).toBe(HOSTILE);

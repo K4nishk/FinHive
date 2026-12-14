@@ -1,14 +1,48 @@
 // Forms for the two new row actions. Mark paid off always goes to the owner (201 and a report).
 // Extend goes to approval as a report for one loan and for several (Q74: 202 for any number).
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ExtendRequest, Loan, PaidOffRequest } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { addToDate, todayIso } from "@/lib/dates";
-import { parseRate } from "@/lib/money";
+import { rateProblem, rateToSend, wholeNumber } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
+
+/** A rate box. "any" keeps the browser's own check from refusing 2.25 (the API takes four decimals); `rateProblem` states the limits. */
+function RateField(props: {
+  label: string;
+  kind: "interest" | "commission";
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+}) {
+  const problem = rateProblem(props.value, props.kind);
+  const messageId = useId();
+  return (
+    <div className={`grid gap-1 text-sm ${props.className ?? ""}`}>
+      <label className="grid gap-1">
+        <span className="text-muted-foreground">{props.label}</span>
+        <Input
+          type="number"
+          min={0}
+          max={100}
+          step="any"
+          value={props.value}
+          aria-invalid={problem !== null}
+          aria-describedby={problem ? messageId : undefined}
+          onChange={(e) => props.onChange(e.target.value)}
+        />
+      </label>
+      {problem ? (
+        <span id={messageId} className="text-xs text-destructive">
+          {problem}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 export function PaidOffDialog(props: {
   loan: Loan | null;
@@ -17,12 +51,13 @@ export function PaidOffDialog(props: {
   busy: boolean;
 }) {
   const [date, setDate] = useState(todayIso);
-  const [rate, setRate] = useState("2");
-  const valid = date !== "" && rate !== "" && Number(rate) >= 0;
+  const [rate, setRate] = useState(""); // no default: the person types the annual rate (Q115)
+  const valid = date !== "" && rateProblem(rate, "interest") === null;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (valid) props.onSubmit({ paidoff_date: date, interest_rate: rate, commission_rate: "0", tds_flag: false });
+    if (valid)
+      props.onSubmit({ paidoff_date: date, interest_rate: rateToSend(rate)!, commission_rate: "0", tds_flag: false });
   }
 
   return (
@@ -38,10 +73,7 @@ export function PaidOffDialog(props: {
             <span className="text-muted-foreground">Paid off on</span>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="grid gap-1 text-sm">
-            <span className="text-muted-foreground">Interest rate (%)</span>
-            <Input type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} />
-          </label>
+          <RateField label="Annual Interest Rate (%)" kind="interest" value={rate} onChange={setRate} />
         </div>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
@@ -75,27 +107,24 @@ export function ExtendDialog(props: {
 }) {
   const [period, setPeriod] = useState("3");
   const [unit, setUnit] = useState<"months" | "days">("months");
-  const [rate, setRate] = useState("2");
+  const [rate, setRate] = useState(""); // no default: the person types the annual rates (Q115)
   const [tds, setTds] = useState(false);
-  const [commission, setCommission] = useState("0"); // always asked, whatever TDS says (Q77)
+  const [commission, setCommission] = useState(""); // always asked, whatever TDS says (Q77)
   const count = props.loans.length;
   const presetPeriod = props.preset?.period;
   useEffect(() => {
     if (count > 0 && presetPeriod) setPeriod(presetPeriod);
   }, [count, presetPeriod]);
   const first = props.loans[0];
-  const amount = Number(period);
+  const amount = wholeNumber(period, 1, 3650); // the API: a whole number, 1 to 3650
   // Q101: a loan with no due date is not extended from its giving date. The person sets the due date
   // (the "Due on" cell is editable where it is empty), then extends.
   const undated = props.loans.filter((l) => !l.due_date);
   const valid =
     undated.length === 0 &&
-    Number.isInteger(amount) &&
-    amount >= 1 &&
-    amount <= 3650 &&
-    Number(rate) >= 0 &&
-    rate !== "" &&
-    parseRate(commission) !== null;
+    amount !== null &&
+    rateProblem(rate, "interest") === null &&
+    rateProblem(commission, "commission") === null;
   const preview = count === 1 && first?.due_date && valid ? addToDate(first.due_date, amount, unit) : null;
 
   function submit(event: FormEvent) {
@@ -104,8 +133,8 @@ export function ExtendDialog(props: {
       props.onSubmit({
         extension_period: amount,
         extension_period_unit: unit,
-        interest_rate: rate,
-        commission_rate: commission,
+        interest_rate: rateToSend(rate)!,
+        commission_rate: rateToSend(commission)!,
         tds_flag: tds,
       });
     }
@@ -131,20 +160,20 @@ export function ExtendDialog(props: {
               <option value="days">Days</option>
             </Select>
           </label>
-          <label className="col-span-2 grid gap-1 text-sm">
-            <span className="text-muted-foreground">Interest %</span>
-            <Input type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} />
-          </label>
-          <label className="col-span-2 grid gap-1 text-sm">
-            <span className="text-muted-foreground">Commission %</span>
-            <Input
-              type="number"
-              min={0}
-              step="0.1"
-              value={commission}
-              onChange={(e) => setCommission(e.target.value)}
-            />
-          </label>
+          <RateField
+            className="col-span-2"
+            label="Annual Interest Rate (%)"
+            kind="interest"
+            value={rate}
+            onChange={setRate}
+          />
+          <RateField
+            className="col-span-2"
+            label="Annual Commission Rate (%)"
+            kind="commission"
+            value={commission}
+            onChange={setCommission}
+          />
           <label className="col-span-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={tds} onChange={(e) => setTds(e.target.checked)} />
             TDS

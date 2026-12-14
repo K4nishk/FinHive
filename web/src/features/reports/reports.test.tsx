@@ -584,6 +584,8 @@ describe("the Reports tab", () => {
     const loans = (await groupLoans("bg1")).slice(0, 40);
     await openScreen("Reports");
     expect(await screen.findByText(/Choose loans by borrower/)).toBeTruthy(); // nothing is calculated before a filter
+    type("Annual Interest Rate (%)", "2");
+    type("Annual Commission Rate (%)", "0");
     type("Borrower group", "bg1");
     const mine = await groupLoans("bg1");
     await screen.findAllByRole("checkbox", { name: /^Include / });
@@ -661,12 +663,14 @@ describe("the Reports tab", () => {
 
   it("Both takes a unit per loan, and Commission % is always shown, with or without TDS (Q77)", async () => {
     await openScreen("Reports");
-    expect(screen.getByLabelText("Commission %")).toBeTruthy();
+    expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("TDS"));
-    expect(screen.getByLabelText("Commission %")).toBeTruthy();
+    expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("TDS"));
-    expect(screen.getByLabelText("Commission %")).toBeTruthy();
+    expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "Both" } });
+    type("Annual Interest Rate (%)", "2");
+    type("Annual Commission Rate (%)", "0");
     type("Borrower group", "bg3");
     const mine = await groupLoans("bg3");
     const second = mine[1]!.reference_id;
@@ -714,16 +718,17 @@ describe("the Reports tab", () => {
 describe("the Extend dialog (Q73, Q74)", () => {
   const loan = { reference_id: "2025_01_001", due_date: "2025-04-01", giving_date: "2025-01-01" } as never;
 
-  it("has Interest %, Commission %, Period, Unit and TDS; Commission % is always shown and sent, TDS or not (Q77)", () => {
+  it("has Annual Interest Rate (%), Annual Commission Rate (%), Period, Unit and TDS; the commission is always shown and sent, TDS or not (Q77)", () => {
     const onSubmit = vi.fn();
     render(<ExtendDialog loans={[loan]} onOpenChange={() => undefined} onSubmit={onSubmit} busy={false} />);
-    expect(screen.getByText("Interest %")).toBeTruthy();
-    expect(screen.getByText("Commission %")).toBeTruthy();
+    expect(screen.getByText("Annual Interest Rate (%)")).toBeTruthy();
+    expect(screen.getByText("Annual Commission Rate (%)")).toBeTruthy();
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Interest/ }), { target: { value: "2" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: /Commission/ }), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "Extend" }));
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tds_flag: false, commission_rate: "1" }));
     fireEvent.click(screen.getByLabelText("TDS"));
-    expect(screen.getByText("Commission %")).toBeTruthy();
+    expect(screen.getByText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Extend" }));
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tds_flag: true, commission_rate: "1" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: /Commission/ }), { target: { value: "" } });

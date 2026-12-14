@@ -27,7 +27,7 @@ import { Select } from "@/components/ui/select";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { MODE_LABEL } from "@/features/approvals/approvalFlow";
 import { approvalsKey, useApproval } from "@/features/approvals/useApprovals";
-import { parseRate } from "@/lib/money";
+import { rateProblem, rateToSend, wholeNumber } from "@/lib/money";
 import { navigate, printPathOf } from "@/lib/route";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
 import { ReportTable } from "./ReportTable";
@@ -62,9 +62,9 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const [dueMonths, setDueMonths] = useState<number[]>([]);
   const [allLoans, setAllLoans] = useState(false);
   const [mode, setMode] = useState<Mode>("Monthly");
-  const [interest, setInterest] = useState("2");
+  const [interest, setInterest] = useState(""); // no default: the person types the annual rates (Q115)
   const [tds, setTds] = useState(false);
-  const [commission, setCommission] = useState("0");
+  const [commission, setCommission] = useState("");
   const [period, setPeriod] = useState("3");
   const [unit, setUnit] = useState<ReportUnit>("months");
   const [rowUnits, setRowUnits] = useState<Record<string, ReportUnit>>({});
@@ -88,15 +88,15 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   }, [borrower, borrowerGroup, depositor, depositorGroup, dueMonths]);
   const hasFilter = Object.values(filters).some((v) => v !== undefined);
 
-  const periodNumber = /^\d{1,3}$/.test(period) ? Number(period) : null;
+  const periodNumber = wholeNumber(period, 0, 999);
   const periodProblem =
     periodNumber === null || periodNumber < 1
       ? periodNumber === 0
         ? "Period must be 1 to 999. A same-day row (0) can only be set later, with Modify."
         : "Period must be a whole number from 1 to 999."
       : null;
-  const interestProblem = parseRate(interest) === null ? "Enter the interest rate." : null;
-  const commissionProblem = parseRate(commission) === null ? "Enter the commission rate." : null;
+  const interestProblem = rateProblem(interest, "interest");
+  const commissionProblem = rateProblem(commission, "commission");
   const effectiveUnit: ReportUnit = mode === "Monthly" ? "months" : mode === "Daily" ? "days" : unit;
   const problem = periodProblem ?? interestProblem ?? commissionProblem;
 
@@ -113,8 +113,8 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
     (hasFilter || allLoans) && !problem
       ? {
           mode,
-          interest_rate: interest,
-          commission_rate: commission,
+          interest_rate: rateToSend(interest)!,
+          commission_rate: rateToSend(commission)!,
           extension_period: periodNumber!,
           extension_period_unit: effectiveUnit,
           tds_flag: tds,
@@ -286,12 +286,13 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                   </Select>
                 </label>
                 <label className="grid gap-1 text-sm">
-                  <span className="text-muted-foreground">Interest %</span>
+                  <span className="text-muted-foreground">Annual Interest Rate (%)</span>
                   <Input
                     type="number"
                     min={0}
-                    step="0.1"
-                    aria-label="Interest %"
+                    max={100}
+                    step="any"
+                    aria-label="Annual Interest Rate (%)"
                     value={interest}
                     onChange={(e) => setInterest(e.target.value)}
                   />
@@ -320,12 +321,13 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                   </Select>
                 </label>
                 <label className="grid gap-1 text-sm">
-                  <span className="text-muted-foreground">Commission %</span>
+                  <span className="text-muted-foreground">Annual Commission Rate (%)</span>
                   <Input
                     type="number"
                     min={0}
-                    step="0.1"
-                    aria-label="Commission %"
+                    max={100}
+                    step="any"
+                    aria-label="Annual Commission Rate (%)"
                     value={commission}
                     onChange={(e) => setCommission(e.target.value)}
                   />

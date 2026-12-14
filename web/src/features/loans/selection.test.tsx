@@ -88,6 +88,9 @@ describe("select all selects only the rows in view (Q80)", () => {
     const sent = extendCount();
     fireEvent.click(extendButton());
     const dialog = await screen.findByRole("dialog");
+    // The rates start empty (Q115): the person types them.
+    fireEvent.change(within(dialog).getByLabelText("Annual Interest Rate (%)"), { target: { value: "2" } });
+    fireEvent.change(within(dialog).getByLabelText("Annual Commission Rate (%)"), { target: { value: "0" } });
     expect(dialog.textContent).toContain(sent === 1 ? "Extend " : `Extend ${sent} loans`);
     expect(dialog.textContent).toMatch(/Loans: \d{4}_\d{2}_\d{3}/);
     const made = await reportsAfter(async () => {
