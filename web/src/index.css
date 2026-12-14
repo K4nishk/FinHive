@@ -137,10 +137,9 @@ body {
   font-style: italic;
 }
 
-/* Printing a report (rules 15 and 16): A4 landscape. The print view is drawn into the page body as
-   `.print-overlay`; on paper everything else goes and the sheet flows over as many pages as it needs.
-   Paper is white with black ink whatever the theme. Page numbers are a margin box: browsers that do
-   not support @page margin boxes (Firefox, Safari) print without them. */
+/* Printing a report (rules 15 and 16): A4 landscape, drawn by the print route (`ReportPrintPage`).
+   Paper is white with black ink whatever the theme. Page numbers are an @page margin box: Chromium
+   draws them. A browser without margin boxes ignores the rule and prints its own page numbers. */
 @page {
   size: A4 landscape;
   margin: 10mm;
@@ -151,20 +150,18 @@ body {
 }
 
 @media print {
-  body > :not(.print-overlay) {
-    display: none !important;
-  }
   .no-print {
     display: none !important;
   }
   html,
-  body {
+  body,
+  #root {
     height: auto !important;
+    overflow: visible !important;
     background: white !important;
   }
-  .print-overlay {
-    position: static !important;
-    inset: auto !important;
+  .print-page {
+    height: auto !important;
     overflow: visible !important;
     background: white !important;
   }

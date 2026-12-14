@@ -40,13 +40,9 @@ const PresenterNotes = MOCK
   ? lazy(() => import("@/demo/PresenterNotes").then((m) => ({ default: m.PresenterNotes })))
   : null;
 const AdminTab = MOCK ? lazy(() => import("@/features/admin/AdminTab").then((m) => ({ default: m.AdminTab }))) : null;
-const ApprovalsTab = MOCK
-  ? lazy(() => import("@/features/approvals/ApprovalsTab").then((m) => ({ default: m.ApprovalsTab })))
-  : null;
+const ApprovalsTab = lazy(() => import("@/features/approvals/ApprovalsTab").then((m) => ({ default: m.ApprovalsTab })));
 const AskPanel = MOCK ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel }))) : null;
-const ReportsTab = MOCK
-  ? lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })))
-  : null;
+const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
 const PreferencesTab = MOCK
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
   : null;
@@ -61,7 +57,7 @@ interface Screen {
   id: string;
   label: string;
   icon: ComponentType<{ className?: string }>;
-  /** On the real API only the screens of this lane show; the rest wait for 4b-2 and 4b-3. */
+  /** On the real API only the screens that are real show; the rest wait for lane 4b-3. */
   ready: boolean;
   /** Hidden from a role that could not use it. */
   needs?: Action;
@@ -69,12 +65,12 @@ interface Screen {
 
 const SCREENS: Screen[] = [
   { id: "loans", label: "Loans", icon: Table2, ready: true },
-  { id: "approvals", label: "Approvals", icon: CheckSquare, ready: MOCK },
+  { id: "approvals", label: "Approvals", icon: CheckSquare, ready: true },
   { id: "import", label: "Import", icon: Upload, ready: true, needs: "import" },
   { id: "export", label: "Export", icon: Download, ready: true, needs: "export" },
   { id: "preferences", label: "Preferences", icon: Settings, ready: MOCK, needs: "preferences" },
   { id: "admin", label: "Admin", icon: ShieldCheck, ready: MOCK, needs: "admin.recompute" },
-  { id: "reports", label: "Reports", icon: BarChart3, ready: MOCK },
+  { id: "reports", label: "Reports", icon: BarChart3, ready: true },
 ];
 
 const NARROW = 768; // Tailwind's md breakpoint, in px: below it the sidebar starts collapsed
@@ -302,8 +298,8 @@ export function App() {
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
             {active === "loans" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
             <Suspense fallback={null}>
-              {active === "approvals" && ApprovalsTab ? <ApprovalsTab /> : null}
-              {active === "reports" && ReportsTab ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}
+              {active === "approvals" ? <ApprovalsTab /> : null}
+              {active === "reports" ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}
               {active === "preferences" && PreferencesTab ? <PreferencesTab /> : null}
               {active === "admin" && AdminTab ? <AdminTab /> : null}
             </Suspense>

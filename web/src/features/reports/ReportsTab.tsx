@@ -1,35 +1,35 @@
-// The Reports tab (rule 13, Q72). Top: the calculator. Pick loans from the ledger, a mode (Monthly,
-// Daily, or Both with a unit per row), interest %, TDS and commission %, a period and a unit. The
-// rows and totals are worked out live by POST /api/calculations (nothing is stored). Send for
-// approval makes a pending report (POST /api/reports) that then shows in Approvals. Bottom: a
-// history of every report with a status filter; open one read-only, and print it.
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+// The Reports tab (rule 13, Q72). Top: the calculator. It picks the active loans by filter (the
+// server's calculator takes filters, not ids), works every row and the totals out with
+// POST /api/calculations (nothing is stored), and lets the person untick loans and choose a unit per
+// loan in Both mode. Send for approval makes a pending report (POST /api/reports). Bottom: a history
+// of every report (GET /api/reports) with a status filter; open one read-only, and print it.
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Printer, Send } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { listApprovals } from "@/api/approvals";
+import { getApproval } from "@/api/approvals";
 import { ApiError } from "@/api/client";
-import { calculate, sendForApproval } from "@/api/reports";
+import { calculate, listReports, sendForApproval } from "@/api/reports";
 import {
   REPORT_STATUSES,
   type ApiReportStatus,
   type CalculatorBody,
-  type Loan,
+  type ReportListStatus,
   type ReportRow,
   type ReportUnit,
+  type RowOverride,
 } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { until, hold, useDemoTarget } from "@/demo/bus";
+import { hold, until, useDemoTarget } from "@/demo/bus";
 import { MODE_LABEL } from "@/features/approvals/approvalFlow";
-import { approvalsKey, useApproval, useAwaitingRefs } from "@/features/approvals/useApprovals";
-import { useLoans } from "@/features/loans/useLoans";
+import { approvalsKey, useApproval } from "@/features/approvals/useApprovals";
 import { parseRate } from "@/lib/money";
-import { cn, formatDate } from "@/lib/utils";
-import { formatWhen, ReportPrint } from "./ReportPrint";
+import { navigate, printPathOf } from "@/lib/route";
+import { cn, formatDate, formatWhen } from "@/lib/utils";
 import { ReportTable } from "./ReportTable";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -46,18 +46,21 @@ const STATUS_LABEL: Record<ApiReportStatus, string> = {
 };
 
 type Mode = CalculatorBody["mode"];
-const SHOWN = 40; // matches listed under the search box
+const MAX_ROWS = 2000; // the API's cap on one report
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }) {
   const { role } = useRole();
   const canMake = can(role, "report.write");
   const client = useQueryClient();
-  const loansQuery = useLoans();
-  const awaiting = useAwaitingRefs().data;
 
   // The calculator's inputs. Text stays text until it is checked.
-  const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [borrower, setBorrower] = useState("");
+  const [borrowerGroup, setBorrowerGroup] = useState("");
+  const [depositor, setDepositor] = useState("");
+  const [depositorGroup, setDepositorGroup] = useState("");
+  const [dueMonths, setDueMonths] = useState<number[]>([]);
+  const [allLoans, setAllLoans] = useState(false);
   const [mode, setMode] = useState<Mode>("Monthly");
   const [interest, setInterest] = useState("2");
   const [tds, setTds] = useState(false);
@@ -65,23 +68,25 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const [period, setPeriod] = useState("3");
   const [unit, setUnit] = useState<ReportUnit>("months");
   const [rowUnits, setRowUnits] = useState<Record<string, ReportUnit>>({});
+  const [left, setLeft] = useState<string[]>([]); // reference ids the person unticked
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
 
   // The history.
-  const [filter, setFilter] = useState<ApiReportStatus | "all">("all");
+  const [filter, setFilter] = useState<ReportListStatus>("all");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [printing, setPrinting] = useState(false);
 
-  const loans = loansQuery.data;
-  const matches = useMemo(() => {
-    const words = search.trim().toLowerCase();
-    const all = (loans ?? []).filter((l) => l.status !== "Paidoff");
-    if (!words) return all.slice(0, SHOWN);
-    return all
-      .filter((l) => `${l.reference_id} ${l.borrower_name} ${l.depositor_name}`.toLowerCase().includes(words))
-      .slice(0, SHOWN);
-  }, [loans, search]);
+  const filters = useMemo(() => {
+    const text = (value: string) => (value.trim() ? value.trim() : undefined);
+    return {
+      borrower_name: text(borrower),
+      borrower_group: text(borrowerGroup),
+      depositor_name: text(depositor),
+      depositor_group: text(depositorGroup),
+      due_month: dueMonths.length > 0 ? [...dueMonths].sort((a, b) => a - b) : undefined,
+    };
+  }, [borrower, borrowerGroup, depositor, depositorGroup, dueMonths]);
+  const hasFilter = Object.values(filters).some((v) => v !== undefined);
 
   const periodNumber = /^\d{1,3}$/.test(period) ? Number(period) : null;
   const periodProblem =
@@ -95,8 +100,17 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const effectiveUnit: ReportUnit = mode === "Monthly" ? "months" : mode === "Daily" ? "days" : unit;
   const problem = periodProblem ?? interestProblem ?? commissionProblem;
 
+  /** A loan's own unit in Both mode, when it differs from the one chosen above. */
+  const overrides: RowOverride[] =
+    mode === "Both"
+      ? Object.entries(rowUnits)
+          .filter(([, u]) => u !== effectiveUnit)
+          .map(([reference_id, u]) => ({ reference_id, extension_period_unit: u }))
+          .sort((a, b) => a.reference_id.localeCompare(b.reference_id))
+      : [];
+
   const body: CalculatorBody | null =
-    picked.length > 0 && !problem
+    (hasFilter || allLoans) && !problem
       ? {
           mode,
           interest_rate: interest,
@@ -104,10 +118,8 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
           extension_period: periodNumber!,
           extension_period_unit: effectiveUnit,
           tds_flag: tds,
-          records: picked.map((ref) => ({
-            reference_id: ref,
-            extension_period_unit: mode === "Both" ? (rowUnits[ref] ?? effectiveUnit) : effectiveUnit,
-          })),
+          filters: hasFilter ? filters : {},
+          overrides,
         }
       : null;
 
@@ -118,31 +130,37 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
     placeholderData: keepPreviousData,
     retry: false,
   });
-  const rows: ReportRow[] = useMemo(
-    () =>
-      body === null
-        ? []
-        : (calc.data?.lines ?? []).map((line, i) => ({
-            ...line,
-            depositor_group: line.depositor_group ?? null,
-            id: i + 1,
-            report_id: "calculation",
-            paidoff_date: null,
-            row_version: 1,
-            changed_from: null,
-          })),
-    [calc.data, body],
-  );
+  const lines = body === null ? [] : (calc.data?.lines ?? []);
+  const included = lines.filter((l) => !left.includes(l.reference_id));
+  const rows: ReportRow[] = included.map((line, i) => ({
+    ...line,
+    depositor_group: line.depositor_group ?? null,
+    id: i + 1,
+    report_id: "calculation",
+    paidoff_date: null,
+    row_version: 1,
+  }));
+  const tooMany = included.length > MAX_ROWS;
 
-  const toggle = (ref: string) => setPicked((p) => (p.includes(ref) ? p.filter((r) => r !== ref) : [...p, ref]));
+  const toggleLeft = (ref: string) => setLeft((l) => (l.includes(ref) ? l.filter((r) => r !== ref) : [...l, ref]));
+  const toggleMonth = (month: number) =>
+    setDueMonths((m) => (m.includes(month) ? m.filter((x) => x !== month) : [...m, month]));
 
-  async function send(): Promise<string | null> {
+  async function send(only?: string[]): Promise<string | null> {
     if (!body) return null;
+    const chosen = only ?? included.map((l) => l.reference_id);
     setSending(true);
     try {
-      const created = await sendForApproval(body);
+      const { filters: _filters, overrides: _overrides, ...inputs } = body; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const created = await sendForApproval({
+        ...inputs,
+        records: chosen.map((reference_id) => {
+          const own = mode === "Both" ? rowUnits[reference_id] : undefined;
+          return own ? { reference_id, extension_period_unit: own } : { reference_id };
+        }),
+      });
       setSent(created.report_id);
-      setPicked([]);
+      setLeft([]);
       setRowUnits({});
       toast.success(`Report ${created.report_id} sent for approval.`);
       await client.invalidateQueries({ queryKey: approvalsKey });
@@ -159,41 +177,51 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
     }
   }
 
-  // The guided demo: pick seven loans, a 3-month report, and send it.
-  const live = useRef({ loans, awaiting, picked, calc: calc.data, sent, send });
-  live.current = { loans, awaiting, picked, calc: calc.data, sent, send };
-  useDemoTarget("reports", async (command) => {
-    if (command !== "makeReport") throw new Error(`Unknown demo command ${command}`);
-    const list = await until(
-      () => (live.current.loans?.length && live.current.awaiting ? live.current.loans : null),
-      "The loans",
-    );
-    const chosen = list
-      .filter((l) => l.status === "Active" && l.row_version === 1 && !live.current.awaiting!.has(l.reference_id))
-      .slice(0, 7);
-    if (chosen.length < 7) throw new Error("Fewer than seven untouched loans are left. Reset the demo.");
-    setSent(null);
-    setPicked([]);
-    setMode("Monthly");
-    setInterest("2");
-    setCommission("1");
-    setTds(false);
-    setPeriod("3");
-    for (const loan of chosen) {
-      setPicked((p) => [...p, loan.reference_id]);
-      await hold(350);
-    }
-    await until(() => live.current.calc?.lines.length === 7, "The worked-out rows");
-    await hold(2200);
-    const id = await live.current.send();
-    if (!id) throw new Error("The report was not sent.");
-    await hold(1500);
-  });
+  // The guided demo (the stand-in server only): a 7-loan, 3-month report, sent.
+  const live = useRef({ calc: calc.data, send });
+  live.current = { calc: calc.data, send };
+  useDemoTarget(
+    "reports",
+    __API_MOCK__
+      ? async (command) => {
+          if (command !== "makeReport") throw new Error(`Unknown demo command ${command}`);
+          const pending = await import("@/api/approvals").then((m) => m.listApprovals("pending"));
+          const taken = new Set(
+            (await Promise.all(pending.map((p) => getApproval(p.report_id)))).flatMap((d) =>
+              d.records.flatMap((r) => (r.reference_id ? [r.reference_id] : [])),
+            ),
+          );
+          setSent(null);
+          setLeft([]);
+          setMode("Monthly");
+          setInterest("2");
+          setCommission("1");
+          setTds(false);
+          setPeriod("3");
+          setAllLoans(true);
+          const everyLine = await until(
+            () => (live.current.calc?.lines.length ? live.current.calc.lines : null),
+            "The loans",
+          );
+          const chosen = everyLine.filter((l) => !taken.has(l.reference_id)).slice(0, 7);
+          if (chosen.length < 7) throw new Error("Fewer than seven untouched loans are left. Reset the demo.");
+          const keep = new Set(chosen.map((l) => l.reference_id));
+          setLeft(everyLine.map((l) => l.reference_id).filter((ref) => !keep.has(ref)));
+          await hold(2200);
+          const id = await live.current.send(chosen.map((l) => l.reference_id));
+          if (!id) throw new Error("The report was not sent.");
+          await hold(1500);
+        }
+      : null,
+  );
 
-  const history = useQuery({
+  const history = useInfiniteQuery({
     queryKey: [...approvalsKey, "history", filter],
-    queryFn: () => listApprovals(filter === "all" ? undefined : filter),
+    queryFn: ({ pageParam }) => listReports(filter, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? null,
   });
+  const items = history.data?.pages.flatMap((p) => p.items) ?? [];
   const detail = useApproval(openId);
 
   return (
@@ -203,42 +231,48 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
           <h2 className="text-base font-semibold">Calculator</h2>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-2">
+              <p className="text-sm text-muted-foreground">Choose loans: every active loan that matches.</p>
               <Input
-                type="search"
-                placeholder="Search loans by id or name"
-                aria-label="Search loans"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Borrower (exact name)"
+                aria-label="Borrower"
+                value={borrower}
+                onChange={(e) => setBorrower(e.target.value)}
               />
-              <ul
-                className="max-h-56 overflow-y-auto rounded-md border border-border text-sm"
-                aria-label="Loans to choose"
-              >
-                {matches.map((l: Loan) => (
-                  <li key={l.reference_id} className="border-b border-border last:border-b-0">
-                    <label className="flex cursor-pointer items-center gap-2 p-2 hover:bg-muted">
-                      <input
-                        type="checkbox"
-                        checked={picked.includes(l.reference_id)}
-                        onChange={() => toggle(l.reference_id)}
-                        aria-label={`Pick ${l.reference_id}`}
-                      />
-                      <span className="font-medium">{l.reference_id}</span>
-                      <span className="truncate text-muted-foreground">{l.borrower_name}</span>
-                    </label>
-                  </li>
+              <Input
+                placeholder="Borrower group"
+                aria-label="Borrower group"
+                value={borrowerGroup}
+                onChange={(e) => setBorrowerGroup(e.target.value)}
+              />
+              <Input
+                placeholder="Depositor (exact name)"
+                aria-label="Depositor"
+                value={depositor}
+                onChange={(e) => setDepositor(e.target.value)}
+              />
+              <Input
+                placeholder="Depositor group"
+                aria-label="Depositor group"
+                value={depositorGroup}
+                onChange={(e) => setDepositorGroup(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Due month">
+                {MONTHS.map((name, i) => (
+                  <Button
+                    key={name}
+                    size="sm"
+                    variant={dueMonths.includes(i + 1) ? "default" : "outline"}
+                    aria-pressed={dueMonths.includes(i + 1)}
+                    onClick={() => toggleMonth(i + 1)}
+                  >
+                    {name}
+                  </Button>
                 ))}
-                {matches.length === 0 ? <li className="p-2 text-muted-foreground">No loans match.</li> : null}
-              </ul>
-              <p className="text-xs text-muted-foreground">
-                {picked.length} picked
-                {loans && !search ? `, showing the first ${Math.min(SHOWN, loans.length)}. Search to narrow.` : "."}
-                {picked.length > 0 ? (
-                  <button className="ml-2 underline" onClick={() => setPicked([])}>
-                    Clear
-                  </button>
-                ) : null}
-              </p>
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={allLoans} onChange={(e) => setAllLoans(e.target.checked)} />
+                All active loans
+              </label>
             </div>
 
             <div className="flex min-w-0 flex-col gap-3">
@@ -302,33 +336,65 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 </label>
               </div>
 
-              {mode === "Both" && picked.length > 0 ? (
-                <ul className="flex flex-wrap gap-2 text-xs" aria-label="Unit for each loan">
-                  {picked.map((ref) => (
-                    <li key={ref} className="flex items-center gap-1 rounded-md border border-border px-2 py-1">
-                      {ref}
-                      <Select
-                        className="h-7 w-24"
-                        aria-label={`Unit for ${ref}`}
-                        value={rowUnits[ref] ?? effectiveUnit}
-                        onChange={(e) => setRowUnits((u) => ({ ...u, [ref]: e.target.value as ReportUnit }))}
-                      >
-                        <option value="months">months</option>
-                        <option value="days">days</option>
-                      </Select>
+              {lines.length > 0 ? (
+                <ul
+                  className="max-h-48 overflow-y-auto rounded-md border border-border text-sm"
+                  aria-label="Loans in this report"
+                >
+                  {lines.map((l) => (
+                    <li
+                      key={l.reference_id}
+                      className="flex items-center gap-2 border-b border-border p-2 last:border-b-0"
+                    >
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={!left.includes(l.reference_id)}
+                          onChange={() => toggleLeft(l.reference_id)}
+                          aria-label={`Include ${l.reference_id}`}
+                        />
+                        <span className="font-medium">{l.reference_id}</span>
+                        <span className="truncate text-muted-foreground">{l.borrower_name}</span>
+                      </label>
+                      {mode === "Both" ? (
+                        <Select
+                          className="h-7 w-24"
+                          aria-label={`Unit for ${l.reference_id}`}
+                          value={rowUnits[l.reference_id] ?? effectiveUnit}
+                          onChange={(e) =>
+                            setRowUnits((u) => ({ ...u, [l.reference_id]: e.target.value as ReportUnit }))
+                          }
+                        >
+                          <option value="months">months</option>
+                          <option value="days">days</option>
+                        </Select>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
               ) : null}
 
-              {problem && picked.length > 0 ? (
+              {problem && (hasFilter || allLoans) ? (
                 <p role="alert" className="text-sm text-destructive">
                   {problem}
                 </p>
               ) : null}
+              {tooMany ? (
+                <p role="alert" className="text-sm text-destructive">
+                  A report holds at most {MAX_ROWS} loans. Narrow the choice.
+                </p>
+              ) : null}
+              {calc.isError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  The rows could not be worked out
+                  {calc.error instanceof ApiError ? ` (${calc.error.code})` : ""}.
+                </p>
+              ) : null}
               <div className="flex flex-wrap items-center gap-3">
                 <Button
-                  disabled={body === null || sending || calc.isPending || calc.isError || rows.length === 0}
+                  disabled={
+                    body === null || sending || calc.isPending || calc.isError || included.length === 0 || tooMany
+                  }
                   onClick={() => void send()}
                 >
                   <Send /> Send for approval
@@ -351,7 +417,9 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
               <ReportTable records={rows} label="Calculated rows" />
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">Pick one or more loans to see each row and the totals.</p>
+            <p className="text-sm text-muted-foreground">
+              Choose loans by borrower, depositor, group or due month to see each row and the totals.
+            </p>
           )}
         </div>
       ) : (
@@ -365,14 +433,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
         {openId ? (
           <div className="flex min-h-0 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setOpenId(null);
-                  setPrinting(false);
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={() => setOpenId(null)}>
                 <ArrowLeft /> Back to the list
               </Button>
               <h3 className="text-sm font-semibold">{openId}</h3>
@@ -384,7 +445,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 className="ml-auto"
                 variant="outline"
                 size="sm"
-                onClick={() => setPrinting(true)}
+                onClick={() => navigate(printPathOf(openId))}
                 disabled={!detail.data}
               >
                 <Printer /> Print
@@ -392,16 +453,19 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
             </div>
             {detail.data ? (
               <>
-                {detail.data.modified_by ? (
+                {detail.data.modified_by_role && detail.data.modified_at ? (
                   <p className="text-sm">
-                    Modified by {detail.data.modified_by}, {formatWhen(detail.data.modified_at)}
+                    Modified by {detail.data.modified_by_role}, {formatWhen(detail.data.modified_at)}
                   </p>
                 ) : null}
                 <div className="flex max-h-[28rem] min-h-0 flex-col">
                   <ReportTable records={detail.data.records} label={`Rows of ${openId}`} />
                 </div>
-                {printing ? <ReportPrint report={detail.data} onBack={() => setPrinting(false)} /> : null}
               </>
+            ) : detail.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                This report could not be loaded.
+              </p>
             ) : (
               <p className="text-sm text-muted-foreground">Loading the report…</p>
             )}
@@ -424,10 +488,11 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
             </div>
             <ul className="flex flex-col gap-2">
               {history.isPending ? <li className="text-sm text-muted-foreground">Loading reports…</li> : null}
-              {history.data?.length === 0 ? (
+              {history.isError ? <li className="text-sm text-destructive">The history could not be loaded.</li> : null}
+              {history.isSuccess && items.length === 0 ? (
                 <li className="text-sm text-muted-foreground">No {filter === "all" ? "" : filter} reports.</li>
               ) : null}
-              {history.data?.map((item) => (
+              {items.map((item) => (
                 <li key={item.report_id}>
                   <button
                     onClick={() => setOpenId(item.report_id)}
@@ -443,6 +508,18 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 </li>
               ))}
             </ul>
+            {history.hasNextPage ? (
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={history.isFetchingNextPage}
+                  onClick={() => void history.fetchNextPage()}
+                >
+                  Load more
+                </Button>
+              </div>
+            ) : null}
           </>
         )}
       </div>

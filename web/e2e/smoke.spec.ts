@@ -3,7 +3,7 @@ import { credentialsOf, watchCsp, type RoleName } from "./support";
 
 // One smoke per role on the demo ledger (Q97): sign in, the grid loads, one write (an owner and a
 // bookkeeper edit a cell; a viewer sees no write control and a forced write is 403), then sign out.
-// "Modify and save" and "approve" join in lane 4b-2, after W-M.
+// "Modify and save" and "approve" are in approvals.spec.ts (lane 4b-2).
 // Every smoke also fails on any Content-Security-Policy violation the page reports.
 
 async function signIn(page: Page, role: RoleName) {
