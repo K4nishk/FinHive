@@ -91,13 +91,13 @@ class CalculatorTab(QWidget):
         self._interest_rate.setRange(0.0, 100.0)
         self._interest_rate.setDecimals(2)
         self._interest_rate.setValue(0.0)
-        inputs_layout.addRow("Interest Rate (%):", self._interest_rate)
+        inputs_layout.addRow("Annual Interest Rate (%):", self._interest_rate)
 
         self._commission_rate = QDoubleSpinBox()
         self._commission_rate.setRange(0.0, 100.0)
         self._commission_rate.setDecimals(2)
         self._commission_rate.setValue(0.0)
-        inputs_layout.addRow("Commission Rate (%):", self._commission_rate)
+        inputs_layout.addRow("Annual Commission Rate (%):", self._commission_rate)
 
         self._extension_period = QSpinBox()
         self._extension_period.setRange(1, 999)

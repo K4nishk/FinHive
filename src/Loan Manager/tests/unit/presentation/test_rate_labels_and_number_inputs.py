@@ -1,0 +1,191 @@
+"""Lane RATE (Q114, Q116): the desktop's rate labels and its number boxes, offscreen.
+
+Q114 changes two screens' labels: the Calculator tab and the Paid-off dialog say
+"Annual Interest Rate (%):" and "Annual Commission Rate (%):". Nothing else on the desktop changes
+(Q132), so the number-box tests describe what the boxes do today: a whole number and a decimal go
+in, the limits hold, an empty field keeps the value. A box that refused a valid value would be
+a finding for the owner (INSIGHTS), not a fix: TESTS ONLY for the boxes.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+from loan_manager.application.dtos.loan_dto import LoanDTO
+from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.presentation.dialogs.extend_dialog import ExtendDialog
+from loan_manager.presentation.dialogs.paidoff_dialog import PaidOffDialog
+from loan_manager.presentation.tabs.calculator_tab import CalculatorTab
+from PySide6.QtCore import QLocale, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QSpinBox
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
+    return QApplication.instance() or QApplication([])
+
+
+class _Repo:
+    def get_unique_values(self, field, active_only=True):
+        return []
+
+
+class _Uow:
+    loans = _Repo()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Container:
+    def get_uow(self):
+        return _Uow()
+
+
+def _loan() -> LoanDTO:
+    now = datetime(2026, 12, 1)
+    return LoanDTO(
+        id=1, reference_id="2026_01_001", borrower_name="b1", borrower_group="bg1",
+        depositor_name="d1", depositor_group=None, amount=100000,
+        giving_date=date(2026, 1, 1), due_period=6, due_date=date(2026, 7, 1),
+        status=LoanStatus.ACTIVE, is_active=True, created_at=now, updated_at=now,
+    )
+
+
+def _label_texts(widget) -> list[str]:
+    return [label.text() for label in widget.findChildren(QLabel)]
+
+
+def test_the_calculator_tab_says_annual_interest_rate_and_annual_commission_rate(qapp):
+    tab = CalculatorTab(_Container())
+    texts = _label_texts(tab)
+
+    assert "Annual Interest Rate (%):" in texts
+    assert "Annual Commission Rate (%):" in texts
+    assert "Interest Rate (%):" not in texts
+    assert "Commission Rate (%):" not in texts
+
+
+def test_the_paid_off_dialog_says_annual_interest_rate_and_annual_commission_rate(qapp):
+    dialog = PaidOffDialog(_loan())
+    texts = _label_texts(dialog)
+
+    assert "Annual Interest Rate (%):" in texts
+    assert "Annual Commission Rate (%):" in texts
+    assert "Interest Rate (%):" not in texts
+    assert "Commission Rate (%):" not in texts
+
+
+def test_the_defaults_do_not_change_on_the_desktop(qapp):
+    # Q115 is web only: the desktop's rate boxes still start at 0 and its period at 1.
+    tab = CalculatorTab(_Container())
+    assert tab._interest_rate.value() == 0.0
+    assert tab._commission_rate.value() == 0.0
+    assert tab._extension_period.value() == 1
+    dialog = PaidOffDialog(_loan())
+    assert dialog._interest_rate.value() == 0.0
+    assert dialog._commission_rate.value() == 0.0
+
+
+def test_the_paid_off_dialog_still_hands_the_typed_rates_to_the_use_case(qapp):
+    dialog = PaidOffDialog(_loan())
+    dialog._interest_rate.setValue(12.5)
+    dialog._commission_rate.setValue(2.25)
+    dialog._on_accept()
+
+    result = dialog.get_result()
+    assert (result.interest_rate, result.commission_rate) == (Decimal("12.5"), Decimal("2.25"))
+
+
+# ---- the number boxes: typed the way a person types, key by key ----------------------------------
+
+def _typed(box, text: str):
+    """Select what is in the box, type `text` (an empty text is a Backspace), and read the box."""
+    box.show()
+    box.setFocus()
+    edit = box.lineEdit()
+    edit.selectAll()
+    if text == "":
+        QTest.keyClick(edit, Qt.Key.Key_Backspace)
+    else:
+        QTest.keyClicks(edit, text)
+    box.interpretText()
+    return box.value()
+
+
+def _calculator():
+    return CalculatorTab(_Container())
+
+
+def _box(make, attribute):
+    """The box and its owner: the box dies with the owner, so the caller keeps both."""
+    owner = make()
+    return owner, getattr(owner, attribute)
+
+
+RATE_BOXES = {
+    "Calculator: interest rate": lambda: _box(_calculator, "_interest_rate"),
+    "Calculator: commission rate": lambda: _box(_calculator, "_commission_rate"),
+    "Paid off: interest rate": lambda: _box(lambda: PaidOffDialog(_loan()), "_interest_rate"),
+    "Paid off: commission rate": lambda: _box(lambda: PaidOffDialog(_loan()), "_commission_rate"),
+}
+PERIOD_BOXES = {
+    "Calculator: extension period": lambda: _box(_calculator, "_extension_period"),
+    "Extend: extension period": lambda: _box(lambda: ExtendDialog(_loan()), "_period_spin"),
+}
+
+
+@pytest.mark.parametrize("name", RATE_BOXES)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("12", 12.0), ("12.5", 12.5), ("12.25", 12.25), ("0", 0.0),
+        ("100", 100.0), (".5", 0.5), (" 12 ", 12.0),
+    ],
+)
+def test_a_rate_box_takes_a_whole_number_and_a_decimal_of_two_places(qapp, name, text, expected):
+    owner, box = RATE_BOXES[name]()
+    assert isinstance(box, QDoubleSpinBox)
+    assert _typed(box, text) == expected
+
+
+@pytest.mark.parametrize("name", RATE_BOXES)
+def test_a_rate_box_never_goes_above_100_and_an_empty_field_keeps_the_value(qapp, name):
+    owner, box = RATE_BOXES[name]()
+    assert _typed(box, "100.01") <= 100.0
+    assert _typed(box, "101") <= 100.0
+    box.setValue(7.0)
+    assert _typed(box, "") == 7.0
+
+
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+@pytest.mark.parametrize(("text", "expected"), [("1", 1), ("12", 12), ("999", 999), (" 12 ", 12)])
+def test_a_period_box_takes_a_whole_number(qapp, name, text, expected):
+    owner, box = PERIOD_BOXES[name]()
+    assert isinstance(box, QSpinBox)
+    assert _typed(box, text) == expected
+
+
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+def test_a_period_box_holds_its_limits_and_an_empty_field_keeps_the_value(qapp, name):
+    owner, box = PERIOD_BOXES[name]()
+    assert (box.minimum(), box.maximum()) == (1, 999)
+    assert 1 <= _typed(box, "1000") <= 999
+    assert 1 <= _typed(box, "0") <= 999
+    box.setValue(7)
+    assert _typed(box, "") == 7
+
+
+@pytest.mark.parametrize("name", PERIOD_BOXES)
+def test_a_period_box_has_no_decimal_point_so_12_5_reads_as_125(qapp, name):
+    # A whole-number box ignores the "." key, so "12.5" becomes 125 with no message. It is not a
+    # refusal of a valid value (a period is whole), so it is a note for the owner (INSIGHTS), not a
+    # fix (Q132).
+    owner, box = PERIOD_BOXES[name]()
+    assert _typed(box, "12.5") == 125
