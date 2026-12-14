@@ -409,7 +409,7 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): Mock
 }
 
 function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<ReportRow> = {}): ReportRow {
-  return {
+  const row: ReportRow = {
     id,
     report_id: reportId,
     reference_id: loan.reference_id,
@@ -436,6 +436,8 @@ function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<Rep
     row_version: loan.row_version,
     ...extra,
   };
+  // Q131 (migration 0012): a row keeps the rate pair it was made with; Modify never changes it.
+  return { ...row, original_interest_rate: row.interest_rate, original_commission_rate: row.commission_rate };
 }
 
 function queueDelete(loans: Stored[]): MockReport {

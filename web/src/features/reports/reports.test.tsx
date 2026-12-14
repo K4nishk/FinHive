@@ -18,9 +18,10 @@ import { RoleProvider } from "@/auth/role";
 import { ExtendDialog } from "@/features/loans/ActionDialogs";
 import { printIdOf } from "@/lib/route";
 import { addToDate } from "@/lib/dates";
-import { calcRow, showMoney, totalsOf } from "@/lib/money";
+import { calcRow, formatRate, parseRate, showMoney, totalsOf } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import { ReportPrintPage } from "./ReportPrintPage";
+import { rateWasOf } from "./ReportTable";
 import { totalsOfRows } from "./sections";
 
 beforeAll(() => {
@@ -476,6 +477,17 @@ describe("the batch save, on the server", () => {
     expect(saved.records[0]!.original_period ?? null).toBeNull(); // no period original for a rate-only change
   });
 
+  it("keeps the rate pair each row was made with as its original, through every later rate change (Q131)", async () => {
+    const report = await seedExtension();
+    const a = report.records[0]!;
+    const made = [a.interest_rate, a.commission_rate];
+    expect([a.original_interest_rate, a.original_commission_rate]).toEqual(made);
+    const once = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
+    const twice = await saveModifications(once, [edit(once, 0, { interest_rate: "0.75" })]);
+    expect([twice.records[0]!.original_interest_rate, twice.records[0]!.original_commission_rate]).toEqual(made);
+    expect(twice.records[0]!.interest_rate).toBe("0.75");
+  });
+
   it("refuses an interest rate above the total (422 rate_out_of_range), a commission that is not total less interest (422 rate_split_mismatch) or alone (422), and saves nothing", async () => {
     const report = await seedExtension();
     const a = report.records[0]!;
@@ -854,6 +866,36 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
   });
 });
 
+describe("a rate change shows old -> new, as Period does (Q131)", () => {
+  const pct = (text: string) => `${formatRate(parseRate(text)!)}%`;
+
+  it("a row whose rates moved in Modify shows the old and new interest and commission rates under their amounts; an untouched row shows none", async () => {
+    const report = await seedExtension();
+    const [a, b] = report.records;
+    const saved = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
+    await openScreen("Approvals");
+    await openReport(saved.report_id);
+    const text = rowOf(a!.reference_id!).textContent!;
+    expect(text).toContain(`Interest rate ${pct(a!.interest_rate)} → 0.5%`);
+    expect(text).toContain(`Commission rate ${pct(a!.commission_rate)} → ${pct(saved.records[0]!.commission_rate)}`);
+    expect(rowOf(b!.reference_id!).textContent).not.toMatch(/rate/i);
+  });
+
+  it("rateWasOf: the original pair when it differs from the row's, else null (equal, or a server with no originals)", () => {
+    const row = (interest: string, commission: string, was?: [string, string] | null) =>
+      ({
+        interest_rate: interest,
+        commission_rate: commission,
+        original_interest_rate: was === undefined ? undefined : (was?.[0] ?? null),
+        original_commission_rate: was === undefined ? undefined : (was?.[1] ?? null),
+      }) as unknown as Parameters<typeof rateWasOf>[0];
+    expect(rateWasOf(row("13.50", "4.50", ["12.00", "6.00"]))).toEqual({ interest: "12", commission: "6" });
+    expect(rateWasOf(row("12.00", "6.00", ["12", "6"]))).toBeNull(); // same rate, written differently
+    expect(rateWasOf(row("12.00", "6.00", null))).toBeNull();
+    expect(rateWasOf(row("12.00", "6.00"))).toBeNull();
+  });
+});
+
 describe("the print view (rules 15 and 16)", () => {
   async function modifiedPending(): Promise<ReportDetail> {
     const report = await seedExtension();
@@ -899,6 +941,19 @@ describe("the print view (rules 15 and 16)", () => {
     const untouched = document.querySelector(`.print-sheet tr[data-record="${report.records[2]!.reference_id}"]`)!;
     expect(untouched.textContent).not.toContain("*");
     expect(sheet.getByText("Grand total")).toBeTruthy();
+  });
+
+  it("a row changed only in its rate carries the asterisk and the footnote (Q131)", async () => {
+    const report = await seedExtension();
+    const saved = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
+    expect(saved.records[0]!.original_period ?? null).toBeNull(); // no period original: the rate alone moved
+    renderPrint(saved.report_id);
+    const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
+    const changed = document.querySelector(`.print-sheet tr[data-record="${saved.records[0]!.reference_id}"]`)!;
+    expect(changed.textContent).toContain("*");
+    expect(sheet.getByText("* changed after the report was made")).toBeTruthy();
+    const untouched = document.querySelector(`.print-sheet tr[data-record="${saved.records[1]!.reference_id}"]`)!;
+    expect(untouched.textContent).not.toContain("*");
   });
 
   it("prints the nine columns, one section per borrower, then the grand total, then the reference block ONCE, with no rates in it (Q105 to Q109)", async () => {

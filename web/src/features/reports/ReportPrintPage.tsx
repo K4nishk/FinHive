@@ -8,7 +8,8 @@
 //   - A pending report says "Pending approval: not final" at the top of every page (Q110): it is in the
 //     header group of every section's table.
 //   - A 0-day row reads "Same day" with its amount, no new interest or commission, and unchanged dates.
-//   - A row changed after the report was made carries an asterisk and the footnote.
+//   - A row changed after the report was made (its period, unit or TDS, Q70, or its rates, Q131) carries
+//     an asterisk and the footnote.
 // Page numbers are an `@page` margin box (index.css): Chromium draws them, and a browser that does
 // not support margin boxes prints with its own page numbers.
 import { ArrowLeft, Printer } from "lucide-react";
@@ -20,7 +21,11 @@ import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
 import { showMoney } from "@/lib/money";
 import { formatDate, formatWhen } from "@/lib/utils";
+import { rateWasOf } from "./ReportTable";
 import { groupBorrowers, periodShort, rateTotalLabel, totalsOfRows, type Section } from "./sections";
+
+/** A row changed after the report was made: its period, unit or TDS (Q70) or its rate pair (Q131). */
+const changedAfter = (r: ReportDetail["records"][number]) => r.original_period != null || rateWasOf(r) !== null;
 
 const STATUS_TEXT = { pending: "Pending", approved: "Approved", rejected: "Rejected", reverted: "Reverted" } as const;
 
@@ -130,7 +135,7 @@ function SectionTable(props: {
               <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
                 <td className="break-words p-1">
                   {r.depositor_name}
-                  {r.original_period != null ? <span aria-label="changed after the report was made">*</span> : null}
+                  {changedAfter(r) ? <span aria-label="changed after the report was made">*</span> : null}
                 </td>
                 <td className="p-1 text-right">{showMoney(r.amount)}</td>
                 <td className="p-1">{formatDate(r.post_extension_giving_date)}</td>
@@ -185,7 +190,7 @@ function SectionTable(props: {
 export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
   const grand = totalsOfRows(report.records);
-  const modified = report.records.some((r) => r.original_period != null);
+  const modified = report.records.some(changedAfter);
   const notes = (
     <>
       {modified ? <p className="mt-3">* changed after the report was made</p> : null}

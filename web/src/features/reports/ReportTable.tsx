@@ -5,12 +5,13 @@
 // `data-record` attribute. It sits in its own box that scrolls sideways, so a phone keeps the whole
 // width. With a draft (Modify) the Period cell is the number box and the months/days picker, three more
 // cells open (Annual Interest Rate, the Commission rate that follows it, and TDS), and each changed row
-// shows its new figures.
+// shows its new figures. Outside Modify a row whose rates moved shows old -> new under the Interest and
+// Commission amounts (Q131), as a TDS change does under TDS Amount.
 import type { ReportRow, ReportUnit } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { addToDate } from "@/lib/dates";
-import { showMoney, type Totals } from "@/lib/money";
+import { formatRate, parseRate, showMoney, type Totals } from "@/lib/money";
 import { cn, formatDate } from "@/lib/utils";
 import { commissionText, isChanged, periodOf, type Draft, type RowDraft } from "./modifyDraft";
 import { groupBorrowers, periodShort, rateTotalLabel, totalsOfRows, type Figures, type Section } from "./sections";
@@ -30,6 +31,22 @@ export function originalOf(
     tds: record.original_tds ?? record.tds_flag,
     newDue: base ? (period === 0 ? base : addToDate(base, period, unit)) : null,
   };
+}
+
+/**
+ * The rate pair a row was made with (Q131, migration 0012) when a Modify moved it, as plain rates
+ * ("12", "6"); null when the pair is unchanged, or when the server sends no originals.
+ */
+export function rateWasOf(
+  record: Pick<ReportRow, "interest_rate" | "commission_rate" | "original_interest_rate" | "original_commission_rate">,
+): { interest: string; commission: string } | null {
+  const wasInterest = parseRate(record.original_interest_rate ?? "");
+  const wasCommission = parseRate(record.original_commission_rate ?? "");
+  const nowInterest = parseRate(record.interest_rate);
+  const nowCommission = parseRate(record.commission_rate);
+  if (wasInterest === null || wasCommission === null || nowInterest === null || nowCommission === null) return null;
+  if (wasInterest === nowInterest && wasCommission === nowCommission) return null;
+  return { interest: formatRate(wasInterest), commission: formatRate(wasCommission) };
 }
 
 /** What a row shows now: the saved values, or the draft's new ones while Modify is open. */
@@ -207,6 +224,8 @@ function SectionBody(props: {
         const wait = v.pending === "loading" ? "…" : v.pending === "failed" ? "n/a" : null;
         const days = d ? periodOf(d.period) : null;
         const editing = d && onRow ? d : null;
+        // old -> new rates, under their amounts like TDS's; the rate inputs take over in Modify
+        const rateWas = editing ? null : rateWasOf(r);
         return (
           <tr key={r.id ?? r.reference_id} className="border-t border-border align-top" data-record={r.reference_id}>
             <td className={cell}>{r.depositor_name}</td>
@@ -296,8 +315,22 @@ function SectionBody(props: {
                 ) : null}
               </td>
             )}
-            <td className={num}>{wait ?? showMoney(v.interest)}</td>
-            <td className={num}>{wait ?? showMoney(v.commission)}</td>
+            <td className={num}>
+              {wait ?? showMoney(v.interest)}
+              {rateWas ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Interest rate {rateWas.interest}% → {formatRate(parseRate(r.interest_rate)!)}%
+                </p>
+              ) : null}
+            </td>
+            <td className={num}>
+              {wait ?? showMoney(v.commission)}
+              {rateWas ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Commission rate {rateWas.commission}% → {formatRate(parseRate(r.commission_rate)!)}%
+                </p>
+              ) : null}
+            </td>
             <td className={num}>{wait ?? showMoney(v.cheque)}</td>
             <td className={num}>
               {wait ?? showMoney(v.tdsAmount)}
