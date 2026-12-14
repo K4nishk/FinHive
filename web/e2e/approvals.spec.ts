@@ -297,12 +297,14 @@ test("the print view of a three-borrower report: sections A to Z with their subt
   expect(["auto", ""]).toContain(rules.first);
   for (const value of rules.rest) expect(["page", "always"]).toContain(value);
   expect(rules.thead).toBe("table-header-group");
-  await page.emulateMedia({ media: "screen" });
 
-  // Chromium can print to PDF: three sections cannot fit on fewer than three pages.
+  // Chromium can print to PDF: three sections cannot fit on fewer than three pages. page.pdf() uses
+  // the emulated media, so it must run while "print" is still emulated (with "screen" it printed the
+  // on-screen layout, Back and Print buttons included, on one page).
   if (browserName === "chromium") {
     const pages = pdfPageCount(await page.pdf({ preferCSSPageSize: true }));
     expect(pages, "one page per borrower").toBeGreaterThanOrEqual(3);
   }
+  await page.emulateMedia({ media: "screen" });
   expect(await csp()).toEqual([]);
 });
