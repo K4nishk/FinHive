@@ -37,8 +37,33 @@ def test_an_approved_or_reverted_report_lives_six_calendar_months_from_the_decis
     ],
 )
 def test_a_calendar_month_clamps_to_the_end_of_a_shorter_month(start, status, expected):
-    moment = datetime.combine(start, time(23, 59), tzinfo=UTC)
-    assert expires_at_for(status, moment) == datetime.combine(expected, time(23, 59), tzinfo=UTC)
+    moment = datetime.combine(start, time(12, 0), tzinfo=UTC)  # 17:30 IST: the same day in both
+    assert expires_at_for(status, moment) == datetime.combine(expected, time(12, 0), tzinfo=UTC)
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+@pytest.mark.parametrize(
+    ("start_ist", "status", "expected_ist"),
+    [
+        # 02:00 IST on 1 Mar is 28 Feb 20:30 UTC: counted in UTC it would end on 28 Aug
+        (datetime(2027, 3, 1, 2, 0, tzinfo=IST), ReportStatus.APPROVED,
+         datetime(2027, 9, 1, 2, 0, tzinfo=IST)),
+        (datetime(2027, 3, 1, 5, 29, tzinfo=IST), ReportStatus.PENDING,
+         datetime(2027, 6, 1, 5, 29, tzinfo=IST)),
+        # 31 Aug 23:00 IST stays 31 Aug, so it clamps on India's calendar too
+        (datetime(2026, 8, 31, 23, 0, tzinfo=IST), ReportStatus.APPROVED,
+         datetime(2027, 2, 28, 23, 0, tzinfo=IST)),
+    ],
+)
+def test_months_are_counted_on_indias_calendar_not_utcs(start_ist, status, expected_ist):
+    start_utc = start_ist.astimezone(UTC)  # how the clock hands it over
+
+    expires = expires_at_for(status, start_utc)
+
+    assert expires == expected_ist
+    assert expires.utcoffset() == timedelta(0)  # handed back in UTC, as the ledger keeps it
 
 
 def test_seven_days_is_seven_days_across_a_month_end():

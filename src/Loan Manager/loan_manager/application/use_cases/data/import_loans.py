@@ -118,7 +118,7 @@ class ImportLoans:
         self._rules = rules or ImportRules()
         if self._rules.queue_replacements and event_bus is None:
             raise ValueError("an import that queues replacements needs an event bus")
-        self._reports = GenerateReport(uow_factory, event_bus) if event_bus else None
+        self._reports = GenerateReport(uow_factory, event_bus, self._clock) if event_bus else None
 
     def preview(self, source: SpreadsheetSource) -> ImportPreviewDTO:
         parsed = self._reader.read(source)

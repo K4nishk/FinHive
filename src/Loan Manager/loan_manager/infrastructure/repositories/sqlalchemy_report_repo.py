@@ -21,7 +21,11 @@ from loan_manager.domain.value_objects.status import (
     ReportStatus,
 )
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
-from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
+from loan_manager.infrastructure.database.models import (
+    AgentDecisionTallyModel,
+    ReportModel,
+    ReportRecordModel,
+)
 from loan_manager.infrastructure.database.versioning import compare_and_delete, compare_and_swap
 
 
@@ -39,6 +43,23 @@ def _from_stored(stored: datetime | None) -> datetime | None:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _agent_outcome(model: ReportModel) -> str | None:
+    """How a decided AGENT report counts in the agent's approval rate (the same split as
+    `SqlAlchemyMetricsStore.proposal_decisions`), or None when it does not count."""
+    if model.actor != ReportActor.AGENT.value or model.status not in _DECIDED_WORDS:
+        return None
+    if model.owner_edited is None:
+        return "untracked"
+    if model.status == ReportStatus.DECLINED.value:
+        return "rejected"
+    return "approved_edited" if model.owner_edited else "approved"
+
+
+_DECIDED_WORDS = frozenset(
+    s.value for s in (ReportStatus.APPROVED, ReportStatus.REVERTED, ReportStatus.DECLINED)
+)
 
 
 def report_model_to_entity(model: ReportModel) -> Report:
@@ -297,7 +318,7 @@ class SqlAlchemyReportRepository(IReportRepository):
         model = self._session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
         if model is None:
             return False
-        compare_and_delete(self._session, model, expected_version)  # records go by the cascade
+        self._delete_counted(model, expected_version)
         return True
 
     def expired_report_ids(self, now: datetime) -> list[str]:
@@ -318,8 +339,23 @@ class SqlAlchemyReportRepository(IReportRepository):
         model = self._session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
         if model is None or model.expires_at is None or model.expires_at > _to_stored(now):
             return False
-        compare_and_delete(self._session, model, model.row_version)
+        self._delete_counted(model, model.row_version)
         return True
+
+    def _delete_counted(self, model: ReportModel, expected_version: int) -> None:
+        """Delete the report (records by the cascade) and, for a decided AGENT report, keep its
+        decision in `agent_decision_tally` in the same transaction: the agent's approval rate
+        stays all-time after a purge (N2). A stale version raises before anything is counted."""
+        outcome = _agent_outcome(model)
+        compare_and_delete(self._session, model, expected_version)
+        if outcome is None:
+            return
+        tally = self._session.get(AgentDecisionTallyModel, outcome)
+        if tally is None:
+            self._session.add(AgentDecisionTallyModel(outcome=outcome, reports=1))
+        else:
+            tally.reports += 1
+        self._session.flush()
 
     def get_pending_reference_ids(self) -> set[str]:
         """Get all reference_ids from pending report records.

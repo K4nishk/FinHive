@@ -6,6 +6,7 @@ from typing import Callable
 from loan_manager.application.dtos.loan_dto import PaidOffRequestDTO
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportDTO, ReportRecordDTO
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.loan_errors import (
     LoanNotActive,
     LoanNotFound,
@@ -31,8 +32,10 @@ class MarkPaidOff:
     and the other is `PaidoffAlreadyPending`, not a duplicate or a failed insert.
     """
 
-    def __init__(self, uow_factory: Callable, event_bus: EventBus) -> None:
-        self._generate = GenerateReport(uow_factory, event_bus)
+    def __init__(
+        self, uow_factory: Callable, event_bus: EventBus, clock: Clock | None = None
+    ) -> None:
+        self._generate = GenerateReport(uow_factory, event_bus, clock)  # sets the expiry
         self._event_bus = event_bus
 
     def execute(self, reference_id: str, dto: PaidOffRequestDTO) -> ReportDTO:

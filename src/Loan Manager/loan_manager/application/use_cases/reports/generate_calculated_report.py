@@ -13,6 +13,7 @@ from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
 from loan_manager.application.dtos.loan_dto import LoanFilterDTO
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportDTO, ReportRecordDTO
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
 from loan_manager.application.use_cases.reports.report_errors import UnknownLoansError
@@ -20,9 +21,11 @@ from loan_manager.domain.value_objects.status import ReportActor
 
 
 class GenerateCalculatedReport:
-    def __init__(self, uow_factory: Callable, event_bus: EventBus) -> None:
+    def __init__(
+        self, uow_factory: Callable, event_bus: EventBus, clock: Clock | None = None
+    ) -> None:
         self._calculate = CalculateInterest(uow_factory)
-        self._generate = GenerateReport(uow_factory, event_bus)
+        self._generate = GenerateReport(uow_factory, event_bus, clock)  # sets the expiry
 
     def execute(
         self, request: CalculationRequestDTO, actor: ReportActor = ReportActor.FORM

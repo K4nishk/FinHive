@@ -13,7 +13,9 @@ from loan_manager.infrastructure.database.models import Base
 
 # `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
 # metadata no longer holds it and `create_all` cannot make it.
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
+# `agent_decision_tally` (Alembic 0011, lane DEL N2) likewise: two instances starting at once
+# would otherwise race to create it on a ledger from before 0011, and one of them would hang.
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "agent_decision_tally"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:

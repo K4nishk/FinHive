@@ -204,3 +204,90 @@ def test_a_failing_ledger_upgrade_stops_start_up_before_any_tab_is_built(
     assert "Close every other Loan Manager window" in err
     assert "database is locked" not in err
     assert built == []
+
+
+def _migrated_db(tmp_path, monkeypatch):
+    from loan_manager.infrastructure.migrations.add_report_proposal_columns import migrate
+
+    db_path = tmp_path / "loans.db"
+    ring = _ring()
+    _pre_kch242_db(db_path, ring)
+    migrate(db_path, ring)
+    _point_db_at(monkeypatch, db_path)
+
+
+@pytest.mark.parametrize("argv", [[], ["--no-api"]], ids=["api-on", "no-api"])
+def test_start_up_purges_expired_reports_after_the_status_recompute_and_before_the_window(
+    tmp_path, monkeypatch, argv
+):
+    """Q130 (lane DEL fix cycle): Step 4a, in both modes, after Step 4 and before any tab."""
+    from loan_manager.application.use_cases.loans.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
+    from loan_manager.application.use_cases.reports import purge_expired_reports as purge_module
+
+    _migrated_db(tmp_path, monkeypatch)
+    steps: list[str] = []
+
+    class _Stop(BaseException):  # not an Exception, so the step's guard lets it through
+        pass
+
+    def recompute(self):
+        steps.append("recompute")
+        return 0
+
+    def purge(uow_factory, clock):
+        steps.append("purge")
+        raise _Stop  # stops before Step 5: no Qt event loop in a unit test
+
+    monkeypatch.setattr(RecomputeAllStatuses, "execute", recompute)
+    monkeypatch.setattr(purge_module, "purge_expired_reports", purge)
+    import loan_manager.presentation.main_window as mw
+
+    monkeypatch.setattr(mw.MainWindow, "__init__", lambda *a, **k: steps.append("window"))
+    from loan_manager import main
+
+    with pytest.raises(_Stop):
+        main.main(argv)
+
+    assert steps == ["recompute", "purge"]
+
+
+def test_a_start_up_purge_that_fails_logs_the_type_only_and_the_app_starts(
+    tmp_path, monkeypatch
+):
+    from loan_manager.application.use_cases.loans.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
+    from loan_manager.application.use_cases.reports import purge_expired_reports as purge_module
+
+    _migrated_db(tmp_path, monkeypatch)
+
+    class _ReachedTheWindow(Exception):
+        pass
+
+    def broken(uow_factory, clock):
+        raise RuntimeError("no such loan for zorbaxquill")
+
+    from PySide6 import QtWidgets
+
+    class _NoApp:  # Step 5 begins by building the QApplication: stop there, no event loop
+        instance = staticmethod(QtWidgets.QApplication.instance)
+
+        def __init__(self, *_a, **_k):
+            raise _ReachedTheWindow
+
+    monkeypatch.setattr(RecomputeAllStatuses, "execute", lambda self: 0)
+    monkeypatch.setattr(purge_module, "purge_expired_reports", broken)
+    monkeypatch.setattr(QtWidgets, "QApplication", _NoApp)
+    from loan_manager import main
+
+    # main() sets up its own logging, so the step's warning is read at the logger itself
+    warned: list[str] = []
+    monkeypatch.setattr(main.logger, "warning", lambda msg, *a: warned.append(msg % a))
+
+    with pytest.raises(_ReachedTheWindow):
+        main.main(["--no-api"])
+
+    assert "report expiry purge failed (RuntimeError)" in warned
+    assert not any("zorbaxquill" in line for line in warned)

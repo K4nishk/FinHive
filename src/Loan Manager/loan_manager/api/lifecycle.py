@@ -143,7 +143,16 @@ def purge_expired(container: Any) -> int:
 async def purge_on_timer(purge: Callable[[], Any], wait: Callable[[], Awaitable[Any]]) -> None:
     """After each `wait()`, run `purge` on a worker thread (it does ledger I/O), until the task
     is cancelled. `wait` is injected: the app passes an hour's `asyncio.sleep`, a test passes a
-    function that moves its own clock on and returns at once."""
+    function that moves its own clock on and returns at once.
+
+    A cancel that lands while a purge runs waits for that purge to end before it goes on: the
+    worker thread cannot be stopped mid-transaction, and the caller disposes the engine next
+    (`stop_runtime`), which must never happen under a live write (lane DEL fix cycle, S2)."""
     while True:
         await wait()
-        await asyncio.to_thread(purge)
+        running = asyncio.ensure_future(asyncio.to_thread(purge))
+        try:
+            await asyncio.shield(running)
+        except asyncio.CancelledError:
+            await running
+            raise

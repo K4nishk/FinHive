@@ -251,6 +251,21 @@ class ReportMetaModel(Base):
     last_order: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class AgentDecisionTallyModel(Base):
+    """Alembic 0011 (lane DEL fix cycle, N2): how many decided AGENT reports were deleted (by the
+    expiry purge or the owner's Delete), per outcome. The agent's all-time approval rate reads the
+    live `reports` rows plus these counts, so a purge never changes it. Written in the delete's own
+    transaction. Counts only: no report id, name or amount.
+
+    `outcome`: `approved`, `approved_edited`, `rejected` or `untracked` (owner_edited NULL).
+    Left to Alembic 0011 (`ALEMBIC_ONLY_TABLES`), so two starts cannot race to create it."""
+
+    __tablename__ = "agent_decision_tally"
+
+    outcome: Mapped[str] = mapped_column(String(16), primary_key=True)
+    reports: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class AgentTurnModel(Base):
     """One Ask FinHive turn (KCH-240). Written only by
     `SqlAlchemyTurnRecorder`.

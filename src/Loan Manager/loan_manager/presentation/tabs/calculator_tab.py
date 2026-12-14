@@ -221,6 +221,7 @@ class CalculatorTab(QWidget):
             gen_uc = GenerateReport(
                 self._container.get_uow,
                 self._container.event_bus,
+                self._container.clock,
             )
             report = gen_uc.execute(gen_dto)
 

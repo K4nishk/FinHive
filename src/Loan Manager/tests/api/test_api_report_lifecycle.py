@@ -33,6 +33,7 @@ from loan_manager.application.use_cases.reports.get_recent_approved_reports impo
 )
 from loan_manager.application.use_cases.reports.purge_expired_reports import (
     PurgeExpiredReports,
+    purge_expired_reports,
 )
 from loan_manager.application.use_cases.reports.undo_approved_report import (
     UndoApprovedReport,
@@ -155,25 +156,77 @@ def test_a_new_report_expires_three_calendar_months_after_it_was_made(stack):
     assert found.decided_at is None
 
 
-def test_a_report_the_web_makes_also_expires_three_months_on(stack):
-    add_loans(stack, REF_A)
-    start = datetime.now(UTC)
-    answer = stack.client.post(
-        "/api/reports",
-        headers=stack.auth(Role.BOOKKEEPER),
-        json={
-            "mode": "Monthly",
-            "interest_rate": "12",
-            "commission_rate": "6",
-            "extension_period": 3,
-            "records": [{"reference_id": REF_A}],
-        },
+THREE_MONTHS_AFTER_NOW = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/api/reports",
+            {
+                "mode": "Monthly",
+                "interest_rate": "12",
+                "commission_rate": "6",
+                "extension_period": 3,
+                "records": [{"reference_id": REF_A}],
+            },
+        ),
+        ("/api/loans/bulk-delete", {"reference_ids": [REF_A]}),
+        (
+            "/api/loans/extend",
+            {"reference_ids": [REF_A], "extension_period": 2, "interest_rate": "12"},
+        ),
+        (
+            f"/api/loans/{REF_A}/paid-off",
+            {"paidoff_date": "2026-08-31", "interest_rate": "12"},
+        ),
+    ],
+    ids=["calculated", "bulk-delete", "extend", "paid-off"],
+)
+def test_every_report_the_web_makes_takes_the_containers_clock(clocked, path, body):
+    """N4: each maker is built with `container.clock`, so a pinned clock pins the expiry too."""
+    add_loans(clocked, REF_A)
+
+    answer = clocked.client.post(path, headers=clocked.auth(Role.OWNER), json=body)
+
+    assert answer.status_code in (201, 202), answer.text
+    with clocked.container.get_uow() as uow:
+        made = uow.session.query(ReportModel.report_id).order_by(ReportModel.id.desc()).first()[0]
+    assert stored(clocked, made).expires_at == THREE_MONTHS_AFTER_NOW
+
+
+def test_every_report_maker_passes_its_clock_on(monkeypatch):
+    """N4, the makers the web does not reach here (the import's replacements, the agent's
+    proposals, the desktop's calculator and paid-off): each hands `GenerateReport` the clock it
+    was given."""
+    from loan_manager.application.use_cases.data.import_loans import ImportLoans
+    from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
+    from loan_manager.application.use_cases.loans.propose_bulk_extend import ProposeBulkExtend
+    from loan_manager.application.use_cases.loans.propose_loan_deletion import (
+        ProposeLoanDeletion,
     )
-    assert answer.status_code == 201, answer.text
-    expires = stored(stack, answer.json()["report_id"]).expires_at
-    end = datetime.now(UTC)
-    assert start.replace(microsecond=0) + timedelta(days=89) <= expires
-    assert expires <= end + timedelta(days=92)
+    from loan_manager.application.use_cases.reports import generate_report
+    from loan_manager.application.use_cases.reports.generate_calculated_report import (
+        GenerateCalculatedReport,
+    )
+
+    given: list[object] = []
+    real_init = generate_report.GenerateReport.__init__
+
+    def spy(self, uow_factory, event_bus, clock=None):
+        given.append(clock)
+        real_init(self, uow_factory, event_bus, clock)
+
+    monkeypatch.setattr(generate_report.GenerateReport, "__init__", spy)
+    clock = FixedClock(TODAY, now=NOW)
+    bus = EventBus()
+
+    for maker in (ProposeLoanDeletion, MarkPaidOff, ProposeBulkExtend, GenerateCalculatedReport):
+        maker(lambda: None, bus, clock)
+    ImportLoans(lambda: None, object(), clock, event_bus=bus)
+
+    assert given == [clock] * 5
 
 
 def test_a_maker_that_set_no_clock_still_gets_one_from_the_repository(stack):
@@ -493,6 +546,108 @@ def test_a_purge_that_fails_logs_the_error_type_only_and_the_timer_goes_on(clock
     assert NAME not in caplog.text
 
 
+def test_shutdown_waits_for_a_running_purge_before_the_engine_goes(monkeypatch):
+    """An app that owns its container (the headless `app`, lane SYNC's) disposes the engine in
+    `stop_runtime`. A timer purge still writing then must end first (S2). The stand-in
+    `stop_runtime` releases the purge, so a shutdown that does not wait records it first; one
+    that waits lets the purge run out its 1 s hold."""
+    import threading
+
+    import loan_manager.api.app as app_module
+
+    order: list[str] = []
+    started, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def purge(_container) -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            return 0  # the start-up purge
+        if len(calls) == 2:  # the first timer purge holds its "transaction"
+            order.append("purge-start")
+            started.set()
+            release.wait(1.0)
+            order.append("purge-end")
+        return 0
+
+    def stop_runtime(_app, _container) -> None:
+        order.append("stop_runtime")
+        release.set()
+
+    monkeypatch.setattr(app_module, "start_runtime", lambda _app: object())
+    monkeypatch.setattr(app_module, "stop_runtime", stop_runtime)
+    monkeypatch.setattr(app_module, "purge_expired", purge)
+
+    with TestClient(create_app(purge_every=0.01)):
+        assert started.wait(5.0)
+
+    assert order == ["purge-start", "purge-end", "stop_runtime"]
+
+
+# ---- the agent's all-time approval rate survives a delete (N2) ---------------------------
+
+
+def _agent_decisions(stack):
+    from loan_manager.infrastructure.database.session import DatabaseSession
+    from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
+        SqlAlchemyMetricsStore,
+    )
+
+    decisions, untracked = SqlAlchemyMetricsStore(DatabaseSession.get_session).proposal_decisions()
+    return sorted((d.status.value, d.owner_edited) for d in decisions), untracked
+
+
+def test_the_agents_approval_rate_is_the_same_after_its_reports_are_deleted(clocked):
+    """Agent reports approved, approved after an edit, rejected, reverted and from before edit
+    tracking: the owner deletes two, the purge takes the rest. The rate's inputs do not move,
+    and a FORM report never counts."""
+    refs = ("2026_05_101", "2026_05_102", "2026_05_103", "2026_05_104", "2026_05_105")
+    add_loans(clocked, *refs, "2026_05_106")
+    rids = [add_report(clocked, refs=(ref,), actor=ReportActor.AGENT) for ref in refs]
+    form = add_report(clocked, refs=("2026_05_106",))
+    for rid in (rids[0], rids[1], rids[3], rids[4]):
+        assert act(clocked, rid, "approve").status_code == 200
+    assert act(clocked, rids[2], "reject").status_code == 200
+    assert act(clocked, rids[3], "revert").status_code == 200
+    assert act(clocked, form, "reject").status_code == 200
+    with clocked.container.get_uow() as uow:
+        for rid, edited in ((rids[1], True), (rids[4], None)):
+            uow.session.query(ReportModel).filter(ReportModel.report_id == rid).update(
+                {"owner_edited": edited}, synchronize_session=False
+            )
+        uow.commit()
+    before = _agent_decisions(clocked)
+    assert before == (
+        [("approved", False), ("approved", False), ("approved", True), ("rejected", None)],
+        1,
+    )
+
+    for rid in (rids[0], rids[2]):  # the owner deletes two
+        answer = clocked.client.delete(
+            f"/api/reports/{rid}",
+            headers={**clocked.auth(Role.OWNER), "If-Match": base.etag(clocked, rid)},
+        )
+        assert answer.status_code == 204
+    for rid in (rids[1], rids[3], rids[4], form):  # the rest run out of time
+        set_expiry(clocked, rid, NOW - timedelta(minutes=1))
+    purge_expired_reports(clocked.container.get_uow, clocked.container.clock)
+
+    assert all(stored(clocked, rid) is None for rid in (*rids, form))
+    assert _agent_decisions(clocked) == before
+
+
+def test_a_pending_agent_report_that_expires_counts_as_no_decision(clocked):
+    add_loans(clocked, REF_A)
+    rid = add_report(clocked, actor=ReportActor.AGENT)
+    before = _agent_decisions(clocked)
+    set_expiry(clocked, rid, NOW - timedelta(minutes=1))
+
+    purge_expired_reports(clocked.container.get_uow, clocked.container.clock)
+
+    assert stored(clocked, rid) is None
+    assert _agent_decisions(clocked) == before == ([], 0)
+
+
 # ---- a purge and a decision on the same report never both win (A04) ---------------------
 
 
@@ -549,6 +704,8 @@ def test_an_approval_that_read_the_report_before_the_purge_deleted_it_writes_not
     assert fired == [[rid]]
     assert stored(clocked, rid) is None
     assert loan(clocked, REF_A) == before  # deleted, not half approved
+    # Nothing was applied, so no approval is "in progress": the next start must not warn (N1).
+    assert not c.recovery_service.exists()
 
 
 def test_an_approval_on_the_web_after_the_purge_is_404_and_moves_no_loan(clocked):

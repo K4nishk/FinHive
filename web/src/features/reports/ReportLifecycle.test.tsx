@@ -6,9 +6,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransportForTests } from "@/api/client";
-import type { ApiReportStatus, Role } from "@/api/types";
+import type { ApiReportStatus, ReportDetail, Role } from "@/api/types";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { countdown, deleteQuestion, ReportLifecycle } from "./ReportLifecycle";
+import { addMonthsIst, countdown, deleteQuestion, ReportLifecycle } from "./ReportLifecycle";
+import { ReportSheet } from "./ReportPrintPage";
 
 const state = vi.hoisted(() => ({ role: "owner" as Role }));
 vi.mock("@/auth/role", () => ({ useRole: () => ({ role: state.role, setRole: () => undefined }) }));
@@ -75,6 +76,36 @@ describe("the countdown wording", () => {
     expect(countdown("approved", null, NOW)).toBeNull();
     expect(countdown("approved", "not a date", NOW)).toBeNull();
     expect(text("rejected", -5 * DAY)).toBe("Deletes in under 1 h");
+  });
+});
+
+describe("India's calendar (N3), as the server counts", () => {
+  it("adds calendar months from the IST date, not the UTC one, and clamps on it", () => {
+    // 02:00 IST on 1 Mar is 28 Feb 20:30 UTC: six months on is 1 Sep IST, not 28 Aug
+    expect(addMonthsIst(new Date("2027-02-28T20:30:00Z"), 6).toISOString()).toBe("2027-08-31T20:30:00.000Z");
+    // 31 Aug 15:30 IST is 31 Aug in both: it clamps to 28 Feb
+    expect(addMonthsIst(new Date("2026-08-31T10:00:00Z"), 6).toISOString()).toBe("2027-02-28T10:00:00.000Z");
+  });
+
+  it("counts a fresh six-month approval from 1 Mar IST as 6 mo, not 5", () => {
+    const decided = Date.parse("2027-02-28T20:30:00Z"); // 1 Mar 02:00 IST
+    expect(countdown("approved", "2027-08-31T20:30:00Z", decided)?.text).toBe("Deletes in 6 mo");
+  });
+
+  it("the print banner dates the expiry on India's calendar", () => {
+    const report = {
+      report_id: "RPT_20270228_001",
+      status: "pending",
+      mode: "Monthly",
+      actor: "FORM",
+      created_at: "2027-02-28T20:30:00Z",
+      expires_at: "2027-05-31T20:30:00Z", // 1 Jun 02:00 IST
+      records: [],
+    } as unknown as ReportDetail;
+    render(<ReportSheet report={report} />);
+    expect(screen.getByText(/Pending approval: not final/).textContent).toBe(
+      "Pending approval: not final, expires 1/6/2027",
+    );
   });
 });
 

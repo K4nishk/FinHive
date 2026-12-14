@@ -50,7 +50,7 @@ def build_propose_registry(
     build_resolver = BuildEntityResolver(get_autocomplete)
     get_pending_reports = GetPendingReports(uow_factory)
     calculate_interest = CalculateInterest(uow_factory)
-    generate_report = GenerateReport(uow_factory, event_bus)
+    generate_report = GenerateReport(uow_factory, event_bus, clock)
 
     extend_tool = ExtendLoanTool(
         get_all_loans, get_pending_reports, generate_report, clock, ctx
