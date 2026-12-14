@@ -25,6 +25,9 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   await signInAs(page, "bookkeeper");
   await openScreen(page, "Reports");
   await page.getByLabel("Borrower group").fill(LOANS.approve.group);
+  // The rate boxes start empty (Q115): no rows are worked out until both are typed.
+  await page.getByLabel("Annual Interest Rate (%)").fill("2");
+  await page.getByLabel("Annual Commission Rate (%)").fill("0");
   await expect(page.getByLabel(`Include ${first}`)).toBeVisible();
   await expect(page.getByLabel(`Include ${second}`)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /^Include / })).toHaveCount(2);
