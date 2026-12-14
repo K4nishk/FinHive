@@ -232,6 +232,62 @@ def test_main_shuts_the_container_down_once_after_the_server(monkeypatch, contai
     assert order == ["server stopped", "container.shutdown"]
 
 
+def test_a_purge_still_writing_at_stop_ends_before_the_container_shuts_down(
+    monkeypatch, container
+):
+    """Lane DEL's S2 on the service's own path: the service stops while an hourly purge holds
+    its transaction. `Container.shutdown` disposes the engine, so it must come after that purge
+    ends. The stand-in shutdown releases the purge, so a service that shuts down too early
+    records it first; one that waits lets the purge run out its 1 s hold."""
+    import loan_manager.api.app as app_module
+
+    order: list[str] = []
+    started, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def purge(_container) -> int:
+        calls.append(1)
+        if len(calls) == 2:  # the first timer purge; the first call is the start-up purge
+            order.append("purge-start")
+            started.set()
+            release.wait(1.0)
+            order.append("purge-end")
+        return 0
+
+    real_embedded = app_module.create_embedded_app
+
+    def embedded_with_a_fast_timer(*args, **kwargs):
+        app = real_embedded(*args, **kwargs)
+        app.state.purge_every = 0.01  # the hour, shortened so the timer purge runs at once
+        return app
+
+    real_run = web_service.WebService.run
+
+    def run_then_stop_mid_purge(self):
+        def stop_once_the_purge_writes() -> None:
+            if started.wait(10):
+                self.stop()
+
+        threading.Thread(target=stop_once_the_purge_writes, name="test-stopper").start()
+        real_run(self)
+
+    real_shutdown = container.shutdown
+
+    def shutdown():
+        order.append("container.shutdown")
+        release.set()
+        real_shutdown()
+
+    monkeypatch.setattr(app_module, "purge_expired", purge)
+    monkeypatch.setattr(app_module, "create_embedded_app", embedded_with_a_fast_timer)
+    monkeypatch.setattr(web_service.WebService, "run", run_then_stop_mid_purge)
+    monkeypatch.setattr(web_service, "start_up", lambda: (container, False))
+    monkeypatch.setattr(container, "shutdown", shutdown)
+
+    assert web_service.main([], port=0, open_url=lambda url: None) == 0
+    assert order == ["purge-start", "purge-end", "container.shutdown"]
+
+
 # ---- opening the browser -----------------------------------------------------------------------
 
 
