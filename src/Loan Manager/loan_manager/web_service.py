@@ -184,10 +184,6 @@ class WebService:
             server_config(self.app, graceful_seconds=GRACEFUL_SECONDS), on_started
         )
 
-    @property
-    def started(self) -> bool:
-        return bool(self._server.started)
-
     def run(self) -> None:
         # uvicorn stops gracefully on Ctrl+C, then raises it again for the caller: that is done.
         with contextlib.suppress(KeyboardInterrupt):
