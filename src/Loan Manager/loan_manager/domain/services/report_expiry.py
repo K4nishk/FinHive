@@ -10,7 +10,7 @@ Each status has its own clock, counted from the moment the report entered it:
 A calendar month keeps the day of the month and clamps to the month's end: 31 Aug + 6 months is
 28 Feb (29 in a leap year). Months and days are counted on the ledger's own calendar, India's
 (Asia/Kolkata): a decision at 02:00 IST on 1 Mar is still 28 Feb in UTC, and must expire on
-1 Sep, not 29 Aug (lane DEL fix cycle, N3). The moments going in and out are timezone-aware; the
+1 Sep, not 28 Aug (lane DEL fix cycle, N3). The moments going in and out are timezone-aware; the
 repository stores them as UTC without the zone.
 """
 
