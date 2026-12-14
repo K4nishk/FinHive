@@ -102,10 +102,17 @@ describe("India's calendar (N3), as the server counts", () => {
       expires_at: "2027-05-31T20:30:00Z", // 1 Jun 02:00 IST
       records: [],
     } as unknown as ReportDetail;
-    render(<ReportSheet report={report} />);
-    expect(screen.getByText(/Pending approval: not final/).textContent).toBe(
-      "Pending approval: not final, expires 1/6/2027",
-    );
+    const hostZone = process.env.TZ;
+    process.env.TZ = "UTC"; // a computer outside India still prints India's date
+    try {
+      render(<ReportSheet report={report} />);
+      expect(screen.getByText(/Pending approval: not final/).textContent).toBe(
+        "Pending approval: not final, expires 1/6/2027",
+      );
+    } finally {
+      if (hostZone === undefined) delete process.env.TZ;
+      else process.env.TZ = hostZone;
+    }
   });
 });
 
