@@ -39,7 +39,7 @@ SINKS: dict[str, re.Pattern[str]] = {
     # `Function(code)` without `new` builds the same function; `(?<!new )` leaves `new Function(`
     # to the pattern above, so a plain `new Function(` stays one finding.
     "Function(": re.compile(r"(?<!new )(?<![\w$])Function\s*\("),
-    # Any `eval` that is not a direct call: `(0, eval)(x)`, `window["eval"](x)`, `const e = globalThis.eval`.
+    # Any `eval` that is not a direct call: `(0, eval)(x)`, `window["eval"](x)`, `globalThis.eval`.
     "eval reference": re.compile(r"\beval\b(?!\s*\()"),
 }
 # `cellRenderer: <value>`. `\b` after the name keeps `cellRendererParams` out of this pattern.

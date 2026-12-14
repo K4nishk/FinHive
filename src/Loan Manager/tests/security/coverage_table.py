@@ -231,9 +231,12 @@ def _module_assignments(tree: ast.Module) -> dict[str, ast.AST]:
             for target in stmt.targets:
                 if isinstance(target, ast.Name):
                     found[target.id] = stmt.value
-        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-            if isinstance(stmt.target, ast.Name):
-                found[stmt.target.id] = stmt.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and stmt.value is not None
+            and isinstance(stmt.target, ast.Name)
+        ):
+            found[stmt.target.id] = stmt.value
     return found
 
 
@@ -280,9 +283,7 @@ def platform_skip_problems(text: str, keys: tuple[str, ...] = WEB_ITEMS) -> list
             guards: list[ast.AST] = [*owners, func]
             names = _module_assignments(tree)
             sources = [
-                _resolved_source(d, names)
-                for g in guards
-                for d in getattr(g, "decorator_list", [])
+                _resolved_source(d, names) for g in guards for d in getattr(g, "decorator_list", [])
             ]
             if "pytestmark" in names:
                 sources.append(_resolved_source(names["pytestmark"], names))
