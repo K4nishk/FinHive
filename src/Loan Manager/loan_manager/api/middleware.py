@@ -79,6 +79,8 @@ ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/auth/token": 4 * 1024,
     "/api/auth/refresh": 4 * 1024,
     "/api/auth/sign-out": 4 * 1024,
+    # Lane W-ACCT: the current password and a kind, a few hundred bytes.
+    "/api/account/password": 4 * 1024,
 }
 MAX_BODY_REQUESTS = 120
 BODY_WINDOW_SECONDS = 60.0

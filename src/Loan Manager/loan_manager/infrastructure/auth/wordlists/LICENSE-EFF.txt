@@ -1,0 +1,12 @@
+eff_large_wordlist.txt
+
+The EFF Large Wordlist for Passphrases, by the Electronic Frontier Foundation (2016),
+https://www.eff.org/dice
+Downloaded on 2026-12-15 from https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+(SHA-256 addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e). Not modified.
+
+Licence: Creative Commons Attribution 3.0 United States (CC BY 3.0 US),
+https://creativecommons.org/licenses/by/3.0/us/ , the licence of EFF's website content.
+Attribution: "EFF Large Wordlist for Passphrases" by the Electronic Frontier Foundation.
+
+FinHive uses it to generate passwords and key-backup passphrases (lane W-ACCT, decision Q135).

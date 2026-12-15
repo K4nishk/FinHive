@@ -66,6 +66,7 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.routers import account as account_routes
 from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import auth as auth_routes
@@ -87,6 +88,7 @@ LOCAL_PORT = 8765
 ROUTERS: dict[str, str] = {
     "identity": "/api/me",
     "auth": "/api/auth",
+    "account": "/api/account",
     "preferences": "/api/me/preferences",
     "loans": "/api/loans",
     "lookups": "/api/lookups",
@@ -200,6 +202,7 @@ def service_routers() -> tuple[APIRouter, ...]:
     rule: no dynamic imports)."""
     return (
         auth_routes.router,
+        account_routes.router,
         loans_routes.router,
         imports_routes.router,
         lookups_routes.router,
