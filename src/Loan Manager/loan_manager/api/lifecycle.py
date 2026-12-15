@@ -25,6 +25,9 @@ class StartupError(RuntimeError):
     """The API refused to start. The message names the step and the error TYPE only."""
 
 
+_BUSY_STEP = "another Loan Manager is still upgrading the ledger: start again soon"
+
+
 def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
     detail = f" ({type(exc).__name__})" if exc is not None else ""
     logger.error("API start-up refused: %s%s", step, detail)
@@ -35,6 +38,7 @@ def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
     from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
@@ -50,7 +54,10 @@ def start_runtime(app: FastAPI) -> Any:
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the approval recovery file could not be checked", exc) from None
 
-    DatabaseSession.initialize()
+    try:
+        DatabaseSession.initialize()
+    except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
+        raise _refuse(_BUSY_STEP) from None
     container = Container()
     # From here the ledger is open, and the metrics writer may start. A step that refuses
     # must not leave either behind: shut down in the right order (writer first), then raise.
@@ -92,9 +99,7 @@ def _prepare(app: FastAPI, container: Any) -> None:
     try:
         container.upgrade_ledger()
     except LedgerUpgradeBusyError:  # another process held the upgrade lock the whole wait (#111)
-        raise _refuse(
-            "another Loan Manager is still upgrading the ledger: start again soon"
-        ) from None
+        raise _refuse(_BUSY_STEP) from None
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
 
