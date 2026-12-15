@@ -52,6 +52,7 @@ from loan_manager.api.ledger_revision import current_ledger_revision
 from loan_manager.api.lifecycle import (
     PURGE_EVERY_SECONDS,
     StartupError,
+    claim_process_slot,
     purge_expired,
     purge_on_timer,
     start_runtime,
@@ -66,6 +67,7 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.routers import account as account_routes
 from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import auth as auth_routes
@@ -87,6 +89,7 @@ LOCAL_PORT = 8765
 ROUTERS: dict[str, str] = {
     "identity": "/api/me",
     "auth": "/api/auth",
+    "account": "/api/account",
     "preferences": "/api/me/preferences",
     "loans": "/api/loans",
     "lookups": "/api/lookups",
@@ -200,6 +203,7 @@ def service_routers() -> tuple[APIRouter, ...]:
     rule: no dynamic imports)."""
     return (
         auth_routes.router,
+        account_routes.router,
         loans_routes.router,
         imports_routes.router,
         lookups_routes.router,
@@ -215,8 +219,24 @@ def service_routers() -> tuple[APIRouter, ...]:
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start-up work, for an app that was given no Container. A Container passed to
-    `create_app` is the caller's (a test's): it is used as it is."""
+    `create_app` is the caller's (a test's): it is used as it is.
+
+    With no Container, this process's single-instance slot (Q160) is held first, unless
+    `web_service.main` already holds it, and released at the end (review N1)."""
     owns_container = app.state.container is None
+    claimed = claim_process_slot() if owns_container else False  # StartupError: nothing serves
+    try:
+        async with _serving(app, owns_container):
+            yield
+    finally:
+        if claimed:
+            from loan_manager.infrastructure import single_instance
+
+            single_instance.release_for_process()
+
+
+@asynccontextmanager
+async def _serving(app: FastAPI, owns_container: bool) -> AsyncIterator[None]:
     if owns_container:
         app.state.container = start_runtime(app)  # raises StartupError: nothing serves
     purge_task = None

@@ -34,6 +34,27 @@ def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
     return StartupError(f"{step}{detail}")
 
 
+ALREADY_OPEN_STEP = "FinHive is already open: close it first"
+
+
+def claim_process_slot() -> bool:
+    """Q160 for the headless run (`uvicorn loan_manager.api.app:app`, review N1): hold this
+    process's single-instance slot before the log, the key or the ledger. Returns True when it
+    claimed one here (the lifespan releases it at the end), False when `web_service.main` already
+    holds it. Another FinHive open, or a slot folder that cannot be used, is a StartupError."""
+    from loan_manager.infrastructure import single_instance
+
+    if single_instance.process_slot() is not None:
+        return False
+    try:
+        single_instance.claim_for_process()
+    except single_instance.AlreadyOpenError:
+        raise _refuse(ALREADY_OPEN_STEP) from None
+    except OSError as exc:
+        raise _refuse("no single-instance slot", exc) from None
+    return True
+
+
 def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
@@ -102,6 +123,9 @@ def _prepare(app: FastAPI, container: Any) -> None:
         raise _refuse(_BUSY_STEP) from None
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
+
+    # Step 3d2 (lane W-ACCT, Q147): the key rotation check, as main.py. Never raises.
+    container.rotate_key_at_start()
 
     # Step 3e: never raises (a metrics fault must not stop the app).
     container.start_metrics()

@@ -42,6 +42,19 @@ class SqlAlchemyMembershipRepository:
         finally:
             session.close()
 
+    def members_of(self, org_id: str) -> list[Membership]:
+        """Every membership of `org_id`, oldest first (lane W-ACCT: the owner's Team section)."""
+        session = self._session_factory()
+        try:
+            rows = session.scalars(
+                select(MembershipModel)
+                .where(MembershipModel.org_id == org_id)
+                .order_by(MembershipModel.created_at, MembershipModel.user_id)
+            ).all()
+            return [_to_membership(row) for row in rows]
+        finally:
+            session.close()
+
     def set_role(self, user_id: str, org_id: str, role: Role) -> None:
         session = self._session_factory()
         try:

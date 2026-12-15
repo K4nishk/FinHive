@@ -114,7 +114,10 @@ def test_a_wrong_email_and_a_wrong_password_get_the_same_401(stack):
         assert email not in got.text and password not in got.text
 
 
-def test_an_unknown_email_still_runs_one_argon2_verify_against_the_dummy_hash(stack, monkeypatch):
+def test_an_unknown_email_runs_the_same_two_argon2_verifies_as_a_known_one(stack, monkeypatch):
+    """Lane W-ACCT: a failed sign-in always makes two checks (the second against the dummy hash
+    when nothing is pending), so the time says neither that the email exists nor that it has a
+    pending password (Q136)."""
     calls: list[str] = []
     real = lp._hasher
 
@@ -125,10 +128,10 @@ def test_an_unknown_email_still_runs_one_argon2_verify_against_the_dummy_hash(st
 
     monkeypatch.setattr(lp, "_hasher", Spy())
     _sign_in(stack.client(), "nobody@finhive.local", stack.passwords[EMAIL])
-    assert calls == [lp._DUMMY_HASH]
+    assert calls == [lp._DUMMY_HASH] * 2
     calls.clear()
     _sign_in(stack.client(), EMAIL, _wrong(stack))
-    assert len(calls) == 1 and calls != [lp._DUMMY_HASH]
+    assert len(calls) == 2 and calls[0] != lp._DUMMY_HASH and calls[1] == lp._DUMMY_HASH
 
 
 def test_five_failures_then_429_with_retry_after_for_a_known_and_an_unknown_account(stack):

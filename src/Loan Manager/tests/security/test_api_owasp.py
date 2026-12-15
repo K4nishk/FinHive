@@ -272,6 +272,16 @@ def test_the_identity_neutral_guard_flags_a_route_that_reads_a_spoofed_header(st
     assert "GET /api/_probe/whoami" in found and "GET /api/_probe/by-query" in found
 
 
+def _minimal_body(route) -> dict:
+    """The smallest body that passes the route's validation: every required text field as "x"
+    (W-ACCT fix cycle, Q182: the owner's reset needs `current_password`, so `{}` met 422 before
+    the route could refuse another org's id). A route with no body model gets `{}`."""
+    field = getattr(route, "body_field", None)
+    model = getattr(getattr(field, "field_info", None), "annotation", None)
+    fields = getattr(model, "model_fields", {}) if isinstance(model, type) else {}
+    return {name: "x" for name, f in fields.items() if f.is_required() and f.annotation is str}
+
+
 def _path_id_violations(stack, *routers) -> list[str]:
     """Behavioural half of API1. A route whose path holds an org or user id (any spelling)
     must not answer 200 when org B's owner asks for org A's id, even though the route
@@ -292,7 +302,8 @@ def _path_id_violations(stack, *routers) -> list[str]:
             )
             for method in g.methods_of(route):
                 got = client.request(
-                    method, path, headers=headers, json={} if method != "GET" else None
+                    method, path, headers=headers,
+                    json=_minimal_body(route) if method != "GET" else None,
                 )
                 if got.status_code not in {401, 403, 404}:
                     problems.append(
@@ -469,8 +480,12 @@ def test_a_reused_refresh_token_is_refused_and_ends_the_users_sessions(stack, mo
     assert newer.status_code == 401
 
 
-def test_an_unknown_email_runs_the_dummy_verify_and_a_known_one_does_not(stack, monkeypatch):
-    """Asserts the CALL, never the elapsed time, so the test cannot flake on a slow runner."""
+def test_an_unknown_email_and_a_known_one_make_the_same_two_checks(stack, monkeypatch):
+    """Asserts the CALL, never the elapsed time, so the test cannot flake on a slow runner.
+
+    Lane W-ACCT: every failed sign-in makes TWO checks, so the time taken says neither whether
+    the email exists nor whether it has a pending password (Q136). The unknown email checks only
+    the dummy hash; the known one checks its own hash first, then the dummy (nothing pending)."""
     from loan_manager.infrastructure.auth import local_provider
 
     calls: list[str] = []
@@ -485,11 +500,12 @@ def test_an_unknown_email_runs_the_dummy_verify_and_a_known_one_does_not(stack, 
     client = stack.client(*g.extra_routers_from_package())
     body = {"email": "nobody@finhive.local", "password": stack.passwords[Role.OWNER]}
     assert client.post("/api/auth/token", json=body).status_code == 401
-    assert calls == [local_provider._DUMMY_HASH]
+    assert calls == [local_provider._DUMMY_HASH] * 2
     calls.clear()
     body = {"email": EMAILS_BY_ROLE[Role.OWNER], "password": "wrong-password-here"}
     assert client.post("/api/auth/token", json=body).status_code == 401
-    assert len(calls) == 1 and calls[0] != local_provider._DUMMY_HASH
+    assert len(calls) == 2 and calls[0] != local_provider._DUMMY_HASH
+    assert calls[1] == local_provider._DUMMY_HASH
 
 
 def test_the_failed_sign_in_limit_answers_alike_for_a_real_and_a_made_up_account(stack):
@@ -747,6 +763,15 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "DELETE /api/reports/{report_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
+        # Lane W-ACCT: the owner's key backup and "Rotate now" (no body), my password change
+        # (current password + kind, 4 KiB cap), "I saved it", and the owner's reset (a kind).
+        # Fix cycle: "I wrote down the 6 words" (no body; review N4).
+        "POST /api/account/key/backup",
+        "POST /api/account/key/backup/saved",
+        "POST /api/account/key/rotate",
+        "POST /api/account/password",
+        "POST /api/account/password/saved",
+        "POST /api/account/team/{user_id}/password",
         "POST /api/admin/statuses/recompute",
         "POST /api/agent/turns/{turn_id}/feedback",
         "POST /api/approvals/{report_id}/approve",

@@ -1,0 +1,491 @@
+"""Account settings (lane W-ACCT; decisions Q134 to Q138, Q145, Q150, Q152, Q153).
+
+- `GET  /api/account`: the signed-in user's number, role and any pending password's expiry.
+- `POST /api/account/password`: the user's own change. The server generates the new password
+  (Q135: 5 EFF words, or 24 random characters), stores only its argon2 hash as PENDING (Q136) and
+  answers it ONCE. The current password must be given; a wrong one is 400 (not 401, which the web
+  reads as a lost session) and counts against the same per-account throttle as a failed sign-in.
+- `POST /api/account/password/saved`: the user confirms they saved it. Its first sign-in then
+  makes it current and ends the user's other sessions (Q152); unconfirmed, it goes after 24 h.
+- `GET  /api/account/team` (owner): the members of the owner's organisation.
+- `POST /api/account/team/{user_id}/password` (owner): an immediate reset of the bookkeeper's or
+  the viewer's password (Q153), answered ONCE. The owner's own password changes under "Your
+  password"; a user of another organisation is 404. The owner's current password comes first
+  (Q182, step-up): a browser left signed in must not hand over a team account.
+
+The encryption key (owner only; Q139 to Q149):
+
+- `GET  /api/account/key`: where the key lives (key file, or `.env`), its version, the last and
+  next rotation dates and the banner (14 days before the due date, overdue, or "set in .env").
+- `POST /api/account/key/rotate`: "Rotate now" (`key_rotation.rotate`): a backup first, then
+  every encrypted value moves to a new key; the web sign-in key rotates with it, so every web
+  session ends (the owner signs in again). A key from the environment is 409; another FinHive
+  process open (or none seen, review N1) is 409; a failed backup is 503 and nothing changed; a
+  re-encryption that fails after the key file moved is 503 `reencrypt_pending` (restart).
+- `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
+  text and the passphrase are answered ONCE (the web saves the file and shows the words). The
+  owner's current password comes first (Q182): file plus passphrase is the master key in clear.
+- `POST /api/account/key/backup/saved`: the owner wrote down the words ("I wrote down the 6
+  words"). Only this clears `backup_due` (Q183, review N4): a download alone may have left the
+  owner with a file they cannot open.
+
+Step-up (Q182): a wrong owner password is 400 `wrong_password`, counts against the same
+per-account throttle as a failed sign-in and `/password` (429 once locked out), and writes an
+audit line with the user number only ("key backup refused for user 1: wrong password").
+
+A generated password is in one response body only (no-store, like every API answer). It is never
+logged, put in a URL, an error body or a metric (rule 9). Audit lines name the user NUMBER only
+(Q150), written by the provider. Local sign-in only: another provider is 409 (Supabase-mode
+changes are out of scope).
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, date, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from loan_manager.api.deps import ContainerDep, OwnerDep, PrincipalDep
+from loan_manager.api.errors import ledger_busy_problem, problem_response
+from loan_manager.api.models.common import Problem
+from loan_manager.api.routers.auth import (
+    _VERIFY_SLOTS,
+    BUSY_RETRY_AFTER_S,
+    MAX_PASSWORD_CHARS,
+    _too_many,
+    sign_in_throttle,
+)
+from loan_manager.application.interfaces.identity import InvalidCredentialsError, Role
+from loan_manager.infrastructure.auth import passphrase
+from loan_manager.infrastructure.auth.local_provider import LocalIdentityProvider
+
+router = APIRouter(prefix="/api/account", tags=["account"])
+logger = logging.getLogger(__name__)
+
+RESETTABLE = (Role.BOOKKEEPER, Role.VIEWER)
+Kind = Literal["words", "random"]
+
+
+class AccountResponse(BaseModel):
+    user_number: int = Field(ge=1, description="This account's number, as audit lines name it")
+    role: Role
+    pending_expires_at: datetime | None = Field(
+        description="A new password waits for its first sign-in until then; null when none"
+    )
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_CHARS)
+    kind: Kind = "words"
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The OWNER's own password"
+    )
+    kind: Kind = "words"
+
+
+class KeyBackupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The owner's own password"
+    )
+
+
+class GeneratedPasswordResponse(BaseModel):
+    """Shown once (Q137): the web keeps it in memory while its dialog is open, never in storage."""
+
+    password: str
+    expires_at: datetime | None = Field(
+        description="Own change: when the pending password goes if it is not used. Reset: null"
+    )
+
+
+class TeamMember(BaseModel):
+    user_id: str
+    user_number: int = Field(ge=1)
+    email: str
+    role: Role
+    can_reset: bool
+
+
+class TeamResponse(BaseModel):
+    members: list[TeamMember]
+
+
+_AUTH = {
+    401: {"model": Problem, "description": "Not signed in"},
+    403: {"model": Problem, "description": "Your role cannot do this"},
+}
+_LOCAL_ONLY = {"model": Problem, "description": "Only the app's own sign-in can change passwords"}
+
+
+def _local(container) -> LocalIdentityProvider | None:
+    provider = container.identity_provider()
+    return provider if isinstance(provider, LocalIdentityProvider) else None
+
+
+def _unsupported() -> JSONResponse:
+    return problem_response(
+        409, "unsupported_provider", "Passwords are changed in your sign-in provider"
+    )
+
+
+_WRONG_PASSWORD = {
+    "model": Problem,
+    "description": "The current password is wrong (`wrong_password`)",
+}
+_THROTTLED = {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"}
+
+
+def _step_up(
+    request: Request,
+    principal,
+    provider: LocalIdentityProvider,
+    password: str,
+    refused_line: str,
+) -> JSONResponse | None:
+    """Q182: check the signed-in owner's own password before a route that hands over a secret.
+    None when it is right; otherwise the answer to send: 400 `wrong_password` (counted against
+    the sign-in throttle, like `/password`) or 429. `refused_line` takes the user NUMBER only."""
+    if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check
+        return _too_many(BUSY_RETRY_AFTER_S)
+    try:
+        throttle = sign_in_throttle(request)
+        client = request.client.host if request.client else ""
+        wait, stamp = throttle.begin(client, principal.email)
+        if stamp is None:
+            logger.warning("step_up_locked_out")
+            return _too_many(wait or BUSY_RETRY_AFTER_S)
+        try:
+            right = provider.check_password(principal.user_id, password)
+        except BaseException:
+            throttle.abandon(client, principal.email, stamp)
+            raise
+        if not right:  # counted by `begin`, like a failed sign-in
+            logger.warning(refused_line, provider.user_number(principal.user_id) or 0)
+            return problem_response(400, "wrong_password", "Your current password is not right")
+        throttle.succeed(client, principal.email, stamp)
+    finally:
+        _VERIFY_SLOTS.release()
+    return None
+
+
+def _when(stamp: int | None) -> datetime | None:
+    return datetime.fromtimestamp(stamp, UTC) if stamp is not None else None
+
+
+@router.get("", response_model=AccountResponse, responses=_AUTH, summary="My account")
+def read_account(
+    principal: PrincipalDep, container: ContainerDep
+) -> AccountResponse | JSONResponse:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    return AccountResponse(
+        user_number=provider.user_number(principal.user_id) or 1,
+        role=principal.role,
+        pending_expires_at=_when(provider.pending_expires_at(principal.user_id)),
+    )
+
+
+@router.post(
+    "/password",
+    response_model=GeneratedPasswordResponse,
+    responses={
+        **_AUTH,
+        400: {"model": Problem, "description": "The current password is wrong (`wrong_password`)"},
+        409: _LOCAL_ONLY,
+        429: {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"},
+    },
+    summary="Change my password",
+)
+def change_password(
+    body: PasswordChangeRequest,
+    request: Request,
+    principal: PrincipalDep,
+    container: ContainerDep,
+) -> GeneratedPasswordResponse | JSONResponse:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check (W-S review S2)
+        return _too_many(BUSY_RETRY_AFTER_S)
+    try:
+        throttle = sign_in_throttle(request)
+        client = request.client.host if request.client else ""
+        wait, stamp = throttle.begin(client, principal.email)
+        if stamp is None:
+            logger.warning("password_change_locked_out")
+            return _too_many(wait or BUSY_RETRY_AFTER_S)
+        new = passphrase.generate_password(body.kind)
+        try:
+            expires_at = provider.start_password_change(
+                principal.user_id, body.current_password, new
+            )
+        except InvalidCredentialsError:
+            logger.warning("password_change_refused")  # counted by `begin`, like a sign-in
+            return problem_response(400, "wrong_password", "Your current password is not right")
+        except BaseException:
+            throttle.abandon(client, principal.email, stamp)
+            raise
+        throttle.succeed(client, principal.email, stamp)
+    finally:
+        _VERIFY_SLOTS.release()
+    return GeneratedPasswordResponse(password=new, expires_at=_when(expires_at))
+
+
+@router.post(
+    "/password/saved",
+    status_code=204,
+    responses={
+        **_AUTH,
+        409: {"model": Problem, "description": "No new password is waiting (`nothing_pending`)"},
+    },
+    summary="I saved my new password",
+)
+def confirm_saved(principal: PrincipalDep, container: ContainerDep) -> Response:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    if not provider.confirm_pending_saved(principal.user_id):
+        return problem_response(409, "nothing_pending", "No new password is waiting")
+    return Response(status_code=204)
+
+
+@router.get(
+    "/team",
+    response_model=TeamResponse,
+    responses={**_AUTH, 409: _LOCAL_ONLY},
+    summary="My team (owner)",
+)
+def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JSONResponse:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    members = []
+    for membership in container.memberships().members_of(principal.org_id):
+        number, email = provider.user_number(membership.user_id), provider.email_of(
+            membership.user_id
+        )
+        if number is None or email is None:
+            continue  # a membership with no local account cannot sign in here
+        members.append(
+            TeamMember(
+                user_id=membership.user_id,
+                user_number=number,
+                email=email,
+                role=membership.role,
+                can_reset=membership.role in RESETTABLE and membership.active,
+            )
+        )
+    return TeamResponse(members=sorted(members, key=lambda m: m.user_number))
+
+
+@router.post(
+    "/team/{user_id}/password",
+    response_model=GeneratedPasswordResponse,
+    responses={
+        **_AUTH,
+        400: _WRONG_PASSWORD,
+        404: {"model": Problem, "description": "No such member of your organisation"},
+        409: {
+            "model": Problem,
+            "description": "That member's password is not reset here (`not_resettable`), or "
+            "another sign-in provider is used",
+        },
+        429: _THROTTLED,
+    },
+    summary="Reset a team member's password (owner)",
+)
+def reset_password(
+    user_id: str,
+    body: PasswordResetRequest,
+    request: Request,
+    principal: OwnerDep,
+    container: ContainerDep,
+) -> GeneratedPasswordResponse | JSONResponse:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    member = next(
+        (m for m in container.memberships().members_of(principal.org_id) if m.user_id == user_id),
+        None,
+    )
+    if member is None or provider.user_number(user_id) is None:
+        return problem_response(404, "not_found", "No such member")  # another org's id (API1)
+    if member.role not in RESETTABLE:
+        return problem_response(
+            409, "not_resettable", "Change the owner's password under Your password"
+        )
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        body.current_password,
+        "password reset refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
+    new = passphrase.generate_password(body.kind)
+    provider.reset_password(user_id, new)
+    return GeneratedPasswordResponse(password=new, expires_at=None)
+
+
+# ---- the encryption key (owner) ---------------------------------------------------------------
+
+
+class KeyStatusResponse(BaseModel):
+    source: Literal["file", "environment"] = Field(
+        description="The key file the app made, or variables set in .env (never rotated here)"
+    )
+    version: int = Field(ge=1, description="The version new data is encrypted with")
+    rotated_on: date | None = Field(description="The last rotation; null when none yet")
+    due_on: date | None = Field(description="The next automatic rotation; null for .env")
+    banner: Literal["due_soon", "overdue", "environment"] | None = Field(
+        description="due_soon from 14 days before due_on; overdue on and after it"
+    )
+    backup_exported_on: date | None = Field(description="The last key backup download")
+    backup_due: bool = Field(
+        description="True after a rotation until the next key backup download (Q149)"
+    )
+
+
+class KeyRotatedResponse(BaseModel):
+    version: int = Field(ge=2)
+    rotated_on: date
+
+
+class KeyBackupResponse(BaseModel):
+    """Answered once: the web saves `file_text` as `filename` and shows `passphrase`."""
+
+    filename: str
+    passphrase: str = Field(description="6 words; not stored anywhere, shown once")
+    file_text: str = Field(description="The encrypted backup file (JSON text)")
+
+
+_KEY_REFUSALS = {
+    "key_from_environment": (409, "Your key is set in .env: change it there"),
+    "another_finhive_open": (409, "Close the desktop app first"),
+    "backup_failed": (503, "The ledger could not be backed up, so the key was not rotated"),
+    # Review N2: the key file moved to the new key, the rows did not; a restart finishes it.
+    "reencrypt_pending": (
+        503,
+        "The new key is in place; restart FinHive to finish moving the ledger to it.",
+    ),
+}
+_ENV_ONLY = {409: {"model": Problem, "description": "The key is set in .env"}}
+
+
+def _key_refused(code: str) -> JSONResponse:
+    status, detail = _KEY_REFUSALS[code]
+    return problem_response(status, code, detail)
+
+
+@router.get(
+    "/key", response_model=KeyStatusResponse, responses=_AUTH, summary="The encryption key (owner)"
+)
+def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
+    s = container.key_status()
+    return KeyStatusResponse(
+        source=s.source,
+        version=s.version,
+        rotated_on=s.rotated_on,
+        due_on=s.due_on,
+        banner=s.banner,
+        backup_exported_on=s.backup_exported_on,
+        backup_due=s.backup_due,
+    )
+
+
+@router.post(
+    "/key/rotate",
+    response_model=KeyRotatedResponse,
+    responses={
+        **_AUTH,
+        409: {
+            "model": Problem,
+            "description": "The key is set in .env, or another FinHive process is open",
+        },
+        503: {
+            "model": Problem,
+            "description": "The backup failed or the ledger is busy (nothing changed), or the "
+            "new key is in place and a restart finishes moving the ledger (`reencrypt_pending`)",
+        },
+    },
+    summary="Rotate the encryption key now (owner)",
+)
+def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedResponse | JSONResponse:
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        version = container.rotate_key()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    except LedgerUpgradeBusyError:
+        return ledger_busy_problem()
+    except Exception as exc:  # noqa: BLE001 - a fixed answer; the type only goes to the log
+        logger.error("key_rotation_failed (%s)", type(exc).__name__)
+        return problem_response(500, "rotation_failed", "The key was not rotated")
+    return KeyRotatedResponse(version=version, rotated_on=container.clock.today())
+
+
+@router.post(
+    "/key/backup",
+    response_model=KeyBackupResponse,
+    responses={**_AUTH, 400: _WRONG_PASSWORD, **_ENV_ONLY, 429: _THROTTLED},
+    summary="Download an encrypted backup of the key (owner)",
+)
+def export_key_backup(
+    body: KeyBackupRequest, request: Request, principal: OwnerDep, container: ContainerDep
+) -> KeyBackupResponse | JSONResponse:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        body.current_password,
+        "key backup refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
+    try:
+        filename, words, text = container.export_key_backup()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    logger.warning("key backup exported by user %d", provider.user_number(principal.user_id) or 0)
+    return KeyBackupResponse(filename=filename, passphrase=words, file_text=text)
+
+
+@router.post(
+    "/key/backup/saved",
+    status_code=204,
+    responses={**_AUTH, **_ENV_ONLY},
+    summary="I wrote down the key backup's passphrase (owner)",
+)
+def confirm_key_backup_saved(principal: OwnerDep, container: ContainerDep) -> Response:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        container.confirm_key_backup_saved()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    return Response(status_code=204)
+
+
+__all__ = ["router"]
