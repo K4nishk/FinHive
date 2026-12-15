@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Table2,
   Upload,
+  UserCog,
   X,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,6 +23,8 @@ import { useRole } from "@/auth/role";
 import { signOut } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import type { DemoContext, ScreenId } from "@/demo/steps";
+import { AccountSettings } from "@/features/account/AccountSettings";
+import { KeyBanner } from "@/features/account/KeyBanner";
 import { ExportTab } from "@/features/export/ExportTab";
 import { ImportTab } from "@/features/imports/ImportTab";
 import { SpreadsheetTab } from "@/features/loans/SpreadsheetTab";
@@ -61,6 +64,8 @@ interface Screen {
   ready: boolean;
   /** Hidden from a role that could not use it. */
   needs?: Action;
+  /** false: opened from the top bar only (Account settings, Q145). */
+  sidebar?: boolean;
 }
 
 const SCREENS: Screen[] = [
@@ -71,6 +76,8 @@ const SCREENS: Screen[] = [
   { id: "preferences", label: "Preferences", icon: Settings, ready: MOCK, needs: "preferences" },
   { id: "admin", label: "Admin", icon: ShieldCheck, ready: MOCK, needs: "admin.recompute" },
   { id: "reports", label: "Reports", icon: BarChart3, ready: true },
+  // Lane W-ACCT (Q145): on the real API, from the "Account settings" link in the top bar.
+  { id: "account", label: "Account settings", icon: UserCog, ready: !MOCK, sidebar: false },
 ];
 
 const NARROW = 768; // Tailwind's md breakpoint, in px: below it the sidebar starts collapsed
@@ -178,7 +185,7 @@ export function App() {
           </Button>
         </div>
         <nav className="flex flex-col gap-1 px-2">
-          {SCREENS.filter((s) => s.ready && allowed(s.id)).map(({ id, label, icon: Icon }) => (
+          {SCREENS.filter((s) => s.ready && s.sidebar !== false && allowed(s.id)).map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               title={label}
@@ -282,6 +289,9 @@ export function App() {
             </label>
           ) : (
             <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+              <Button variant="ghost" size="sm" onClick={() => open("account")}>
+                <UserCog /> Account settings
+              </Button>
               <span data-testid="signed-in-role">Signed in as {role}</span>
               <Button variant="outline" size="sm" onClick={() => void signOut()}>
                 Sign out
@@ -294,6 +304,7 @@ export function App() {
             <PresenterNotes screens={[active, ...(askOpen ? ["ask"] : [])]} />
           ) : null}
         </Suspense>
+        {!MOCK && role === "owner" ? <KeyBanner onOpen={() => open("account")} /> : null}
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
             {active === "loans" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
@@ -305,6 +316,7 @@ export function App() {
             </Suspense>
             {active === "import" ? <ImportTab /> : null}
             {active === "export" ? <ExportTab /> : null}
+            {active === "account" ? <AccountSettings role={role} /> : null}
             {active === "" ? (
               <p className="p-6 text-sm text-muted-foreground">Open a screen from the sidebar.</p>
             ) : null}

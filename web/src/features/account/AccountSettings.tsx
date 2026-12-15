@@ -1,0 +1,418 @@
+// Account settings (lane W-ACCT, Q145): three sections, reached from "Account settings" in the top bar.
+//
+// 1. Your password (every role): FinHive makes a new password; it waits until you say you saved it
+//    and sign in with it once (Q136). The old one works until then.
+// 2. Team passwords (owner): an immediate reset of a bookkeeper's or a viewer's password (Q153).
+// 3. Encryption key (owner): its status and banner, "Rotate now" and "Download key backup" (Q139-Q151).
+//
+// A new password or passphrase is held in this page's state only while its dialog is open.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import {
+  changeMyPassword,
+  confirmPasswordSaved,
+  exportKeyBackup,
+  getAccount,
+  getKeyStatus,
+  getTeam,
+  resetMemberPassword,
+  rotateKey,
+  type PasswordKind,
+  type TeamMember,
+} from "@/api/accountSettings";
+import type { Role } from "@/api/types";
+import { signOut } from "@/auth/session";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { cn, formatDate, formatWhen } from "@/lib/utils";
+import { failureText, keyBanner, ROTATED_NOTICE, type Banner } from "./accountText";
+import { ShowOnceDialog } from "./ShowOnceDialog";
+
+export const accountKeys = {
+  me: ["account"] as const,
+  team: ["account", "team"] as const,
+  key: ["account", "key"] as const,
+};
+
+export function AccountSettings({ role }: { role: Role }) {
+  return (
+    <section className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto p-4" aria-label="Account settings">
+      <h1 className="text-lg font-semibold">Account settings</h1>
+      <YourPassword />
+      {role === "owner" ? <TeamPasswords /> : null}
+      {role === "owner" ? <EncryptionKey /> : null}
+    </section>
+  );
+}
+
+function Heading({ children }: { children: string }) {
+  return <h2 className="text-base font-semibold">{children}</h2>;
+}
+
+function Failure({ text }: { text: string | null }) {
+  return text ? (
+    <p role="alert" className="text-sm text-destructive">
+      {text}
+    </p>
+  ) : null;
+}
+
+export function BannerLine({ banner }: { banner: Banner }) {
+  return (
+    <p
+      role="status"
+      className={cn(
+        "rounded-md border px-3 py-2 text-sm",
+        banner.tone === "warning" ? "border-destructive text-destructive" : "border-border bg-muted",
+      )}
+    >
+      {banner.text}
+    </p>
+  );
+}
+
+function KindChoice({
+  kind,
+  onChange,
+  name,
+}: {
+  kind: PasswordKind;
+  onChange: (k: PasswordKind) => void;
+  name: string;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-2 text-sm">
+      <legend className="mb-1 text-sm font-medium">Kind of password</legend>
+      <label className="flex items-center gap-2">
+        <input type="radio" name={name} checked={kind === "words"} onChange={() => onChange("words")} />5 words (easier
+        to type)
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="radio" name={name} checked={kind === "random"} onChange={() => onChange("random")} />
+        24 random characters
+      </label>
+    </fieldset>
+  );
+}
+
+// ---- 1. Your password ------------------------------------------------------------------------------
+
+function YourPassword() {
+  const client = useQueryClient();
+  const me = useQuery({ queryKey: accountKeys.me, queryFn: getAccount });
+  const [current, setCurrent] = useState("");
+  const [kind, setKind] = useState<PasswordKind>("words");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [made, setMade] = useState<{ password: string; expires_at?: string | null } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [outcome, setOutcome] = useState<"confirmed" | "dropped" | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setFailure(null);
+    setOutcome(null);
+    try {
+      setMade(await changeMyPassword(current, kind));
+      setSaved(false);
+    } catch (error) {
+      setFailure(failureText(error));
+    } finally {
+      setCurrent(""); // never kept after the request
+      setBusy(false);
+    }
+  }
+
+  async function done() {
+    try {
+      await confirmPasswordSaved();
+      setOutcome("confirmed");
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    setMade(null);
+    void client.invalidateQueries({ queryKey: accountKeys.me });
+  }
+
+  const pending = me.data?.pending_expires_at;
+  return (
+    <div className="flex max-w-xl flex-col gap-3">
+      <Heading>Your password</Heading>
+      {me.data ? (
+        <p className="text-sm text-muted-foreground">
+          You are user {me.data.user_number} ({me.data.role}).
+        </p>
+      ) : null}
+      {pending && outcome !== "dropped" ? (
+        <p className="text-sm" data-testid="pending-note">
+          A new password is waiting. Sign in with it once before {formatWhen(pending)} to make it your password. Until
+          then, your current password still works.
+        </p>
+      ) : null}
+      <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
+        <label className="flex flex-col gap-1 text-sm">
+          Current password
+          <Input
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            required
+          />
+        </label>
+        <KindChoice kind={kind} onChange={setKind} name="my-kind" />
+        <div>
+          <Button type="submit" disabled={busy || current.length === 0}>
+            Make a new password
+          </Button>
+        </div>
+      </form>
+      <Failure text={failure} />
+      {outcome === "confirmed" ? (
+        <div className="flex flex-col gap-2 text-sm" role="status">
+          <p>
+            Sign in with your new password once to make it your password. Your other sessions then end. If you do not
+            use it within 24 hours, it is dropped and your current password stays.
+          </p>
+          <div>
+            <Button variant="outline" size="sm" onClick={() => void signOut("Sign in with your new password.")}>
+              Sign out now
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {outcome === "dropped" ? (
+        <p className="text-sm" role="status">
+          You closed it before you saved it, so it will not work. Make a new one when you are ready.
+        </p>
+      ) : null}
+      {made ? (
+        <ShowOnceDialog
+          title="Your new password"
+          description="Save it in your password manager now. It is not your password until you sign in with it once."
+          label="New password"
+          secret={made.password}
+          onClose={() => {
+            setMade(null);
+            setOutcome("dropped");
+          }}
+        >
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I saved it in a safe
+            place
+          </label>
+          <div className="flex justify-end">
+            <Button disabled={!saved} onClick={() => void done()}>
+              Done
+            </Button>
+          </div>
+        </ShowOnceDialog>
+      ) : null}
+    </div>
+  );
+}
+
+// ---- 2. Team passwords (owner) ---------------------------------------------------------------------
+
+function TeamPasswords() {
+  const team = useQuery({ queryKey: accountKeys.team, queryFn: getTeam });
+  const [target, setTarget] = useState<TeamMember | null>(null);
+  const [kind, setKind] = useState<PasswordKind>("words");
+  const [failure, setFailure] = useState<string | null>(null);
+  const [made, setMade] = useState<{ email: string; password: string } | null>(null);
+
+  async function reset(member: TeamMember) {
+    setFailure(null);
+    try {
+      const answer = await resetMemberPassword(member.user_id, kind);
+      setMade({ email: member.email, password: answer.password });
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+  }
+
+  return (
+    <div className="flex max-w-xl flex-col gap-3">
+      <Heading>Team passwords</Heading>
+      <p className="text-sm text-muted-foreground">
+        A reset works at once: the old password stops and that person is signed out. Give them the new one yourself.
+      </p>
+      <KindChoice kind={kind} onChange={setKind} name="team-kind" />
+      {team.isError ? <Failure text={failureText(team.error)} /> : null}
+      <table className="w-full text-left text-sm">
+        <thead className="text-muted-foreground">
+          <tr>
+            <th className="py-2 pr-3 font-medium">User</th>
+            <th className="py-2 pr-3 font-medium">Email</th>
+            <th className="py-2 pr-3 font-medium">Role</th>
+            <th className="py-2 font-medium">
+              <span className="sr-only">Action</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {(team.data ?? []).map((m) => (
+            <tr key={m.user_id} className="border-t border-border">
+              <td className="py-2 pr-3">{m.user_number}</td>
+              <td className="py-2 pr-3">{m.email}</td>
+              <td className="py-2 pr-3">{m.role}</td>
+              <td className="py-2 text-right">
+                {m.can_reset ? (
+                  <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
+                    Reset password
+                  </Button>
+                ) : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Failure text={failure} />
+      <ConfirmDialog
+        open={target !== null}
+        onOpenChange={(open) => (open ? undefined : setTarget(null))}
+        title={target ? `Reset the password of ${target.email}?` : "Reset the password?"}
+        description="Their current password stops working now and they are signed out. You see the new one once."
+        confirmLabel="Reset password"
+        destructive
+        onConfirm={() => {
+          if (target) void reset(target);
+          setTarget(null);
+        }}
+      />
+      {made ? (
+        <ShowOnceDialog
+          title={`New password for ${made.email}`}
+          description="Give it to them in person or by phone. It works now."
+          label="New password"
+          secret={made.password}
+          onClose={() => setMade(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+// ---- 3. Encryption key (owner) ---------------------------------------------------------------------
+
+function saveFile(filename: string, text: string) {
+  if (typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function EncryptionKey() {
+  const client = useQueryClient();
+  const status = useQuery({ queryKey: accountKeys.key, queryFn: getKeyStatus });
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [words, setWords] = useState<string | null>(null);
+  const [written, setWritten] = useState(false);
+
+  async function rotate() {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await rotateKey();
+      await signOut(ROTATED_NOTICE); // every web session ended with the old sign-in key
+    } catch (error) {
+      setFailure(failureText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function backup() {
+    setBusy(true);
+    setFailure(null);
+    try {
+      const answer = await exportKeyBackup();
+      saveFile(answer.filename, answer.file_text);
+      setWritten(false);
+      setWords(answer.passphrase);
+      void client.invalidateQueries({ queryKey: accountKeys.key });
+    } catch (error) {
+      setFailure(failureText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const s = status.data;
+  const fromEnv = s?.source === "environment";
+  const banner = keyBanner(s);
+  return (
+    <div className="flex max-w-xl flex-col gap-3">
+      <Heading>Encryption key</Heading>
+      {banner ? <BannerLine banner={banner} /> : null}
+      {status.isError ? <Failure text={failureText(status.error)} /> : null}
+      {s ? (
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Kept in</dt>
+          <dd>{fromEnv ? ".env (set by hand)" : "the key file FinHive made"}</dd>
+          <dt className="text-muted-foreground">Version</dt>
+          <dd>{s.version}</dd>
+          <dt className="text-muted-foreground">Last rotated</dt>
+          <dd>{s.rotated_on ? formatDate(s.rotated_on) : "Not yet"}</dd>
+          <dt className="text-muted-foreground">Next rotation</dt>
+          <dd>{s.due_on ? formatDate(s.due_on) : "Not automatic"}</dd>
+          <dt className="text-muted-foreground">Last key backup</dt>
+          <dd>{s.backup_exported_on ? formatDate(s.backup_exported_on) : "Never"}</dd>
+        </dl>
+      ) : null}
+      <p className="text-sm text-muted-foreground">
+        FinHive rotates the key every 90 days when it starts, after a backup. Download a new key backup after each
+        rotation, and keep it away from this computer.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => setConfirming(true)}>
+          Rotate now
+        </Button>
+        <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => void backup()}>
+          Download key backup
+        </Button>
+      </div>
+      <Failure text={failure} />
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Rotate the encryption key now?"
+        description={
+          "FinHive backs up the ledger, then moves every encrypted value to a new key. Every FinHive Web " +
+          "session ends, yours too, so you sign in again. Download a new key backup after it."
+        }
+        confirmLabel="Rotate now"
+        onConfirm={() => {
+          setConfirming(false);
+          void rotate();
+        }}
+      />
+      {words ? (
+        <ShowOnceDialog
+          title="Key backup passphrase"
+          description="Your browser saved the key backup file. These 6 words open it. Keep them apart from the file."
+          label="Passphrase"
+          secret={words}
+          onClose={() => setWords(null)}
+        >
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={written} onChange={(e) => setWritten(e.target.checked)} />I wrote down the 6
+            words
+          </label>
+          <div className="flex justify-end">
+            <Button disabled={!written} onClick={() => setWords(null)}>
+              Done
+            </Button>
+          </div>
+        </ShowOnceDialog>
+      ) : null}
+    </div>
+  );
+}

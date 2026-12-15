@@ -1,0 +1,60 @@
+// Account settings (lane W-ACCT, Q134 to Q153): passwords, team resets and the encryption key.
+// Types come from the OpenAPI snapshot (rule 20). A generated password or passphrase is held in a
+// component's state while its dialog is open, never in storage, a URL or a log.
+import { request, requestJson } from "./client";
+import type { components } from "./schema";
+
+type Schemas = components["schemas"];
+
+export type AccountInfo = Schemas["AccountResponse"];
+export type PasswordKind = NonNullable<Schemas["PasswordChangeRequest"]["kind"]>;
+export type GeneratedPassword = Schemas["GeneratedPasswordResponse"];
+export type TeamMember = Schemas["TeamMember"];
+export type KeyStatus = Schemas["KeyStatusResponse"];
+export type KeyRotated = Schemas["KeyRotatedResponse"];
+export type KeyBackup = Schemas["KeyBackupResponse"];
+
+export function getAccount(): Promise<AccountInfo> {
+  return requestJson<AccountInfo>("/api/account");
+}
+
+/** A wrong current password is 400 `wrong_password` (not 401: that would end the session). */
+export function changeMyPassword(currentPassword: string, kind: PasswordKind): Promise<GeneratedPassword> {
+  return requestJson<GeneratedPassword>("/api/account/password", {
+    method: "POST",
+    body: { current_password: currentPassword, kind },
+  });
+}
+
+/** 204. Its first sign-in then makes the pending password current. */
+export async function confirmPasswordSaved(): Promise<void> {
+  await request("/api/account/password/saved", { method: "POST" });
+}
+
+/** Owner only. */
+export async function getTeam(): Promise<TeamMember[]> {
+  return (await requestJson<{ members: TeamMember[] }>("/api/account/team")).members;
+}
+
+/** Owner only: immediate; that member's sessions end. */
+export function resetMemberPassword(userId: string, kind: PasswordKind): Promise<GeneratedPassword> {
+  return requestJson<GeneratedPassword>(`/api/account/team/${encodeURIComponent(userId)}/password`, {
+    method: "POST",
+    body: { kind },
+  });
+}
+
+/** Owner only. */
+export function getKeyStatus(): Promise<KeyStatus> {
+  return requestJson<KeyStatus>("/api/account/key");
+}
+
+/** Owner only. Every web session ends when it succeeds (the sign-in key rotates too). */
+export function rotateKey(): Promise<KeyRotated> {
+  return requestJson<KeyRotated>("/api/account/key/rotate", { method: "POST" });
+}
+
+/** Owner only. */
+export function exportKeyBackup(): Promise<KeyBackup> {
+  return requestJson<KeyBackup>("/api/account/key/backup", { method: "POST" });
+}
