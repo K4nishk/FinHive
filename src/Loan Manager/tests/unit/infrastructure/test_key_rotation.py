@@ -1,0 +1,492 @@
+"""Lane W-ACCT: rotating the master encryption key (Q139 to Q143, Q146, Q147, Q149, Q151).
+
+`key_rotation.rotate` backs the ledger up, adds a new master to the key file (the old ones stay:
+they read the backups made before), makes it the current one, re-encrypts every encrypted
+column and blind index in one write-locked transaction under the #111 upgrade lock, then rotates
+the web sign-in key. `at_start_up` finishes a rotation that was cut off and rotates when 90 days
+have passed. A key set in the environment is never rotated.
+
+Every test builds a throwaway ledger in `tmp_path` with the real ORM models.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import sqlite3
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from loan_manager.infrastructure import file_lock
+from loan_manager.infrastructure.database.models import (
+    AgentTurnModel,
+    Base,
+    LoanHistoryModel,
+    LoanModel,
+    ReportModel,
+    ReportRecordModel,
+)
+from loan_manager.infrastructure.database.session import create_sqlite_engine
+from loan_manager.infrastructure.security import key_provider, key_rotation
+from loan_manager.infrastructure.security.key_provider import (
+    load_or_create_keys,
+    set_active_key_ring,
+)
+from sqlalchemy.orm import Session
+
+from finhive.db.blind_index import compute_blind_index
+from finhive.db.encryption import DecryptionError, decrypt_field
+from finhive.db.keys import KeyRing
+
+TODAY = date(2026, 12, 15)
+NAMES = ("asha rao", "group one", "dev kumar", "dep group")
+WHEN = datetime(2026, 12, 1, 9, 0)
+
+
+class _Ledger:
+    """A ledger written under the key file's ring, and the calls `rotate` takes."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.db = tmp_path / "data" / "loans.db"
+        self.db.parent.mkdir(parents=True)
+        self.key_file = tmp_path / "data" / "encryption" / "master_key.key"
+        self.ring = load_or_create_keys(env={}, key_file=self.key_file, db_paths=[self.db])
+        set_active_key_ring(self.ring)
+        self.engine = create_sqlite_engine(self.db)
+        Base.metadata.create_all(self.engine)
+        _write_rows(self.engine)
+        self.calls: list[str] = []
+        self.adopted: list[KeyRing] = []
+        self.backups: list[Path] = []
+
+    def backup(self) -> Path:
+        self.calls.append("backup")
+        target = self.db.with_name(f"backup-{len(self.backups)}.db")
+        source = sqlite3.connect(self.db)
+        dest = sqlite3.connect(target)
+        try:
+            source.backup(dest)
+        finally:
+            dest.close()
+            source.close()
+        self.backups.append(target)
+        return target
+
+    def adopt(self, ring: KeyRing) -> None:
+        self.calls.append("adopt")
+        self.adopted.append(ring)
+        set_active_key_ring(ring)
+
+    def signing(self) -> None:
+        self.calls.append("signing")
+
+    def rotate(self, **overrides):
+        kwargs = dict(
+            engine=self.engine,
+            key_file=self.key_file,
+            backup=self.backup,
+            env={},
+            today=TODAY,
+            others_alive=lambda: False,
+            adopt_ring=self.adopt,
+            after=self.signing,
+        )
+        kwargs.update(overrides)
+        return key_rotation.rotate(**kwargs)
+
+    def start_up(self, ring: KeyRing, today: date = TODAY, **overrides):
+        kwargs = dict(
+            engine=self.engine,
+            key_file=self.key_file,
+            ring=ring,
+            backup=self.backup,
+            env={},
+            today=today,
+            others_alive=lambda: False,
+            adopt_ring=self.adopt,
+            after=self.signing,
+        )
+        kwargs.update(overrides)
+        return key_rotation.at_start_up(**kwargs)
+
+    def file_ring(self) -> KeyRing:
+        return load_or_create_keys(env={}, key_file=self.key_file, db_paths=[self.db])
+
+    def close(self) -> None:
+        self.engine.dispose()
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    made = _Ledger(tmp_path)
+    yield made
+    made.close()
+
+
+def _write_rows(engine) -> None:
+    borrower, group, depositor, dep_group = NAMES
+    with Session(engine) as s:
+        common = dict(
+            reference_id="2612-0001",
+            borrower_name=borrower,
+            borrower_group=group,
+            depositor_name=depositor,
+            depositor_group=dep_group,
+            amount=150000,
+            giving_date=date(2026, 12, 1),
+        )
+        s.add(
+            LoanModel(
+                **common, status="Active", is_active=True, created_at=WHEN, updated_at=WHEN
+            )
+        )
+        s.add(LoanHistoryModel(**common, archived_at=WHEN))
+        s.add(
+            ReportModel(
+                report_id="R-1", report_mode="extend", user_request="extend asha by a month",
+                created_at=WHEN, updated_at=WHEN,
+            )
+        )
+        s.flush()
+        s.add(
+            ReportRecordModel(
+                report_id="R-1", borrower_group=group, borrower_name=borrower,
+                depositor_name=depositor, depositor_group=dep_group, amount=150000,
+                extension_period=1, extension_period_unit="month",
+                interest_rate=Decimal("1.50"), commission_rate=Decimal("0.50"),
+                interest_amount=Decimal("2250.00"), commission_amount=Decimal("750.00"),
+                tds_amount=Decimal("225.00"), chq_amount=Decimal("1500.00"),
+            )
+        )
+        s.add(
+            AgentTurnModel(
+                id="t-1", conversation_id="c-1", user_message="who owes the most",
+                react_trace={"steps": ["lookup"]}, latency_ms=5, key_version=1, created_at=WHEN,
+                prompt_version="p1", outcome="answered", step_count=1, eval_scores={"ok": 1},
+            )
+        )
+        s.commit()
+
+
+def _encrypted_cells(db: Path):
+    """(table, column, blob, row's key_version or None, bidx or None) for every encrypted cell."""
+    conn = sqlite3.connect(db)
+    try:
+        out = []
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for table in tables:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]  # noqa: S608
+            for col in (c for c in cols if c.endswith("_ct")):
+                base = col[: -len("_ct")]
+                bidx = f"{base}_bidx" if f"{base}_bidx" in cols else "NULL"
+                version = "key_version" if "key_version" in cols else "NULL"
+                sql = f"SELECT {col}, {version}, {bidx} FROM {table} WHERE {col} IS NOT NULL"  # noqa: S608
+                for blob, row_version, index in conn.execute(sql):
+                    out.append((table, base, blob, row_version, index))
+        return out
+    finally:
+        conn.close()
+
+
+def _master_values(key_file: Path) -> list[str]:
+    text = key_file.read_text(encoding="utf-8")
+    return [
+        line.split("=", 1)[1]
+        for line in text.splitlines()
+        if line.startswith("FINHIVE_MASTER_KEY_V")
+    ]
+
+
+def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
+    cells = _encrypted_cells(db)
+    tables = {t for t, *_ in cells}
+    assert tables == {"loans", "loan_history", "reports", "report_records", "agent_turns"}
+    for table, base, blob, row_version, index in cells:
+        plain = decrypt_field(blob, ring.key_data(version))  # raises if under another key
+        for other in (v for v in ring.masters if v != version):
+            with pytest.raises(DecryptionError):
+                decrypt_field(blob, ring.key_data(other))
+        if row_version is not None:
+            assert row_version == version, (table, base)
+        if index is not None:
+            assert index == compute_blind_index(plain, ring.key_index(version), column=base)
+
+
+def _orm_values(engine) -> tuple:
+    with Session(engine) as s:
+        loan = s.query(LoanModel).one()
+        record = s.query(ReportRecordModel).one()
+        report = s.query(ReportModel).one()
+        turn = s.query(AgentTurnModel).one()
+        return (
+            loan.borrower_name, loan.borrower_group, loan.depositor_name, loan.depositor_group,
+            loan.amount, record.chq_amount, report.user_request, turn.user_message,
+            turn.react_trace, turn.eval_scores,
+        )
+
+
+EXPECTED = (
+    *NAMES, 150000, Decimal("1500.00"), "extend asha by a month", "who owes the most",
+    {"steps": ["lookup"]}, {"ok": 1},
+)
+
+
+# ---- rotate ---------------------------------------------------------------------------------
+
+
+def test_rotate_re_encrypts_every_column_and_index_under_the_new_key(ledger):
+    old_master = _master_values(ledger.key_file)
+    assert ledger.rotate() == 2
+    ring = ledger.file_ring()
+    assert ring.current_version == 2 and sorted(ring.masters) == [1, 2]
+    assert _master_values(ledger.key_file)[0] == old_master[0]  # the old one stays
+    _assert_all_under(ledger.db, ring, 2)
+    # Only the NEW master is needed to read the ledger now.
+    set_active_key_ring(KeyRing(current_version=2, masters={2: ring.masters[2]}))
+    assert _orm_values(ledger.engine) == EXPECTED
+
+
+def test_rotate_backs_up_first_then_adopts_the_ring_before_re_encrypting(ledger, monkeypatch):
+    seen = []
+    real = key_rotation.reencrypt
+
+    def spy(engine, ring):
+        seen.append(("reencrypt", ring.current_version, list(ledger.calls)))
+        return real(engine, ring)
+
+    monkeypatch.setattr(key_rotation, "reencrypt", spy)
+    ledger.rotate()
+    assert seen == [("reencrypt", 2, ["backup", "adopt"])]
+    assert ledger.calls == ["backup", "adopt", "signing"]
+    assert ledger.adopted[0].current_version == 2
+
+
+def test_the_backup_made_before_rotating_still_opens_with_the_new_key_file(ledger):
+    ledger.rotate()
+    (before,) = ledger.backups
+    ring = load_or_create_keys(env={}, key_file=ledger.key_file, db_paths=[before])
+    _assert_all_under(before, ring, 1)
+
+
+def test_rotation_holds_the_upgrade_lock_while_it_re_encrypts(ledger, monkeypatch):
+    real = key_rotation.reencrypt
+    held = []
+
+    def probe(engine, ring):
+        with open(f"{ledger.db}.upgrade-lock", "a+b") as handle:  # noqa: PTH123
+            try:
+                file_lock.try_lock(handle)
+            except OSError as exc:
+                held.append(exc.errno in file_lock.HELD_ERRNOS)
+            else:
+                file_lock.unlock(handle)
+                held.append(False)
+        return real(engine, ring)
+
+    monkeypatch.setattr(key_rotation, "reencrypt", probe)
+    ledger.rotate()
+    assert held == [True]
+
+
+def test_a_failed_backup_stops_the_rotation_before_anything_changes(ledger):
+    before = ledger.key_file.read_bytes()
+
+    def broken():
+        raise OSError("disk full")
+
+    with pytest.raises(key_rotation.RotationRefused) as refused:
+        ledger.rotate(backup=broken)
+    assert refused.value.code == "backup_failed"
+    assert ledger.key_file.read_bytes() == before
+    _assert_all_under(ledger.db, ledger.file_ring(), 1)
+    assert ledger.calls == []
+
+
+def test_a_key_from_the_environment_is_never_rotated(ledger):
+    before = ledger.key_file.read_bytes()
+    env = {"FINHIVE_KEY_VERSION": "1", "FINHIVE_MASTER_KEY_V1": _master_values(ledger.key_file)[0]}
+    with pytest.raises(key_rotation.RotationRefused) as refused:
+        ledger.rotate(env=env)
+    assert refused.value.code == "key_from_environment"
+    assert ledger.key_file.read_bytes() == before
+    assert ledger.calls == []
+
+
+def test_rotation_refuses_while_another_finhive_is_open(ledger):
+    before = ledger.key_file.read_bytes()
+    with pytest.raises(key_rotation.RotationRefused) as refused:
+        ledger.rotate(others_alive=lambda: True)
+    assert refused.value.code == "another_finhive_open"
+    assert ledger.key_file.read_bytes() == before
+    assert ledger.calls == []
+
+
+def test_a_second_rotation_adds_a_third_key_and_keeps_both_older_ones(ledger):
+    ledger.rotate()
+    assert ledger.rotate(today=TODAY + timedelta(days=1)) == 3
+    ring = ledger.file_ring()
+    assert sorted(ring.masters) == [1, 2, 3]
+    _assert_all_under(ledger.db, ring, 3)
+
+
+def test_no_key_material_or_ledger_value_reaches_the_log(ledger, caplog):
+    caplog.set_level(logging.DEBUG)
+    ledger.rotate()
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "key rotated to version 2" in logged
+    for secret in _master_values(ledger.key_file):
+        assert secret not in logged
+        assert base64.b64decode(secret).hex() not in logged
+    for value in (*NAMES, "150000", "extend asha"):
+        assert value not in logged
+
+
+# ---- a rotation cut off half way ------------------------------------------------------------
+
+
+def test_an_interrupted_rotation_still_reads_and_the_next_start_finishes_it(ledger, monkeypatch):
+    def crash(engine, ring):
+        raise KeyboardInterrupt  # the power went: nothing after the key file was written ran
+
+    monkeypatch.setattr(key_rotation, "reencrypt", crash)
+    with pytest.raises(KeyboardInterrupt):
+        ledger.rotate()
+    monkeypatch.undo()
+
+    ring = ledger.file_ring()  # what the next start loads: {1, 2}, current 2
+    assert ring.current_version == 2
+    _assert_all_under(ledger.db, ring, 1)  # nothing was re-encrypted ...
+    set_active_key_ring(ring)
+    assert _orm_values(ledger.engine) == EXPECTED  # ... and everything still reads
+
+    ledger.calls.clear()
+    assert ledger.start_up(ring) == "finished"
+    _assert_all_under(ledger.db, ring, 2)
+    # Finishing makes no new key and no backup; it does rotate the sign-in key, a step the
+    # cut-off rotation never reached.
+    assert ledger.calls == ["signing"]
+
+
+def test_a_rotation_cut_off_before_the_state_file_is_also_finished(ledger, monkeypatch):
+    def crash(path, state):
+        raise KeyboardInterrupt
+
+    ledger.start_up(ledger.ring)  # the first start writes the state file (version 1)
+    monkeypatch.setattr(key_rotation, "_save_state", crash)
+    with pytest.raises(KeyboardInterrupt):
+        ledger.rotate()
+    monkeypatch.undo()
+    ring = ledger.file_ring()
+    assert ledger.start_up(ring) == "finished"
+    _assert_all_under(ledger.db, ring, 2)
+
+
+def test_a_failed_re_encryption_changes_no_row(ledger, monkeypatch):
+    from finhive.db import encryption
+
+    real = encryption.encrypt_field
+    calls = {"n": 0}
+
+    def flaky(plaintext, key):
+        calls["n"] += 1
+        if calls["n"] == 5:
+            raise RuntimeError("boom")
+        return real(plaintext, key)
+
+    monkeypatch.setattr(key_rotation, "encrypt_field", flaky)
+    with pytest.raises(RuntimeError):
+        ledger.rotate()
+    _assert_all_under(ledger.db, ledger.file_ring(), 1)
+
+
+# ---- start-up ----------------------------------------------------------------------------------
+
+
+def test_the_first_start_records_today_and_rotates_nothing(ledger):
+    assert ledger.start_up(ledger.ring) == "nothing"
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
+    assert status.rotated_on is None
+    assert status.due_on == TODAY + timedelta(days=90)
+    assert ledger.calls == []
+
+
+def test_a_start_ninety_days_later_rotates_after_a_backup(ledger):
+    ledger.start_up(ledger.ring)
+    assert ledger.start_up(ledger.ring, today=TODAY + timedelta(days=89)) == "nothing"
+    assert ledger.calls == []
+    assert ledger.start_up(ledger.ring, today=TODAY + timedelta(days=90)) == "rotated"
+    assert ledger.calls == ["backup", "adopt", "signing"]
+    _assert_all_under(ledger.db, ledger.file_ring(), 2)
+    status = key_rotation.status(
+        key_file=ledger.key_file, env={}, today=TODAY + timedelta(days=90), version=2
+    )
+    assert status.rotated_on == TODAY + timedelta(days=90)
+    assert status.due_on == TODAY + timedelta(days=180)
+
+
+def test_a_start_up_rotation_that_fails_never_stops_the_start(ledger, caplog):
+    ledger.start_up(ledger.ring)
+
+    def broken():
+        raise OSError("disk full")
+
+    caplog.set_level(logging.WARNING)
+    late = TODAY + timedelta(days=120)
+    assert ledger.start_up(ledger.ring, today=late, backup=broken) == "skipped"
+    assert "key rotation skipped: backup_failed" in caplog.text
+    assert ledger.file_ring().current_version == 1
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=late, version=1)
+    assert status.banner == "overdue"
+
+
+def test_start_up_with_a_key_from_the_environment_does_nothing(ledger):
+    env = {"FINHIVE_KEY_VERSION": "1", "FINHIVE_MASTER_KEY_V1": _master_values(ledger.key_file)[0]}
+    assert ledger.start_up(ledger.ring, env=env, today=TODAY + timedelta(days=400)) == "environment"
+    assert ledger.calls == []
+
+
+# ---- status and banners ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("days_after", "banner"),
+    [(0, None), (75, None), (76, "due_soon"), (89, "due_soon"), (90, "overdue"), (200, "overdue")],
+)
+def test_the_banner_shows_from_fourteen_days_before_and_when_overdue(ledger, days_after, banner):
+    ledger.start_up(ledger.ring)
+    status = key_rotation.status(
+        key_file=ledger.key_file, env={}, today=TODAY + timedelta(days=days_after), version=1
+    )
+    assert status.banner == banner
+    assert status.source == "file"
+
+
+def test_a_key_from_the_environment_shows_its_own_banner_and_no_due_date(ledger):
+    env = {"FINHIVE_KEY_VERSION": "1", "FINHIVE_MASTER_KEY_V1": _master_values(ledger.key_file)[0]}
+    status = key_rotation.status(key_file=ledger.key_file, env=env, today=TODAY, version=1)
+    assert (status.source, status.banner, status.due_on) == ("environment", "environment", None)
+    assert key_rotation.ENVIRONMENT_BANNER == "Your key is set in .env"
+
+
+def test_recording_a_backup_export_shows_in_the_status(ledger):
+    key_rotation.record_backup_export(ledger.key_file, TODAY)
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
+    assert status.backup_exported_on == TODAY
+
+
+def test_the_new_key_file_is_restricted_before_it_replaces_the_old(ledger, monkeypatch):
+    seen = []
+    real = key_provider.windows_acl.restrict_to_current_user
+
+    def spy(target, *, directory):
+        seen.append((Path(target).name, directory, ledger.key_file.read_bytes()))
+        return real(target, directory=directory)
+
+    monkeypatch.setattr(key_provider.windows_acl, "restrict_to_current_user", spy)
+    before = ledger.key_file.read_bytes()
+    ledger.rotate()
+    temp = [s for s in seen if not s[1] and s[0] != ledger.key_file.name]
+    assert temp, seen
+    assert all(content == before for _, _, content in temp)  # restricted while the old was live

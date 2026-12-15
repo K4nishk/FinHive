@@ -1,0 +1,156 @@
+"""Lane W-ACCT: the Account settings routes for the encryption key (Q139 to Q149).
+
+- GET  /api/account/key          owner: where the key lives, its version, rotation dates, banner
+- POST /api/account/key/rotate   owner: "Rotate now" (backup first; every web session ends)
+- POST /api/account/key/backup   owner: an encrypted key backup and its passphrase, shown once
+
+Through the real Container, the real local provider and a throwaway ledger and key file.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+
+import pytest
+from loan_manager import config
+from loan_manager.infrastructure.auth import passphrase
+from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.security import key_backup, key_provider
+
+from tests.api import test_api_account_passwords as _passwords
+from tests.api.test_api_account_passwords import BOOKKEEPER, OWNER, VIEWER, _auth, _token
+from tests.unit.infrastructure.test_key_rotation import _write_rows
+
+stack = _passwords.stack  # the same throwaway stack as the password routes
+
+
+@pytest.fixture(autouse=True)
+def _no_key_in_the_environment(monkeypatch):
+    for name in ("FINHIVE_KEY_VERSION", "FINHIVE_MASTER_KEY_V1", "FINHIVE_MASTER_KEY_V2"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def owner(stack):
+    stack.container.get_key_ring()  # makes the throwaway key file
+    _write_rows(DatabaseSession.get_engine())
+    return _auth(_token(stack, OWNER))
+
+
+def _status(stack, headers):
+    got = stack.client().get("/api/account/key", headers=headers)
+    assert got.status_code == 200, got.text
+    return got.json()
+
+
+def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
+    body = _status(stack, owner)
+    assert body == {
+        "source": "file",
+        "version": 1,
+        "rotated_on": None,
+        "due_on": (date.today() + timedelta(days=90)).isoformat(),
+        "banner": None,
+        "backup_exported_on": None,
+    }
+
+
+@pytest.mark.parametrize("email", [BOOKKEEPER, VIEWER])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/api/account/key"), ("POST", "/api/account/key/rotate"),
+     ("POST", "/api/account/key/backup")],
+)
+def test_only_the_owner_sees_or_changes_the_key(stack, owner, email, method, path):
+    before = config.KEY_FILE.read_bytes()
+    got = stack.client().request(method, path, headers=_auth(_token(stack, email)))
+    assert got.status_code == 403
+    assert config.KEY_FILE.read_bytes() == before
+
+
+def test_rotate_now_backs_up_re_encrypts_and_ends_every_web_session(stack, owner):
+    keeper = _auth(_token(stack, BOOKKEEPER))
+    got = stack.client().post("/api/account/key/rotate", headers=owner)
+    assert got.status_code == 200, got.text
+    assert got.json() == {"version": 2, "rotated_on": date.today().isoformat()}
+    assert list(config.BACKUP_DIR.glob("before-key-rotation-*.db"))
+    ring = key_provider.read_key_file_vars(config.KEY_FILE)
+    assert ring["FINHIVE_KEY_VERSION"] == "2" and "FINHIVE_MASTER_KEY_V1" in ring
+    for headers in (owner, keeper):  # the sign-in key rotated with it
+        assert stack.client().get("/api/account", headers=headers).status_code == 401
+    again = _auth(_token(stack, OWNER))
+    body = _status(stack, again)
+    assert (body["version"], body["rotated_on"], body["banner"]) == (
+        2, date.today().isoformat(), None,
+    )
+    session = DatabaseSession.get_session()
+    try:
+        loan = session.query(LoanModel).one()
+        assert (loan.borrower_name, loan.amount, loan.key_version) == ("asha rao", 150000, 2)
+    finally:
+        session.close()
+
+
+def test_a_failed_backup_answers_503_and_changes_nothing(stack, owner, monkeypatch):
+    before = config.KEY_FILE.read_bytes()
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(stack.container.backup_service, "create_backup", broken)
+    got = stack.client().post("/api/account/key/rotate", headers=owner)
+    assert got.status_code == 503
+    assert got.json()["code"] == "backup_failed"
+    assert "disk full" not in got.text
+    assert config.KEY_FILE.read_bytes() == before
+    assert stack.client().get("/api/account", headers=owner).status_code == 200
+
+
+def test_a_key_from_the_environment_is_shown_and_never_rotated_or_exported(
+    stack, owner, monkeypatch
+):
+    for name, value in key_provider.read_key_file_vars(config.KEY_FILE).items():
+        monkeypatch.setenv(name, value)
+    before = config.KEY_FILE.read_bytes()
+    body = _status(stack, owner)
+    assert (body["source"], body["banner"], body["due_on"]) == ("environment", "environment", None)
+    for path in ("/api/account/key/rotate", "/api/account/key/backup"):
+        got = stack.client().post(path, headers=owner)
+        assert got.status_code == 409
+        assert got.json()["code"] == "key_from_environment"
+    assert config.KEY_FILE.read_bytes() == before
+
+
+def test_rotation_refuses_while_another_finhive_holds_a_slot(stack, owner, monkeypatch):
+    from loan_manager.infrastructure import single_instance
+
+    class Slot:
+        def others_alive(self):
+            return True
+
+    monkeypatch.setattr(single_instance, "process_slot", lambda: Slot())
+    got = stack.client().post("/api/account/key/rotate", headers=owner)
+    assert got.status_code == 409
+    assert got.json()["code"] == "another_finhive_open"
+
+
+def test_the_key_backup_is_answered_once_and_opens_with_its_passphrase(stack, owner, caplog):
+    caplog.set_level(logging.DEBUG)
+    got = stack.client().post("/api/account/key/backup", headers=owner)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert set(body) == {"filename", "passphrase", "file_text"}
+    assert body["filename"] == f"finhive-key-backup-{date.today().isoformat()}.json"
+    assert len(body["passphrase"].split(passphrase.SEPARATOR)) == passphrase.BACKUP_WORDS
+    values = key_backup.open_backup(body["file_text"], body["passphrase"])
+    assert values == key_provider.read_key_file_vars(config.KEY_FILE)
+    assert got.headers["cache-control"] == "no-store"
+    assert _status(stack, owner)["backup_exported_on"] == date.today().isoformat()
+    logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
+    assert "key backup exported by user 1" in logged
+    assert body["passphrase"] not in logged
+    for value in values.values():
+        if len(value) > 4:
+            assert value not in logged

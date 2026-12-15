@@ -1,0 +1,229 @@
+"""The encrypted backup of the master key file (lane W-ACCT; Q142, Q143).
+
+The owner downloads one small JSON file from Account settings and keeps it away from this
+computer. It holds the key file's variables (every master version and the current one)
+encrypted with AES-256-GCM. The 256-bit key comes from argon2id (64 MiB, 3 passes, 4 lanes)
+over a passphrase of 6 words from the EFF long list (about 77 bits), which the app shows once
+and never stores. The header (format, cipher, KDF settings with the salt, and the nonce) is the
+GCM associated data: a changed header does not open.
+
+Restoring is a command, run while FinHive is closed, on a computer that has lost its key file:
+
+    python -m loan_manager.infrastructure.security.key_backup restore <backup file>
+
+It asks for the passphrase, refuses while a FinHive is open (Q160 slots), refuses to replace a
+key file that is still there, and writes the key only after proving it reads the ledger.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from base64 import b64decode, b64encode
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from finhive.db.keys import KeyRing
+from loan_manager.infrastructure.security.key_provider import (
+    KeyConfigurationError,
+    check_key_reads,
+    load_keys,
+    replace_key_file,
+)
+
+FORMAT = "finhive-key-backup"
+FORMAT_VERSION = 1
+CIPHER = "AES-256-GCM"
+KDF = {"time_cost": 3, "memory_kib": 65536, "parallelism": 4}
+_SALT_BYTES = 16
+_NONCE_BYTES = 12
+
+
+class KeyBackupError(Exception):
+    """A backup that could not be used. Messages are fixed sentences: no key, no path."""
+
+
+class WrongPassphraseError(KeyBackupError):
+    def __init__(self) -> None:
+        super().__init__("that passphrase does not open this key backup")
+
+
+class NotAKeyBackupError(KeyBackupError):
+    def __init__(self) -> None:
+        super().__init__("that file is not a FinHive key backup")
+
+
+class KeyFileExistsError(KeyBackupError):
+    def __init__(self) -> None:
+        super().__init__("a key file is already in place")
+
+
+def normalise(words: str) -> str:
+    """The passphrase as generated: lower case, words joined by "." (typed spaces count too)."""
+    return ".".join(w for w in re.split(r"[\s.]+", words.strip().lower()) if w)
+
+
+def backup_filename(today: date) -> str:
+    return f"finhive-key-backup-{today.isoformat()}.json"
+
+
+def _derive(words: str, salt: bytes, kdf: Mapping[str, Any]) -> bytes:
+    return hash_secret_raw(
+        secret=normalise(words).encode("utf-8"),
+        salt=salt,
+        time_cost=int(kdf["time_cost"]),
+        memory_cost=int(kdf["memory_kib"]),
+        parallelism=int(kdf["parallelism"]),
+        hash_len=32,
+        type=Type.ID,
+    )
+
+
+def _aad(header: Mapping[str, Any]) -> bytes:
+    return json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def export_backup(
+    values: Mapping[str, str], words: str, kdf: Mapping[str, int] | None = None
+) -> str:
+    """The backup file's text for the key file variables `values`."""
+    settings = dict(KDF if kdf is None else kdf)
+    salt, nonce = os.urandom(_SALT_BYTES), os.urandom(_NONCE_BYTES)
+    header = {
+        "format": FORMAT,
+        "version": FORMAT_VERSION,
+        "cipher": CIPHER,
+        "kdf": {"name": "argon2id", **settings, "salt": b64encode(salt).decode("ascii")},
+        "nonce": b64encode(nonce).decode("ascii"),
+    }
+    plaintext = "".join(f"{k}={v}\n" for k, v in values.items()).encode("utf-8")
+    sealed = AESGCM(_derive(words, salt, settings)).encrypt(nonce, plaintext, _aad(header))
+    return json.dumps({**header, "ciphertext": b64encode(sealed).decode("ascii")}, indent=2)
+
+
+def open_backup(text: str, words: str) -> dict[str, str]:
+    """The key file variables in a backup. Raises `NotAKeyBackupError` or
+    `WrongPassphraseError` (a wrong passphrase and a changed header look the same)."""
+    try:
+        doc = json.loads(text)
+        if not isinstance(doc, dict) or doc.get("format") != FORMAT:
+            raise NotAKeyBackupError
+        header = {k: doc[k] for k in ("format", "version", "cipher", "kdf", "nonce")}
+        kdf = header["kdf"]
+        if doc["version"] != FORMAT_VERSION or doc["cipher"] != CIPHER:
+            raise NotAKeyBackupError
+        if not isinstance(kdf, dict) or kdf.get("name") != "argon2id":
+            raise NotAKeyBackupError
+        salt, nonce = b64decode(kdf["salt"]), b64decode(header["nonce"])
+        sealed = b64decode(doc["ciphertext"])
+    except NotAKeyBackupError:
+        raise
+    except (ValueError, KeyError, TypeError):
+        raise NotAKeyBackupError from None
+    try:
+        key = _derive(words, salt, kdf)
+        plaintext = AESGCM(key).decrypt(nonce, sealed, _aad(header)).decode("utf-8")
+    except (InvalidTag, ValueError, KeyError, TypeError):
+        raise WrongPassphraseError from None
+    except Exception:  # noqa: BLE001 - argon2 refusing an altered setting: the header changed
+        raise WrongPassphraseError from None
+    values = {}
+    for line in plaintext.splitlines():
+        name, _, value = line.partition("=")
+        values[name] = value
+    return values
+
+
+def restore(
+    text: str, words: str, *, key_file: Path, db_paths: Iterable[Path | str]
+) -> KeyRing:
+    """Write the key file from a backup. Refuses a key file that is still there
+    (`KeyFileExistsError`) and a key that cannot read a database in `db_paths`
+    (`KeyConfigurationError`); nothing is written then."""
+    values = open_backup(text, words)
+    key_file = Path(key_file)
+    if key_file.exists():
+        raise KeyFileExistsError
+    ring = check_key_reads(load_keys(values), db_paths, "the key backup")
+    replace_key_file(key_file, values)
+    return ring
+
+
+# ---- the restore command ----------------------------------------------------------------------
+
+USAGE = "usage: python -m loan_manager.infrastructure.security.key_backup restore <backup file>"
+ALREADY_OPEN = (
+    "FinHive is already open.\n"
+    "Close FinHive (and FinHive Web), then run the restore again."
+)
+
+
+def _ask_passphrase() -> str:
+    import getpass
+
+    return getpass.getpass("Passphrase (the 6 words shown when the backup was made): ")
+
+
+def main(
+    argv: Sequence[str],
+    *,
+    data_dir: Path | None = None,
+    key_file: Path | None = None,
+    db_paths: Iterable[Path | str] | None = None,
+) -> int:
+    from loan_manager import config
+    from loan_manager.infrastructure import single_instance
+
+    if len(argv) != 2 or argv[0] != "restore":
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        slot = single_instance.claim(config.DATA_DIR if data_dir is None else data_dir)
+    except single_instance.AlreadyOpenError:
+        print(ALREADY_OPEN, file=sys.stderr)
+        return 1
+    try:
+        try:
+            text = Path(argv[1]).read_text(encoding="utf-8")
+        except OSError:
+            print("The backup file could not be read.", file=sys.stderr)
+            return 1
+        try:
+            restore(
+                text,
+                _ask_passphrase(),
+                key_file=Path(config.KEY_FILE if key_file is None else key_file),
+                db_paths=[config.DB_PATH] if db_paths is None else db_paths,
+            )
+        except KeyFileExistsError:
+            print(
+                "A key file is already in place, so nothing was written. Restore only "
+                "replaces a lost key: move the current one aside first if you mean to.",
+                file=sys.stderr,
+            )
+            return 1
+        except KeyBackupError as exc:
+            print(f"Nothing was restored: {exc}.", file=sys.stderr)
+            return 1
+        except KeyConfigurationError:
+            print(
+                "Nothing was restored: the key in this backup does not read this ledger.",
+                file=sys.stderr,
+            )
+            return 1
+        print("The key was restored. Start FinHive as usual.")
+        return 0
+    finally:
+        slot.release()
+
+
+if __name__ == "__main__":  # pragma: no cover - the command line
+    sys.exit(main(sys.argv[1:]))

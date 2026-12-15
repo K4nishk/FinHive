@@ -103,6 +103,9 @@ def _prepare(app: FastAPI, container: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
 
+    # Step 3d2 (lane W-ACCT, Q147): the key rotation check, as main.py. Never raises.
+    container.rotate_key_at_start()
+
     # Step 3e: never raises (a metrics fault must not stop the app).
     container.start_metrics()
     app.state.metrics = container.metrics_store()

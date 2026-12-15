@@ -12,6 +12,17 @@
   the viewer's password (Q153), answered ONCE. The owner's own password changes under "Your
   password"; a user of another organisation is 404.
 
+The encryption key (owner only; Q139 to Q149):
+
+- `GET  /api/account/key`: where the key lives (key file, or `.env`), its version, the last and
+  next rotation dates and the banner (14 days before the due date, overdue, or "set in .env").
+- `POST /api/account/key/rotate`: "Rotate now" (`key_rotation.rotate`): a backup first, then
+  every encrypted value moves to a new key; the web sign-in key rotates with it, so every web
+  session ends (the owner signs in again). A key from the environment is 409; another FinHive
+  process open is 409; a failed backup is 503 and nothing changed.
+- `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
+  text and the passphrase are answered ONCE (the web saves the file and shows the words).
+
 A generated password is in one response body only (no-store, like every API answer). It is never
 logged, put in a URL, an error body or a metric (rule 9). Audit lines name the user NUMBER only
 (Q150), written by the provider. Local sign-in only: another provider is 409 (Supabase-mode
@@ -21,7 +32,7 @@ changes are out of scope).
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
@@ -29,7 +40,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from loan_manager.api.deps import ContainerDep, OwnerDep, PrincipalDep
-from loan_manager.api.errors import problem_response
+from loan_manager.api.errors import ledger_busy_problem, problem_response
 from loan_manager.api.models.common import Problem
 from loan_manager.api.routers.auth import (
     _VERIFY_SLOTS,
@@ -256,6 +267,113 @@ def reset_password(
     new = passphrase.generate_password(body.kind)
     provider.reset_password(user_id, new)
     return GeneratedPasswordResponse(password=new, expires_at=None)
+
+
+# ---- the encryption key (owner) ---------------------------------------------------------------
+
+
+class KeyStatusResponse(BaseModel):
+    source: Literal["file", "environment"] = Field(
+        description="The key file the app made, or variables set in .env (never rotated here)"
+    )
+    version: int = Field(ge=1, description="The version new data is encrypted with")
+    rotated_on: date | None = Field(description="The last rotation; null when none yet")
+    due_on: date | None = Field(description="The next automatic rotation; null for .env")
+    banner: Literal["due_soon", "overdue", "environment"] | None = Field(
+        description="due_soon from 14 days before due_on; overdue on and after it"
+    )
+    backup_exported_on: date | None = Field(description="The last key backup download")
+
+
+class KeyRotatedResponse(BaseModel):
+    version: int = Field(ge=2)
+    rotated_on: date
+
+
+class KeyBackupResponse(BaseModel):
+    """Answered once: the web saves `file_text` as `filename` and shows `passphrase`."""
+
+    filename: str
+    passphrase: str = Field(description="6 words; not stored anywhere, shown once")
+    file_text: str = Field(description="The encrypted backup file (JSON text)")
+
+
+_KEY_REFUSALS = {
+    "key_from_environment": (409, "Your key is set in .env: change it there"),
+    "another_finhive_open": (409, "Close the desktop app first"),
+    "backup_failed": (503, "The ledger could not be backed up, so the key was not rotated"),
+}
+_ENV_ONLY = {409: {"model": Problem, "description": "The key is set in .env"}}
+
+
+def _key_refused(code: str) -> JSONResponse:
+    status, detail = _KEY_REFUSALS[code]
+    return problem_response(status, code, detail)
+
+
+@router.get(
+    "/key", response_model=KeyStatusResponse, responses=_AUTH, summary="The encryption key (owner)"
+)
+def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
+    s = container.key_status()
+    return KeyStatusResponse(
+        source=s.source,
+        version=s.version,
+        rotated_on=s.rotated_on,
+        due_on=s.due_on,
+        banner=s.banner,
+        backup_exported_on=s.backup_exported_on,
+    )
+
+
+@router.post(
+    "/key/rotate",
+    response_model=KeyRotatedResponse,
+    responses={
+        **_AUTH,
+        409: {
+            "model": Problem,
+            "description": "The key is set in .env, or another FinHive process is open",
+        },
+        503: {"model": Problem, "description": "The backup failed or the ledger is busy"},
+    },
+    summary="Rotate the encryption key now (owner)",
+)
+def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedResponse | JSONResponse:
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        version = container.rotate_key()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    except LedgerUpgradeBusyError:
+        return ledger_busy_problem()
+    except Exception as exc:  # noqa: BLE001 - a fixed answer; the type only goes to the log
+        logger.error("key_rotation_failed (%s)", type(exc).__name__)
+        return problem_response(500, "rotation_failed", "The key was not rotated")
+    return KeyRotatedResponse(version=version, rotated_on=container.clock.today())
+
+
+@router.post(
+    "/key/backup",
+    response_model=KeyBackupResponse,
+    responses={**_AUTH, **_ENV_ONLY},
+    summary="Download an encrypted backup of the key (owner)",
+)
+def export_key_backup(
+    principal: OwnerDep, container: ContainerDep
+) -> KeyBackupResponse | JSONResponse:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        filename, words, text = container.export_key_backup()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    provider = _local(container)
+    number = (provider.user_number(principal.user_id) if provider else None) or 0
+    logger.warning("key backup exported by user %d", number)
+    return KeyBackupResponse(filename=filename, passphrase=words, file_text=text)
 
 
 __all__ = ["router"]

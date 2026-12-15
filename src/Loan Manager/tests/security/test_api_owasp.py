@@ -752,8 +752,10 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "DELETE /api/reports/{report_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
-        # Lane W-ACCT: my password change (current password + kind, 4 KiB cap), "I saved it",
-        # and the owner's reset (a kind).
+        # Lane W-ACCT: the owner's key backup and "Rotate now" (no body), my password change
+        # (current password + kind, 4 KiB cap), "I saved it", and the owner's reset (a kind).
+        "POST /api/account/key/backup",
+        "POST /api/account/key/rotate",
         "POST /api/account/password",
         "POST /api/account/password/saved",
         "POST /api/account/team/{user_id}/password",

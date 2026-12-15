@@ -227,6 +227,34 @@ class LocalIdentityProvider:
             del account["pending"]  # Q152: unconfirmed for 24 hours, the old password stays
             _write_private(self.accounts_file, json.dumps(accounts, indent=2))
 
+    def rotate_signing_key(self) -> None:
+        """Lane W-ACCT (Q141): a new sign-in key, used at once; every web session ends.
+
+        The new key goes to a restricted temporary file that replaces `signing.key` in one step
+        (`os.replace`), so a crash leaves the old key or the new one. Tokens signed with the old
+        key stop verifying, and every refresh token is deleted."""
+        with self._lock:
+            self._ensure_dir()
+            fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
+            try:
+                key = secrets.token_hex(32)
+                with os.fdopen(fd, "w") as handle:
+                    handle.write(key)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                windows_acl.restrict_to_current_user(Path(tmp), directory=False)
+                os.replace(tmp, self._key_file)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            self._key = bytes.fromhex(key)
+        session = self._sessions()
+        try:
+            session.execute(delete(RefreshTokenModel))
+            session.commit()
+        finally:
+            session.close()
+        logger.warning("sign-in key rotated: every web session ended")
+
     def _end_sessions(self, user_id: str) -> None:
         session = self._sessions()
         try:

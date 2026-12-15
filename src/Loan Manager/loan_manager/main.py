@@ -473,6 +473,11 @@ What to do:
         )
         sys.exit(1)
 
+    # Step 3d2 (lane W-ACCT, Q147): finish a key rotation that was cut off, and rotate the
+    # master key when 90 days have passed (after a backup). Never raises and shows nothing: a
+    # rotation that cannot run is logged and the web Account page shows the banner.
+    container.rotate_key_at_start()
+
     # Step 3e: fold raw metrics older than 90 days, start timing use cases.
     # Never raises: a metrics fault must not stop the app.
     container.start_metrics()

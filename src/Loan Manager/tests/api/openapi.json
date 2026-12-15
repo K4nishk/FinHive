@@ -920,6 +920,243 @@
         }
       }
     },
+    "/api/account/key": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The encryption key (owner)",
+        "operationId": "read_key_api_account_key_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/rotate": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Rotate the encryption key now (owner)",
+        "operationId": "rotate_key_api_account_key_rotate_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyRotatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is set in .env, or another FinHive process is open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The backup failed or the ledger is busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/backup": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Download an encrypted backup of the key (owner)",
+        "operationId": "export_key_backup_api_account_key_backup_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyBackupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is set in .env",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans": {
       "get": {
         "tags": [
@@ -5871,6 +6108,137 @@
         ],
         "title": "ImportPreview",
         "description": "What the file would do. Nothing has been written."
+      },
+      "KeyBackupResponse": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "passphrase": {
+            "type": "string",
+            "title": "Passphrase",
+            "description": "6 words; not stored anywhere, shown once"
+          },
+          "file_text": {
+            "type": "string",
+            "title": "File Text",
+            "description": "The encrypted backup file (JSON text)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "passphrase",
+          "file_text"
+        ],
+        "title": "KeyBackupResponse",
+        "description": "Answered once: the web saves `file_text` as `filename` and shows `passphrase`."
+      },
+      "KeyRotatedResponse": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 2.0,
+            "title": "Version"
+          },
+          "rotated_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Rotated On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "rotated_on"
+        ],
+        "title": "KeyRotatedResponse"
+      },
+      "KeyStatusResponse": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "file",
+              "environment"
+            ],
+            "title": "Source",
+            "description": "The key file the app made, or variables set in .env (never rotated here)"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "The version new data is encrypted with"
+          },
+          "rotated_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotated On",
+            "description": "The last rotation; null when none yet"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On",
+            "description": "The next automatic rotation; null for .env"
+          },
+          "banner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "due_soon",
+                  "overdue",
+                  "environment"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banner",
+            "description": "due_soon from 14 days before due_on; overdue on and after it"
+          },
+          "backup_exported_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Exported On",
+            "description": "The last key backup download"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "version",
+          "rotated_on",
+          "due_on",
+          "banner",
+          "backup_exported_on"
+        ],
+        "title": "KeyStatusResponse"
       },
       "LoanCreateRequest": {
         "properties": {

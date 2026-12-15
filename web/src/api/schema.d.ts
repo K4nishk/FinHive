@@ -201,6 +201,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The encryption key (owner) */
+        get: operations["read_key_api_account_key_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate the encryption key now (owner) */
+        post: operations["rotate_key_api_account_key_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download an encrypted backup of the key (owner) */
+        post: operations["export_key_backup_api_account_key_backup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/loans": {
         parameters: {
             query?: never;
@@ -1288,6 +1339,68 @@ export interface components {
              * @description How many columns were not recognised
              */
             ignored_columns: number;
+        };
+        /**
+         * KeyBackupResponse
+         * @description Answered once: the web saves `file_text` as `filename` and shows `passphrase`.
+         */
+        KeyBackupResponse: {
+            /** Filename */
+            filename: string;
+            /**
+             * Passphrase
+             * @description 6 words; not stored anywhere, shown once
+             */
+            passphrase: string;
+            /**
+             * File Text
+             * @description The encrypted backup file (JSON text)
+             */
+            file_text: string;
+        };
+        /** KeyRotatedResponse */
+        KeyRotatedResponse: {
+            /** Version */
+            version: number;
+            /**
+             * Rotated On
+             * Format: date
+             */
+            rotated_on: string;
+        };
+        /** KeyStatusResponse */
+        KeyStatusResponse: {
+            /**
+             * Source
+             * @description The key file the app made, or variables set in .env (never rotated here)
+             * @enum {string}
+             */
+            source: "file" | "environment";
+            /**
+             * Version
+             * @description The version new data is encrypted with
+             */
+            version: number;
+            /**
+             * Rotated On
+             * @description The last rotation; null when none yet
+             */
+            rotated_on: string | null;
+            /**
+             * Due On
+             * @description The next automatic rotation; null for .env
+             */
+            due_on: string | null;
+            /**
+             * Banner
+             * @description due_soon from 14 days before due_on; overdue on and after it
+             */
+            banner: ("due_soon" | "overdue" | "environment") | null;
+            /**
+             * Backup Exported On
+             * @description The last key backup download
+             */
+            backup_exported_on: string | null;
         };
         /**
          * LoanCreateRequest
@@ -2561,6 +2674,180 @@ export interface operations {
                 };
             };
             /** @description That member's password is not reset here (`not_resettable`), or another sign-in provider is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_key_api_account_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStatusResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotate_key_api_account_key_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRotatedResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key is set in .env, or another FinHive process is open */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The backup failed or the ledger is busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_key_backup_api_account_key_backup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyBackupResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key is set in .env */
             409: {
                 headers: {
                     [name: string]: unknown;
