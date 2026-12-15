@@ -13,8 +13,9 @@ class RecoveryService:
         )
 
     def clear(self) -> None:
-        if RECOVERY_FILE.exists():
-            RECOVERY_FILE.unlink()
+        # No exists() first: two processes share this one marker, and the other's clear can land
+        # between the check and the unlink (review N2). A file that is already gone is fine.
+        RECOVERY_FILE.unlink(missing_ok=True)
 
     def exists(self) -> bool:
         return RECOVERY_FILE.exists()
