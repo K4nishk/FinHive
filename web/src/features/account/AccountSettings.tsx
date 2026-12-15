@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import {
   changeMyPassword,
+  confirmKeyBackupSaved,
   confirmPasswordSaved,
   exportKeyBackup,
   getAccount,
@@ -353,6 +354,16 @@ function EncryptionKey() {
     }
   }
 
+  async function wroteDown() {
+    setWords(null); // the words leave the page whatever the answer
+    try {
+      await confirmKeyBackupSaved(); // only this clears the fresh-backup banner (Q183)
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    void client.invalidateQueries({ queryKey: accountKeys.key });
+  }
+
   const s = status.data;
   const fromEnv = s?.source === "environment";
   const banner = keyBanner(s);
@@ -417,7 +428,7 @@ function EncryptionKey() {
             words
           </label>
           <div className="flex justify-end">
-            <Button disabled={!written} onClick={() => setWords(null)}>
+            <Button disabled={!written} onClick={() => void wroteDown()}>
               Done
             </Button>
           </div>

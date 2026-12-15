@@ -127,11 +127,19 @@ def _day(value: Any) -> date | None:
 
 
 def record_backup_export(key_file: Path, today: date) -> None:
-    """Note the day the owner last exported a key backup (shown on the Account page). It also
-    clears the "download a fresh key backup" banner a rotation raised (Q149)."""
+    """Note the day the owner last exported a key backup (shown on the Account page). It does
+    NOT clear the "download a fresh key backup" banner: the owner may never have seen the words
+    (Q183, review N4). `record_backup_saved` does."""
     path = _state_path(key_file)
     state = _load_state(path) or {}
     state["backup_exported_on"] = today.isoformat()
+    _save_state(path, state)
+
+
+def record_backup_saved(key_file: Path) -> None:
+    """The owner pressed "I wrote down the 6 words": the banner a rotation raised goes (Q149)."""
+    path = _state_path(key_file)
+    state = _load_state(path) or {}
     state["backup_due"] = False
     _save_state(path, state)
 

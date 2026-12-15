@@ -42,6 +42,10 @@ def owner(stack):
     return _auth(_token(stack, OWNER))
 
 
+def _export(stack, headers):
+    return stack.client().post("/api/account/key/backup", headers=headers)
+
+
 def _status(stack, headers):
     got = stack.client().get("/api/account/key", headers=headers)
     assert got.status_code == 200, got.text
@@ -61,12 +65,17 @@ def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
     }
 
 
-def test_after_rotate_now_the_owner_is_asked_for_a_fresh_key_backup(stack, owner):
-    """Q149: the banner flag is up after a rotation and down after the next key backup."""
+def test_after_rotate_now_only_the_saved_confirmation_clears_the_fresh_backup_ask(stack, owner):
+    """Q149, Q183 (review N4): the banner flag is up after a rotation. The download alone leaves
+    it up (the owner may never have seen the words); "I wrote down the 6 words" clears it."""
     assert stack.client().post("/api/account/key/rotate", headers=owner).status_code == 200
     again = _auth(_token(stack, OWNER))  # the rotation ended every web session
     assert _status(stack, again)["backup_due"] is True
-    assert stack.client().post("/api/account/key/backup", headers=again).status_code == 200
+    assert _export(stack, again).status_code == 200
+    assert _status(stack, again)["backup_due"] is True
+    saved = stack.client().post("/api/account/key/backup/saved", headers=again)
+    assert saved.status_code == 204
+    assert saved.content == b""
     assert _status(stack, again)["backup_due"] is False
 
 
@@ -74,7 +83,7 @@ def test_after_rotate_now_the_owner_is_asked_for_a_fresh_key_backup(stack, owner
 @pytest.mark.parametrize(
     ("method", "path"),
     [("GET", "/api/account/key"), ("POST", "/api/account/key/rotate"),
-     ("POST", "/api/account/key/backup")],
+     ("POST", "/api/account/key/backup"), ("POST", "/api/account/key/backup/saved")],
 )
 def test_only_the_owner_sees_or_changes_the_key(stack, owner, email, method, path):
     before = config.KEY_FILE.read_bytes()

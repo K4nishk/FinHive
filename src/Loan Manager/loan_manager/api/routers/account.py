@@ -23,6 +23,9 @@ The encryption key (owner only; Q139 to Q149):
   re-encryption that fails after the key file moved is 503 `reencrypt_pending` (restart).
 - `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
   text and the passphrase are answered ONCE (the web saves the file and shows the words).
+- `POST /api/account/key/backup/saved`: the owner wrote down the words ("I wrote down the 6
+  words"). Only this clears `backup_due` (Q183, review N4): a download alone may have left the
+  owner with a file they cannot open.
 
 A generated password is in one response body only (no-store, like every API answer). It is never
 logged, put in a URL, an error body or a metric (rule 9). Audit lines name the user NUMBER only
@@ -388,6 +391,22 @@ def export_key_backup(
     number = (provider.user_number(principal.user_id) if provider else None) or 0
     logger.warning("key backup exported by user %d", number)
     return KeyBackupResponse(filename=filename, passphrase=words, file_text=text)
+
+
+@router.post(
+    "/key/backup/saved",
+    status_code=204,
+    responses={**_AUTH, **_ENV_ONLY},
+    summary="I wrote down the key backup's passphrase (owner)",
+)
+def confirm_key_backup_saved(principal: OwnerDep, container: ContainerDep) -> Response:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        container.confirm_key_backup_saved()
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    return Response(status_code=204)
 
 
 __all__ = ["router"]

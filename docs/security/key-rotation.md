@@ -48,8 +48,10 @@ to this page.
 - From 14 days before the due date: the rotation is due soon.
 - On and after the due date: the rotation is overdue (in red). For example, the automatic
   rotation could not make its backup.
-- After each rotation, until you download a new key backup: download a new key backup. Your
-  old key backup does not hold the new key.
+- After each rotation, until you download a new key backup and select **I wrote down the 6
+  words**, then **Done**: download a new key backup. Your old key backup does not hold the new
+  key. A download alone does not remove this banner, because a file without its 6 words does
+  not open.
 
 ## A key set in .env
 
@@ -84,6 +86,8 @@ Account settings, Encryption key, **Download key backup**:
 1. FinHive makes a new 6-word passphrase and shows it once.
 2. The browser saves `finhive-key-backup-<date>.json`.
 3. Write the 6 words down. Keep them apart from the file.
+4. Select **I wrote down the 6 words**, then **Done**. If you close the box another way,
+   FinHive still asks for a new key backup.
 
 The file holds the key file encrypted with AES-256-GCM. The key for that comes from argon2id
 (64 MiB, 3 passes, 4 lanes) over the passphrase. The header is bound to the ciphertext, so a

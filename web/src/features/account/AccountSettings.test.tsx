@@ -74,6 +74,7 @@ beforeEach(() => {
     "POST /api/account/key/rotate": () => json({ version: 2, rotated_on: "2026-12-15" }),
     "POST /api/account/key/backup": () =>
       json({ filename: "finhive-key-backup-2026-12-15.json", passphrase: WORDS, file_text: '{"format":"x"}' }),
+    "POST /api/account/key/backup/saved": () => json(null, 204),
   };
   setTransportForTests(async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -331,9 +332,25 @@ describe("encryption key (owner)", () => {
     expect(screen.getByLabelText("Passphrase").textContent).toBe(MASK);
     const done = screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
     expect(done.disabled).toBe(true);
+    expect(posted("/api/account/key/backup/saved")).toHaveLength(0); // downloaded is not saved
     fireEvent.click(screen.getByLabelText("I wrote down the 6 words"));
     fireEvent.click(done);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posted("/api/account/key/backup/saved")).toHaveLength(1); // Q183: only Done says so
+    expect(document.body.textContent).not.toContain(WORDS);
+    clicks.mockRestore();
+  });
+
+  it("closing the passphrase dialog without Done does not count the backup as saved (review N4)", async () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: () => "blob:backup", revokeObjectURL: () => undefined });
+    const clicks = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    show("owner");
+    await screen.findByText("Never");
+    fireEvent.click(screen.getByRole("button", { name: "Download key backup" }));
+    const dialog = await screen.findByRole("dialog", { name: "Key backup passphrase" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posted("/api/account/key/backup/saved")).toHaveLength(0);
     expect(document.body.textContent).not.toContain(WORDS);
     clicks.mockRestore();
   });

@@ -514,16 +514,20 @@ def test_recording_a_backup_export_shows_in_the_status(ledger):
     assert status.backup_exported_on == TODAY
 
 
-def test_a_rotation_asks_for_a_fresh_key_backup_until_one_is_downloaded(ledger):
-    """Q149: after each rotation a banner asks for a fresh key backup (the old one lacks the new
-    key); a download clears it, and the next rotation asks again."""
-    key_rotation.record_backup_export(ledger.key_file, TODAY)
+def test_a_rotation_asks_for_a_fresh_key_backup_until_one_is_saved(ledger):
+    """Q149, Q183 (review N4): after each rotation a banner asks for a fresh key backup (the old
+    one lacks the new key). A download alone does not clear it: only the owner's "I wrote down
+    the 6 words" does. The next rotation asks again."""
+    key_rotation.record_backup_saved(ledger.key_file)
     before = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
     assert before.backup_due is False
     ledger.rotate()
     after = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
     assert after.backup_due is True
     key_rotation.record_backup_export(ledger.key_file, TODAY)
+    downloaded = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
+    assert downloaded.backup_due is True  # the owner may not have the words yet
+    key_rotation.record_backup_saved(ledger.key_file)
     saved = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
     assert saved.backup_due is False
     ledger.rotate(today=TODAY + timedelta(days=1))

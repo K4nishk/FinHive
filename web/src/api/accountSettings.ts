@@ -58,3 +58,8 @@ export function rotateKey(): Promise<KeyRotated> {
 export function exportKeyBackup(): Promise<KeyBackup> {
   return requestJson<KeyBackup>("/api/account/key/backup", { method: "POST" });
 }
+
+/** Owner only, 204: "I wrote down the 6 words". Only this clears `backup_due` (Q183). */
+export async function confirmKeyBackupSaved(): Promise<void> {
+  await request("/api/account/key/backup/saved", { method: "POST" });
+}

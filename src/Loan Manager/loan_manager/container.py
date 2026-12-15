@@ -424,6 +424,20 @@ class Container:
         key_rotation.record_backup_export(config.KEY_FILE, today)
         return key_backup.backup_filename(today), words, text
 
+    def confirm_key_backup_saved(self) -> None:
+        """The owner wrote down the passphrase of the backup they downloaded: only this clears
+        the "download a new key backup" banner (Q183, review N4). Refuses a key from the
+        environment with `RotationRefused("key_from_environment")`."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_rotation
+        from loan_manager.infrastructure.security.key_provider import key_source
+
+        if key_source(os.environ) == "environment":
+            raise key_rotation.RotationRefused("key_from_environment")
+        key_rotation.record_backup_saved(config.KEY_FILE)
+
     def shutdown(self) -> None:
         """Stop the background work, then release the ledger. Call once when the app or the
         API ends, and in every test that built a Container.
