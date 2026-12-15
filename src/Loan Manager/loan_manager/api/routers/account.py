@@ -10,7 +10,8 @@
 - `GET  /api/account/team` (owner): the members of the owner's organisation.
 - `POST /api/account/team/{user_id}/password` (owner): an immediate reset of the bookkeeper's or
   the viewer's password (Q153), answered ONCE. The owner's own password changes under "Your
-  password"; a user of another organisation is 404.
+  password"; a user of another organisation is 404. The owner's current password comes first
+  (Q182, step-up): a browser left signed in must not hand over a team account.
 
 The encryption key (owner only; Q139 to Q149):
 
@@ -22,7 +23,12 @@ The encryption key (owner only; Q139 to Q149):
   process open (or none seen, review N1) is 409; a failed backup is 503 and nothing changed; a
   re-encryption that fails after the key file moved is 503 `reencrypt_pending` (restart).
 - `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
-  text and the passphrase are answered ONCE (the web saves the file and shows the words).
+  text and the passphrase are answered ONCE (the web saves the file and shows the words). The
+  owner's current password comes first (Q182): file plus passphrase is the master key in clear.
+
+Step-up (Q182): a wrong owner password is 400 `wrong_password`, counts against the same
+per-account throttle as a failed sign-in and `/password` (429 once locked out), and writes an
+audit line with the user number only ("key backup refused for user 1: wrong password").
 - `POST /api/account/key/backup/saved`: the owner wrote down the words ("I wrote down the 6
   words"). Only this clears `backup_due` (Q183, review N4): a download alone may have left the
   owner with a file they cannot open.
@@ -82,7 +88,18 @@ class PasswordChangeRequest(BaseModel):
 class PasswordResetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The OWNER's own password"
+    )
     kind: Kind = "words"
+
+
+class KeyBackupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The owner's own password"
+    )
 
 
 class GeneratedPasswordResponse(BaseModel):
@@ -122,6 +139,46 @@ def _unsupported() -> JSONResponse:
     return problem_response(
         409, "unsupported_provider", "Passwords are changed in your sign-in provider"
     )
+
+
+_WRONG_PASSWORD = {
+    "model": Problem,
+    "description": "The current password is wrong (`wrong_password`)",
+}
+_THROTTLED = {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"}
+
+
+def _step_up(
+    request: Request,
+    principal,
+    provider: LocalIdentityProvider,
+    password: str,
+    refused_line: str,
+) -> JSONResponse | None:
+    """Q182: check the signed-in owner's own password before a route that hands over a secret.
+    None when it is right; otherwise the answer to send: 400 `wrong_password` (counted against
+    the sign-in throttle, like `/password`) or 429. `refused_line` takes the user NUMBER only."""
+    if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check
+        return _too_many(BUSY_RETRY_AFTER_S)
+    try:
+        throttle = sign_in_throttle(request)
+        client = request.client.host if request.client else ""
+        wait, stamp = throttle.begin(client, principal.email)
+        if stamp is None:
+            logger.warning("step_up_locked_out")
+            return _too_many(wait or BUSY_RETRY_AFTER_S)
+        try:
+            right = provider.check_password(principal.user_id, password)
+        except BaseException:
+            throttle.abandon(client, principal.email, stamp)
+            raise
+        if not right:  # counted by `begin`, like a failed sign-in
+            logger.warning(refused_line, provider.user_number(principal.user_id) or 0)
+            return problem_response(400, "wrong_password", "Your current password is not right")
+        throttle.succeed(client, principal.email, stamp)
+    finally:
+        _VERIFY_SLOTS.release()
+    return None
 
 
 def _when(stamp: int | None) -> datetime | None:
@@ -240,18 +297,21 @@ def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JS
     response_model=GeneratedPasswordResponse,
     responses={
         **_AUTH,
+        400: _WRONG_PASSWORD,
         404: {"model": Problem, "description": "No such member of your organisation"},
         409: {
             "model": Problem,
             "description": "That member's password is not reset here (`not_resettable`), or "
             "another sign-in provider is used",
         },
+        429: _THROTTLED,
     },
     summary="Reset a team member's password (owner)",
 )
 def reset_password(
     user_id: str,
     body: PasswordResetRequest,
+    request: Request,
     principal: OwnerDep,
     container: ContainerDep,
 ) -> GeneratedPasswordResponse | JSONResponse:
@@ -263,11 +323,20 @@ def reset_password(
         None,
     )
     if member is None or provider.user_number(user_id) is None:
-        return problem_response(404, "not_found", "No such member")
+        return problem_response(404, "not_found", "No such member")  # another org's id (API1)
     if member.role not in RESETTABLE:
         return problem_response(
             409, "not_resettable", "Change the owner's password under Your password"
         )
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        body.current_password,
+        "password reset refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
     new = passphrase.generate_password(body.kind)
     provider.reset_password(user_id, new)
     return GeneratedPasswordResponse(password=new, expires_at=None)
@@ -375,21 +444,31 @@ def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedRespon
 @router.post(
     "/key/backup",
     response_model=KeyBackupResponse,
-    responses={**_AUTH, **_ENV_ONLY},
+    responses={**_AUTH, 400: _WRONG_PASSWORD, **_ENV_ONLY, 429: _THROTTLED},
     summary="Download an encrypted backup of the key (owner)",
 )
 def export_key_backup(
-    principal: OwnerDep, container: ContainerDep
+    body: KeyBackupRequest, request: Request, principal: OwnerDep, container: ContainerDep
 ) -> KeyBackupResponse | JSONResponse:
     from loan_manager.infrastructure.security.key_rotation import RotationRefused
 
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        body.current_password,
+        "key backup refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
     try:
         filename, words, text = container.export_key_backup()
     except RotationRefused as refused:
         return _key_refused(refused.code)
-    provider = _local(container)
-    number = (provider.user_number(principal.user_id) if provider else None) or 0
-    logger.warning("key backup exported by user %d", number)
+    logger.warning("key backup exported by user %d", provider.user_number(principal.user_id) or 0)
     return KeyBackupResponse(filename=filename, passphrase=words, file_text=text)
 
 

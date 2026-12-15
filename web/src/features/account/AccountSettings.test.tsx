@@ -4,7 +4,7 @@
 // change that waits for "I saved it", the owner's reset, "Rotate now" signing out, the key backup
 // download, and (OWASP A05) a hostile email staying text.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setTransportForTests } from "@/api/client";
 import type { KeyStatus, TeamMember } from "@/api/accountSettings";
@@ -233,20 +233,39 @@ describe("your password", () => {
 });
 
 describe("team passwords (owner)", () => {
-  it("offers a reset only where the server allows one, confirms, and shows the new password once", async () => {
+  it("offers a reset only where the server allows one, asks for the owner's password, and shows the new one once", async () => {
     show("owner");
     await screen.findByText("bookkeeper@finhive.local");
     expect(screen.getAllByRole("button", { name: "Reset password" })).toHaveLength(2); // not the owner
     fireEvent.click(screen.getAllByRole("button", { name: "Reset password" })[0]!);
-    const confirm = await screen.findByRole("alertdialog");
-    expect(confirm.textContent).toContain("Reset the password of bookkeeper@finhive.local?");
-    fireEvent.click(screen.getAllByRole("button", { name: "Reset password" }).at(-1)!);
+    const confirm = await screen.findByRole("dialog", { name: "Reset the password of bookkeeper@finhive.local?" });
+    const go = within(confirm).getByRole("button", { name: "Reset password" }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true); // Q182: the owner's own password first
+    fireEvent.change(within(confirm).getByLabelText("Your password"), { target: { value: "owner-pass-123" } });
+    fireEvent.click(go);
     await screen.findByRole("dialog", { name: "New password for bookkeeper@finhive.local" });
-    expect(posted("/api/account/team/u-keeper/password")[0]!.body).toEqual({ kind: "words" });
+    expect(posted("/api/account/team/u-keeper/password")[0]!.body).toEqual({
+      current_password: "owner-pass-123",
+      kind: "words",
+    });
+    expect(document.body.innerHTML).not.toContain("owner-pass-123");
     expect(screen.getByLabelText("New password").textContent).toBe(MASK);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.body.textContent).not.toContain(NEW_PASSWORD);
+  });
+
+  it("a wrong owner password refuses the reset and shows no new password (Q182)", async () => {
+    answers["POST /api/account/team/u-keeper/password"] = () => problem(400, "wrong_password");
+    show("owner");
+    await screen.findByText("bookkeeper@finhive.local");
+    fireEvent.click(screen.getAllByRole("button", { name: "Reset password" })[0]!);
+    const confirm = await screen.findByRole("dialog", { name: /Reset the password of/ });
+    fireEvent.change(within(confirm).getByLabelText("Your password"), { target: { value: "wrong-wrong" } });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Reset password" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The current password is wrong.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(session.signOut).not.toHaveBeenCalled();
   });
 
   it("keeps a hostile email as text (OWASP A05)", async () => {
@@ -302,6 +321,31 @@ describe("encryption key (owner)", () => {
     expect(session.signOut).not.toHaveBeenCalled();
   });
 
+  it("a wrong owner password refuses the key backup: no file, no words (Q182)", async () => {
+    answers["POST /api/account/key/backup"] = () => problem(400, "wrong_password");
+    const clicks = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    show("owner");
+    await screen.findByText("Never");
+    fireEvent.click(screen.getByRole("button", { name: "Download key backup" }));
+    const ask = await screen.findByRole("dialog", { name: "Download a key backup" });
+    fireEvent.change(within(ask).getByLabelText("Your password"), { target: { value: "wrong-wrong" } });
+    fireEvent.click(within(ask).getByRole("button", { name: "Download" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The current password is wrong.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(clicks).not.toHaveBeenCalled();
+    clicks.mockRestore();
+  });
+
+  it("cancelling the password question sends nothing (Q182)", async () => {
+    show("owner");
+    await screen.findByText("Never");
+    fireEvent.click(screen.getByRole("button", { name: "Download key backup" }));
+    const ask = await screen.findByRole("dialog", { name: "Download a key backup" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posted("/api/account/key/backup")).toHaveLength(0);
+  });
+
   it("a key from .env shows its banner and cannot be rotated or exported here", async () => {
     answers["GET /api/account/key"] = () =>
       json({ ...KEY, source: "environment", due_on: null, banner: "environment" });
@@ -325,7 +369,13 @@ describe("encryption key (owner)", () => {
     show("owner");
     await screen.findByText("Never");
     fireEvent.click(screen.getByRole("button", { name: "Download key backup" }));
+    const ask = await screen.findByRole("dialog", { name: "Download a key backup" });
+    expect(posted("/api/account/key/backup")).toHaveLength(0); // Q182: the owner's password first
+    fireEvent.change(within(ask).getByLabelText("Your password"), { target: { value: "owner-pass-123" } });
+    fireEvent.click(within(ask).getByRole("button", { name: "Download" }));
     await screen.findByRole("dialog", { name: "Key backup passphrase" });
+    expect(posted("/api/account/key/backup")[0]!.body).toEqual({ current_password: "owner-pass-123" });
+    expect(document.body.innerHTML).not.toContain("owner-pass-123");
     expect(created).toHaveLength(1);
     expect(await created[0]!.text()).toBe('{"format":"x"}');
     expect(clicks).toHaveBeenCalledTimes(1);
@@ -347,6 +397,9 @@ describe("encryption key (owner)", () => {
     show("owner");
     await screen.findByText("Never");
     fireEvent.click(screen.getByRole("button", { name: "Download key backup" }));
+    const ask = await screen.findByRole("dialog", { name: "Download a key backup" });
+    fireEvent.change(within(ask).getByLabelText("Your password"), { target: { value: "owner-pass-123" } });
+    fireEvent.click(within(ask).getByRole("button", { name: "Download" }));
     const dialog = await screen.findByRole("dialog", { name: "Key backup passphrase" });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

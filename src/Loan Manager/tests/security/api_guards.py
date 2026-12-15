@@ -98,6 +98,10 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     # the generated one ONCE (own change or the owner's reset), for the show-once dialog.
     ("PasswordChangeRequest", "current_password"),
     ("GeneratedPasswordResponse", "password"),
+    # Fix cycle (Q182, step-up): the owner proves their own password before the key backup and
+    # before a team reset. Checked with argon2 `verify`, never stored or logged.
+    ("KeyBackupRequest", "current_password"),
+    ("PasswordResetRequest", "current_password"),
 }
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(

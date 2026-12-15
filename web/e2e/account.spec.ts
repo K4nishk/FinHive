@@ -22,6 +22,32 @@ async function openAccount(page: Page) {
   await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
 }
 
+// Q182 (step-up): the key backup asks for the owner's own password, and "Done" ("I wrote down the 6
+// words") is what clears the fresh-backup banner (Q183). Waits for both answers before it checks.
+async function downloadKeyBackup(page: Page) {
+  await page.getByRole("button", { name: "Download key backup" }).click();
+  const ask = page.getByRole("dialog", { name: "Download a key backup" });
+  await expect(ask.getByRole("button", { name: "Download" })).toBeDisabled();
+  await ask.getByLabel("Your password").fill(credentialsOf("owner").password);
+  const exported = page.waitForResponse(
+    (r) => r.url().endsWith("/api/account/key/backup") && r.request().method() === "POST",
+  );
+  const download = page.waitForEvent("download");
+  await ask.getByRole("button", { name: "Download" }).click();
+  expect((await exported).status()).toBe(200); // this spec's own download, answered before the check
+  expect((await download).suggestedFilename()).toMatch(/^finhive-key-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const dialog = page.getByRole("dialog", { name: "Key backup passphrase" });
+  await expect(dialog.getByLabel("Passphrase")).toHaveText("***");
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeDisabled();
+  await dialog.getByLabel("I wrote down the 6 words").check();
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/account/key/backup/saved") && r.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "Done" }).click();
+  expect((await saved).status()).toBe(204);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
 test("a viewer sees only Your password, and a new password waits masked until Reveal", async ({ page }) => {
   const csp = await watchCsp(page);
   await signIn(page, "viewer");
@@ -55,31 +81,24 @@ test("a wrong current password is refused and keeps the session", async ({ page 
   await expect(page.getByTestId("signed-in-role")).toHaveText("Signed in as bookkeeper");
 });
 
-test("the owner sees the team, and a reset asks first (cancelled here)", async ({ page }) => {
+test("the owner sees the team, and a reset asks for the owner's password first (cancelled here)", async ({ page }) => {
   await signIn(page, "owner");
   await openAccount(page);
   await expect(page.getByRole("heading", { name: "Team passwords" })).toBeVisible();
   const { email } = credentialsOf("bookkeeper");
   const row = page.getByRole("row", { name: new RegExp(email.replace(".", "\\.")) });
   await row.getByRole("button", { name: "Reset password" }).click();
-  const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText(`Reset the password of ${email}?`);
+  const confirm = page.getByRole("dialog", { name: `Reset the password of ${email}?` });
+  await expect(confirm.getByLabel("Your password")).toBeVisible(); // Q182: step-up
+  await expect(confirm.getByRole("button", { name: "Reset password" })).toBeDisabled();
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("the owner downloads a key backup and sees its passphrase once", async ({ page }) => {
+test("the owner downloads a key backup with their password and sees its passphrase once", async ({ page }) => {
   await signIn(page, "owner");
   await openAccount(page);
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download key backup" }).click();
-  expect((await download).suggestedFilename()).toMatch(/^finhive-key-backup-\d{4}-\d{2}-\d{2}\.json$/);
-  const dialog = page.getByRole("dialog", { name: "Key backup passphrase" });
-  await expect(dialog.getByLabel("Passphrase")).toHaveText("***");
-  await expect(dialog.getByRole("button", { name: "Done" })).toBeDisabled();
-  await dialog.getByLabel("I wrote down the 6 words").check();
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await downloadKeyBackup(page);
 });
 
 test("Rotate now asks first, signs the owner out, then asks for a fresh key backup", async ({ page }) => {
@@ -102,15 +121,6 @@ test("Rotate now asks first, signs the owner out, then asks for a fresh key back
     "https://github.com/K4nishk/FinHive/blob/development/docs/security/key-rotation.md",
   );
   await openAccount(page);
-  const exported = page.waitForResponse(
-    (r) => r.url().endsWith("/api/account/key/backup") && r.request().method() === "POST",
-  );
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download key backup" }).click();
-  expect((await exported).status()).toBe(200); // this spec's own download, answered before the check
-  await download;
-  const dialog = page.getByRole("dialog", { name: "Key backup passphrase" });
-  await dialog.getByLabel("I wrote down the 6 words").check();
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await downloadKeyBackup(page); // Q183: the banner goes only after "Done"
   await expect(page.getByRole("status").filter({ hasText: "Download a new key backup" })).toHaveCount(0);
 });

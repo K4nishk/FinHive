@@ -28,6 +28,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
 import { backupBanner, failureText, keyBanner, ROTATED_NOTICE, ROTATION_GUIDE_URL, type Banner } from "./accountText";
+import { PasswordCheckDialog } from "./PasswordCheckDialog";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {
@@ -232,10 +233,10 @@ function TeamPasswords() {
   const [failure, setFailure] = useState<string | null>(null);
   const [made, setMade] = useState<{ email: string; password: string } | null>(null);
 
-  async function reset(member: TeamMember) {
+  async function reset(member: TeamMember, ownerPassword: string) {
     setFailure(null);
     try {
-      const answer = await resetMemberPassword(member.user_id, kind);
+      const answer = await resetMemberPassword(member.user_id, ownerPassword, kind);
       setMade({ email: member.email, password: answer.password });
     } catch (error) {
       setFailure(failureText(error));
@@ -279,18 +280,19 @@ function TeamPasswords() {
         </tbody>
       </table>
       <Failure text={failure} />
-      <ConfirmDialog
-        open={target !== null}
-        onOpenChange={(open) => (open ? undefined : setTarget(null))}
-        title={target ? `Reset the password of ${target.email}?` : "Reset the password?"}
-        description="Their current password stops working now and they are signed out. You see the new one once."
-        confirmLabel="Reset password"
-        destructive
-        onConfirm={() => {
-          if (target) void reset(target);
-          setTarget(null);
-        }}
-      />
+      {target ? (
+        <PasswordCheckDialog
+          title={`Reset the password of ${target.email}?`}
+          description="Their current password stops working now and they are signed out. You see the new one once. Type your own password to go on."
+          confirmLabel="Reset password"
+          destructive
+          onCancel={() => setTarget(null)}
+          onConfirm={(ownerPassword) => {
+            void reset(target, ownerPassword);
+            setTarget(null);
+          }}
+        />
+      ) : null}
       {made ? (
         <ShowOnceDialog
           title={`New password for ${made.email}`}
@@ -320,6 +322,7 @@ function EncryptionKey() {
   const client = useQueryClient();
   const status = useQuery({ queryKey: accountKeys.key, queryFn: getKeyStatus });
   const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [words, setWords] = useState<string | null>(null);
@@ -338,11 +341,11 @@ function EncryptionKey() {
     }
   }
 
-  async function backup() {
+  async function backup(ownerPassword: string) {
     setBusy(true);
     setFailure(null);
     try {
-      const answer = await exportKeyBackup();
+      const answer = await exportKeyBackup(ownerPassword);
       saveFile(answer.filename, answer.file_text);
       setWritten(false);
       setWords(answer.passphrase);
@@ -396,7 +399,7 @@ function EncryptionKey() {
         <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => setConfirming(true)}>
           Rotate now
         </Button>
-        <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => void backup()}>
+        <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => setAsking(true)}>
           Download key backup
         </Button>
       </div>
@@ -415,6 +418,18 @@ function EncryptionKey() {
           void rotate();
         }}
       />
+      {asking ? (
+        <PasswordCheckDialog
+          title="Download a key backup"
+          description="The backup file and its 6 words together open your ledger. Type your own password to go on."
+          confirmLabel="Download"
+          onCancel={() => setAsking(false)}
+          onConfirm={(ownerPassword) => {
+            setAsking(false);
+            void backup(ownerPassword);
+          }}
+        />
+      ) : null}
       {words ? (
         <ShowOnceDialog
           title="Key backup passphrase"

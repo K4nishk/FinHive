@@ -272,6 +272,16 @@ def test_the_identity_neutral_guard_flags_a_route_that_reads_a_spoofed_header(st
     assert "GET /api/_probe/whoami" in found and "GET /api/_probe/by-query" in found
 
 
+def _minimal_body(route) -> dict:
+    """The smallest body that passes the route's validation: every required text field as "x"
+    (W-ACCT fix cycle, Q182: the owner's reset needs `current_password`, so `{}` met 422 before
+    the route could refuse another org's id). A route with no body model gets `{}`."""
+    field = getattr(route, "body_field", None)
+    model = getattr(getattr(field, "field_info", None), "annotation", None)
+    fields = getattr(model, "model_fields", {}) if isinstance(model, type) else {}
+    return {name: "x" for name, f in fields.items() if f.is_required() and f.annotation is str}
+
+
 def _path_id_violations(stack, *routers) -> list[str]:
     """Behavioural half of API1. A route whose path holds an org or user id (any spelling)
     must not answer 200 when org B's owner asks for org A's id, even though the route
@@ -292,7 +302,8 @@ def _path_id_violations(stack, *routers) -> list[str]:
             )
             for method in g.methods_of(route):
                 got = client.request(
-                    method, path, headers=headers, json={} if method != "GET" else None
+                    method, path, headers=headers,
+                    json=_minimal_body(route) if method != "GET" else None,
                 )
                 if got.status_code not in {401, 403, 404}:
                     problems.append(

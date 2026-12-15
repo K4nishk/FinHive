@@ -207,7 +207,7 @@ def test_an_owner_reset_is_immediate_and_ends_the_users_sessions(stack):
     got = stack.client().post(
         f"/api/account/team/{stack.ids[BOOKKEEPER]}/password",
         headers=_auth(_token(stack, OWNER)),
-        json={"kind": "words"},
+        json={"current_password": stack.passwords[OWNER], "kind": "words"},
     )
     assert got.status_code == 200, got.text
     new = got.json()["password"]
@@ -232,7 +232,7 @@ def test_the_owners_own_password_is_not_reset_from_the_team(stack):
     got = stack.client().post(
         f"/api/account/team/{stack.ids[OWNER]}/password",
         headers=_auth(_token(stack, OWNER)),
-        json={"kind": "words"},
+        json={"current_password": stack.passwords[OWNER], "kind": "words"},
     )
     assert got.status_code == 409
     assert got.json()["code"] == "not_resettable"
@@ -245,10 +245,58 @@ def test_a_user_outside_the_owners_organisation_is_404(stack, target):
     got = stack.client().post(
         f"/api/account/team/{user_id}/password",
         headers=_auth(_token(stack, OWNER)),
-        json={"kind": "words"},
+        json={"current_password": stack.passwords[OWNER], "kind": "words"},
     )
     assert got.status_code == 404
     assert _signs_in(stack, STRANGER, stack.passwords[STRANGER])
+
+
+# ---- step-up: the owner's own password before a reset (Q182, review Q-A, probe P4) ----------
+
+
+def _reset(stack, email: str, body: dict, token: str | None = None):
+    return stack.client().post(
+        f"/api/account/team/{stack.ids[email]}/password",
+        headers=_auth(token or _token(stack, OWNER)),
+        json=body,
+    )
+
+
+@pytest.mark.parametrize("body", [{}, {"kind": "words"}, {"current_password": ""}])
+def test_an_owner_reset_without_the_owners_password_is_refused(stack, body):
+    """Probe P4: the owner's token alone reset the bookkeeper's password. Q182: no more."""
+    got = _reset(stack, BOOKKEEPER, body)
+    assert got.status_code == 422
+    assert "password" not in got.json()  # no new password was made
+    assert _signs_in(stack, BOOKKEEPER, stack.passwords[BOOKKEEPER])
+
+
+def test_a_wrong_owner_password_refuses_the_reset_with_400_and_a_valueless_audit_line(
+    stack, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    got = _reset(stack, BOOKKEEPER, {"current_password": "not-the-owners-password"})
+    assert got.status_code == 400
+    assert got.json()["code"] == "wrong_password"
+    assert "password" not in got.json()  # no new password was made
+    assert "not-the-owners-password" not in got.text
+    assert _signs_in(stack, BOOKKEEPER, stack.passwords[BOOKKEEPER])  # nothing was reset
+    logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
+    assert "password reset refused for user 1: wrong password" in logged
+    assert "not-the-owners-password" not in logged
+
+
+def test_wrong_owner_passwords_on_a_reset_are_counted_like_failed_sign_ins(stack):
+    token = _token(stack, OWNER)  # signed in once: the lock-out also stops a new sign-in
+    codes = [
+        _reset(stack, VIEWER, {"current_password": f"wrong-password-{n}"}, token).status_code
+        for n in range(MAX_FAILURES)
+    ]
+    assert codes == [400] * MAX_FAILURES
+    right = _reset(stack, VIEWER, {"current_password": stack.passwords[OWNER]}, token)
+    assert right.status_code == 429  # locked out, even with the right password
+    # Nothing was reset (asked of the provider: this client's sign-ins are locked out too).
+    assert stack.provider.check_password(stack.ids[VIEWER], stack.passwords[VIEWER])
 
 
 # ---- no secret in a log or an error body (rule 9, Q137, Q150) --------------------------------
@@ -265,7 +313,7 @@ def test_no_password_email_or_user_id_reaches_the_log(stack, caplog):
     reset = stack.client().post(
         f"/api/account/team/{stack.ids[BOOKKEEPER]}/password",
         headers=_auth(owner),
-        json={"kind": "random"},
+        json={"current_password": stack.passwords[OWNER], "kind": "random"},
     ).json()["password"]
 
     # The test's own HTTP client logs each URL (`httpx`/`httpx2`); the app serves with no access

@@ -18,6 +18,7 @@ from datetime import date, timedelta
 import pytest
 from loan_manager import config
 from loan_manager.infrastructure.auth import passphrase
+from loan_manager.infrastructure.auth.throttle import MAX_FAILURES
 from loan_manager.infrastructure.database.models import LoanModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.security import key_backup, key_provider
@@ -42,8 +43,11 @@ def owner(stack):
     return _auth(_token(stack, OWNER))
 
 
-def _export(stack, headers):
-    return stack.client().post("/api/account/key/backup", headers=headers)
+def _export(stack, headers, current: str | None = None):
+    password = stack.passwords[OWNER] if current is None else current
+    return stack.client().post(
+        "/api/account/key/backup", headers=headers, json={"current_password": password}
+    )
 
 
 def _status(stack, headers):
@@ -161,7 +165,9 @@ def test_a_key_from_the_environment_is_shown_and_never_rotated_or_exported(
     body = _status(stack, owner)
     assert (body["source"], body["banner"], body["due_on"]) == ("environment", "environment", None)
     for path in ("/api/account/key/rotate", "/api/account/key/backup"):
-        got = stack.client().post(path, headers=owner)
+        got = stack.client().post(
+            path, headers=owner, json={"current_password": stack.passwords[OWNER]}
+        )
         assert got.status_code == 409
         assert got.json()["code"] == "key_from_environment"
     assert config.KEY_FILE.read_bytes() == before
@@ -178,6 +184,47 @@ def test_rotation_refuses_while_another_finhive_holds_a_slot(stack, owner, monke
     got = stack.client().post("/api/account/key/rotate", headers=owner)
     assert got.status_code == 409
     assert got.json()["code"] == "another_finhive_open"
+
+
+@pytest.mark.parametrize("body", [None, {}, {"current_password": ""}])
+def test_a_key_backup_without_the_owners_password_is_refused(stack, owner, body):
+    """Probe P3: the owner's token alone gave the backup file AND its passphrase, so the master
+    key in clear. Q182: the owner's current password is asked for first."""
+    got = stack.client().post("/api/account/key/backup", headers=owner, json=body)
+    assert got.status_code == 422
+    assert "passphrase" not in got.json() and "file_text" not in got.json()
+    assert _status(stack, owner)["backup_exported_on"] is None
+
+
+def test_a_wrong_owner_password_refuses_the_key_backup_with_400_and_a_valueless_audit_line(
+    stack, owner, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    got = _export(stack, owner, current="not-the-owners-password")
+    assert got.status_code == 400
+    assert got.json()["code"] == "wrong_password"
+    assert "passphrase" not in got.json() and "file_text" not in got.json()
+    assert "not-the-owners-password" not in got.text
+    assert _status(stack, owner)["backup_exported_on"] is None
+    logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
+    assert "key backup refused for user 1: wrong password" in logged
+    assert "key backup exported" not in logged
+    assert "not-the-owners-password" not in logged
+
+
+def test_wrong_owner_passwords_on_the_key_backup_share_the_sign_in_throttle(stack, owner):
+    codes = [
+        _export(stack, owner, current=f"wrong-password-{n}").status_code
+        for n in range(MAX_FAILURES)
+    ]
+    assert codes == [400] * MAX_FAILURES
+    assert _export(stack, owner).status_code == 429  # locked out, even with the right password
+    change = stack.client().post(  # the same throttle as /password and sign-in
+        "/api/account/password",
+        headers=owner,
+        json={"current_password": stack.passwords[OWNER]},
+    )
+    assert change.status_code == 429
 
 
 def _holder(data_dir):
@@ -220,7 +267,7 @@ def test_a_process_with_no_slot_refuses_rotation_while_another_finhive_is_open(s
 
 def test_the_key_backup_is_answered_once_and_opens_with_its_passphrase(stack, owner, caplog):
     caplog.set_level(logging.DEBUG)
-    got = stack.client().post("/api/account/key/backup", headers=owner)
+    got = _export(stack, owner)
     assert got.status_code == 200, got.text
     body = got.json()
     assert set(body) == {"filename", "passphrase", "file_text"}

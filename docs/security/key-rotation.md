@@ -93,10 +93,13 @@ in place; restart FinHive to finish moving the ledger to it." Restart FinHive. D
 
 Account settings, Encryption key, **Download key backup**:
 
-1. FinHive makes a new 6-word passphrase and shows it once.
-2. The browser saves `finhive-key-backup-<date>.json`.
-3. Write the 6 words down. Keep them apart from the file.
-4. Select **I wrote down the 6 words**, then **Done**. If you close the box another way,
+1. Type your own FinHive password, then select **Download**. The file and its 6 words together
+   open your ledger, so FinHive asks who you are first (Q182). A wrong password counts as a
+   failed sign-in.
+2. FinHive makes a new 6-word passphrase and shows it once.
+3. The browser saves `finhive-key-backup-<date>.json`.
+4. Write the 6 words down. Keep them apart from the file.
+5. Select **I wrote down the 6 words**, then **Done**. If you close the box another way,
    FinHive still asks for a new key backup.
 
 The file holds the key file encrypted with AES-256-GCM. The key for that comes from argon2id

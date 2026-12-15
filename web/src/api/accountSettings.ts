@@ -36,11 +36,16 @@ export async function getTeam(): Promise<TeamMember[]> {
   return (await requestJson<{ members: TeamMember[] }>("/api/account/team")).members;
 }
 
-/** Owner only: immediate; that member's sessions end. */
-export function resetMemberPassword(userId: string, kind: PasswordKind): Promise<GeneratedPassword> {
+/** Owner only: immediate; that member's sessions end. The OWNER's own password first (Q182): a wrong one
+ * is 400 `wrong_password`, counted like a failed sign-in. */
+export function resetMemberPassword(
+  userId: string,
+  ownerPassword: string,
+  kind: PasswordKind,
+): Promise<GeneratedPassword> {
   return requestJson<GeneratedPassword>(`/api/account/team/${encodeURIComponent(userId)}/password`, {
     method: "POST",
-    body: { kind },
+    body: { current_password: ownerPassword, kind },
   });
 }
 
@@ -54,9 +59,12 @@ export function rotateKey(): Promise<KeyRotated> {
   return requestJson<KeyRotated>("/api/account/key/rotate", { method: "POST" });
 }
 
-/** Owner only. */
-export function exportKeyBackup(): Promise<KeyBackup> {
-  return requestJson<KeyBackup>("/api/account/key/backup", { method: "POST" });
+/** Owner only, with the owner's own password (Q182): the file and its words are the key in clear. */
+export function exportKeyBackup(ownerPassword: string): Promise<KeyBackup> {
+  return requestJson<KeyBackup>("/api/account/key/backup", {
+    method: "POST",
+    body: { current_password: ownerPassword },
+  });
 }
 
 /** Owner only, 204: "I wrote down the 6 words". Only this clears `backup_due` (Q183). */

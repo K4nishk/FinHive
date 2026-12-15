@@ -897,6 +897,16 @@
               }
             }
           },
+          "400": {
+            "description": "The current password is wrong (`wrong_password`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such member of your organisation",
             "content": {
@@ -909,6 +919,16 @@
           },
           "409": {
             "description": "That member's password is not reset here (`not_resettable`), or another sign-in provider is used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords; wait `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1103,6 +1123,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyBackupRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1144,8 +1174,28 @@
               }
             }
           },
+          "400": {
+            "description": "The current password is wrong (`wrong_password`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The key is set in .env",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords; wait `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6181,6 +6231,23 @@
         "title": "ImportPreview",
         "description": "What the file would do. Nothing has been written."
       },
+      "KeyBackupRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "The owner's own password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password"
+        ],
+        "title": "KeyBackupRequest"
+      },
       "KeyBackupResponse": {
         "properties": {
           "filename": {
@@ -7205,6 +7272,13 @@
       },
       "PasswordResetRequest": {
         "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "The OWNER's own password"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -7217,6 +7291,9 @@
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "current_password"
+        ],
         "title": "PasswordResetRequest"
       },
       "PendingApproval": {

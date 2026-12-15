@@ -302,6 +302,12 @@ class LocalIdentityProvider:
             _write_private(self.accounts_file, json.dumps(accounts, indent=2))
         return expires_at
 
+    def check_password(self, user_id: str, password: str) -> bool:
+        """True when `password` is the user's current password (argon2 `verify`). The step-up
+        check before the owner's key backup and team reset (Q182). Never logs either value."""
+        account = self._by_id(self._accounts(), user_id)
+        return account is not None and _matches(account["password_hash"], password)
+
     def confirm_pending_saved(self, user_id: str) -> bool:
         """The user says they saved the pending password: its first sign-in may now make it
         current. False when nothing is pending (or it expired, which drops it)."""

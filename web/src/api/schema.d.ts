@@ -1357,6 +1357,14 @@ export interface components {
              */
             ignored_columns: number;
         };
+        /** KeyBackupRequest */
+        KeyBackupRequest: {
+            /**
+             * Current Password
+             * @description The owner's own password
+             */
+            current_password: string;
+        };
         /**
          * KeyBackupResponse
          * @description Answered once: the web saves `file_text` as `filename` and shows `passphrase`.
@@ -1691,6 +1699,11 @@ export interface components {
         };
         /** PasswordResetRequest */
         PasswordResetRequest: {
+            /**
+             * Current Password
+             * @description The OWNER's own password
+             */
+            current_password: string;
             /**
              * Kind
              * @default words
@@ -2668,6 +2681,15 @@ export interface operations {
                     "application/json": components["schemas"]["GeneratedPasswordResponse"];
                 };
             };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Not signed in */
             401: {
                 headers: {
@@ -2706,6 +2728,15 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2840,7 +2871,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyBackupRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2849,6 +2884,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyBackupResponse"];
+                };
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not signed in */
@@ -2880,6 +2924,15 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
