@@ -26,14 +26,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
-import {
-  backupBanner,
-  failureText,
-  keyBanner,
-  ROTATED_NOTICE,
-  ROTATION_GUIDE_URL,
-  type Banner,
-} from "./accountText";
+import { backupBanner, failureText, keyBanner, ROTATED_NOTICE, ROTATION_GUIDE_URL, type Banner } from "./accountText";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {

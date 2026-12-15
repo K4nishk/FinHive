@@ -82,7 +82,7 @@ test("the owner downloads a key backup and sees its passphrase once", async ({ p
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("Rotate now asks first, then signs the owner out with a notice", async ({ page }) => {
+test("Rotate now asks first, signs the owner out, then asks for a fresh key backup", async ({ page }) => {
   await signIn(page, "owner");
   await openAccount(page);
   await expect(page.getByText("Version")).toBeVisible();
@@ -93,4 +93,24 @@ test("Rotate now asks first, then signs the owner out with a notice", async ({ p
   await expect(page.getByText("The encryption key was rotated. Sign in again.")).toBeVisible();
   await signIn(page, "owner"); // the same password: a rotation changes none
   await expect(page.getByText(/^Showing \d+ of \d+ loans$/)).toBeVisible(); // the ledger still reads
+
+  // Q149: the app-wide banner asks for a fresh key backup, and links to the guide (Q141, Q142).
+  const ask = page.getByRole("status").filter({ hasText: "Download a new key backup" });
+  await expect(ask).toBeVisible();
+  await expect(ask.getByRole("link", { name: "How key rotation works" })).toHaveAttribute(
+    "href",
+    "https://github.com/K4nishk/FinHive/blob/development/docs/security/key-rotation.md",
+  );
+  await openAccount(page);
+  const exported = page.waitForResponse(
+    (r) => r.url().endsWith("/api/account/key/backup") && r.request().method() === "POST",
+  );
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download key backup" }).click();
+  expect((await exported).status()).toBe(200); // this spec's own download, answered before the check
+  await download;
+  const dialog = page.getByRole("dialog", { name: "Key backup passphrase" });
+  await dialog.getByLabel("I wrote down the 6 words").check();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Download a new key backup" })).toHaveCount(0);
 });
