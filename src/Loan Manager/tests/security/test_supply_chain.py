@@ -562,8 +562,42 @@ def unreasoned_ignores(run: str) -> list[str]:
     return bad
 
 
+# Ways to make an audit command pass whatever it finds: `|| true`, `|| :`, `; true`, `|| exit 0`.
+AUDIT_LOOSENERS = re.compile(
+    r"\|\|\s*(true|:|exit\s+0|echo\b)|;\s*(true|:)\s*$|\bset\s+\+e\b", re.M
+)
+
+
+def _cannot_fail_problems(label: str, steps: list[dict], markers: tuple[str, ...]) -> list[str]:
+    """Audit steps that can pass whatever they find: `continue-on-error`, an `if`, or a command
+    ending in `|| true` and its kin (review N3 of lane W-SEC)."""
+    problems = []
+    for step in steps:
+        run = str(step.get("run", ""))
+        if not any(marker in run for marker in markers):
+            continue
+        if step.get("continue-on-error"):
+            problems.append(f"{label}: an audit step has continue-on-error")
+        if "if" in step:
+            problems.append(f"{label}: an audit step has an `if`, so it may not run")
+        if AUDIT_LOOSENERS.search(run):
+            problems.append(f"{label}: an audit command cannot fail the build (`|| true` or alike)")
+    return problems
+
+
 def ci_audit_problems(workflow: dict) -> list[str]:
     problems = []
+    audit_job_def = workflow["jobs"].get("dependency-audit", {})
+    if audit_job_def.get("continue-on-error"):
+        problems.append("dependency-audit job: continue-on-error is set")
+    if "if" in audit_job_def:
+        problems.append("dependency-audit job: an `if` may switch the job off")
+    problems += _cannot_fail_problems(
+        "dependency-audit", audit_job_def.get("steps", []), ("pip-audit",)
+    )
+    problems += _cannot_fail_problems(
+        "web", workflow["jobs"].get("web", {}).get("steps", []), ("npm audit",)
+    )
     # Its own job: `pip-audit -r` installs the desktop requirements, too slow for fast-gates.
     audit_job = _runs(workflow, "dependency-audit")
     pip_lines = [ln.strip() for run in audit_job for ln in run.splitlines() if "pip-audit" in ln]
@@ -624,6 +658,50 @@ def test_the_ci_audit_check_fails_when_a_step_is_removed_or_loosened():
     for step in unpinned_pip["jobs"]["dependency-audit"]["steps"]:
         step["run"] = str(step.get("run", "")).replace("pip-audit==", "pip-audit>=")
     assert any("not installed at a pinned version" in p for p in ci_audit_problems(unpinned_pip))
+
+
+def _step_with(workflow: dict, job: str, needle: str) -> dict:
+    return next(s for s in workflow["jobs"][job]["steps"] if needle in str(s.get("run", "")))
+
+
+@pytest.mark.parametrize(
+    ("job", "needle", "change"),
+    [
+        ("dependency-audit", "pip-audit==", lambda s: s.update(run=s["run"] + "\nexit 0 || true")),
+        (
+            "dependency-audit",
+            "pip-audit==",
+            lambda s: s.update(run=s["run"].replace("pip-audit --skip-editable", "pip-audit || :")),
+        ),
+        (
+            "dependency-audit",
+            "pip-audit==",
+            lambda s: s.update(
+                run=s["run"].replace("pip-audit --skip-editable", "pip-audit --skip-editable; true")
+            ),
+        ),
+        ("dependency-audit", "pip-audit==", lambda s: s.update({"continue-on-error": True})),
+        ("dependency-audit", "pip-audit==", lambda s: s.update({"if": "false"})),
+        ("web", "npm audit", lambda s: s.update({"continue-on-error": True})),
+        ("web", "npm audit", lambda s: s.update({"if": "github.event_name == 'push'"})),
+        ("web", "npm audit", lambda s: s.update(run=s["run"] + " || echo ignored")),
+    ],
+)
+def test_the_ci_audit_check_fails_when_a_step_cannot_fail_the_build(job, needle, change):
+    workflow = _ci()
+    assert ci_audit_problems(workflow) == []
+    change(_step_with(workflow, job, needle))
+    assert ci_audit_problems(workflow) != []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"if": "false"}, {"continue-on-error": True}, {"if": "github.ref == 'refs/heads/x'"}],
+)
+def test_the_ci_audit_check_fails_when_the_audit_job_is_switched_off(change):
+    workflow = _ci()
+    workflow["jobs"]["dependency-audit"].update(change)
+    assert any("dependency-audit job" in p for p in ci_audit_problems(workflow))
 
 
 def test_an_ignored_vulnerability_needs_a_written_reason_above_it():
