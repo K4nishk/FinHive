@@ -15,3 +15,8 @@ d6d894bc3fc225b2b2f17868af1e8d99a16d1078:src/Loan Manager/tests/unit/infrastruct
 # and that a key's text never appears in a file name or in the file.
 170eb3e37acf5e55c7a1a35df372bfe3d640af7a:src/Loan Manager/tests/unit/infrastructure/llm/test_spend_store.py:generic-api-key:23
 170eb3e37acf5e55c7a1a35df372bfe3d640af7a:src/Loan Manager/tests/unit/infrastructure/llm/test_spend_store.py:generic-api-key:24
+# Lane W-ACCT (#158) fix cycle, commit cb120e1: the made-up owner password "owner-pass-123"
+# typed into the Q182 step-up dialogs in AccountSettings.test.tsx (vitest, a mocked transport).
+# No server sees it; the tests check that it is sent once and never kept on the page.
+cb120e14196841acedff597e9a56753f44e381e9:web/src/features/account/AccountSettings.test.tsx:generic-api-key:248
+cb120e14196841acedff597e9a56753f44e381e9:web/src/features/account/AccountSettings.test.tsx:generic-api-key:377
