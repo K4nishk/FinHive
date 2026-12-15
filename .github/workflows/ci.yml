@@ -13,6 +13,14 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# OWASP Top 10:2025 A03 and A08 (release check, 2026-12-16): the GITHUB_TOKEN only reads. With
+# no `permissions` key it gets the repository's default, which may write code and releases, so a
+# poisoned action or dependency in any job could push. `pull-requests: read` lets gitleaks list
+# a pull request's commits. `tests/security/test_supply_chain.py` checks every workflow.
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known vulnerability in a Python dependency
   # fails the build. Its own job, not a fast-gates step: `pip-audit -r` installs the desktop
@@ -107,6 +115,9 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The token cannot write a pull request comment (read-only, above). A leak still fails
+          # this step and is listed in the job summary.
+          GITLEAKS_ENABLE_COMMENTS: "false"
 
   # The web app (wave 4b, lane 4b-1). Its own jobs: the fast tier above has a two-minute budget.
   # Node 22: Vite 8 needs 20.19 or later; 22 is the version this lane built and tested on.
