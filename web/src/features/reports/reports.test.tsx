@@ -76,6 +76,8 @@ async function openReport(id: string) {
   await screen.findByRole("heading", { name: id });
 }
 
+/** The banner, with the expiry date the server (and now the stand-in) adds after it. */
+const PENDING_BANNER = /^Pending approval: not final(, expires \d{1,2}\/\d{1,2}\/\d{4})?$/;
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const rowOf = (ref: string) => document.querySelector(`tr[data-record="${ref}"]`) as HTMLElement;
@@ -930,7 +932,7 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await modifiedPending();
     renderPrint(report.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
-    expect(sheet.getAllByText("Pending approval: not final").length).toBeGreaterThan(0); // one per section
+    expect(sheet.getAllByText(PENDING_BANNER).length).toBeGreaterThan(0); // one per section
     expect(sheet.getByText(report.report_id)).toBeTruthy();
     expect(sheet.getByText("Created", { selector: "dt" })).toBeTruthy();
     expect(sheet.getByText("Last modified", { selector: "dt" }).nextElementSibling!.textContent).toMatch(
@@ -1007,7 +1009,7 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
-    const banners = within(sheet).getAllByText("Pending approval: not final");
+    const banners = within(sheet).getAllByText(PENDING_BANNER);
     const sections = within(sheet).getAllByTestId("section-header");
     expect(banners).toHaveLength(sections.length); // one per section: each starts a page
     for (const banner of banners) expect(banner.closest("thead")).not.toBeNull();
@@ -1027,7 +1029,7 @@ describe("the print view (rules 15 and 16)", () => {
     await actOnApproval(report, "approve", { force: true });
     renderPrint(report.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
-    expect(sheet.queryByText("Pending approval: not final")).toBeNull();
+    expect(sheet.queryByText(PENDING_BANNER)).toBeNull();
     expect(sheet.getByText("Approved", { selector: "dt" }).nextElementSibling!.textContent).toMatch(/^owner, /);
   });
 
