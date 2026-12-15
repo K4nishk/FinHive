@@ -270,6 +270,36 @@ def test_generating_with_a_third_decimal_is_422_and_stores_nothing(stack, patch)
     assert stack.client.get("/api/reports", headers=stack.auth()).json()["items"] == []
 
 
+def test_each_rows_original_rates_are_the_two_decimal_pair_it_was_made_with(stack):
+    """Migration 0012 (Q131) writes a row's originals from its own rates, so RATE's two-decimal
+    rule holds for them too: the pair sent is kept exactly, a row override included."""
+    r = generate(
+        stack,
+        report_body(
+            interest_rate="2.25",
+            commission_rate="0.75",
+            records=[
+                {"reference_id": REF1},
+                {"reference_id": REF2, "interest_rate": "13.05", "commission_rate": "0.5"},
+            ],
+        ),
+    )
+    assert r.status_code == 201, r.text
+    rows = sorted(records_of(stack, r.json()["report_id"]), key=lambda x: x["reference_id"])
+    assert [(x["original_interest_rate"], x["original_commission_rate"]) for x in rows] == [
+        ("2.25", "0.75"),
+        ("13.05", "0.50"),
+    ]
+
+
+@pytest.mark.parametrize("patch", [{"interest_rate": "13.055"}, {"commission_rate": "0.125"}])
+def test_a_row_override_with_a_third_decimal_is_422_and_stores_no_original(stack, patch):
+    rows = [{"reference_id": REF1}, {"reference_id": REF2, **patch}]
+    r = generate(stack, report_body(records=rows))
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert stack.client.get("/api/reports", headers=stack.auth()).json()["items"] == []
+
+
 def test_generate_makes_a_pending_report_with_an_rpt_id_and_a_location(stack):
     r = generate(stack)
     assert r.status_code == 201
