@@ -11,15 +11,14 @@ Options: `--no-api` leaves the web API off. `--api` is accepted and does nothing
 default since wave 4, and the launchers' old `--api` (API instead of the desktop) is gone.
 """
 import argparse
-import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from loan_manager.infrastructure.logging.logger import setup_logging, get_logger
-from loan_manager.infrastructure.database.session import DatabaseSession
-from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 from loan_manager.container import Container
+from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.logging.logger import get_logger, setup_logging
+from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 from loan_manager.selfcheck import is_selfcheck_run
 
 logger = get_logger(__name__)
@@ -489,6 +488,7 @@ What to do:
 
         # Step 5: Launch UI
         from PySide6.QtWidgets import QApplication
+
         from loan_manager.presentation.main_window import MainWindow
         from loan_manager.presentation.themes.theme_manager import ThemeManager
 
@@ -515,23 +515,29 @@ What to do:
 
 def _load_saved_theme() -> str:
     import json
+
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
             return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("theme", "dark")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - a bad settings file must not stop the start
+            # The error type only: the file's text never goes to the log.
+            logger.warning("Settings not read, the default theme is used: %s", type(exc).__name__)
     return "dark"
 
 
 def _load_custom_colours() -> dict:
     import json
+
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
             return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("custom_colours", {})
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - a bad settings file must not stop the start
+            # The error type only: the file's text never goes to the log.
+            logger.warning(
+                "Settings not read, no custom colours are used: %s", type(exc).__name__
+            )
     return {}
 
 
