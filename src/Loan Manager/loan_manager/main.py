@@ -42,6 +42,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 # which has its own (`embedded_api.port_in_use_message`). The cause goes to the log, type only.
 API_FAILED_MESSAGE = "Web API not started. Details are in the log."
 
+# Q160 (owner-accepted, desktop-visible): a second FinHive quits before it opens anything. One
+# plain sentence, then what to do. Printed to the console the launcher keeps open (`pause`).
+DESKTOP_ALREADY_OPEN = """
+FinHive is already open.
+
+What to do: use the FinHive that is open (its window, or FinHive Web in your browser).
+To open this one instead, close the other first (for FinHive Web, close its window),
+then start FinHive again.
+"""
+
 
 def _selfcheck_run() -> bool:
     import os
@@ -237,8 +247,38 @@ start it once.
     sys.exit(1)
 
 
+def claim_instance_or_quit() -> None:
+    """Step 0 (Q160): this process's slot, before the log, the key or the ledger is opened. A
+    second FinHive prints the owner-accepted sentence and what to do, and exits 1 having
+    changed nothing. A data folder whose slot cannot be made refuses too (error type only)."""
+    from loan_manager.infrastructure import single_instance
+
+    try:
+        single_instance.claim_for_process()
+    except single_instance.AlreadyOpenError:
+        print(DESKTOP_ALREADY_OPEN, file=sys.stderr)
+        sys.exit(1)
+    except OSError as exc:
+        print(
+            "\nCannot start Loan Manager: its data folder could not be used "
+            f"({type(exc).__name__}).\n",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    claim_instance_or_quit()
+    from loan_manager.infrastructure import single_instance
+
+    try:
+        _run(args)
+    finally:
+        single_instance.release_for_process()
+
+
+def _run(args: argparse.Namespace) -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
     warn_if_data_dir_overridden()

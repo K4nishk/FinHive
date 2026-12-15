@@ -288,27 +288,68 @@ def main(
     setup_service_logging()
     port = requested_port() if port is None else port
 
+    # Q160 (lane W-ACCT): one FinHive process at a time. The slot is claimed before the port, the
+    # key or the ledger, and held until the service ends. A FinHive already open that serves the
+    # port is opened in the browser, as before (SYNC); one that does not is refused.
+    from loan_manager.infrastructure import single_instance
+
+    try:
+        single_instance.claim_for_process()
+    except single_instance.AlreadyOpenError:
+        logger.warning("Web service not started: FinHive is already open")
+        if port and finhive_answers(port):
+            return _open_running(port, args, open_url, wait)
+        return _refuse(SERVICE_ALREADY_OPEN, args, wait)
+    except OSError as exc:
+        logger.warning("Web service not started: no instance slot (%s)", type(exc).__name__)
+        return _refuse(
+            f"FinHive Web could not start: its data folder could not be used "
+            f"({type(exc).__name__}).",
+            args,
+            wait,
+        )
+    try:
+        return _serve(args, port, open_url, wait)
+    finally:
+        single_instance.release_for_process()
+
+
+SERVICE_ALREADY_OPEN = (
+    "FinHive is already open.\n"
+    "Close the FinHive window (or the other FinHive Web window) first, "
+    "then start FinHive Web again."
+)
+
+
+def _open_running(
+    port: int, args: argparse.Namespace, open_url: Callable[[str], Any], wait: Callable
+) -> int:
+    """A FinHive serves `port`: open it (SYNC), unless this run asked for a particular ledger."""
+    if chosen_ledger():
+        # Review N6: `web demo` (or any FINHIVE_DB_PATH) asked for a particular ledger, and the
+        # FinHive on the port may be serving another one. Do not open it as if it were this one.
+        return _refuse(
+            f"FinHive is already open on port {port}, and it may be showing another "
+            "ledger than the one you asked for.\nClose it, then start FinHive Web again.",
+            args,
+            wait,
+        )
+    print(already_open_message(port))
+    if args.open_browser:
+        open_url(address(port))
+    return 0
+
+
+def _serve(
+    args: argparse.Namespace, port: int, open_url: Callable[[str], Any], wait: Callable
+) -> int:
     try:
         sock = bind_loopback(port)
     except OSError as exc:
         if port_in_use(exc):
             logger.warning("Web service not started: port %d is in use", port)
-            answers = finhive_answers(port)
-            if answers and chosen_ledger():
-                # Review N6: `web demo` (or any FINHIVE_DB_PATH) asked for a particular ledger,
-                # and the FinHive on the port may be serving another one. Do not open it as if
-                # it were this one.
-                return _refuse(
-                    f"FinHive is already open on port {port}, and it may be showing another "
-                    "ledger than the one you asked for.\nClose it, then start FinHive Web again.",
-                    args,
-                    wait,
-                )
-            if answers:
-                print(already_open_message(port))
-                if args.open_browser:
-                    open_url(address(port))
-                return 0
+            if finhive_answers(port):  # a FinHive from another data folder, or an older build
+                return _open_running(port, args, open_url, wait)
             return _refuse(
                 f"{port_in_use_message(port)}\nAnother program is using it. "
                 "Close it, then start FinHive Web again.",
