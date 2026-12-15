@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_DIR
 from loan_manager.infrastructure.database.models import Base
 
-
 # `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
 # metadata no longer holds it and `create_all` cannot make it.
 # `agent_decision_tally` (Alembic 0011, lane DEL N2) likewise: two instances starting at once
