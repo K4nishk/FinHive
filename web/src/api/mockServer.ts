@@ -15,6 +15,7 @@
 // "conflict" acts as if someone else edited the loan first (409); `simulateOtherEdit()` does it
 // on purpose.
 import { outcomeFor, type Action } from "@/auth/permissions";
+import { addMonthsIst } from "@/features/reports/ReportLifecycle";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
@@ -67,6 +68,8 @@ interface MockReport {
   modified_by_role: Role | null;
   modified_at: string | null;
   decided_by_role: Role | null;
+  /** When it was decided (approved, rejected or reverted): the expiry counts from it (Q117 to Q123). */
+  decided_at: string | null;
   /** Replace mode: the new field values per reference id. */
   replacements: Record<string, Partial<Loan>>;
   /** What each loan looked like before the report was applied, for a revert. */
@@ -401,6 +404,7 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): Mock
     modified_by_role: null,
     modified_at: null,
     decided_by_role: null,
+    decided_at: null,
     replacements: {},
     before: {},
     after: {},
@@ -535,7 +539,17 @@ function summaryOf(report: MockReport): ApprovalSummary {
     updated_at: report.updated_at,
     row_version: report.row_version,
     conflict_ref_ids: shared,
+    decided_at: report.decided_at,
+    expires_at: expiresAt(report),
   };
+}
+
+/** When the server deletes the report, as `domain/services/report_expiry.py` counts it (India's calendar): pending 3 months from its making, rejected 7 days and approved or reverted 6 months from the decision. */
+function expiresAt(report: MockReport): string {
+  if (report.status === "pending") return addMonthsIst(new Date(report.created_at), 3).toISOString();
+  const decided = new Date(report.decided_at ?? report.updated_at);
+  if (report.status === "rejected") return new Date(decided.getTime() + 7 * 86_400_000).toISOString();
+  return addMonthsIst(decided, 6).toISOString();
 }
 
 function applyReport(report: MockReport): void {
@@ -565,6 +579,7 @@ function mark(report: MockReport, status: ApiReportStatus, by?: Role) {
   if (by) report.decided_by_role = by;
   report.row_version += 2;
   report.updated_at = new Date().toISOString();
+  report.decided_at = report.updated_at;
   return { report_id: report.report_id, status, row_version: report.row_version };
 }
 
@@ -640,6 +655,15 @@ function listReports({ query }: Ctx): Response {
   }
   const items = state.reports.filter((r) => wanted === "all" || r.status === wanted).map(summaryOf);
   return json(200, { items, next_cursor: null });
+}
+
+/** `DELETE /api/reports/{id}`: the owner's, a decided report only; 204. The loans are not touched (Q120). */
+function deleteReport(ctx: Ctx): Response {
+  const report = loadForAction(ctx);
+  if (report instanceof Response) return report;
+  if (report.status === "pending") return problem(409, "reject_first", "Reject the report first");
+  state.reports = state.reports.filter((r) => r !== report);
+  return new Response(null, { status: 204 });
 }
 
 function readApproval({ params }: Ctx): Response {
@@ -1177,6 +1201,7 @@ const ROUTES: Route[] = [
   ["DELETE", /^\/api\/loans\/([^/]+)$/, "loan.delete", deleteLoan],
   ["POST", /^\/api\/loans\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
   ["GET", /^\/api\/reports$/, null, listReports],
+  ["DELETE", /^\/api\/reports\/([^/]+)$/, "approval.decide", deleteReport],
   ["GET", /^\/api\/approvals$/, null, listApprovals],
   ["GET", /^\/api\/approvals\/([^/]+)$/, null, readApproval],
   ["POST", /^\/api\/approvals\/([^/]+)\/approve$/, "approval.decide", approve],

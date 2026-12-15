@@ -74,8 +74,9 @@ ignore = ["S101", "UP017"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "B"]
 # The desktop app (src/) is not in CI's `ruff check finhive tests`; its `class X(str, Enum)`
-# is the repo-wide pattern for serialisable enums (loan-manager-conventions).
-"src/*" = ["UP042"]
+# is the repo-wide pattern for serialisable enums, and `Optional[X]` is its convention for
+# dataclass and ORM fields (loan-manager-conventions).
+"src/*" = ["UP042", "UP045"]
 
 # ── types ────────────────────────────────────────────────────────────────────
 [tool.mypy]

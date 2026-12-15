@@ -18,7 +18,9 @@ from sqlalchemy.orm import sessionmaker
 
 @pytest.fixture
 def engine(tmp_path):
-    return create_sqlite_engine(tmp_path / "ledger.db")
+    engine = create_sqlite_engine(tmp_path / "ledger.db")
+    yield engine
+    engine.dispose()  # the pooled connection is closed here, not left to the collector (3.13)
 
 
 @pytest.fixture
@@ -125,11 +127,12 @@ def test_seed_main_uses_the_configured_ledger(tmp_path, monkeypatch):
     assert config.DB_PATH.exists()
 
 
-def test_reseeding_against_a_second_ledger_adds_the_missing_memberships(tmp_path, repo):
+def test_reseeding_against_a_second_ledger_adds_the_missing_memberships(tmp_path, repo, request):
     provider = LocalIdentityProvider(tmp_path / "auth", repo._session_factory)
     pw = iter(p for _ in range(3) for p in [secrets.token_urlsafe(16)] * 2)
     seed_module.seed(provider, repo, lambda _p: next(pw), out=lambda _l: None)
     second = create_sqlite_engine(tmp_path / "second.db")
+    request.addfinalizer(second.dispose)
     upgrade_to_head(second)
     repo2 = SqlAlchemyMembershipRepository(sessionmaker(bind=second, expire_on_commit=False))
     out: list[str] = []

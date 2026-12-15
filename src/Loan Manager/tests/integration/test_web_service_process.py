@@ -13,7 +13,6 @@ import json
 import os
 import re
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
@@ -21,6 +20,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+
+from tests.sqlite_support import committed_connection
 
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_web_service_child.py")
@@ -101,5 +102,5 @@ def test_the_service_runs_without_qt_and_ctrl_c_stops_it_cleanly(tmp_path):
     assert "FinHive Web stopped." in out
     result = json.loads(out.split("RESULT ", 1)[1])
     assert result == {"code": 0, "qt_attempts": [], "qt_modules": [], "threads": []}
-    with sqlite3.connect(data / "loans.db") as ledger:
+    with committed_connection(data / "loans.db") as ledger:
         assert ledger.execute("PRAGMA integrity_check").fetchone() == ("ok",)

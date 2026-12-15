@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
@@ -20,6 +19,8 @@ import pytest
 from loan_manager.infrastructure.alembic_migrations import upgrade_to
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import create_sqlite_engine
+
+from tests.sqlite_support import committed_connection
 
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_upgrade_race_child.py")
@@ -36,7 +37,7 @@ def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
     engine = create_sqlite_engine(db)
     Base.metadata.create_all(engine)
     engine.dispose()
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         raw.execute(f"DROP INDEX {INDEX}")
         for column in ("original_interest_rate", "original_commission_rate"):  # 0012 (stack)
             raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
@@ -57,12 +58,12 @@ def _ledger_at_0008(db: Path, *, break_0009: bool = False) -> None:
 
 
 def _revision(db: Path) -> str:
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         return raw.execute("SELECT version_num FROM alembic_version").fetchone()[0]
 
 
 def _columns(db: Path, table: str) -> set[str]:
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         return {r[1] for r in raw.execute(f"PRAGMA table_info({table})")}  # noqa: S608 - fixed names
 
 

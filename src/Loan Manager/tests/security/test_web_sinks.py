@@ -41,6 +41,13 @@ SINKS: dict[str, re.Pattern[str]] = {
     "Function(": re.compile(r"(?<!new )(?<![\w$])Function\s*\("),
     # Any `eval` that is not a direct call: `(0, eval)(x)`, `window["eval"](x)`, `globalThis.eval`.
     "eval reference": re.compile(r"\beval\b(?!\s*\()"),
+    # AG Grid options that take "a HTML string" (its overlays) or a renderer given as a string or
+    # set by key (`col["cellRenderer"] = ...`): a named component is the only safe form (review N2).
+    "grid HTML string": re.compile(
+        r"\boverlay(?:NoRows|Loading)Template\b|\binnerRenderer\b|\[\s*[\"']cellRenderer[\"']\s*\]"
+    ),
+    # Ways to turn a string into DOM that are not a property assignment.
+    "html parser": re.compile(r"\bcreateContextualFragment\b|\bparseFromString\b|\bsrc[dD]oc\b"),
 }
 # `cellRenderer: <value>`. `\b` after the name keeps `cellRendererParams` out of this pattern.
 CELL_RENDERER = re.compile(r"\bcellRenderer\b\s*[:=]\s*(?P<value>[^,}\n]*)")
@@ -113,6 +120,15 @@ def _tree(tmp_path: Path, **files: str) -> Path:
         ("eval reference", "(0, eval)(name);"),
         ("eval reference", 'window["eval"](name);'),
         ("eval reference", "const e = globalThis.eval;"),
+        # AG Grid takes these as "a HTML string"; a component is the safe form (review N2).
+        ("grid HTML string", "const o = { overlayNoRowsTemplate: name };"),
+        ("grid HTML string", "<AgGridReact overlayLoadingTemplate={name} />"),
+        ("grid HTML string", "col.innerRenderer = name;"),
+        ("grid HTML string", "const p = { cellRendererParams: { innerRenderer: name } };"),
+        ("grid HTML string", 'col["cellRenderer"] = name;'),
+        ("html parser", "const f = range.createContextualFragment(name);"),
+        ("html parser", "const d = new DOMParser().parseFromString(name, 'text/html');"),
+        ("html parser", "<iframe srcDoc={name} />"),
     ],
 )
 def test_the_scan_finds_each_sink_in_a_mutated_copy(tmp_path, label, line):

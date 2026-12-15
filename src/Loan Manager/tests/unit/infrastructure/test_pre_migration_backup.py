@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from contextlib import closing
 
 import pytest
 from loan_manager.container import Container, LedgerBackupError
@@ -118,4 +119,5 @@ def test_start_up_reports_a_failed_backup_as_a_failed_upgrade_with_the_type_name
     assert isinstance(refusal, StartupError)
     assert "LedgerBackupError" in str(refusal)
     assert "ZeroDivision" not in str(refusal) + caplog.text
-    assert sqlite3.connect(ledger.path).execute("select count(*) from loans").fetchone()[0] > 0
+    with closing(sqlite3.connect(ledger.path)) as conn:
+        assert conn.execute("select count(*) from loans").fetchone()[0] > 0

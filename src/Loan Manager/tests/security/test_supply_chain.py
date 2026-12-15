@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml  # PyYAML comes with langchain-core, which requirements.txt pins
+import yaml  # pyyaml is listed in requirements.txt (the tests parse ci.yml and dependabot.yml)
 from loan_manager.application.agent.tool_registry import TOOL_SPECS, tool_schemas
 from loan_manager.infrastructure.llm.settings import default_routes
 
@@ -32,7 +32,16 @@ REQUIREMENTS = SRC_DIR / "requirements.txt"
 SNAPSHOT = Path(__file__).with_name("tool_registry_snapshot.json")
 PACKAGE = SRC_DIR / "loan_manager"
 # Test and build tools: not part of what the shipped app runs. Everything else listed is runtime.
-DEV_ONLY = {"pytest", "pytest-cov", "pytest-qt", "pytest-asyncio", "ruff", "pytest-xdist"}
+DEV_ONLY = {
+    "pytest",
+    "pytest-cov",
+    "pytest-qt",
+    "pytest-asyncio",
+    "ruff",
+    "pytest-xdist",
+    "anyio",
+    "pyyaml",
+}
 
 _REQ = re.compile(r"^(?P<name>[A-Za-z0-9_.\-]+)(?P<extras>\[[^\]]*\])?\s*(?P<spec>[^;#]*)")
 
@@ -515,6 +524,50 @@ def test_every_third_party_import_maps_to_a_declared_requirement():
     assert undeclared_imports(declared, packages_distributions()) == {}
 
 
+TESTS_DIR = SRC_DIR / "tests"
+
+
+def _listed_names(text: str) -> set[str]:
+    """Every distribution name a requirements file lists, test tools included (unlike
+    `runtime_requirements`, which leaves DEV_ONLY out)."""
+    names = set()
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        match = _REQ.match(line) if line and not line.startswith("-") else None
+        if match:
+            names.add(_norm_dist(match.group("name")))
+    return names
+
+
+def test_every_third_party_import_in_the_tests_is_a_listed_requirement():
+    """A test that imports a package only some other package happens to pull in breaks at
+    collection when that package drops it (review N8 of lane W-SEC: `yaml`, `anyio`). The
+    desktop job installs requirements.txt and the repo root with `-e`, nothing else."""
+    from importlib.metadata import packages_distributions
+
+    listed = _listed_names(REQUIREMENTS.read_text()) | {"finhive"}
+    dist_map = packages_distributions()
+    stdlib = set(sys.stdlib_module_names)
+    missing: dict[str, str] = {}
+    for path in sorted(TESTS_DIR.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module]
+            else:
+                continue
+            for top in {m.split(".")[0] for m in mods}:
+                if top in stdlib or top in {"tests", "loan_manager", "finhive", "conftest"}:
+                    continue
+                dists = {_norm_dist(d) for d in dist_map.get(top, [top])}
+                if top == "PySide6" and "pyside6" in listed:
+                    continue  # a meta-package: its modules ship in PySide6_Essentials and _Addons
+                if not dists & listed:
+                    missing.setdefault(top, str(path.relative_to(TESTS_DIR)))
+    assert missing == {}
+
+
 def test_the_import_check_fails_when_a_requirement_line_is_deleted():
     from importlib.metadata import packages_distributions
 
@@ -562,8 +615,42 @@ def unreasoned_ignores(run: str) -> list[str]:
     return bad
 
 
+# Ways to make an audit command pass whatever it finds: `|| true`, `|| :`, `; true`, `|| exit 0`.
+AUDIT_LOOSENERS = re.compile(
+    r"\|\|\s*(true|:|exit\s+0|echo\b)|;\s*(true|:)\s*$|\bset\s+\+e\b", re.M
+)
+
+
+def _cannot_fail_problems(label: str, steps: list[dict], markers: tuple[str, ...]) -> list[str]:
+    """Audit steps that can pass whatever they find: `continue-on-error`, an `if`, or a command
+    ending in `|| true` and its kin (review N3 of lane W-SEC)."""
+    problems = []
+    for step in steps:
+        run = str(step.get("run", ""))
+        if not any(marker in run for marker in markers):
+            continue
+        if step.get("continue-on-error"):
+            problems.append(f"{label}: an audit step has continue-on-error")
+        if "if" in step:
+            problems.append(f"{label}: an audit step has an `if`, so it may not run")
+        if AUDIT_LOOSENERS.search(run):
+            problems.append(f"{label}: an audit command cannot fail the build (`|| true` or alike)")
+    return problems
+
+
 def ci_audit_problems(workflow: dict) -> list[str]:
     problems = []
+    audit_job_def = workflow["jobs"].get("dependency-audit", {})
+    if audit_job_def.get("continue-on-error"):
+        problems.append("dependency-audit job: continue-on-error is set")
+    if "if" in audit_job_def:
+        problems.append("dependency-audit job: an `if` may switch the job off")
+    problems += _cannot_fail_problems(
+        "dependency-audit", audit_job_def.get("steps", []), ("pip-audit",)
+    )
+    problems += _cannot_fail_problems(
+        "web", workflow["jobs"].get("web", {}).get("steps", []), ("npm audit",)
+    )
     # Its own job: `pip-audit -r` installs the desktop requirements, too slow for fast-gates.
     audit_job = _runs(workflow, "dependency-audit")
     pip_lines = [ln.strip() for run in audit_job for ln in run.splitlines() if "pip-audit" in ln]
@@ -624,6 +711,50 @@ def test_the_ci_audit_check_fails_when_a_step_is_removed_or_loosened():
     for step in unpinned_pip["jobs"]["dependency-audit"]["steps"]:
         step["run"] = str(step.get("run", "")).replace("pip-audit==", "pip-audit>=")
     assert any("not installed at a pinned version" in p for p in ci_audit_problems(unpinned_pip))
+
+
+def _step_with(workflow: dict, job: str, needle: str) -> dict:
+    return next(s for s in workflow["jobs"][job]["steps"] if needle in str(s.get("run", "")))
+
+
+@pytest.mark.parametrize(
+    ("job", "needle", "change"),
+    [
+        ("dependency-audit", "pip-audit==", lambda s: s.update(run=s["run"] + "\nexit 0 || true")),
+        (
+            "dependency-audit",
+            "pip-audit==",
+            lambda s: s.update(run=s["run"].replace("pip-audit --skip-editable", "pip-audit || :")),
+        ),
+        (
+            "dependency-audit",
+            "pip-audit==",
+            lambda s: s.update(
+                run=s["run"].replace("pip-audit --skip-editable", "pip-audit --skip-editable; true")
+            ),
+        ),
+        ("dependency-audit", "pip-audit==", lambda s: s.update({"continue-on-error": True})),
+        ("dependency-audit", "pip-audit==", lambda s: s.update({"if": "false"})),
+        ("web", "npm audit", lambda s: s.update({"continue-on-error": True})),
+        ("web", "npm audit", lambda s: s.update({"if": "github.event_name == 'push'"})),
+        ("web", "npm audit", lambda s: s.update(run=s["run"] + " || echo ignored")),
+    ],
+)
+def test_the_ci_audit_check_fails_when_a_step_cannot_fail_the_build(job, needle, change):
+    workflow = _ci()
+    assert ci_audit_problems(workflow) == []
+    change(_step_with(workflow, job, needle))
+    assert ci_audit_problems(workflow) != []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"if": "false"}, {"continue-on-error": True}, {"if": "github.ref == 'refs/heads/x'"}],
+)
+def test_the_ci_audit_check_fails_when_the_audit_job_is_switched_off(change):
+    workflow = _ci()
+    workflow["jobs"]["dependency-audit"].update(change)
+    assert any("dependency-audit job" in p for p in ci_audit_problems(workflow))
 
 
 def test_an_ignored_vulnerability_needs_a_written_reason_above_it():

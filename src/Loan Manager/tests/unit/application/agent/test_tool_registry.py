@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -244,6 +245,23 @@ def test_parse_args_long_decimal_rate_rejected() -> None:
     raw = '{"ref_id": "2026_03_004", "rate": 12.345, "months": 3}'
     with pytest.raises(ValidationError, match="decimal places"):
         parse_args("calculate_interest", raw)
+
+
+@pytest.mark.parametrize(
+    ("tool", "fields"),
+    [
+        ("extend_loan", '"ref_id": "2026_03_004", "months": 3'),
+        ("extend_overdue_batch", '"borrower_group": "bg1", "months": 3'),
+    ],
+)
+def test_the_proposing_tools_take_two_rate_decimals_never_three(tool: str, fields: str) -> None:
+    """The report row keeps a rate in NUMERIC(5, 2), and the API refuses a third decimal (lane
+    RATE). The agent's two proposing tools must not be a way around it: a rate they would store
+    is parsed here, with every digit kept, and 12.345 is refused while 12.25 passes."""
+    spec = parse_args(tool, "{" + fields + ', "rate": 12.25}')
+    assert spec.rate == Decimal("12.25")
+    with pytest.raises(ValidationError, match="decimal places"):
+        parse_args(tool, "{" + fields + ', "rate": 12.345}')
 
 
 def test_parse_args_preserves_full_decimal_text_not_float_rounded() -> None:
