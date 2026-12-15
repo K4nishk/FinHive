@@ -1,10 +1,61 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
+import time
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 from loan_manager.config import BACKUP_DIR, DB_PATH
+from loan_manager.infrastructure import file_lock
+
+# How long a backup waits for one another process is making (lane SYNC: the desktop and the web
+# service may both approve at once). A copy takes well under a second on a loan book.
+BACKUP_LOCK_WAIT_SECONDS = 30.0
+_LOCK_POLL_SECONDS = 0.02
+
+
+class BackupBusyError(RuntimeError):
+    """Another process held the backup lock for the whole wait. A fixed sentence, no path."""
+
+    def __init__(self) -> None:
+        super().__init__("another Loan Manager is still making a backup")
+
+
+@contextlib.contextmanager
+def backup_lock(folder: Path, wait_seconds: float | None = None) -> Iterator[None]:
+    """One backup at a time across processes (lane SYNC, Q125): an exclusive lock on
+    `<folder>/.backup-lock`, taken with the operating system's file lock
+    (`infrastructure.file_lock`, shared with the #111 upgrade lock), which the OS drops when a
+    process dies. Raises `BackupBusyError` after `wait_seconds` (default
+    `BACKUP_LOCK_WAIT_SECONDS`)."""
+    wait = BACKUP_LOCK_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
+    with open(folder / ".backup-lock", "a+b") as handle:  # noqa: PTH123 - the handle is locked
+        while True:
+            try:
+                file_lock.try_lock(handle)
+                break
+            except OSError as exc:
+                if exc.errno not in file_lock.HELD_ERRNOS:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise BackupBusyError from None
+                time.sleep(_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                file_lock.unlock(handle)
+
+
+def _free_path(folder: Path, stem: str) -> Path:
+    """`<stem>.db`, or `<stem>_2.db`, `_3`... when a backup made in the same second has it."""
+    path, n = folder / f"{stem}.db", 2
+    while path.exists():
+        path, n = folder / f"{stem}_{n}.db", n + 1
+    return path
 
 
 class BackupService:
@@ -34,17 +85,20 @@ class BackupService:
             # loudly (KCH-231 review 1, item 4).
             raise FileNotFoundError(f"cannot back up {db_path}: no such database file")
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = BACKUP_DIR / f"{name or f'loans_backup_{timestamp}'}.db"
+        # One copy at a time, across processes, and never into a file another copy just made
+        # (lane SYNC: two approvals in the same second used to write one file name).
+        with backup_lock(BACKUP_DIR):
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_path = _free_path(BACKUP_DIR, name or f"loans_backup_{timestamp}")
 
-        source = sqlite3.connect(str(db_path))
-        try:
-            dest = sqlite3.connect(str(backup_path))
+            source = sqlite3.connect(str(db_path))
             try:
-                source.backup(dest)
+                dest = sqlite3.connect(str(backup_path))
+                try:
+                    source.backup(dest)
+                finally:
+                    dest.close()
             finally:
-                dest.close()
-        finally:
-            source.close()
+                source.close()
 
         return backup_path

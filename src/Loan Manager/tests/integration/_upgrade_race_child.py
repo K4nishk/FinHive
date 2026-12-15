@@ -21,7 +21,12 @@ from loan_manager.infrastructure.database.session import DatabaseSession
 db, ready, go = (Path(a) for a in sys.argv[1:4])
 if os.environ.get("FINHIVE_UPGRADE_LOCK_WAIT"):
     alembic_migrations.UPGRADE_LOCK_WAIT_SECONDS = float(os.environ["FINHIVE_UPGRADE_LOCK_WAIT"])
-DatabaseSession.initialize(db)
+try:
+    DatabaseSession.initialize(db)  # takes the upgrade lock around create_all (review N1, Q157)
+except Exception as exc:  # noqa: BLE001 - the lock was held for the whole wait: report the type
+    ready.write_text("ready")  # so the harness does not wait for a gate this process never reaches
+    print(json.dumps({"ok": False, "error": type(exc).__name__}))
+    sys.exit(1)
 container = Container()
 ready.write_text("ready")
 while not go.exists():  # every process leaves the gate together

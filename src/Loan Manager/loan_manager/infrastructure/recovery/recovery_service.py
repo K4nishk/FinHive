@@ -1,6 +1,5 @@
 import json
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from loan_manager.config import RECOVERY_FILE
 
@@ -13,13 +12,14 @@ class RecoveryService:
         )
 
     def clear(self) -> None:
-        if RECOVERY_FILE.exists():
-            RECOVERY_FILE.unlink()
+        # No exists() first: two processes share this one marker, and the other's clear can land
+        # between the check and the unlink (review N2). A file that is already gone is fine.
+        RECOVERY_FILE.unlink(missing_ok=True)
 
     def exists(self) -> bool:
         return RECOVERY_FILE.exists()
 
-    def read(self) -> Optional[dict[str, Any]]:
+    def read(self) -> dict[str, Any] | None:
         if not self.exists():
             return None
         try:

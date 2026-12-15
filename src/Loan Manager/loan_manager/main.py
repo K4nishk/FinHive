@@ -217,6 +217,26 @@ def purge_expired_at_start(container: Container) -> int:
         return 0
 
 
+def refuse_ledger_busy() -> None:
+    """#111: another copy of the app held the upgrade lock for the whole wait. Say so in words
+    and stop. Used at the database step (review N1: `create_all` takes the lock) and at step 3d."""
+    logger.error("Ledger upgrade is held by another process -- refusing to start")
+    print(
+        """
+Cannot start Loan Manager.
+
+Another Loan Manager window is still bringing the database up to date, and it did
+not finish in time. Nothing was changed that you need to undo.
+
+What to do: wait a minute, then start Loan Manager again. If it keeps happening,
+close every Loan Manager window (check the task manager for a stuck one), then
+start it once.
+""",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     setup_logging()
@@ -230,7 +250,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     from loan_manager.config import DB_PATH, LOG_FILE
 
     logger.info(f"Using database at {DB_PATH}")
-    DatabaseSession.initialize()
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+
+    try:
+        DatabaseSession.initialize()
+    except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
+        refuse_ledger_busy()
     logger.info("Database initialized")
 
     # Step 3: Wire container
@@ -384,22 +409,7 @@ Run the migration, then start Loan Manager again:
     try:
         container.upgrade_ledger()
     except LedgerUpgradeBusyError:
-        # #111: another copy of the app held the upgrade lock for the whole wait.
-        logger.error("Ledger upgrade is held by another process -- refusing to start")
-        print(
-            """
-Cannot start Loan Manager.
-
-Another Loan Manager window is still bringing the database up to date, and it did
-not finish in time. Nothing was changed that you need to undo.
-
-What to do: wait a minute, then start Loan Manager again. If it keeps happening,
-close every Loan Manager window (check the task manager for a stuck one), then
-start it once.
-""",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        refuse_ledger_busy()
     except Exception as exc:  # noqa: BLE001 - reported, then refuse to start
         logger.error("Ledger upgrade failed: %s -- refusing to start", type(exc).__name__)
         print(
