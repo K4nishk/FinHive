@@ -219,7 +219,8 @@ function checkVersion(ifMatch: string | null, current: number): Response | null 
   return null;
 }
 
-const parseRateOrNull = (text: string) => parseRate(text);
+// Two decimals at most, like the API: the ledger keeps NUMERIC(5, 2).
+const parseRateOrNull = (text: string) => parseInterestInput(text);
 const notFound = () => problem(404, "loan_not_found", "Loan not found");
 const notActive = () => problem(409, "loan_not_active", "The loan is paid off and archived");
 
@@ -679,8 +680,8 @@ function checkInputs(body: CalcBody | undefined, rows: RowOverride[] | undefined
   if (!body || !["Monthly", "Daily", "Both"].includes(String(body.mode))) return invalid(["mode"]);
   if (!Number.isInteger(body.extension_period) || body.extension_period! < 1 || body.extension_period! > 999)
     return invalid(["extension_period"]);
-  if (parseRate(String(body.interest_rate)) === null) return invalid(["interest_rate"]);
-  if (parseRate(String(body.commission_rate)) === null) return invalid(["commission_rate"]);
+  if (parseInterestInput(String(body.interest_rate)) === null) return invalid(["interest_rate"]);
+  if (parseInterestInput(String(body.commission_rate)) === null) return invalid(["commission_rate"]);
   if (body.mode === "Both" && !UNITS.includes(String(body.extension_period_unit)))
     return invalid(["extension_period_unit"]);
   const seen = new Set<string>();

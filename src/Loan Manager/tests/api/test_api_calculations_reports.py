@@ -234,6 +234,8 @@ def test_calculating_with_no_token_is_401(stack):
         {"mode": "monthly"},
         {"interest_rate": "101"},
         {"interest_rate": "-1"},
+        {"interest_rate": "2.255"},  # the ledger keeps two decimals: refused, not rounded
+        {"commission_rate": "1.1234"},
         {"commission_rate": "abc"},
         {"extension_period": 0},
         {"extension_period": 1000},
@@ -250,7 +252,22 @@ def test_a_bad_calculation_request_is_422_without_echoing_it(stack, patch):
     assert "abc" not in r.text
 
 
+def test_two_decimal_rates_are_calculated_and_the_amounts_use_exactly_those_rates(stack):
+    r = calc(stack, calc_body(interest_rate="2.25", commission_rate="0.5"))
+    assert r.status_code == 200
+    line = r.json()["lines"][0]
+    assert (line["interest_rate"], line["commission_rate"]) == ("2.25", "0.5")
+
+
 # ---- POST /api/reports -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("patch", [{"interest_rate": "2.2575"}, {"commission_rate": "1.1234"}])
+def test_generating_with_a_third_decimal_is_422_and_stores_nothing(stack, patch):
+    """The report row keeps NUMERIC(5, 2): a rate the row cannot hold is refused, never rounded."""
+    r = generate(stack, report_body(**patch))
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert stack.client.get("/api/reports", headers=stack.auth()).json()["items"] == []
 
 
 def test_generate_makes_a_pending_report_with_an_rpt_id_and_a_location(stack):
