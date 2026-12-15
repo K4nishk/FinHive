@@ -29,9 +29,15 @@ the old key last year can't open the box as it is today.
 ## A real case
 
 Your old laptop went to a repair shop with a copy of the key file on it. You aren't sure who
-saw it. You open Account settings and press **Rotate now**. A minute later, the ledger on your
-computer opens only with the new key. Your old backups still open, because the key file keeps
-the old key too. You sign in to FinHive Web again.
+saw it. You open Account settings and press **Rotate now**. A minute later, every row in the
+ledger uses the new key, and you sign in to FinHive Web again.
+
+The rotation does not make your backups safe. The leaked old key still opens every ledger
+backup made before the rotation. That includes the backup that the rotation itself made,
+`data/backups/before-key-rotation-<date>.db`, next to the ledger. Treat all of those backups
+as exposed. Keep them where the person with the old key cannot get them, or delete the ones
+that you do not need. Until SQLite reuses them, the ledger file's free pages and its `-wal`
+file can also hold values under the old key (see "What it does not do").
 
 ## When it runs
 
@@ -79,6 +85,10 @@ The key file is written before the rows move. The new key file holds both keys, 
 still reads every row. At the next start, FinHive finishes the rotation. It re-encrypts only
 the rows that still use the old key, then rotates the sign-in key.
 
+If the rows fail to move after **Rotate now** wrote the new key, the page says "The new key is
+in place; restart FinHive to finish moving the ledger to it." Restart FinHive. Do not select
+**Rotate now** again: that adds one more key and does not finish the move.
+
 ## Back up the key
 
 Account settings, Encryption key, **Download key backup**:
@@ -110,8 +120,12 @@ there. It writes the key only after it proves that the key reads the ledger.
 - It does not remove the old keys. A person who steals the key file today also gets the old
   keys. Rotation protects against a key that leaked in the past, not against theft of the
   key file now (ARB D-15 records that limit).
-- It does not erase the old ciphertext from the ledger file's free pages. The old key still
-  reads those pages. Run `VACUUM` by hand if that matters to you.
+- It does not make older ledger backups safe. Every backup made before a rotation, the
+  rotation's own `before-key-rotation-*` backup too, still opens with the old key. After a
+  leak, treat them as exposed (see "A real case").
+- It does not erase the old ciphertext from the ledger file's free pages or from the `-wal`
+  file before SQLite checkpoints it. The old key still reads those pages. Close FinHive and run
+  `VACUUM` by hand if that matters to you.
 - It does not rotate a key from the environment.
 
 ## Takeaway
