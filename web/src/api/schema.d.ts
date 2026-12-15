@@ -2803,7 +2803,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The backup failed or the ledger is busy */
+            /** @description The backup failed or the ledger is busy (nothing changed), or the new key is in place and a restart finishes moving the ledger (`reencrypt_pending`) */
             503: {
                 headers: {
                     [name: string]: unknown;

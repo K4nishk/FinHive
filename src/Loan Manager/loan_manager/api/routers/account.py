@@ -19,7 +19,8 @@ The encryption key (owner only; Q139 to Q149):
 - `POST /api/account/key/rotate`: "Rotate now" (`key_rotation.rotate`): a backup first, then
   every encrypted value moves to a new key; the web sign-in key rotates with it, so every web
   session ends (the owner signs in again). A key from the environment is 409; another FinHive
-  process open is 409; a failed backup is 503 and nothing changed.
+  process open (or none seen, review N1) is 409; a failed backup is 503 and nothing changed; a
+  re-encryption that fails after the key file moved is 503 `reencrypt_pending` (restart).
 - `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
   text and the passphrase are answered ONCE (the web saves the file and shows the words).
 
@@ -305,6 +306,11 @@ _KEY_REFUSALS = {
     "key_from_environment": (409, "Your key is set in .env: change it there"),
     "another_finhive_open": (409, "Close the desktop app first"),
     "backup_failed": (503, "The ledger could not be backed up, so the key was not rotated"),
+    # Review N2: the key file moved to the new key, the rows did not; a restart finishes it.
+    "reencrypt_pending": (
+        503,
+        "The new key is in place; restart FinHive to finish moving the ledger to it.",
+    ),
 }
 _ENV_ONLY = {409: {"model": Problem, "description": "The key is set in .env"}}
 
@@ -339,7 +345,11 @@ def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
             "model": Problem,
             "description": "The key is set in .env, or another FinHive process is open",
         },
-        503: {"model": Problem, "description": "The backup failed or the ledger is busy"},
+        503: {
+            "model": Problem,
+            "description": "The backup failed or the ledger is busy (nothing changed), or the "
+            "new key is in place and a restart finishes moving the ledger (`reencrypt_pending`)",
+        },
     },
     summary="Rotate the encryption key now (owner)",
 )

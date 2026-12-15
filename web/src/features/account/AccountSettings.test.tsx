@@ -289,6 +289,18 @@ describe("encryption key (owner)", () => {
     expect(session.signOut).not.toHaveBeenCalled();
   });
 
+  it("a rotation whose re-encryption failed says the new key is in place and to restart (review N2)", async () => {
+    answers["POST /api/account/key/rotate"] = () => problem(503, "reencrypt_pending");
+    show("owner");
+    await screen.findByText("Not yet");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate now" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Rotate now" })).at(-1)!);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The new key is in place; restart FinHive to finish moving the ledger to it.",
+    );
+    expect(session.signOut).not.toHaveBeenCalled();
+  });
+
   it("a key from .env shows its banner and cannot be rotated or exported here", async () => {
     answers["GET /api/account/key"] = () =>
       json({ ...KEY, source: "environment", due_on: null, banner: "environment" });

@@ -69,8 +69,10 @@ _MASTER_PREFIX = "FINHIVE_MASTER_KEY_V"
 
 
 class RotationRefused(RuntimeError):
-    """A rotation that did not start. `code` is one of `key_from_environment`,
-    `another_finhive_open`, `backup_failed`; the message is the code, nothing else."""
+    """A rotation that did not start, or did not finish. `code` is one of
+    `key_from_environment`, `another_finhive_open`, `backup_failed` (nothing changed), or
+    `reencrypt_pending` (the new key is in place but the rows did not move; the next start
+    finishes it). The message is the code, nothing else."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -287,7 +289,13 @@ def rotate(
             version=new, reencrypted=False, rotated_on=today.isoformat(), backup_due=True
         )
         _save_state(state_path, state)
-        rows = reencrypt(engine, ring)
+        try:
+            rows = reencrypt(engine, ring)
+        except Exception as exc:  # noqa: BLE001 - replaced by a fixed code (review N2)
+            # The key file already holds the new key and every row still reads; the next start
+            # finishes the move. "Not rotated" would be wrong, and a retry would add another key.
+            logger.error("key rotation not finished: re-encryption failed (%s)", type(exc).__name__)
+            raise RotationRefused("reencrypt_pending") from None
         state["reencrypted"] = True
         _save_state(state_path, state)
     logger.warning("key rotated to v%d (%d rows re-encrypted)", new, rows)
@@ -354,6 +362,9 @@ def at_start_up(
         )
         return "rotated"
     except RotationRefused as refused:
+        if refused.code == "reencrypt_pending":  # it started: the next start finishes it
+            logger.error("key rotation failed at start-up (%s)", refused.code)
+            return "failed"
         logger.warning("rotation skipped at start-up (%s)", refused.code)
         return "skipped"
     except Exception as exc:  # noqa: BLE001 - start-up goes on; the owner sees the banner

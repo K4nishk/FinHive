@@ -383,6 +383,44 @@ def test_a_rotation_cut_off_before_the_state_file_is_also_finished(ledger, monke
     _assert_all_under(ledger.db, ring, 2)
 
 
+def test_a_re_encryption_that_fails_after_the_key_moved_is_refused_as_pending(
+    ledger, monkeypatch, caplog
+):
+    """Review N2: the key file holds v2 once the re-encryption runs, so a failure there is not
+    "not rotated": it is `reencrypt_pending`, and the next start finishes it."""
+
+    def boom(engine, ring):
+        raise RuntimeError("disk I/O error")
+
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(key_rotation, "reencrypt", boom)
+    with pytest.raises(key_rotation.RotationRefused) as refused:
+        ledger.rotate()
+    assert refused.value.code == "reencrypt_pending"
+    assert ledger.file_ring().current_version == 2
+    assert "disk I/O error" not in caplog.text
+    assert "signing" not in ledger.calls  # the sign-in key waits for the finish
+    monkeypatch.undo()
+    assert ledger.start_up(ledger.file_ring()) == "finished"
+    _assert_all_under(ledger.db, ledger.file_ring(), 2)
+
+
+def test_a_start_up_rotation_whose_re_encryption_fails_is_reported_failed(
+    ledger, monkeypatch, caplog
+):
+    ledger.start_up(ledger.ring)
+
+    def boom(engine, ring):
+        raise RuntimeError("disk I/O error")
+
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(key_rotation, "reencrypt", boom)
+    late = TODAY + timedelta(days=120)
+    assert ledger.start_up(ledger.ring, today=late) == "failed"
+    assert "key rotation failed at start-up (reencrypt_pending)" in caplog.text
+    assert "rotation skipped" not in caplog.text
+
+
 def test_a_failed_re_encryption_changes_no_row(ledger, monkeypatch):
     from finhive.db import encryption
 

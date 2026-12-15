@@ -66,6 +66,7 @@ const MESSAGES: Record<string, string> = {
   another_finhive_open: "Close the desktop app first, then try again.",
   backup_failed: "The ledger could not be backed up, so the key was not rotated. Nothing changed.",
   ledger_busy: "The ledger is busy. Try again in a few seconds.",
+  reencrypt_pending: "The new key is in place; restart FinHive to finish moving the ledger to it.",
   rotation_failed: "The key was not rotated. Try again, or restart FinHive.",
 };
 

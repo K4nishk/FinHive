@@ -106,6 +106,28 @@ def test_rotate_now_backs_up_re_encrypts_and_ends_every_web_session(stack, owner
         session.close()
 
 
+def test_a_failed_re_encryption_after_the_key_moved_says_restart_not_not_rotated(
+    stack, owner, monkeypatch
+):
+    """Review N2 (probe P2): the key file is already at v2 when the re-encryption fails, so the
+    answer says the new key is in place and a restart finishes the job (trying again would only
+    add v3). No exception text in the body."""
+    from loan_manager.infrastructure.security import key_rotation
+
+    def boom(engine, ring):
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(key_rotation, "reencrypt", boom)
+    got = stack.client().post("/api/account/key/rotate", headers=owner)
+    assert got.status_code == 503, got.text
+    assert got.json()["code"] == "reencrypt_pending"
+    assert got.json()["title"] == (
+        "The new key is in place; restart FinHive to finish moving the ledger to it."
+    )
+    assert "disk I/O error" not in got.text
+    assert key_provider.read_key_file_vars(config.KEY_FILE)["FINHIVE_KEY_VERSION"] == "2"
+
+
 def test_a_failed_backup_answers_503_and_changes_nothing(stack, owner, monkeypatch):
     before = config.KEY_FILE.read_bytes()
 
