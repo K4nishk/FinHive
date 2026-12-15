@@ -23,6 +23,7 @@ from loan_manager import config
 from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.container import Container
+from loan_manager.infrastructure import single_instance
 from loan_manager.infrastructure.auth import passphrase
 from loan_manager.infrastructure.auth.throttle import MAX_FAILURES
 from loan_manager.infrastructure.database.session import DatabaseSession
@@ -51,6 +52,9 @@ def stack():
         ids[email] = provider.add_account(email, passwords[email])
         container.memberships().add(Membership(ids[email], org, "Org", role, True))
     app = create_app(container, extra_routers=service_routers())
+    # This process holds its single-instance slot, as `main`, `web_service` and the headless
+    # lifespan do: a process with no slot refuses a rotation (review N1, fails closed).
+    single_instance.claim_for_process(config.DATA_DIR)
 
     def client() -> TestClient:
         return TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000))
@@ -59,6 +63,7 @@ def stack():
         container=container, provider=provider, clock=clock, passwords=passwords, ids=ids,
         client=client,
     )
+    single_instance.release_for_process()
     container.shutdown()
 
 

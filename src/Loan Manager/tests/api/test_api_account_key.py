@@ -10,6 +10,9 @@ Through the real Container, the real local provider and a throwaway ledger and k
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
+import textwrap
 from datetime import date, timedelta
 
 import pytest
@@ -144,6 +147,44 @@ def test_rotation_refuses_while_another_finhive_holds_a_slot(stack, owner, monke
     got = stack.client().post("/api/account/key/rotate", headers=owner)
     assert got.status_code == 409
     assert got.json()["code"] == "another_finhive_open"
+
+
+def _holder(data_dir):
+    """A second FinHive (the desktop stand-in): a child process holding a real slot."""
+    code = textwrap.dedent(f"""
+        import sys
+        from loan_manager.infrastructure import single_instance
+        slot = single_instance.claim({str(data_dir)!r})
+        print("held", flush=True)
+        sys.stdin.readline()
+    """)
+    child = subprocess.Popen(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    assert child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_a_process_with_no_slot_refuses_rotation_while_another_finhive_is_open(stack, owner):
+    """Review N1 (probe P1): a process that holds no slot cannot see another FinHive, so it
+    fails closed: Rotate now is 409 and the key file is untouched."""
+    from loan_manager.infrastructure import single_instance
+
+    single_instance.release_for_process()  # this process holds no slot
+    holder = _holder(config.DATA_DIR)
+    try:
+        with pytest.raises(single_instance.AlreadyOpenError):
+            single_instance.claim(config.DATA_DIR)  # another FinHive IS open
+        assert single_instance.process_slot() is None
+        before = config.KEY_FILE.read_bytes()
+        got = stack.client().post("/api/account/key/rotate", headers=owner)
+        assert got.status_code == 409, got.text
+        assert got.json()["code"] == "another_finhive_open"
+        assert config.KEY_FILE.read_bytes() == before
+    finally:
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        holder.wait(10)
 
 
 def test_the_key_backup_is_answered_once_and_opens_with_its_passphrase(stack, owner, caplog):

@@ -269,3 +269,47 @@ def test_desktop_first_then_the_service_with_the_desktops_api_opens_the_browser(
 
     assert code == 0
     assert opened == [f"http://127.0.0.1:{port}/"]
+
+
+# ---- the headless app (`uvicorn loan_manager.api.app:app`) -------------------------------------
+
+
+def test_the_headless_app_holds_a_slot_while_it_serves_and_frees_it_when_it_stops():
+    """Review N1: the headless lifespan claims this process's slot when no `web_service` claimed
+    one, so its rotation sees another FinHive (and is not refused for holding none)."""
+    from fastapi.testclient import TestClient
+    from loan_manager.api.app import create_app
+
+    held: list[bool] = []
+    with TestClient(create_app()):
+        held.append(single_instance.process_slot() is not None)
+        with pytest.raises(single_instance.AlreadyOpenError):
+            single_instance.claim(config.DATA_DIR)  # a second FinHive now would be refused
+    assert held == [True]
+    assert single_instance.process_slot() is None
+    assert _slots() == []
+
+
+def test_the_headless_app_keeps_a_slot_the_service_claimed():
+    """`web_service.main` claimed first: the lifespan uses its slot and leaves it to the service."""
+    from fastapi.testclient import TestClient
+    from loan_manager.api.app import create_app
+
+    slot = single_instance.claim_for_process(config.DATA_DIR)
+    with TestClient(create_app()):
+        assert single_instance.process_slot() is slot
+    assert single_instance.process_slot() is slot
+
+
+def test_the_headless_app_refuses_to_start_while_another_finhive_is_open(other_process):
+    from fastapi.testclient import TestClient
+    from loan_manager.api.app import create_app
+    from loan_manager.api.lifecycle import StartupError
+
+    app = create_app()
+    with pytest.raises(StartupError, match="FinHive is already open"), TestClient(app):
+        pytest.fail("served")
+    assert app.state.container is None
+    assert single_instance.process_slot() is None
+    assert _slots() == [other_process.path.name]
+    assert _ledger_files() == []

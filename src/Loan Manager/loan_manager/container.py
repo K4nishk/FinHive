@@ -337,8 +337,10 @@ class Container:
             return self.backup_service.create_backup(Path(str(engine.url.database)), name=name)
 
         def others_alive() -> bool:
+            # Fails closed (review N1): a process that holds no slot cannot see another
+            # FinHive, so it counts as "another may be open" and the rotation is refused.
             slot = single_instance.process_slot()
-            return slot is not None and slot.others_alive()
+            return slot is None or slot.others_alive()
 
         def adopt(ring) -> None:
             self._key_ring = ring
