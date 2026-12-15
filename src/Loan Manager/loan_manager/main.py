@@ -20,6 +20,7 @@ from loan_manager.infrastructure.logging.logger import setup_logging, get_logger
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 from loan_manager.container import Container
+from loan_manager.selfcheck import is_selfcheck_run
 
 logger = get_logger(__name__)
 
@@ -53,12 +54,6 @@ then start FinHive again.
 """
 
 
-def _selfcheck_run() -> bool:
-    import os
-
-    return os.environ.get("FINHIVE_SELFCHECK") == "1" and bool(os.environ.get("FINHIVE_DATA_DIR"))
-
-
 def start_web_api(container: Container, window, *, recovery_pending: bool = False):
     """Start the HTTP API inside this process (wave 4, Q84; decision Q9: 127.0.0.1 only) and
     return it, or None when it did not start. NOTHING here may stop the desktop: a missing
@@ -73,7 +68,7 @@ def start_web_api(container: Container, window, *, recovery_pending: bool = Fals
         # A launcher self-check serves on any free port, never the real 8765.
         api = EmbeddedApi(
             container,
-            port=0 if _selfcheck_run() else None,
+            port=0 if is_selfcheck_run() else None,
             recovery_pending=recovery_pending,
         )
         outcome = api.start()
@@ -154,7 +149,7 @@ def _run_event_loop(app, api=None) -> int:
     shortly after the window shows, so a launcher smoke run can exit 0. If the web API
     started, the self-check first asks it for /api/admin/health and exits 1 when it does not
     answer; an API that did not start (`api` is None) never fails the self-check."""
-    if _selfcheck_run():
+    if is_selfcheck_run():
         from PySide6.QtCore import QTimer
 
         def finish() -> None:

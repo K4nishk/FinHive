@@ -92,9 +92,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def requested_port() -> int:
     """8765, as the desktop uses; a launcher self-check run serves on any free port instead."""
-    from loan_manager.main import _selfcheck_run
+    from loan_manager.selfcheck import is_selfcheck_run
 
-    return 0 if _selfcheck_run() else PORT
+    return 0 if is_selfcheck_run() else PORT
 
 
 def setup_service_logging() -> None:

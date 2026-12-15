@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from loan_manager import selfcheck
 
 APP_DIR = Path(__file__).resolve().parents[2]
@@ -84,3 +85,58 @@ def test_prepare_environment_clears_real_key_and_ledger_variables(tmp_path, monk
     finally:
         monkeypatch.delenv("FINHIVE_DATA_DIR", raising=False)
         monkeypatch.delenv("FINHIVE_SELFCHECK", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("flag", "with_data_dir", "expected"),
+    [("1", True, True), ("1", False, False), ("0", True, False), (None, True, False)],
+)
+def test_a_self_check_run_needs_the_flag_and_a_throwaway_data_folder(
+    tmp_path, monkeypatch, flag, with_data_dir, expected
+):
+    if flag is None:
+        monkeypatch.delenv("FINHIVE_SELFCHECK", raising=False)
+    else:
+        monkeypatch.setenv("FINHIVE_SELFCHECK", flag)
+    if with_data_dir:
+        monkeypatch.setenv("FINHIVE_DATA_DIR", str(tmp_path))
+    else:
+        monkeypatch.delenv("FINHIVE_DATA_DIR", raising=False)
+
+    assert selfcheck.is_selfcheck_run() is expected
+
+
+def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_point(tmp_path):
+    """DEBT row 20: `web_service.requested_port` imported the private `main._selfcheck_run`, so
+    the service loaded the desktop's entry point. The flag is read here, in `selfcheck`."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("FINHIVE_")}
+    env.update(
+        {
+            "FINHIVE_DATA_DIR": str(tmp_path),
+            "FINHIVE_SELFCHECK": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": os.pathsep.join(
+                [str(APP_DIR), str(APP_DIR.parents[1]), os.environ.get("PYTHONPATH", "")]
+            ),
+        }
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from loan_manager import web_service\n"
+            "print(web_service.requested_port())\n"
+            "print('loan_manager.main' in sys.modules)\n",
+        ],
+        cwd=APP_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    port, main_loaded = result.stdout.split()
+    assert port == "0"  # the self-check's free port
+    assert main_loaded == "False"
