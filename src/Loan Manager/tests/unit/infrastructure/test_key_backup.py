@@ -184,6 +184,66 @@ def test_the_restore_command_restores_when_nothing_is_open(tmp_path, key_file, c
             assert value not in out.out + out.err
 
 
+def _restore_with_a_key_that_does_not_read(tmp_path, key_file, monkeypatch, capsys, backup_dir):
+    """The restore command with a key backup made BEFORE a rotation: the ledger is under a key
+    the backup does not hold (Q183's case), so the key does not read this ledger."""
+    db = _encrypted_ledger(tmp_path, key_file)
+    other = tmp_path / "other" / "master_key.key"
+    load_or_create_keys(env={}, key_file=other, db_paths=[tmp_path / "none.db"])
+    backup = tmp_path / "finhive-key-backup.json"
+    backup.write_text(key_backup.export_backup(_vars(other), "a.b.c.d.e.f", kdf=FAST), "utf-8")
+    key_file.unlink()
+    monkeypatch.setattr(key_backup, "_ask_passphrase", lambda: "a.b.c.d.e.f")
+    capsys.readouterr()  # drop the set-up's own output (the new-key notice names its path)
+    return key_backup.main(
+        ["restore", str(backup)],
+        data_dir=key_file.parent.parent,
+        key_file=key_file,
+        db_paths=[db],
+        backup_dir=backup_dir,
+    )
+
+
+def test_a_key_that_does_not_read_the_ledger_points_to_the_newest_before_rotation_backup(
+    tmp_path, key_file, capsys, monkeypatch
+):
+    """Q183 (review Q-B): after an automatic rotation the off-site key backup holds only the
+    old key. The restore command names the newest ledger backup made before a rotation, which
+    that key does read."""
+    backups = tmp_path / "data" / "backups"
+    backups.mkdir(parents=True)
+    for name in (
+        "before-key-rotation-20261201_100000.db",
+        "before-key-rotation-20261210_090000.db",
+        "loans_backup_20261214_080000.db",
+    ):
+        (backups / name).write_bytes(b"")
+    code = _restore_with_a_key_that_does_not_read(
+        tmp_path, key_file, monkeypatch, capsys, backups
+    )
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "does not read this ledger" in err
+    assert "before-key-rotation-20261210_090000.db" in err
+    assert "20261201" not in err and "loans_backup" not in err
+    assert str(tmp_path) not in err  # the file name only, never a path
+    assert not key_file.exists()
+
+
+def test_with_no_before_rotation_backup_the_message_suggests_none(
+    tmp_path, key_file, capsys, monkeypatch
+):
+    backups = tmp_path / "data" / "backups"
+    backups.mkdir(parents=True)
+    code = _restore_with_a_key_that_does_not_read(
+        tmp_path, key_file, monkeypatch, capsys, backups
+    )
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "does not read this ledger" in err
+    assert "before-key-rotation" not in err
+
+
 def test_the_key_is_derived_with_argon2id_not_another_argon2_type():
     from argon2.low_level import Type, hash_secret_raw
 

@@ -166,6 +166,24 @@ ALREADY_OPEN = (
 )
 
 
+ROTATION_BACKUP_PREFIX = "before-key-rotation-"
+
+
+def newest_before_rotation_backup(backup_dir: Path) -> str | None:
+    """The file NAME (never the path) of the newest ledger backup a rotation made before it
+    moved the ledger to a new key (`before-key-rotation-<YYYYmmdd_HHMMSS>.db`), or None. Its
+    rows are under the key the rotation replaced, which an older key backup holds (Q183)."""
+    try:
+        names = [
+            p.name
+            for p in Path(backup_dir).glob(f"{ROTATION_BACKUP_PREFIX}*.db")
+            if p.is_file()
+        ]
+    except OSError:
+        return None
+    return max(names, default=None)  # the stamp sorts by time
+
+
 def _ask_passphrase() -> str:
     import getpass
 
@@ -178,6 +196,7 @@ def main(
     data_dir: Path | None = None,
     key_file: Path | None = None,
     db_paths: Iterable[Path | str] | None = None,
+    backup_dir: Path | None = None,
 ) -> int:
     from loan_manager import config
     from loan_manager.infrastructure import single_instance
@@ -218,6 +237,17 @@ def main(
                 "Nothing was restored: the key in this backup does not read this ledger.",
                 file=sys.stderr,
             )
+            newest = newest_before_rotation_backup(
+                config.BACKUP_DIR if backup_dir is None else backup_dir
+            )
+            if newest is not None:  # Q183: a rotation since this key backup moved the ledger
+                print(
+                    "The ledger was probably moved to a newer key after this backup was made. "
+                    f"The newest ledger backup from before a key rotation is {newest} in the "
+                    "backups folder, and this key may read it. Restore that ledger backup, then "
+                    "run this restore again. Rows written after it are not in it.",
+                    file=sys.stderr,
+                )
             return 1
         print("The key was restored. Start FinHive as usual.")
         return 0

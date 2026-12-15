@@ -118,6 +118,12 @@ not hold the new key.
 The command refuses while a FinHive is open. It refuses to replace a key file that is still
 there. It writes the key only after it proves that the key reads the ledger.
 
+A key backup made before a rotation holds only the old key, and the ledger now uses the new
+one. Then the command says that the key does not read this ledger, and it names the newest
+`before-key-rotation-<date>.db` ledger backup. That backup uses the old key. Restore it, then
+run the key restore again. Rows written after that backup are not in it. This is why you
+download a new key backup after each rotation.
+
 ## What it does not do
 
 - It does not remove the old keys. A person who steals the key file today also gets the old
