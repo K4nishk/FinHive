@@ -6,7 +6,7 @@ Ctrl+C). Afterwards it prints one JSON line: the exit code, the Qt imports attem
 modules loaded and the threads still alive besides the main one.
 
 Not a test (the leading underscore keeps pytest from collecting it).
-usage: python _web_service_child.py [service arguments...]
+usage: python _web_service_child.py [service arguments... | --import-only]
 Environment: FINHIVE_DATA_DIR, FINHIVE_DB_PATH, FINHIVE_SELFCHECK=1 (serve on a free port).
 """
 from __future__ import annotations
@@ -31,6 +31,24 @@ class BlockQt:
 sys.meta_path.insert(0, BlockQt())
 
 from loan_manager import web_service  # noqa: E402 - only after Qt is blocked
+
+if sys.argv[1:] == ["--import-only"]:
+    # Every platform runs this part (review N4, rule 19): the service's import and its start-up
+    # path with Qt blocked, then the Container shut down. No server, so no Ctrl+C is needed.
+    web_service.requested_port()
+    container, _ = web_service.start_up()
+    container.shutdown()
+    print(
+        "RESULT "
+        + json.dumps(
+            {
+                "qt_attempts": attempts,
+                "qt_modules": sorted(m for m in sys.modules if m.split(".")[0] in QT),
+            }
+        ),
+        flush=True,
+    )
+    sys.exit(0)
 
 code = web_service.main(sys.argv[1:], open_url=lambda url: print(f"OPEN {url}", flush=True))
 deadline = time.monotonic() + 2.0  # a worker that is on its way out gets a moment to finish

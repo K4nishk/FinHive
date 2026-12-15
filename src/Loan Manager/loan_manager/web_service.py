@@ -28,6 +28,7 @@ import argparse
 import contextlib
 import json
 import logging
+import os
 import sys
 import threading
 import urllib.request
@@ -52,6 +53,7 @@ LOG_NAME = "web-service.log"  # its own file: two processes never rotate one log
 # window is closed, and the Container still has to shut down after the server.
 GRACEFUL_SECONDS = 2.0
 CLOSE_WAIT_SECONDS = 4.5
+HEALTH_TIMEOUT_SECONDS = 2.0  # how long a port's program has to say it is a FinHive
 
 # Windows console events (wincon.h) that end the process: the window closed, sign-out, shut down.
 CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT = 2, 5, 6
@@ -132,15 +134,22 @@ def start_up() -> tuple[Any, bool]:
     return container, bool(holder.state.recovery_pending)
 
 
-def finhive_answers(port: int, timeout: float = 2.0) -> bool:
+def finhive_answers(port: int, timeout: float | None = None) -> bool:
     """True when the program on `127.0.0.1:port` is a FinHive (its health route says so)."""
     url = f"http://127.0.0.1:{port}/api/admin/health"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as answer:  # noqa: S310 - loopback
+        wait = HEALTH_TIMEOUT_SECONDS if timeout is None else timeout
+        with urllib.request.urlopen(url, timeout=wait) as answer:  # noqa: S310 - loopback
             body = json.loads(answer.read(4096) or b"{}")
     except Exception:  # noqa: BLE001 - anything else on the port is simply "not FinHive"
         return False
     return isinstance(body, dict) and body.get("status") == "ok" and "ledger_revision" in body
+
+
+def chosen_ledger() -> bool:
+    """True when this run was asked for a particular ledger (`FINHIVE_DB_PATH`, which `web demo`
+    sets), so it cannot assume the FinHive already on the port serves the same one."""
+    return bool(os.environ.get("FINHIVE_DB_PATH", "").strip())
 
 
 def _make_server(config: Any, on_started: Callable[[], None] | None) -> Any:
@@ -284,7 +293,18 @@ def main(
     except OSError as exc:
         if port_in_use(exc):
             logger.warning("Web service not started: port %d is in use", port)
-            if finhive_answers(port):
+            answers = finhive_answers(port)
+            if answers and chosen_ledger():
+                # Review N6: `web demo` (or any FINHIVE_DB_PATH) asked for a particular ledger,
+                # and the FinHive on the port may be serving another one. Do not open it as if
+                # it were this one.
+                return _refuse(
+                    f"FinHive is already open on port {port}, and it may be showing another "
+                    "ledger than the one you asked for.\nClose it, then start FinHive Web again.",
+                    args,
+                    wait,
+                )
+            if answers:
                 print(already_open_message(port))
                 if args.open_browser:
                     open_url(address(port))

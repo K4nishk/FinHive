@@ -336,8 +336,33 @@ def test_without_open_browser_nothing_is_opened(monkeypatch, container):
 # ---- the port is taken -------------------------------------------------------------------------
 
 
+@pytest.fixture
+def quick_health_probe(monkeypatch):
+    """Review N5: a port whose program never answers cost the full 2 s health wait in three tests
+    (6 s on every run). The real probe is unchanged; its wait is a module constant."""
+    monkeypatch.setattr(web_service, "HEALTH_TIMEOUT_SECONDS", 0.2, raising=False)
+
+
+def test_the_health_probe_gives_up_after_its_configured_wait_on_a_silent_port(
+    quick_health_probe,
+):
+    import time
+
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)  # accepts the connection (the kernel does), never answers
+        began = time.monotonic()
+        answered = web_service.finhive_answers(silent.getsockname()[1])
+        waited = time.monotonic() - began
+
+    assert answered is False
+    assert waited < 1.0
+
+
+
+
 def test_a_port_held_by_another_program_is_refused_with_the_desktops_sentence(
-    monkeypatch, capsys
+    monkeypatch, capsys, quick_health_probe
 ):
     monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("start-up ran"))
     with socket.socket() as holder:
@@ -354,6 +379,7 @@ def test_a_port_held_by_another_program_is_refused_with_the_desktops_sentence(
 def test_a_port_held_by_a_running_finhive_opens_that_one_and_starts_nothing(
     monkeypatch, container, capsys
 ):
+    monkeypatch.delenv("FINHIVE_DB_PATH", raising=False)  # no particular ledger was asked for
     desktop = EmbeddedApi(container, port=0)  # the desktop's own API, already serving
     assert desktop.start() == "started" and desktop.wait_started()
     monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("start-up ran"))
@@ -369,7 +395,31 @@ def test_a_port_held_by_a_running_finhive_opens_that_one_and_starts_nothing(
     assert web_service.already_open_message(port) in capsys.readouterr().out
 
 
-def test_keep_window_brings_the_window_back_and_waits_for_enter_on_a_refusal(monkeypatch):
+def test_a_running_finhive_is_not_opened_for_a_chosen_ledger_it_may_not_be_serving(
+    monkeypatch, container, capsys
+):
+    """Review N6: `web demo` sets FINHIVE_DB_PATH. A FinHive already on the port may be the
+    desktop on the real ledger, so its address is not opened as if it were the demo."""
+    monkeypatch.setenv("FINHIVE_DB_PATH", str(Path(config.DB_PATH).with_name("demo.db")))
+    desktop = EmbeddedApi(container, port=0)
+    assert desktop.start() == "started" and desktop.wait_started()
+    monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("start-up ran"))
+    port = desktop.port
+    try:
+        code = web_service.main(["--open-browser"], port=port, open_url=pytest.fail)
+    finally:
+        desktop.stop()
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert f"FinHive is already open on port {port}" in err
+    assert "another ledger" in err
+    assert "Close it, then start FinHive Web again." in err
+
+
+def test_keep_window_brings_the_window_back_and_waits_for_enter_on_a_refusal(
+    monkeypatch, quick_health_probe
+):
     shown: list[bool] = []
     asked: list[str] = []
     monkeypatch.setattr(web_service, "show_window", lambda: shown.append(True) or True)
@@ -383,7 +433,7 @@ def test_keep_window_brings_the_window_back_and_waits_for_enter_on_a_refusal(mon
     assert (code, shown, asked) == (1, [True], ["Press Enter to close this window."])
 
 
-def test_a_refusal_without_keep_window_does_not_wait(monkeypatch):
+def test_a_refusal_without_keep_window_does_not_wait(monkeypatch, quick_health_probe):
     monkeypatch.setattr(web_service, "show_window", lambda: pytest.fail("window shown"))
     with socket.socket() as holder:
         holder.bind(("127.0.0.1", 0))

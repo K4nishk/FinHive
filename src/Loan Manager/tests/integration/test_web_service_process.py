@@ -26,22 +26,47 @@ APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_web_service_child.py")
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="Ctrl+C cannot be sent to one child process on Windows; its close handler is tested "
-    "with a fake kernel32 in tests/api/test_web_service.py",
-)
-def test_the_service_runs_without_qt_and_ctrl_c_stops_it_cleanly(tmp_path):
-    data = tmp_path / "data"
+def _env(tmp_path: Path) -> dict[str, str]:
     env = {
         **os.environ,
         "PYTHONPATH": str(APP_ROOT),
-        "FINHIVE_DATA_DIR": str(data),
+        "FINHIVE_DATA_DIR": str(tmp_path / "data"),
         "FINHIVE_SELFCHECK": "1",  # a free port, never the real 8765
         "FINHIVE_SPEND_DIR": str(tmp_path / "spend"),
     }
     env.pop("FINHIVE_DB_PATH", None)
     env.pop("FINHIVE_KEY_VERSION", None)
+    return env
+
+
+def test_the_service_imports_and_starts_up_with_qt_blocked_on_every_platform(tmp_path):
+    """Review N4 (rule 19): the no-Qt proof must not skip with the Ctrl+C step on Windows, where
+    a Windows-only import that pulled in Qt would otherwise go unseen."""
+    done = subprocess.run(  # noqa: S603 - our own interpreter and test script
+        [sys.executable, str(CHILD), "--import-only"],
+        cwd=APP_ROOT,
+        env=_env(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert json.loads(done.stdout.split("RESULT ", 1)[1]) == {
+        "qt_attempts": [],
+        "qt_modules": [],
+    }
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Ctrl+C cannot be sent to one child process on Windows (the no-Qt proof runs there in "
+    "the test above); its close handler is tested with a fake kernel32 in "
+    "tests/api/test_web_service.py",
+)
+def test_the_service_runs_without_qt_and_ctrl_c_stops_it_cleanly(tmp_path):
+    data = tmp_path / "data"
+    env = _env(tmp_path)
     child = subprocess.Popen(  # noqa: S603 - our own interpreter and test script
         [sys.executable, str(CHILD), "--open-browser"],
         cwd=APP_ROOT,
