@@ -834,6 +834,49 @@ def test_the_token_permission_check_fails_when_a_workflow_can_write(change, expe
     assert len(problems) == 1 and expected in problems[0], problems
 
 
+# OWASP Top 10:2025 A03 (release check, 2026-12-16): `npm ci` never runs a dependency's install
+# script. That script is how a poisoned npm package runs code on the machine that installs it
+# (the Shai-Hulud worm, 2025), here the owner's Mac and CI. A package that newly wants one fails
+# this check, so a person reviews it before the list below grows.
+WEB = REPO_ROOT / "web"
+# Reviewed packages whose install step is skipped: fsevents (macOS, a dev dependency of the
+# watcher) ships its built `fsevents.node`, so it works without its node-gyp build.
+REVIEWED_INSTALL_SCRIPTS = {"fsevents"}
+
+
+def npmrc_settings(text: str) -> dict[str, str]:
+    settings = {}
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].split(";", 1)[0].strip()
+        if "=" in line:
+            key, value = line.split("=", 1)
+            settings[key.strip()] = value.strip()
+    return settings
+
+
+def packages_with_install_scripts(lock: dict) -> set[str]:
+    return {
+        path.rsplit("node_modules/", 1)[-1]
+        for path, meta in lock.get("packages", {}).items()
+        if path and meta.get("hasInstallScript")
+    }
+
+
+def test_npm_never_runs_a_dependencys_install_script():
+    npmrc = WEB / ".npmrc"
+    settings = npmrc_settings(npmrc.read_text(encoding="utf-8") if npmrc.exists() else "")
+    assert settings.get("ignore-scripts") == "true"
+    lock = json.loads((WEB / "package-lock.json").read_text(encoding="utf-8"))
+    assert packages_with_install_scripts(lock) <= REVIEWED_INSTALL_SCRIPTS
+
+
+def test_a_new_package_with_an_install_script_is_found():
+    lock = json.loads((WEB / "package-lock.json").read_text(encoding="utf-8"))
+    lock["packages"]["node_modules/evil-worm"] = {"version": "1.0.0", "hasInstallScript": True}
+    assert packages_with_install_scripts(lock) - REVIEWED_INSTALL_SCRIPTS == {"evil-worm"}
+    assert npmrc_settings("# note\nignore-scripts = false\n") == {"ignore-scripts": "false"}
+
+
 EXPECTED_UPDATES = {  # ecosystem -> the folders Dependabot must watch
     "npm": {"/web"},
     "pip": {"/", "/src/Loan Manager"},
