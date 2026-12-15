@@ -118,7 +118,7 @@ export function dropHiddenSelection(api: GridApi<Loan>): number {
   return hidden.length;
 }
 
-/** The grid's empty state, as a component: AG Grid's `overlayNoRowsTemplate` is an HTML string, which the sink scan refuses. */
+/** The grid's empty state, as a component: AG Grid's own empty-overlay option takes an HTML string, which the sink scan refuses. */
 export function NoLoansOverlay() {
   return <span className="ag-overlay-no-rows-center">No loans match these filters.</span>;
 }
