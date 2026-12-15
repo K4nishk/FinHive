@@ -408,6 +408,35 @@ def test_a_refused_start_up_names_the_step_frees_the_port_and_exits_1(monkeypatc
         assert probe.connect_ex(("127.0.0.1", port)) != 0
 
 
+def test_any_start_up_error_keeps_the_window_open_with_a_message_naming_only_the_type(
+    monkeypatch, capsys
+):
+    """Review S1: a plain `OperationalError` (a locked or read-only ledger) used to be re-raised,
+    and the minimised window closed with the traceback. Now it is shown and waited on."""
+    import sqlite3
+
+    shown: list[bool] = []
+    asked: list[str] = []
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked: SECRET-LEDGER-DETAIL")
+
+    monkeypatch.setattr(web_service, "start_up", locked)
+    monkeypatch.setattr(web_service, "show_window", lambda: shown.append(True) or True)
+    with bind_loopback(0) as probe:
+        port = probe.getsockname()[1]
+
+    code = web_service.main(["--keep-window"], port=port, wait=asked.append)
+
+    assert (code, shown, asked) == (1, [True], ["Press Enter to close this window."])
+    err = capsys.readouterr().err
+    assert "FinHive Web could not start (OperationalError)." in err
+    assert web_service.LOG_NAME in err
+    assert "SECRET-LEDGER-DETAIL" not in err
+    with socket.socket() as probe:  # the port is freed
+        assert probe.connect_ex(("127.0.0.1", port)) != 0
+
+
 def test_start_up_is_the_apis_headless_start_and_reports_the_recovery_file(monkeypatch):
     seen = []
 

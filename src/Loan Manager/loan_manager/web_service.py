@@ -310,7 +310,16 @@ def main(
     except StartupError as exc:
         sock.close()
         return _refuse(f"FinHive Web could not start: {exc}.", args, wait)
-    except BaseException:
+    except Exception as exc:  # noqa: BLE001 - any failure keeps the window open (review S1)
+        sock.close()
+        logger.error("Web service not started: start-up failed (%s)", type(exc).__name__)
+        return _refuse(
+            f"FinHive Web could not start ({type(exc).__name__}). "
+            f"Details are in {LOG_NAME} in the logs folder.",
+            args,
+            wait,
+        )
+    except BaseException:  # Ctrl+C and the like: stop as before
         sock.close()
         raise
 
