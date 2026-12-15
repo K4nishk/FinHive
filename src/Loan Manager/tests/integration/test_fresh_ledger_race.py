@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+
+from tests.sqlite_support import committed_connection
 
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_fresh_ledger_child.py")
@@ -62,7 +63,7 @@ def test_two_start_ups_on_a_fresh_data_folder_both_succeed(tmp_path: Path, round
         results.append(json.loads(out.strip().splitlines()[-1]))
 
     assert results == [{"ok": True}, {"ok": True}]
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         assert raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"loans", "loan_history", "reports", "alembic_version"} <= tables

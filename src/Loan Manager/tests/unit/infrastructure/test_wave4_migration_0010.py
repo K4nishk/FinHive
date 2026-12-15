@@ -7,8 +7,6 @@ old ciphertext byte was rewritten: the columns are added in place and no table i
 
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -23,6 +21,8 @@ from loan_manager.infrastructure.database.models import Base, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession, create_sqlite_engine
 from loan_manager.infrastructure.recovery import backup_service
 from sqlalchemy import inspect, text
+
+from tests.sqlite_support import committed_connection
 
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
@@ -74,7 +74,7 @@ def test_0010_adds_three_nullable_columns_and_touches_no_stored_byte(ledger, tmp
         assert name in ledger.columns("report_records"), f"report_records.{name} was not added"
         assert ledger.columns("report_records")[name][3] == 0, f"{name} must be nullable"
     _same_shape(ledger, tmp_path, "report_records", NEW)  # the migration and the model agree
-    with sqlite3.connect(ledger.path) as raw:  # every existing row: NULL, "never changed"
+    with committed_connection(ledger.path) as raw:  # every existing row: NULL, "never changed"
         found = raw.execute(
             "SELECT original_period, original_unit, original_tds FROM report_records"
         )
@@ -105,7 +105,7 @@ def test_0010_downgrade_removes_only_the_columns(ledger):
 
 def test_0010_downgrade_forgets_what_was_written_in_the_new_columns_only(ledger):
     upgrade_to(ledger.engine, R0010)
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         raw.execute(
             "UPDATE report_records SET original_period = 3, original_unit = 'months', "
             "original_tds = 0"
@@ -124,7 +124,7 @@ def test_0010_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_columns(tm
 
     upgrade_to(engine, R0010)
 
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         names = [r[1] for r in raw.execute("PRAGMA table_info(report_records)")]
     assert [names.count(n) for n in NEW] == [1, 1, 1]
     engine.dispose()
@@ -144,7 +144,7 @@ def test_upgrading_to_0010_twice_with_the_stamp_forgotten_changes_nothing(ledger
     upgrade_to(ledger.engine, R0010)
     before = ledger.snapshot()
     shape = list(ledger.columns("report_records"))
-    with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
+    with committed_connection(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)

@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from tests.sqlite_support import committed_connection
 
 from .test_startup_upgrade_race import R0008, _ledger_at_0008, _revision
 
@@ -92,7 +93,7 @@ def _child(mode: str, db: Path, count: int = 0) -> list[str]:
 
 
 def _count(db: Path, sql: str) -> int:
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         return raw.execute(sql).fetchone()[0]
 
 
@@ -157,7 +158,7 @@ def test_two_purges_at_the_same_moment_delete_each_expired_report_exactly_once(t
     assert sorted(deleted) == [f"RPT_20260501_{n:03d}" for n in range(1, 13)]  # each once
     assert not set(first["deleted"]) & set(second["deleted"])
     remaining = {"RPT_20260501_901", "RPT_20260501_902"}
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         assert {r[0] for r in raw.execute("SELECT report_id FROM reports")} == remaining
 
 
@@ -178,5 +179,5 @@ def test_two_processes_backing_up_at_once_never_copy_together_and_keep_every_cop
     files = first["files"] + second["files"]
     assert len(set(files)) == 6  # none overwrote another made in the same second
     for name in files:
-        with sqlite3.connect(tmp_path / "data" / "backups" / name) as copy:
+        with committed_connection(tmp_path / "data" / "backups" / name) as copy:
             assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)

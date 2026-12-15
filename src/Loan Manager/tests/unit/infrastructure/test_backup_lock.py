@@ -6,7 +6,6 @@ the lock's edges in one process (conftest points `BACKUP_DIR` at tmp_path).
 from __future__ import annotations
 
 import errno
-import sqlite3
 import time
 
 import loan_manager.infrastructure.recovery.backup_service as backups
@@ -14,11 +13,13 @@ import pytest
 from loan_manager.infrastructure import file_lock
 from loan_manager.infrastructure.recovery.backup_service import BackupBusyError, BackupService
 
+from tests.sqlite_support import committed_connection
+
 
 @pytest.fixture
 def ledger(tmp_path):
     db = tmp_path / "ledger.db"
-    with sqlite3.connect(db) as raw:
+    with committed_connection(db) as raw:
         raw.execute("CREATE TABLE t (x INTEGER)")
         raw.execute("INSERT INTO t VALUES (1)")
     return db
@@ -30,7 +31,7 @@ def test_two_backups_with_one_name_keep_both_copies(ledger):
 
     assert (first.name, second.name) == ("same-second.db", "same-second_2.db")
     for copy in (first, second):
-        with sqlite3.connect(copy) as raw:
+        with committed_connection(copy) as raw:
             assert raw.execute("SELECT x FROM t").fetchall() == [(1,)]
 
 

@@ -8,7 +8,6 @@ The upgrade counts each existing report's expiry from the upgrade time (Q122), b
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -26,6 +25,8 @@ from loan_manager.infrastructure.database.models import Base, ReportModel
 from loan_manager.infrastructure.database.session import DatabaseSession, create_sqlite_engine
 from loan_manager.infrastructure.recovery import backup_service
 from sqlalchemy import inspect, select, text
+
+from tests.sqlite_support import committed_connection
 
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
@@ -57,7 +58,7 @@ def _revision(ledger: SimpleLedger) -> str | None:
 
 
 def _indexes(ledger: SimpleLedger) -> set[str]:
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         return {r[1] for r in raw.execute("PRAGMA index_list(reports)")}
 
 
@@ -71,7 +72,7 @@ def _lifecycle(ledger: SimpleLedger) -> tuple[datetime | None, datetime | None]:
 
 
 def _set_status(ledger: SimpleLedger, stored: str) -> None:
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         raw.execute("UPDATE reports SET status = ? WHERE report_id = ?", (stored, RID))
 
 
@@ -123,7 +124,7 @@ def test_0011_adds_two_nullable_columns_and_the_index_and_touches_no_stored_byte
         assert ledger.columns("reports")[name][3] == 0, f"{name} must be nullable"
     _same_shape(ledger, tmp_path, "reports", NEW)  # the migration and the model agree
     assert INDEX in _indexes(ledger)
-    with sqlite3.connect(ledger.path) as raw:  # the index the model names, on expires_at
+    with committed_connection(ledger.path) as raw:  # the index the model names, on expires_at
         assert [r[2] for r in raw.execute(f"PRAGMA index_info({INDEX})")] == ["expires_at"]
     _check_untouched(ledger, before)
 
@@ -175,7 +176,7 @@ TALLY = "agent_decision_tally"
 
 def _tally_columns(path) -> list[tuple]:
     """(name, type, notnull, pk) of each tally column."""
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         info = raw.execute("PRAGMA table_info(agent_decision_tally)").fetchall()
     return [(r[1], r[2].upper(), r[3], r[5]) for r in info]
 
@@ -192,7 +193,7 @@ def test_0011_adds_the_empty_agent_decision_tally_and_the_downgrade_drops_it(led
     upgrade_to(ledger.engine, R0011)
 
     columns = _tally_columns(ledger.path)
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         assert raw.execute("SELECT COUNT(*) FROM agent_decision_tally").fetchone() == (0,)
     assert columns == [("outcome", "VARCHAR(16)", 1, 1), ("reports", "INTEGER", 1, 0)]
     fresh = create_sqlite_engine(ledger.path.parent / "fresh.db")
@@ -233,7 +234,7 @@ def test_0011_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_columns(tm
 
     upgrade_to(engine, R0011)
 
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         names = [r[1] for r in raw.execute("PRAGMA table_info(reports)")]
         indexes = [r[1] for r in raw.execute("PRAGMA index_list(reports)")]
     assert [names.count(n) for n in NEW] == [1, 1]
@@ -260,7 +261,7 @@ def test_upgrading_twice_with_the_stamp_forgotten_keeps_an_expiry_already_set(le
         )
         session.commit()
     shape = list(ledger.columns("reports"))
-    with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
+    with committed_connection(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)

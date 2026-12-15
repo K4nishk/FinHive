@@ -9,7 +9,6 @@ earlier split was ever stored, so the current one is the best record of it.
 
 from __future__ import annotations
 
-import sqlite3
 from decimal import Decimal
 
 import pytest
@@ -26,6 +25,8 @@ from loan_manager.infrastructure.database.models import Base, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession, create_sqlite_engine
 from loan_manager.infrastructure.recovery import backup_service
 from sqlalchemy import inspect, select, text
+
+from tests.sqlite_support import committed_connection
 
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import R0011, SimpleLedger, _check_untouched, _same_shape
@@ -89,7 +90,7 @@ def test_0012_adds_two_nullable_rate_columns_and_touches_no_stored_byte(ledger, 
 
 def test_0012_gives_every_existing_row_its_current_rate_pair_as_the_original(ledger):
     # a split that is not the seeded 12 + 6, so a copy of the wrong column would show
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         raw.execute("UPDATE report_records SET interest_rate = 13.5, commission_rate = 4.5")
 
     upgrade_to(ledger.engine, R0012)
@@ -129,7 +130,7 @@ def test_0012_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_columns(tm
 
     upgrade_to(engine, R0012)
 
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         names = [r[1] for r in raw.execute("PRAGMA table_info(report_records)")]
     assert [names.count(n) for n in NEW] == [1, 1]
     engine.dispose()
@@ -147,7 +148,7 @@ def test_0012_skips_a_ledger_that_has_no_tables_yet(tmp_path):
 
 def test_upgrading_twice_with_the_stamp_forgotten_keeps_an_original_already_set(ledger):
     upgrade_to(ledger.engine, R0012)
-    with sqlite3.connect(ledger.path) as raw:  # a row changed in Modify after the upgrade
+    with committed_connection(ledger.path) as raw:  # a row changed in Modify after the upgrade
         raw.execute("UPDATE report_records SET interest_rate = 13.5, commission_rate = 4.5")
         raw.execute("DROP TABLE alembic_version")  # forget the stamp: every step must check first
     shape = list(ledger.columns("report_records"))
