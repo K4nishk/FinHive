@@ -283,6 +283,9 @@ class KeyStatusResponse(BaseModel):
         description="due_soon from 14 days before due_on; overdue on and after it"
     )
     backup_exported_on: date | None = Field(description="The last key backup download")
+    backup_due: bool = Field(
+        description="True after a rotation until the next key backup download (Q149)"
+    )
 
 
 class KeyRotatedResponse(BaseModel):
@@ -323,6 +326,7 @@ def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
         due_on=s.due_on,
         banner=s.banner,
         backup_exported_on=s.backup_exported_on,
+        backup_due=s.backup_due,
     )
 
 

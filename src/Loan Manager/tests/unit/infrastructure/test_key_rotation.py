@@ -335,7 +335,7 @@ def test_no_key_material_or_ledger_value_reaches_the_log(ledger, caplog):
     caplog.set_level(logging.DEBUG)
     ledger.rotate()
     logged = "\n".join(r.getMessage() for r in caplog.records)
-    assert "key rotated to version 2" in logged
+    assert "key rotated to v2" in logged
     for secret in _master_values(ledger.key_file):
         assert secret not in logged
         assert base64.b64decode(secret).hex() not in logged
@@ -435,7 +435,7 @@ def test_a_start_up_rotation_that_fails_never_stops_the_start(ledger, caplog):
     caplog.set_level(logging.WARNING)
     late = TODAY + timedelta(days=120)
     assert ledger.start_up(ledger.ring, today=late, backup=broken) == "skipped"
-    assert "key rotation skipped: backup_failed" in caplog.text
+    assert "rotation skipped: backup failed" in caplog.text
     assert ledger.file_ring().current_version == 1
     status = key_rotation.status(key_file=ledger.key_file, env={}, today=late, version=1)
     assert status.banner == "overdue"
@@ -474,6 +474,111 @@ def test_recording_a_backup_export_shows_in_the_status(ledger):
     key_rotation.record_backup_export(ledger.key_file, TODAY)
     status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
     assert status.backup_exported_on == TODAY
+
+
+def test_a_rotation_asks_for_a_fresh_key_backup_until_one_is_downloaded(ledger):
+    """Q149: after each rotation a banner asks for a fresh key backup (the old one lacks the new
+    key); a download clears it, and the next rotation asks again."""
+    key_rotation.record_backup_export(ledger.key_file, TODAY)
+    before = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
+    assert before.backup_due is False
+    ledger.rotate()
+    after = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
+    assert after.backup_due is True
+    key_rotation.record_backup_export(ledger.key_file, TODAY)
+    saved = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
+    assert saved.backup_due is False
+    ledger.rotate(today=TODAY + timedelta(days=1))
+    again = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=3)
+    assert again.backup_due is True
+
+
+def test_a_rotation_finished_at_start_up_also_asks_for_a_fresh_key_backup(ledger, monkeypatch):
+    def crash(path, state):
+        raise KeyboardInterrupt  # cut off before rotation.json heard of version 2
+
+    ledger.start_up(ledger.ring)
+    key_rotation.record_backup_export(ledger.key_file, TODAY)  # a backup of version 1 only
+    monkeypatch.setattr(key_rotation, "_save_state", crash)
+    with pytest.raises(KeyboardInterrupt):
+        ledger.rotate()
+    monkeypatch.undo()
+    assert ledger.start_up(ledger.file_ring()) == "finished"
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
+    assert status.backup_due is True
+
+
+def test_no_backup_is_asked_for_before_any_rotation_or_for_a_key_from_the_environment(ledger):
+    ledger.start_up(ledger.ring)
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
+    assert status.backup_due is False
+    ledger.rotate()
+    env = {"FINHIVE_KEY_VERSION": "1", "FINHIVE_MASTER_KEY_V1": _master_values(ledger.key_file)[0]}
+    from_env = key_rotation.status(key_file=ledger.key_file, env=env, today=TODAY, version=1)
+    assert from_env.backup_due is False  # the app cannot export a key it does not keep
+
+
+def test_the_audit_lines_use_the_owner_accepted_words(ledger, caplog):
+    """Q150: "key rotated to v2" and "rotation skipped: backup failed", values never."""
+    caplog.set_level(logging.INFO)
+
+    def broken():
+        raise OSError("disk full")
+
+    with pytest.raises(key_rotation.RotationRefused):
+        ledger.rotate(backup=broken)
+    assert "rotation skipped: backup failed" in caplog.text
+    assert "disk full" not in caplog.text
+    caplog.clear()
+    ledger.rotate()
+    assert "key rotated to v2" in caplog.text
+
+
+def test_a_row_an_old_ring_wrote_after_the_rotation_still_reads_and_moves_next_time(ledger):
+    """The brief's "second process holding the old ring": single instance (Q160) refuses that
+    process, and rotation refuses while one is open (Q146). Defence in depth: should a process
+    with only the old key write after a rotation, the new key file (which keeps the old master)
+    still reads that row, and the next re-encryption moves it to the current key."""
+    old_ring = ledger.ring
+    ledger.rotate()
+    set_active_key_ring(old_ring)  # the other process: it loaded the key file before
+    with Session(ledger.engine) as s:  # it cannot read the moved rows; it can still add one
+        s.add(
+            LoanModel(
+                reference_id="2612-0002", borrower_name="late writer", borrower_group="g2",
+                depositor_name="d2", depositor_group="dg2", amount=5000,
+                giving_date=date(2026, 12, 2), status="Active", is_active=True,
+                created_at=WHEN, updated_at=WHEN,
+            )
+        )
+        s.commit()
+    new_ring = ledger.file_ring()
+    set_active_key_ring(new_ring)
+    with Session(ledger.engine) as s:
+        late = s.query(LoanModel).filter_by(reference_id="2612-0002").one()
+        assert (late.borrower_name, late.amount) == ("late writer", 5000)
+    assert key_rotation.reencrypt(ledger.engine, new_ring) == 1
+    _assert_all_under(ledger.db, new_ring, 2)
+
+
+def test_a_key_moved_from_env_into_the_key_file_by_hand_is_then_rotated(ledger):
+    """`docs/security/key-rotation.md`, "A key set in .env": the owner copies the `.env` lines
+    into the key file (an `export ` prefix and quotes allowed) and removes them from `.env`.
+    FinHive then reads that file, shows it as its own and rotates it."""
+    env = {
+        "FINHIVE_KEY_VERSION": "1",
+        "FINHIVE_MASTER_KEY_V1": _master_values(ledger.key_file)[0],
+    }
+    ledger.key_file.unlink()
+    ledger.key_file.write_text(
+        "".join(f'export {name}="{value}"\n' for name, value in env.items()), encoding="utf-8"
+    )
+    ring = ledger.file_ring()  # env={}: the lines are gone from .env
+    assert ring.current_version == 1
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=1)
+    assert status.source == "file"
+    assert ledger.rotate() == 2
+    _assert_all_under(ledger.db, ledger.file_ring(), 2)
 
 
 def test_the_new_key_file_is_restricted_before_it_replaces_the_old(ledger, monkeypatch):

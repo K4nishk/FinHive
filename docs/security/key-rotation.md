@@ -40,10 +40,36 @@ the old key too. You sign in to FinHive Web again.
   this too, with no new screen (Q147).
 - **On demand**: Account settings, Encryption key, **Rotate now** (owner only).
 - **Never** for a key set in the environment (`.env`, `setx`). The page shows "Your key is set
-  in .env". Change that key yourself, by hand.
+  in .env". See "A key set in .env" below.
 
-The Account page shows a banner from 14 days before the due date, and when the rotation is
-overdue (for example, the automatic one could not make its backup).
+The owner sees these banners at the top of FinHive Web and on the Account page. Each one links
+to this page.
+
+- From 14 days before the due date: the rotation is due soon.
+- On and after the due date: the rotation is overdue (in red). For example, the automatic
+  rotation could not make its backup.
+- After each rotation, until you download a new key backup: download a new key backup. Your
+  old key backup does not hold the new key.
+
+## A key set in .env
+
+FinHive does not rotate a key that it did not make. To let FinHive rotate it, move the key into
+the key file:
+
+1. Close FinHive and FinHive Web.
+2. Open `.env` (or `ops/.env.local`).
+3. Copy each line that starts with `FINHIVE_MASTER_KEY_V` or `FINHIVE_KEY_VERSION`.
+4. Paste the lines into `data/encryption/master_key.key`. Make the file if it is not there.
+5. Remove the same lines from `.env`. On Windows, also remove any `setx` values with the same names.
+6. Start FinHive. FinHive limits the key file to your user account.
+7. Open Account settings, Encryption key, and make sure that it shows "the key file FinHive made".
+8. Select **Rotate now**, then **Download key backup**.
+
+If `master_key.key` is there already at step 4, stop and keep both. Find out which key your
+ledger uses before you change either. FinHive does not start with a key that cannot read the
+ledger, so a wrong choice stops the start but loses no data.
+
+A key that stays in `.env` is never rotated: FinHive does not re-encrypt rows for it.
 
 ## If a rotation stops half way
 

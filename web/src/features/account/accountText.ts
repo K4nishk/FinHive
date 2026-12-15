@@ -9,23 +9,47 @@ export const MASK = "***";
 /** Q151: the banner for a key set in the environment. */
 export const ENVIRONMENT_BANNER = "Your key is set in .env";
 
+/** Q141, Q142, Q148: every key banner links to the plain-words page in the repository. */
+export const ROTATION_GUIDE_URL = "https://github.com/K4nishk/FinHive/blob/development/docs/security/key-rotation.md";
+
 export interface Banner {
   tone: "warning" | "info";
   text: string;
+  /** Show the "How key rotation works" link to ROTATION_GUIDE_URL. */
+  guide?: boolean;
+}
+
+/** Q149: after a rotation, until the next key backup download. */
+export function backupBanner(status: Pick<KeyStatus, "backup_due"> | null | undefined): Banner | null {
+  if (!status?.backup_due) return null;
+  return {
+    tone: "warning",
+    text: "The encryption key was rotated. Download a new key backup under Account settings: the old one cannot open the new key.",
+    guide: true,
+  };
 }
 
 /** The encryption-key banner: 14 days before the due date, overdue, or a key from .env. */
 export function keyBanner(status: Pick<KeyStatus, "banner" | "due_on"> | null | undefined): Banner | null {
   switch (status?.banner) {
     case "due_soon":
-      return { tone: "info", text: `The encryption key is due for rotation on ${formatDate(status.due_on)}.` };
+      return {
+        tone: "info",
+        text: `The encryption key is due for rotation on ${formatDate(status.due_on)}.`,
+        guide: true,
+      };
     case "overdue":
       return {
         tone: "warning",
         text: "The encryption key is overdue for rotation. Rotate it now under Account settings.",
+        guide: true,
       };
     case "environment":
-      return { tone: "info", text: `${ENVIRONMENT_BANNER}. FinHive does not rotate it: change it there by hand.` };
+      return {
+        tone: "info",
+        text: `${ENVIRONMENT_BANNER}. FinHive does not rotate it: change it there by hand.`,
+        guide: true,
+      };
     default:
       return null;
   }

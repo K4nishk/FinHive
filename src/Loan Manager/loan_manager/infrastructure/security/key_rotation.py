@@ -85,6 +85,7 @@ class KeyStatus:
     due_on: date | None
     banner: str | None  # None, "due_soon", "overdue" or "environment"
     backup_exported_on: date | None
+    backup_due: bool = False  # a rotation happened and no key backup was downloaded since (Q149)
 
 
 # ---- rotation.json ----------------------------------------------------------------------------
@@ -124,10 +125,12 @@ def _day(value: Any) -> date | None:
 
 
 def record_backup_export(key_file: Path, today: date) -> None:
-    """Note the day the owner last exported a key backup (shown on the Account page)."""
+    """Note the day the owner last exported a key backup (shown on the Account page). It also
+    clears the "download a fresh key backup" banner a rotation raised (Q149)."""
     path = _state_path(key_file)
     state = _load_state(path) or {}
     state["backup_exported_on"] = today.isoformat()
+    state["backup_due"] = False
     _save_state(path, state)
 
 
@@ -145,7 +148,8 @@ def status(*, key_file: Path, env: Mapping[str, str], today: date, version: int)
         banner = "overdue"
     elif today >= due - timedelta(days=WARN_DAYS_BEFORE):
         banner = "due_soon"
-    return KeyStatus("file", version, rotated, due, banner, exported)
+    backup_due = state.get("backup_due") is True
+    return KeyStatus("file", version, rotated, due, banner, exported, backup_due)
 
 
 # ---- re-encryption ----------------------------------------------------------------------------
@@ -270,19 +274,23 @@ def rotate(
         try:
             backup()
         except Exception as exc:  # noqa: BLE001 - replaced by a fixed code
-            logger.warning("key rotation stopped: the backup failed (%s)", type(exc).__name__)
+            # Q150's audit wording; the exception type only, never its text.
+            logger.warning("rotation skipped: backup failed (%s)", type(exc).__name__)
             raise RotationRefused("backup_failed") from None
         values, new = _next_values(read_key_file_vars(key_file))
         replace_key_file(key_file, values)
         ring = load_keys(values)
         adopt_ring(ring)
         state = _load_state(state_path) or {"started_on": today.isoformat()}
-        state.update(version=new, reencrypted=False, rotated_on=today.isoformat())
+        # backup_due: an older key backup lacks the new key, so the owner is asked for a fresh one.
+        state.update(
+            version=new, reencrypted=False, rotated_on=today.isoformat(), backup_due=True
+        )
         _save_state(state_path, state)
         rows = reencrypt(engine, ring)
         state["reencrypted"] = True
         _save_state(state_path, state)
-    logger.warning("key rotated to version %d (%d rows re-encrypted)", new, rows)
+    logger.warning("key rotated to v%d (%d rows re-encrypted)", new, rows)
     _after_safely(after)
     return new
 
@@ -321,11 +329,11 @@ def at_start_up(
                 rows = reencrypt(engine, ring)
             state = dict(state or {"started_on": today.isoformat()})
             if state.get("version") != ring.current_version:
-                state["rotated_on"] = today.isoformat()
+                state.update(rotated_on=today.isoformat(), backup_due=True)
             state.update(version=ring.current_version, reencrypted=True)
             _save_state(state_path, state)
             logger.warning(
-                "key rotation to version %d finished at start-up (%d rows re-encrypted)",
+                "key rotated to v%d: finished at start-up (%d rows re-encrypted)",
                 ring.current_version,
                 rows,
             )
@@ -346,7 +354,7 @@ def at_start_up(
         )
         return "rotated"
     except RotationRefused as refused:
-        logger.warning("key rotation skipped: %s", refused.code)
+        logger.warning("rotation skipped at start-up (%s)", refused.code)
         return "skipped"
     except Exception as exc:  # noqa: BLE001 - start-up goes on; the owner sees the banner
         logger.error("key rotation failed at start-up (%s)", type(exc).__name__)

@@ -26,7 +26,14 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
-import { failureText, keyBanner, ROTATED_NOTICE, type Banner } from "./accountText";
+import {
+  backupBanner,
+  failureText,
+  keyBanner,
+  ROTATED_NOTICE,
+  ROTATION_GUIDE_URL,
+  type Banner,
+} from "./accountText";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {
@@ -68,6 +75,14 @@ export function BannerLine({ banner }: { banner: Banner }) {
       )}
     >
       {banner.text}
+      {banner.guide ? (
+        <>
+          {" "}
+          <a className="underline" href={ROTATION_GUIDE_URL} target="_blank" rel="noopener noreferrer">
+            How key rotation works
+          </a>
+        </>
+      ) : null}
     </p>
   );
 }
@@ -348,10 +363,12 @@ function EncryptionKey() {
   const s = status.data;
   const fromEnv = s?.source === "environment";
   const banner = keyBanner(s);
+  const askBackup = backupBanner(s);
   return (
     <div className="flex max-w-xl flex-col gap-3">
       <Heading>Encryption key</Heading>
       {banner ? <BannerLine banner={banner} /> : null}
+      {askBackup ? <BannerLine banner={askBackup} /> : null}
       {status.isError ? <Failure text={failureText(status.error)} /> : null}
       {s ? (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">

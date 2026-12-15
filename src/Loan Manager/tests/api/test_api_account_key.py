@@ -54,7 +54,17 @@ def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
         "due_on": (date.today() + timedelta(days=90)).isoformat(),
         "banner": None,
         "backup_exported_on": None,
+        "backup_due": False,
     }
+
+
+def test_after_rotate_now_the_owner_is_asked_for_a_fresh_key_backup(stack, owner):
+    """Q149: the banner flag is up after a rotation and down after the next key backup."""
+    assert stack.client().post("/api/account/key/rotate", headers=owner).status_code == 200
+    again = _auth(_token(stack, OWNER))  # the rotation ended every web session
+    assert _status(stack, again)["backup_due"] is True
+    assert stack.client().post("/api/account/key/backup", headers=again).status_code == 200
+    assert _status(stack, again)["backup_due"] is False
 
 
 @pytest.mark.parametrize("email", [BOOKKEEPER, VIEWER])

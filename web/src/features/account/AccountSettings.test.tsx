@@ -10,7 +10,15 @@ import { ApiError, setTransportForTests } from "@/api/client";
 import type { KeyStatus, TeamMember } from "@/api/accountSettings";
 import type { Role } from "@/api/types";
 import { AccountSettings } from "./AccountSettings";
-import { ENVIRONMENT_BANNER, failureText, keyBanner, MASK, ROTATED_NOTICE } from "./accountText";
+import {
+  backupBanner,
+  ENVIRONMENT_BANNER,
+  failureText,
+  keyBanner,
+  MASK,
+  ROTATED_NOTICE,
+  ROTATION_GUIDE_URL,
+} from "./accountText";
 
 const session = vi.hoisted(() => ({ signOut: vi.fn(async () => undefined) }));
 vi.mock("@/auth/session", async (real) => ({ ...(await real<object>()), signOut: session.signOut }));
@@ -39,6 +47,7 @@ const KEY: KeyStatus = {
   due_on: "2027-03-15",
   banner: null,
   backup_exported_on: null,
+  backup_due: false,
 };
 
 let calls: { method: string; url: string; body: unknown }[];
@@ -99,9 +108,29 @@ describe("the words", () => {
     expect(keyBanner({ banner: "overdue", due_on: "2027-03-15" })).toEqual({
       tone: "warning",
       text: "The encryption key is overdue for rotation. Rotate it now under Account settings.",
+      guide: true,
     });
     expect(ENVIRONMENT_BANNER).toBe("Your key is set in .env");
     expect(keyBanner({ banner: "environment", due_on: null })?.text.startsWith("Your key is set in .env.")).toBe(true);
+  });
+
+  it("links every key banner to the plain-words page (Q141, Q142, Q148)", () => {
+    expect(ROTATION_GUIDE_URL).toBe(
+      "https://github.com/K4nishk/FinHive/blob/development/docs/security/key-rotation.md",
+    );
+    for (const banner of ["due_soon", "overdue", "environment"] as const) {
+      expect(keyBanner({ banner, due_on: "2027-03-15" })?.guide).toBe(true);
+    }
+    expect(backupBanner({ backup_due: true })?.guide).toBe(true);
+  });
+
+  it("asks for a fresh key backup after a rotation, and only then (Q149)", () => {
+    expect(backupBanner({ backup_due: false })).toBeNull();
+    expect(backupBanner({ backup_due: true })).toEqual({
+      tone: "warning",
+      text: "The encryption key was rotated. Download a new key backup under Account settings: the old one cannot open the new key.",
+      guide: true,
+    });
   });
 
   it("says one plain sentence per failure and never the server's detail", () => {
@@ -241,6 +270,15 @@ describe("encryption key (owner)", () => {
     expect(posted("/api/account/key/rotate")).toHaveLength(1);
   });
 
+  it("after a rotation the page asks for a fresh key backup next to the download button", async () => {
+    answers["GET /api/account/key"] = () => json({ ...KEY, version: 2, rotated_on: "2026-12-15", backup_due: true });
+    show("owner");
+    expect((await screen.findByText(/Download a new key backup under Account settings/)).getAttribute("role")).toBe(
+      "status",
+    );
+    expect(screen.getByRole("link", { name: "How key rotation works" })).toBeTruthy();
+  });
+
   it("a failed rotation says why and keeps the session", async () => {
     answers["POST /api/account/key/rotate"] = () => problem(503, "backup_failed");
     show("owner");
@@ -307,6 +345,21 @@ describe("the app-wide key banner (owner)", () => {
   it("shows when the rotation is due soon or overdue, and opens Account settings", async () => {
     const onOpen = await banner({ banner: "due_soon" });
     expect((await screen.findByRole("status")).textContent).toContain("due for rotation on");
+    fireEvent.click(screen.getByRole("button", { name: "Account settings" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("links the banner to the plain-words page in a new tab", async () => {
+    await banner({ banner: "overdue" });
+    const link = (await screen.findByRole("link", { name: "How key rotation works" })) as HTMLAnchorElement;
+    expect(link.href).toBe(ROTATION_GUIDE_URL);
+    expect(link.target).toBe("_blank");
+    expect(link.rel).toBe("noopener noreferrer");
+  });
+
+  it("asks for a fresh key backup after a rotation, with no rotation banner due", async () => {
+    const onOpen = await banner({ banner: null, backup_due: true });
+    expect((await screen.findByRole("status")).textContent).toContain("Download a new key backup");
     fireEvent.click(screen.getByRole("button", { name: "Account settings" }));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });

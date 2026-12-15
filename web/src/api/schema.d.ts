@@ -1401,6 +1401,11 @@ export interface components {
              * @description The last key backup download
              */
             backup_exported_on: string | null;
+            /**
+             * Backup Due
+             * @description True after a rotation until the next key backup download (Q149)
+             */
+            backup_due: boolean;
         };
         /**
          * LoanCreateRequest

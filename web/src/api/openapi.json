@@ -6227,6 +6227,11 @@
             ],
             "title": "Backup Exported On",
             "description": "The last key backup download"
+          },
+          "backup_due": {
+            "type": "boolean",
+            "title": "Backup Due",
+            "description": "True after a rotation until the next key backup download (Q149)"
           }
         },
         "type": "object",
@@ -6236,7 +6241,8 @@
           "rotated_on",
           "due_on",
           "banner",
-          "backup_exported_on"
+          "backup_exported_on",
+          "backup_due"
         ],
         "title": "KeyStatusResponse"
       },
