@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from loan_manager.config import BACKUP_DIR, DB_PATH
+from loan_manager.infrastructure import file_lock
 
 # How long a backup waits for one another process is making (lane SYNC: the desktop and the web
 # service may both approve at once). A copy takes well under a second on a loan book.
@@ -25,20 +26,19 @@ class BackupBusyError(RuntimeError):
 @contextlib.contextmanager
 def backup_lock(folder: Path, wait_seconds: float | None = None) -> Iterator[None]:
     """One backup at a time across processes (lane SYNC, Q125): an exclusive lock on
-    `<folder>/.backup-lock`, taken with the operating system's file lock (the #111 primitives),
-    which the OS drops when a process dies. Raises `BackupBusyError` after `wait_seconds`
-    (default `BACKUP_LOCK_WAIT_SECONDS`)."""
-    from loan_manager.infrastructure.alembic_migrations import _HELD, _try_lock, _unlock
-
+    `<folder>/.backup-lock`, taken with the operating system's file lock
+    (`infrastructure.file_lock`, shared with the #111 upgrade lock), which the OS drops when a
+    process dies. Raises `BackupBusyError` after `wait_seconds` (default
+    `BACKUP_LOCK_WAIT_SECONDS`)."""
     wait = BACKUP_LOCK_WAIT_SECONDS if wait_seconds is None else wait_seconds
     deadline = time.monotonic() + wait
     with open(folder / ".backup-lock", "a+b") as handle:  # noqa: PTH123 - the handle is locked
         while True:
             try:
-                _try_lock(handle)
+                file_lock.try_lock(handle)
                 break
             except OSError as exc:
-                if exc.errno not in _HELD:
+                if exc.errno not in file_lock.HELD_ERRNOS:
                     raise
                 if time.monotonic() >= deadline:
                     raise BackupBusyError from None
@@ -47,7 +47,7 @@ def backup_lock(folder: Path, wait_seconds: float | None = None) -> Iterator[Non
             yield
         finally:
             with contextlib.suppress(OSError):
-                _unlock(handle)
+                file_lock.unlock(handle)
 
 
 def _free_path(folder: Path, stem: str) -> Path:

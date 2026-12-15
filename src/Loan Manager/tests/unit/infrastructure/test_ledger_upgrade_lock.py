@@ -9,7 +9,7 @@ import time
 
 import pytest
 from loan_manager.container import Container
-from loan_manager.infrastructure import alembic_migrations
+from loan_manager.infrastructure import alembic_migrations, file_lock
 from loan_manager.infrastructure.alembic_migrations import (
     LedgerUpgradeBusyError,
     ledger_upgrade_lock,
@@ -168,7 +168,7 @@ def test_a_lock_error_that_is_not_held_fails_at_once_and_is_not_called_busy(
     def broken(handle):
         raise OSError(code, "no lock daemon at /Users/x/loans.db")
 
-    monkeypatch.setattr(alembic_migrations, "_try_lock", broken)
+    monkeypatch.setattr(file_lock, "try_lock", broken)
     started = time.monotonic()
 
     with pytest.raises(Exception) as raised, ledger_upgrade_lock(engine, wait_seconds=30):
@@ -184,7 +184,7 @@ def test_a_held_lock_error_is_waited_for_and_then_called_busy(engine, monkeypatc
     def held(handle):
         raise OSError(code, "held")
 
-    monkeypatch.setattr(alembic_migrations, "_try_lock", held)
+    monkeypatch.setattr(file_lock, "try_lock", held)
 
     with pytest.raises(LedgerUpgradeBusyError), ledger_upgrade_lock(engine, wait_seconds=0.2):
         pass  # pragma: no cover
@@ -194,7 +194,7 @@ def test_the_first_wait_for_a_held_lock_is_logged_once(engine, monkeypatch, capl
     def held(handle):
         raise OSError(errno.EAGAIN, "held")
 
-    monkeypatch.setattr(alembic_migrations, "_try_lock", held)
+    monkeypatch.setattr(file_lock, "try_lock", held)
     with caplog.at_level("WARNING"), pytest.raises(LedgerUpgradeBusyError), ledger_upgrade_lock(
         engine, wait_seconds=0.3
     ):

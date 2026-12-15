@@ -1,6 +1,5 @@
 import json
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from loan_manager.config import RECOVERY_FILE
 
@@ -20,7 +19,7 @@ class RecoveryService:
     def exists(self) -> bool:
         return RECOVERY_FILE.exists()
 
-    def read(self) -> Optional[dict[str, Any]]:
+    def read(self) -> dict[str, Any] | None:
         if not self.exists():
             return None
         try:

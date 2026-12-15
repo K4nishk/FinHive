@@ -9,9 +9,9 @@ import errno
 import sqlite3
 import time
 
-import loan_manager.infrastructure.alembic_migrations as alembic_migrations
 import loan_manager.infrastructure.recovery.backup_service as backups
 import pytest
+from loan_manager.infrastructure import file_lock
 from loan_manager.infrastructure.recovery.backup_service import BackupBusyError, BackupService
 
 
@@ -38,7 +38,7 @@ def test_a_backup_waits_for_the_lock_then_gives_up_with_a_fixed_sentence(ledger,
     def held(handle):
         raise OSError(errno.EAGAIN, "held by another process")
 
-    monkeypatch.setattr(alembic_migrations, "_try_lock", held)
+    monkeypatch.setattr(file_lock, "try_lock", held)
     monkeypatch.setattr(backups, "BACKUP_LOCK_WAIT_SECONDS", 0.1)
 
     began = time.monotonic()
@@ -53,7 +53,7 @@ def test_a_lock_error_that_is_not_busy_is_raised_at_once(ledger, monkeypatch):
     def broken(handle):
         raise OSError(errno.ENOLCK, "no locks available")
 
-    monkeypatch.setattr(alembic_migrations, "_try_lock", broken)
+    monkeypatch.setattr(file_lock, "try_lock", broken)
     monkeypatch.setattr(backups, "BACKUP_LOCK_WAIT_SECONDS", 0.3)
     began = time.monotonic()
     try:
