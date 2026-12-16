@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,6 +27,23 @@ def test_the_eff_long_list_is_bundled_unmodified_with_its_licence():
     licence = (folder / "LICENSE-EFF.txt").read_text(encoding="utf-8")
     assert "Electronic Frontier Foundation" in licence
     assert "CC BY 3.0 US" in licence
+
+
+def test_git_never_changes_the_word_lists_line_endings():
+    # The hash above is of the bytes in git. On Windows, git's core.autocrlf turns LF into CRLF at
+    # checkout unless .gitattributes marks the file -text (CI run 49735593607, 2026-12-16: the
+    # Windows job failed the hash test). Asked of git itself, so it holds on every platform.
+    git = shutil.which("git")
+    assert git, "git is needed to read .gitattributes"
+    folder = Path(passphrase.__file__).parent / "wordlists"
+    answer = subprocess.run(  # noqa: S603 (fixed git arguments, no input)
+        [git, "check-attr", "text", "--", "eff_large_wordlist.txt", "LICENSE-EFF.txt"],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert answer.count(": text: unset") == 2, answer
 
 
 def test_the_word_list_has_7776_distinct_words():
