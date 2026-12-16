@@ -41,6 +41,21 @@ def main() -> int:
     os.environ["FINHIVE_DB_PATH"] = str(data / "loans.db")
     sys.path.insert(0, str(APP))
 
+    from loan_manager.infrastructure import single_instance
+
+    # Q160: the desktop and FinHive Web claim this process's slot before the key or the ledger,
+    # and so does this server, in its own temp folder. A process with no slot cannot see another
+    # FinHive, so "Rotate now" refuses it (409 another_finhive_open, review N1).
+    single_instance.claim_for_process(data)
+    try:
+        return _serve(args)
+    finally:
+        single_instance.release_for_process()
+        shutil.rmtree(data, ignore_errors=True)
+        Path(args.credentials).unlink(missing_ok=True)
+
+
+def _serve(args: argparse.Namespace) -> int:
     from loan_manager import config
     from loan_manager.application.interfaces.identity import Membership, Role
     from loan_manager.container import Container
@@ -81,8 +96,6 @@ def main() -> int:
     stop.wait(args.max_seconds or None)
     api.stop()
     container.shutdown()
-    shutil.rmtree(data, ignore_errors=True)
-    Path(args.credentials).unlink(missing_ok=True)
     return 0
 
 
