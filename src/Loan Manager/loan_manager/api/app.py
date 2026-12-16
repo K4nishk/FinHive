@@ -79,6 +79,7 @@ from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 from loan_manager.api.static_web import StaticWebMiddleware
+from loan_manager.config import hosted_allowed_hosts
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -302,6 +303,12 @@ def create_app(
     return app
 
 
+HOSTED_NO_HOSTS = (
+    "hosted mode needs FINHIVE_ALLOWED_HOSTS: the host names this service answers to, "
+    "separated by commas"
+)
+
+
 def create_embedded_app(
     container: Any,
     *,
@@ -323,6 +330,10 @@ def create_embedded_app(
     from `web_dist` (default `FINHIVE_WEB_DIST`, else `web/dist` at the repository root), with the
     single-page fallback, a Content-Security-Policy on HTML, and a plain "not built" page when the
     folder holds no build (`static_web`). `create_app`, the headless `uvicorn` run, serves none."""
+    # Hosted mode (T1): the Host names come from configuration, and none is a refusal to start.
+    hosts = hosted_allowed_hosts()
+    if hosts is not None and not hosts:
+        raise StartupError(HOSTED_NO_HOSTS)
     container.build_shared_objects()
     # No Swagger page and no OpenAPI route here: the page loads script from a CDN with no
     # Content-Security-Policy, and it would share an origin with the session cookie (review S2).
@@ -335,7 +346,9 @@ def create_embedded_app(
     )
     app.state.recovery_pending = recovery_pending
     app.add_middleware(StaticWebMiddleware, dist=web_dist)
-    app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT if port is None else port)
+    app.add_middleware(
+        LoopbackHostGuard, port=LOCAL_PORT if port is None else port, hosts=hosts
+    )
     return app
 
 

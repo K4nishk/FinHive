@@ -88,3 +88,14 @@ def proxy_key(env: Mapping[str, str] | None = None) -> str | None:
     if not hosted_mode(env):
         return None
     return env.get(PROXY_KEY_ENV, "").strip() or None
+
+
+def hosted_allowed_hosts(env: Mapping[str, str] | None = None) -> frozenset[str] | None:
+    """The Host names the hosted API answers to (T1): `FINHIVE_ALLOWED_HOSTS`, comma separated,
+    lower case. None outside hosted mode (the loopback names apply, as always). In hosted mode an
+    empty set means nothing is configured, and the caller refuses to start."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    names = (part.strip().lower() for part in env.get(ALLOWED_HOSTS_ENV, "").split(","))
+    return frozenset(name for name in names if name)
