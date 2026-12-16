@@ -79,7 +79,7 @@ from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 from loan_manager.api.static_web import StaticWebMiddleware
-from loan_manager.config import hosted_allowed_hosts
+from loan_manager.config import hosted_allowed_hosts, hosted_mode
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -274,10 +274,12 @@ def create_app(
     """Build the app. With no `container`, the lifespan builds the real one on start-up.
     `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
     it from the real Container. `cursor_key` is for tests; by default a fresh key per app.
-    `docs=False` serves no `/api/docs` and no `/api/openapi.json` (the desktop's app: see
+    `docs=False`, or hosted mode (`FINHIVE_HOSTED=1`, threat T9), serves no `/api/docs` and no
+    `/api/openapi.json` (the desktop's app: see
     `create_embedded_app`); the default keeps both, as before. `purge_every` (seconds) runs the
     report expiry purge at start-up and then on that period (lane DEL); None runs none, so a
     test's app deletes nothing it was not asked to."""
+    docs = docs and not hosted_mode()  # hosted mode (T9): no public map of the API
     app = FastAPI(
         title="FinHive Loan Manager API",
         version=API_VERSION,
