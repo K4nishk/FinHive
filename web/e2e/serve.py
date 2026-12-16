@@ -5,6 +5,11 @@ one per role. It serves the SAME app the desktop serves (`EmbeddedApi`: the API,
 Host guard, the Content-Security-Policy), on a port of its own. The passwords are made up for this
 run and written to `--credentials`, a file the specs read; nothing is kept in the repository.
 
+One limit differs, in this process only: the body requests a minute per address (the app: 120, in
+`api/middleware.py`). The specs act as three people from one address at machine speed, so on the
+app's limit a spec failed with 429 on the volume of the specs before it (run 20261216-103107, lane
+rule 21). The sign-in throttle (5 wrong passwords) and every other limit are the app's own.
+
     python e2e/serve.py --port 8791 --credentials /tmp/finhive-e2e-credentials.json
 """
 
@@ -24,6 +29,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 APP = REPO / "src" / "Loan Manager"
 ROLES = ("owner", "bookkeeper", "viewer")
+E2E_BODY_REQUESTS_PER_MINUTE = 1200
 
 
 def main() -> int:
@@ -83,6 +89,15 @@ def _serve(args: argparse.Namespace) -> int:
         credentials[role] = {"email": email, "password": password}
     Path(args.credentials).write_text(json.dumps(credentials))
 
+    from loan_manager.api import middleware
+
+    app_limit = middleware.MAX_BODY_REQUESTS
+    middleware.MAX_BODY_REQUESTS = E2E_BODY_REQUESTS_PER_MINUTE
+    print(
+        f"e2e server: {E2E_BODY_REQUESTS_PER_MINUTE} body requests a minute per address "
+        f"(the app: {app_limit})",
+        flush=True,
+    )
     api = EmbeddedApi(container, port=args.port)
     outcome = api.start()
     if outcome != "started" or not api.wait_started():

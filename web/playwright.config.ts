@@ -1,32 +1,35 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { credentialsFileOf, portOf, type ProjectName } from "./e2e/servers";
 
 // The smokes run against the real desktop API on its own port, with the built app (`npm run build`
 // first). Browsers come from PLAYWRIGHT_BROWSERS_PATH. CI runs the Chromium project; WebKit is for
 // the cookie experiment (`npm run e2e -- --project=webkit e2e/cookie-secure.spec.ts`).
-const PORT = Number(process.env.FINHIVE_E2E_PORT ?? 8791);
-export const CREDENTIALS = process.env.FINHIVE_E2E_CREDENTIALS ?? join(tmpdir(), "finhive-e2e-credentials.json");
-process.env.FINHIVE_E2E_CREDENTIALS = CREDENTIALS;
+// Each project has its own server (e2e/servers.ts): Chromium on FINHIVE_E2E_PORT (8791), WebKit on
+// the next port. Playwright starts both whichever project runs.
+const DEVICES: Record<ProjectName, (typeof devices)[string]> = {
+  chromium: devices["Desktop Chrome"]!,
+  webkit: devices["Desktop Safari"]!,
+};
+const python = process.env.FINHIVE_E2E_PYTHON ?? "python";
 
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: false,
-  workers: 1, // one ledger and one 120-requests-a-minute bucket: the roles take turns
+  workers: 1, // one ledger per project: the roles take turns
   retries: 0,
   reporter: [["list"]],
   timeout: 60_000,
-  use: { baseURL: `http://127.0.0.1:${PORT}`, trace: "off" },
-  projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit", use: { ...devices["Desktop Safari"] } },
-  ],
-  webServer: {
-    command: `${process.env.FINHIVE_E2E_PYTHON ?? "python"} e2e/serve.py --port ${PORT} --credentials "${CREDENTIALS}"`,
-    url: `http://127.0.0.1:${PORT}/api/admin/health`,
+  use: { trace: "off" },
+  projects: (Object.keys(DEVICES) as ProjectName[]).map((name) => ({
+    name,
+    use: { ...DEVICES[name], baseURL: `http://127.0.0.1:${portOf(name)}` },
+  })),
+  webServer: (Object.keys(DEVICES) as ProjectName[]).map((name) => ({
+    command: `${python} e2e/serve.py --port ${portOf(name)} --credentials "${credentialsFileOf(portOf(name))}"`,
+    url: `http://127.0.0.1:${portOf(name)}/api/admin/health`,
     reuseExistingServer: false,
     timeout: 120_000,
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+    stdout: "pipe" as const,
+    stderr: "pipe" as const,
+  })),
 });

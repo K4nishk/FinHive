@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
+import { credentialsFileOf } from "./servers";
 
 export type RoleName = "owner" | "bookkeeper" | "viewer";
 
+/** The role's account on the running test's own server (each project has one: servers.ts). */
 export function credentialsOf(role: RoleName): { email: string; password: string } {
-  const file = process.env.FINHIVE_E2E_CREDENTIALS ?? join(tmpdir(), "finhive-e2e-credentials.json");
+  const port = Number(new URL(String(test.info().project.use.baseURL)).port);
+  const file = credentialsFileOf(port);
   return (JSON.parse(readFileSync(file, "utf8")) as Record<RoleName, { email: string; password: string }>)[role];
 }
 
