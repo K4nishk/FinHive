@@ -14,7 +14,9 @@ origin, so there is no CORS and the Host guard (`host_guard`) covers both.
 - With no `dist/index.html` the answer is a short plain page saying the web app is not built (503).
   The desktop and the API keep running, and a build made later is served without a restart.
 - Every HTML (and SVG) response carries a strict Content-Security-Policy, and every response here
-  carries `nosniff`, `no-store` and no referrer.
+  carries `nosniff`, `no-store`, no referrer and the three hardening headers
+  (`HARDENING_HEADERS` in `middleware.py`: `Permissions-Policy`, `Cross-Origin-Opener-Policy`,
+  `Cross-Origin-Resource-Policy`).
 
 This module opens no socket and makes no outbound call: it only reads files under one folder.
 """
@@ -29,6 +31,7 @@ from typing import Any
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from loan_manager.api.errors import problem_response
+from loan_manager.api.middleware import HARDENING_HEADERS
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
@@ -92,6 +95,7 @@ STATIC_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
+    **HARDENING_HEADERS,
 }
 
 

@@ -11,7 +11,9 @@ Nothing here runs at import time. `loan_manager.api.app` imports this module, an
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import FastAPI
@@ -23,16 +25,41 @@ class StartupError(RuntimeError):
     """The API refused to start. The message names the step and the error TYPE only."""
 
 
+_BUSY_STEP = "another Loan Manager is still upgrading the ledger: start again soon"
+
+
 def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
     detail = f" ({type(exc).__name__})" if exc is not None else ""
     logger.error("API start-up refused: %s%s", step, detail)
     return StartupError(f"{step}{detail}")
 
 
+ALREADY_OPEN_STEP = "FinHive is already open: close it first"
+
+
+def claim_process_slot() -> bool:
+    """Q160 for the headless run (`uvicorn loan_manager.api.app:app`, review N1): hold this
+    process's single-instance slot before the log, the key or the ledger. Returns True when it
+    claimed one here (the lifespan releases it at the end), False when `web_service.main` already
+    holds it. Another FinHive open, or a slot folder that cannot be used, is a StartupError."""
+    from loan_manager.infrastructure import single_instance
+
+    if single_instance.process_slot() is not None:
+        return False
+    try:
+        single_instance.claim_for_process()
+    except single_instance.AlreadyOpenError:
+        raise _refuse(ALREADY_OPEN_STEP) from None
+    except OSError as exc:
+        raise _refuse("no single-instance slot", exc) from None
+    return True
+
+
 def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
     from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
@@ -48,7 +75,10 @@ def start_runtime(app: FastAPI) -> Any:
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the approval recovery file could not be checked", exc) from None
 
-    DatabaseSession.initialize()
+    try:
+        DatabaseSession.initialize()
+    except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
+        raise _refuse(_BUSY_STEP) from None
     container = Container()
     # From here the ledger is open, and the metrics writer may start. A step that refuses
     # must not leave either behind: shut down in the right order (writer first), then raise.
@@ -90,11 +120,12 @@ def _prepare(app: FastAPI, container: Any) -> None:
     try:
         container.upgrade_ledger()
     except LedgerUpgradeBusyError:  # another process held the upgrade lock the whole wait (#111)
-        raise _refuse(
-            "another Loan Manager is still upgrading the ledger: start again soon"
-        ) from None
+        raise _refuse(_BUSY_STEP) from None
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
+
+    # Step 3d2 (lane W-ACCT, Q147): the key rotation check, as main.py. Never raises.
+    container.rotate_key_at_start()
 
     # Step 3e: never raises (a metrics fault must not stop the app).
     container.start_metrics()
@@ -114,3 +145,43 @@ def stop_runtime(app: FastAPI, container: Any) -> None:
     container.shutdown()
     app.state.metrics = None
 
+
+
+# ---- the report expiry purge (wave 4, lane DEL; Q121 to Q123) ------------------------------
+
+# About once an hour while the API runs. A report whose time ran out while nothing was running
+# goes at the next start (the lifespan runs the purge once before it serves).
+PURGE_EVERY_SECONDS = 3600.0
+
+
+def purge_expired(container: Any) -> int:
+    """Delete every expired report once (`PurgeExpiredReports`, with the container's clock).
+    Returns how many went. Never raises: a purge that fails (the ledger busy past its timeout,
+    say) logs the error TYPE only and is tried again at the next tick."""
+    from loan_manager.application.use_cases.reports.purge_expired_reports import (
+        purge_expired_reports,
+    )
+
+    try:
+        return len(purge_expired_reports(container.get_uow, container.clock))
+    except Exception as exc:  # noqa: BLE001 - the API keeps serving; the next tick tries again
+        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
+        return 0
+
+
+async def purge_on_timer(purge: Callable[[], Any], wait: Callable[[], Awaitable[Any]]) -> None:
+    """After each `wait()`, run `purge` on a worker thread (it does ledger I/O), until the task
+    is cancelled. `wait` is injected: the app passes an hour's `asyncio.sleep`, a test passes a
+    function that moves its own clock on and returns at once.
+
+    A cancel that lands while a purge runs waits for that purge to end before it goes on: the
+    worker thread cannot be stopped mid-transaction, and the caller disposes the engine next
+    (`stop_runtime`), which must never happen under a live write (lane DEL fix cycle, S2)."""
+    while True:
+        await wait()
+        running = asyncio.ensure_future(asyncio.to_thread(purge))
+        try:
+            await asyncio.shield(running)
+        except asyncio.CancelledError:
+            await running
+            raise

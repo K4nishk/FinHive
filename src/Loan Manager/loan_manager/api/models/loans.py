@@ -99,7 +99,8 @@ ReferenceIdText = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}_[0-9]{2}_
 # Whole INR rupees. The cap (one lakh crore) only keeps a typo from becoming a ledger entry.
 RupeeAmount = Annotated[StrictInt, Field(ge=0, le=10**12)]
 DuePeriodMonths = Annotated[StrictInt, Field(ge=1, le=999)]
-RatePercent = Annotated[Decimal, Field(ge=0, le=100, decimal_places=4)]
+# Two decimals at most: the report row keeps `NUMERIC(5, 2)` (see `calculations.Rate`).
+RatePercent = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 BULK_LIMIT = 500  # reference ids in one bulk request
 # A date a person could mean. The cap keeps date arithmetic (a due period of 999 months, an
 # extension of 3650 months) far from the end of the calendar, where it would fail (N3).

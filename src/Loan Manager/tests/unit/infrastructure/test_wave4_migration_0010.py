@@ -7,8 +7,6 @@ old ciphertext byte was rewritten: the columns are added in place and no table i
 
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -24,11 +22,15 @@ from loan_manager.infrastructure.database.session import DatabaseSession, create
 from loan_manager.infrastructure.recovery import backup_service
 from sqlalchemy import inspect, text
 
+from tests.sqlite_support import committed_connection
+
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
     R0008,
     R0009,
     R0010,
+    R0011,
+    R0012,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -72,7 +74,7 @@ def test_0010_adds_three_nullable_columns_and_touches_no_stored_byte(ledger, tmp
         assert name in ledger.columns("report_records"), f"report_records.{name} was not added"
         assert ledger.columns("report_records")[name][3] == 0, f"{name} must be nullable"
     _same_shape(ledger, tmp_path, "report_records", NEW)  # the migration and the model agree
-    with sqlite3.connect(ledger.path) as raw:  # every existing row: NULL, "never changed"
+    with committed_connection(ledger.path) as raw:  # every existing row: NULL, "never changed"
         found = raw.execute(
             "SELECT original_period, original_unit, original_tds FROM report_records"
         )
@@ -103,7 +105,7 @@ def test_0010_downgrade_removes_only_the_columns(ledger):
 
 def test_0010_downgrade_forgets_what_was_written_in_the_new_columns_only(ledger):
     upgrade_to(ledger.engine, R0010)
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         raw.execute(
             "UPDATE report_records SET original_period = 3, original_unit = 'months', "
             "original_tds = 0"
@@ -122,7 +124,7 @@ def test_0010_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_columns(tm
 
     upgrade_to(engine, R0010)
 
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         names = [r[1] for r in raw.execute("PRAGMA table_info(report_records)")]
     assert [names.count(n) for n in NEW] == [1, 1, 1]
     engine.dispose()
@@ -142,12 +144,13 @@ def test_upgrading_to_0010_twice_with_the_stamp_forgotten_changes_nothing(ledger
     upgrade_to(ledger.engine, R0010)
     before = ledger.snapshot()
     shape = list(ledger.columns("report_records"))
-    with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
+    with committed_connection(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)
 
-    assert list(ledger.columns("report_records")) == shape
+    later = {"original_interest_rate", "original_commission_rate"}  # 0012 adds these on the way
+    assert [c for c in ledger.columns("report_records") if c not in later] == shape
     _check_untouched(ledger, before)
 
 
@@ -172,13 +175,14 @@ def test_round_trip_up_down_up_leaves_every_row_and_decrypted_value_unchanged(le
     assert _revision(ledger) == R0010 and set(NEW) <= set(ledger.columns("report_records"))
 
 
-def test_there_is_exactly_one_alembic_head_and_it_is_0010():
+def test_there_is_exactly_one_alembic_head_and_0010_sits_under_0011():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0010]
-    assert script.get_revision(R0010).down_revision == R0009  # the chain stays linear
+    assert script.get_heads() == [R0012]  # 0011 is lane DEL's, 0012 the stack's, on top
+    assert script.get_revision(R0011).down_revision == R0010  # the chain stays linear
+    assert script.get_revision(R0010).down_revision == R0009
 
 
 @pytest.fixture
@@ -195,9 +199,9 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
     container.upgrade_ledger()  # first start on a ledger at 0009
 
     made = _backups()
-    assert len(made) == 1, f"expected one backup before 0009 -> 0010, found {len(made)}"
+    assert len(made) == 1, f"expected one backup before 0009 -> 0012, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0009-to-0010-")
+    assert copy.name.startswith("pre-migration-0009-to-0012-")  # to the head, 0012 (stack)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -205,18 +209,18 @@ def test_first_start_makes_one_backup_before_0009_to_0010_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0010
+    assert _revision(ledger) == R0012
 
     container.upgrade_ledger()  # second start: already at head
 
     assert _backups() == [copy]
 
 
-def test_0008_still_upgrades_through_0009_to_0010_in_one_start(ledger_at_0004):
+def test_0008_still_upgrades_through_0009_and_0010_to_the_head_in_one_start(ledger_at_0004):
     upgrade_to(ledger_at_0004.engine, R0008)
 
     upgrade_to_head(ledger_at_0004.engine)
 
-    assert _revision(ledger_at_0004) == R0010
+    assert _revision(ledger_at_0004) == R0012
     assert set(NEW) <= set(ledger_at_0004.columns("report_records"))
     assert "asked_by" in ledger_at_0004.columns("agent_turns")

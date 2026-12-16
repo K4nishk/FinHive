@@ -26,6 +26,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from tests.sqlite_support import committed_connection
+
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
 
 
@@ -237,7 +239,7 @@ def test_raw_scan_of_a_wal_database_finds_no_name_or_amount(tmp_path: Path) -> N
     for needle in (b"Anil", b"Kumar", b"150000", b"1,50,000"):
         assert needle not in raw
     # and the tables that hold events are counted and named only
-    with sqlite3.connect(db) as c:
+    with committed_connection(db) as c:
         assert c.execute("select count(*) from metrics_events").fetchone()[0] == 4
         cols = {
             r[1]

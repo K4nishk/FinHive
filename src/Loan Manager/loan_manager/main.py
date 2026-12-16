@@ -11,15 +11,15 @@ Options: `--no-api` leaves the web API off. `--api` is accepted and does nothing
 default since wave 4, and the launchers' old `--api` (API instead of the desktop) is gone.
 """
 import argparse
-import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from loan_manager.infrastructure.logging.logger import setup_logging, get_logger
-from loan_manager.infrastructure.database.session import DatabaseSession
-from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 from loan_manager.container import Container
+from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.logging.logger import get_logger, setup_logging
+from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.selfcheck import is_selfcheck_run
 
 logger = get_logger(__name__)
 
@@ -42,11 +42,15 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 # which has its own (`embedded_api.port_in_use_message`). The cause goes to the log, type only.
 API_FAILED_MESSAGE = "Web API not started. Details are in the log."
 
+# Q160 (owner-accepted, desktop-visible): a second FinHive quits before it opens anything. One
+# plain sentence, then what to do. Printed to the console the launcher keeps open (`pause`).
+DESKTOP_ALREADY_OPEN = """
+FinHive is already open.
 
-def _selfcheck_run() -> bool:
-    import os
-
-    return os.environ.get("FINHIVE_SELFCHECK") == "1" and bool(os.environ.get("FINHIVE_DATA_DIR"))
+What to do: use the FinHive that is open (its window, or FinHive Web in your browser).
+To open this one instead, close the other first (for FinHive Web, close its window),
+then start FinHive again.
+"""
 
 
 def start_web_api(container: Container, window, *, recovery_pending: bool = False):
@@ -63,7 +67,7 @@ def start_web_api(container: Container, window, *, recovery_pending: bool = Fals
         # A launcher self-check serves on any free port, never the real 8765.
         api = EmbeddedApi(
             container,
-            port=0 if _selfcheck_run() else None,
+            port=0 if is_selfcheck_run() else None,
             recovery_pending=recovery_pending,
         )
         outcome = api.start()
@@ -144,7 +148,7 @@ def _run_event_loop(app, api=None) -> int:
     shortly after the window shows, so a launcher smoke run can exit 0. If the web API
     started, the self-check first asks it for /api/admin/health and exits 1 when it does not
     answer; an API that did not start (`api` is None) never fails the self-check."""
-    if _selfcheck_run():
+    if is_selfcheck_run():
         from PySide6.QtCore import QTimer
 
         def finish() -> None:
@@ -201,8 +205,74 @@ def recompute_statuses(container: Container) -> int:
     return updated
 
 
+def purge_expired_at_start(container: Container) -> int:
+    """Step 4a (Q130): delete every report whose time ran out while the app was closed, before
+    any tab reads the ledger, with or without the web API. Returns how many went. Never raises:
+    a purge that fails logs the error TYPE only and the app starts; the next start (or the API's
+    hourly purge) tries again."""
+    from loan_manager.application.use_cases.reports.purge_expired_reports import (
+        purge_expired_reports,
+    )
+
+    try:
+        return len(purge_expired_reports(container.get_uow, container.clock))
+    except Exception as exc:  # noqa: BLE001 - an expiry purge must never stop the app
+        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
+        return 0
+
+
+def refuse_ledger_busy() -> None:
+    """#111: another copy of the app held the upgrade lock for the whole wait. Say so in words
+    and stop. Used at the database step (review N1: `create_all` takes the lock) and at step 3d."""
+    logger.error("Ledger upgrade is held by another process -- refusing to start")
+    print(
+        """
+Cannot start Loan Manager.
+
+Another Loan Manager window is still bringing the database up to date, and it did
+not finish in time. Nothing was changed that you need to undo.
+
+What to do: wait a minute, then start Loan Manager again. If it keeps happening,
+close every Loan Manager window (check the task manager for a stuck one), then
+start it once.
+""",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+
+def claim_instance_or_quit() -> None:
+    """Step 0 (Q160): this process's slot, before the log, the key or the ledger is opened. A
+    second FinHive prints the owner-accepted sentence and what to do, and exits 1 having
+    changed nothing. A data folder whose slot cannot be made refuses too (error type only)."""
+    from loan_manager.infrastructure import single_instance
+
+    try:
+        single_instance.claim_for_process()
+    except single_instance.AlreadyOpenError:
+        print(DESKTOP_ALREADY_OPEN, file=sys.stderr)
+        sys.exit(1)
+    except OSError as exc:
+        print(
+            "\nCannot start Loan Manager: its data folder could not be used "
+            f"({type(exc).__name__}).\n",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    claim_instance_or_quit()
+    from loan_manager.infrastructure import single_instance
+
+    try:
+        _run(args)
+    finally:
+        single_instance.release_for_process()
+
+
+def _run(args: argparse.Namespace) -> None:
     setup_logging()
     logger.info("Loan Manager starting up")
     warn_if_data_dir_overridden()
@@ -214,7 +284,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     from loan_manager.config import DB_PATH, LOG_FILE
 
     logger.info(f"Using database at {DB_PATH}")
-    DatabaseSession.initialize()
+    from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+
+    try:
+        DatabaseSession.initialize()
+    except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
+        refuse_ledger_busy()
     logger.info("Database initialized")
 
     # Step 3: Wire container
@@ -368,22 +443,7 @@ Run the migration, then start Loan Manager again:
     try:
         container.upgrade_ledger()
     except LedgerUpgradeBusyError:
-        # #111: another copy of the app held the upgrade lock for the whole wait.
-        logger.error("Ledger upgrade is held by another process -- refusing to start")
-        print(
-            """
-Cannot start Loan Manager.
-
-Another Loan Manager window is still bringing the database up to date, and it did
-not finish in time. Nothing was changed that you need to undo.
-
-What to do: wait a minute, then start Loan Manager again. If it keeps happening,
-close every Loan Manager window (check the task manager for a stuck one), then
-start it once.
-""",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        refuse_ledger_busy()
     except Exception as exc:  # noqa: BLE001 - reported, then refuse to start
         logger.error("Ledger upgrade failed: %s -- refusing to start", type(exc).__name__)
         print(
@@ -407,6 +467,11 @@ What to do:
         )
         sys.exit(1)
 
+    # Step 3d2 (lane W-ACCT, Q147): finish a key rotation that was cut off, and rotate the
+    # master key when 90 days have passed (after a backup). Never raises and shows nothing: a
+    # rotation that cannot run is logged and the web Account page shows the banner.
+    container.rotate_key_at_start()
+
     # Step 3e: fold raw metrics older than 90 days, start timing use cases.
     # Never raises: a metrics fault must not stop the app.
     container.start_metrics()
@@ -418,9 +483,12 @@ What to do:
     try:
         # Step 4: Recompute statuses on launch
         recompute_statuses(container)
+        # Step 4a (Q130): expired reports go before the window lists them, in both modes
+        purge_expired_at_start(container)
 
         # Step 5: Launch UI
         from PySide6.QtWidgets import QApplication
+
         from loan_manager.presentation.main_window import MainWindow
         from loan_manager.presentation.themes.theme_manager import ThemeManager
 
@@ -447,23 +515,29 @@ What to do:
 
 def _load_saved_theme() -> str:
     import json
+
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
             return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("theme", "dark")
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - a bad settings file must not stop the start
+            # The error type only: the file's text never goes to the log.
+            logger.warning("Settings not read, the default theme is used: %s", type(exc).__name__)
     return "dark"
 
 
 def _load_custom_colours() -> dict:
     import json
+
     from loan_manager.config import SETTINGS_FILE
     if SETTINGS_FILE.exists():
         try:
             return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")).get("custom_colours", {})
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - a bad settings file must not stop the start
+            # The error type only: the file's text never goes to the log.
+            logger.warning(
+                "Settings not read, no custom colours are used: %s", type(exc).__name__
+            )
     return {}
 
 

@@ -116,6 +116,159 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My account */
+        get: operations["read_account_api_account_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change my password */
+        post: operations["change_password_api_account_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/password/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** I saved my new password */
+        post: operations["confirm_saved_api_account_password_saved_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My team (owner) */
+        get: operations["read_team_api_account_team_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/team/{user_id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset a team member's password (owner) */
+        post: operations["reset_password_api_account_team__user_id__password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The encryption key (owner) */
+        get: operations["read_key_api_account_key_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate the encryption key now (owner) */
+        post: operations["rotate_key_api_account_key_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download an encrypted backup of the key (owner) */
+        post: operations["export_key_backup_api_account_key_backup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/backup/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** I wrote down the key backup's passphrase (owner) */
+        post: operations["confirm_key_backup_saved_api_account_key_backup_saved_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/loans": {
         parameters: {
             query?: never;
@@ -429,9 +582,13 @@ export interface paths {
         get: operations["list_report_records_api_reports__report_id__records_get"];
         /**
          * Save Report Records
-         * @description Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).
-         *     `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,
-         *     cheque and new dates are worked out again; the rates never change here (Q78). Period 0 is
+         * @description Modify a pending report: save the Period, Unit, TDS and Interest % of its rows, all or none
+         *     (Q69). `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS
+         *     amount, cheque and new dates are worked out again. A report has one total rate (interest +
+         *     commission): a row's `interest_rate` moves its split of it, and the server sets the row's
+         *     commission rate to the total less the interest (Q113, which reverses Q78's lock). An
+         *     interest rate below 0 or above the total is 422 `rate_out_of_range`; a `commission_rate`
+         *     that is not the total less the interest is 422 `rate_split_mismatch`. Period 0 is
          *     "Same day" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its
          *     rows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is
          *     refused (Q102). A row may be sent back with the period it already has, even outside 0 to
@@ -466,11 +623,38 @@ export interface paths {
          * Update Report Record
          * @description Edit one record of a Pending report in line (R5.7). `If-Match` names the record's
          *     version (`"v<n>"`); a stale one is 409 `edit_conflict`. A report already decided is 409
-         *     `conflict`. The parent report's version goes up with the edit. Like the Modify save, it
+         *     `conflict`. The parent report's version goes up with the edit. A report has one total rate
+         *     (interest + commission): `interest_rate` moves the row's split, the commission rate becomes the
+         *     total less it, and a value outside 0 to that total is 422 `rate_out_of_range` (Q113). The
+         *     commission rate cannot be sent. Like the Modify save, it
          *     records who modified the report and when, and a Monthly, Daily or Both report takes the label
          *     of the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).
          */
         patch: operations["update_report_record_api_reports__report_id__records__record_id__patch"];
+        trace?: never;
+    };
+    "/api/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Report
+         * @description Delete an approved, rejected or reverted report for good, with its records (Q117). The
+         *     owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
+         *     report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+         *     approved report's new dates stay, and its Revert goes with it, here and on the desktop
+         *     (Q119). One security log line names the report and the role, never a name or an amount.
+         */
+        delete: operations["delete_report_api_reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/approvals": {
@@ -629,6 +813,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountResponse */
+        AccountResponse: {
+            /**
+             * User Number
+             * @description This account's number, as audit lines name it
+             */
+            user_number: number;
+            role: components["schemas"]["Role"];
+            /**
+             * Pending Expires At
+             * @description A new password waits for its first sign-in until then; null when none
+             */
+            pending_expires_at: string | null;
+        };
         /**
          * ApiReportStatus
          * @enum {string}
@@ -711,6 +909,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Conflict Ref Ids */
             conflict_ref_ids?: string[];
             /** Records */
@@ -745,6 +947,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Conflict Ref Ids */
             conflict_ref_ids?: string[];
         };
@@ -1003,6 +1209,19 @@ export interface components {
             /** Records */
             records: components["schemas"]["RowOverride"][];
         };
+        /**
+         * GeneratedPasswordResponse
+         * @description Shown once (Q137): the web keeps it in memory while its dialog is open, never in storage.
+         */
+        GeneratedPasswordResponse: {
+            /** Password */
+            password: string;
+            /**
+             * Expires At
+             * @description Own change: when the pending password goes if it is not used. Reset: null
+             */
+            expires_at: string | null;
+        };
         /** HealthResponse */
         HealthResponse: {
             /** Status */
@@ -1137,6 +1356,81 @@ export interface components {
              * @description How many columns were not recognised
              */
             ignored_columns: number;
+        };
+        /** KeyBackupRequest */
+        KeyBackupRequest: {
+            /**
+             * Current Password
+             * @description The owner's own password
+             */
+            current_password: string;
+        };
+        /**
+         * KeyBackupResponse
+         * @description Answered once: the web saves `file_text` as `filename` and shows `passphrase`.
+         */
+        KeyBackupResponse: {
+            /** Filename */
+            filename: string;
+            /**
+             * Passphrase
+             * @description 6 words; not stored anywhere, shown once
+             */
+            passphrase: string;
+            /**
+             * File Text
+             * @description The encrypted backup file (JSON text)
+             */
+            file_text: string;
+        };
+        /** KeyRotatedResponse */
+        KeyRotatedResponse: {
+            /** Version */
+            version: number;
+            /**
+             * Rotated On
+             * Format: date
+             */
+            rotated_on: string;
+        };
+        /** KeyStatusResponse */
+        KeyStatusResponse: {
+            /**
+             * Source
+             * @description The key file the app made, or variables set in .env (never rotated here)
+             * @enum {string}
+             */
+            source: "file" | "environment";
+            /**
+             * Version
+             * @description The version new data is encrypted with
+             */
+            version: number;
+            /**
+             * Rotated On
+             * @description The last rotation; null when none yet
+             */
+            rotated_on: string | null;
+            /**
+             * Due On
+             * @description The next automatic rotation; null for .env
+             */
+            due_on: string | null;
+            /**
+             * Banner
+             * @description due_soon from 14 days before due_on; overdue on and after it
+             */
+            banner: ("due_soon" | "overdue" | "environment") | null;
+            /**
+             * Backup Exported On
+             * @description The last key backup download
+             */
+            backup_exported_on: string | null;
+            /**
+             * Backup Due
+             * @description True after a rotation until the next key backup download (Q149)
+             */
+            backup_due: boolean;
         };
         /**
          * LoanCreateRequest
@@ -1392,6 +1686,31 @@ export interface components {
             /** Report Id */
             report_id: string;
         };
+        /** PasswordChangeRequest */
+        PasswordChangeRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * Kind
+             * @default words
+             * @enum {string}
+             */
+            kind: "words" | "random";
+        };
+        /** PasswordResetRequest */
+        PasswordResetRequest: {
+            /**
+             * Current Password
+             * @description The OWNER's own password
+             */
+            current_password: string;
+            /**
+             * Kind
+             * @default words
+             * @enum {string}
+             */
+            kind: "words" | "random";
+        };
         /**
          * PendingApproval
          * @description The body of every 202: the change was not made, it waits in the approval queue (an
@@ -1518,18 +1837,22 @@ export interface components {
             extension_period_unit?: components["schemas"]["ExtensionPeriodUnit"] | null;
             /** Interest Rate */
             interest_rate?: number | string | null;
-            /** Commission Rate */
-            commission_rate?: number | string | null;
             /** Tds Flag */
             tds_flag?: boolean | null;
         };
         /**
          * RecordSaveRow
          * @description One row of a Modify save: Period, Unit and TDS, all three, as the row should read after
-         *     the save. Period is 0 to 999 when it changes; a row may be sent back with the period it
-         *     already has. Interest % and Commission % are not accepted (Q78): a body that names either is a
-         *     422, like any other field the route does not declare. Strict types, so `"yes"` and `1` do
-         *     not tick TDS and `3.0` is not a period.
+         *     the save, and optionally the row's Interest % (Q113, which reverses Q78's lock). Period is 0
+         *     to 999 when it changes; a row may be sent back with the period it already has.
+         *
+         *     A report has ONE total rate (interest + commission), fixed when it was made. `interest_rate`
+         *     moves the row's split of it: the server sets the commission rate to the row's current total
+         *     less the new interest rate, and answers 422 `rate_out_of_range` when the interest rate is
+         *     below 0 or above that total. `commission_rate` is accepted only together with `interest_rate`
+         *     and only when it equals the total less the interest (else 422 `rate_split_mismatch`); it is
+         *     never a way to change the total. Rates have at most two decimals, as the ledger stores them.
+         *     Strict types, so `"yes"` and `1` do not tick TDS and `3.0` is not a period.
          */
         RecordSaveRow: {
             /** Record Id */
@@ -1539,6 +1862,10 @@ export interface components {
             extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
             /** Tds Flag */
             tds_flag: boolean;
+            /** Interest Rate */
+            interest_rate?: number | string | null;
+            /** Commission Rate */
+            commission_rate?: number | string | null;
         };
         /**
          * RecordsSave
@@ -1630,6 +1957,10 @@ export interface components {
             original_unit?: components["schemas"]["ExtensionPeriodUnit"] | null;
             /** Original Tds */
             original_tds?: boolean | null;
+            /** Original Interest Rate */
+            original_interest_rate?: string | null;
+            /** Original Commission Rate */
+            original_commission_rate?: string | null;
         };
         /**
          * ReportSummary
@@ -1655,6 +1986,10 @@ export interface components {
             updated_at: string;
             /** Row Version */
             row_version: number;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
         };
         /**
          * Role
@@ -1736,6 +2071,23 @@ export interface components {
         StatusRecomputeResponse: {
             /** Changed */
             changed: number;
+        };
+        /** TeamMember */
+        TeamMember: {
+            /** User Id */
+            user_id: string;
+            /** User Number */
+            user_number: number;
+            /** Email */
+            email: string;
+            role: components["schemas"]["Role"];
+            /** Can Reset */
+            can_reset: boolean;
+        };
+        /** TeamResponse */
+        TeamResponse: {
+            /** Members */
+            members: components["schemas"]["TeamMember"][];
         };
         /** TokenResponse */
         TokenResponse: {
@@ -2042,6 +2394,592 @@ export interface operations {
             };
             /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_account_api_account_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    change_password_api_account_password_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedPasswordResponse"];
+                };
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the app's own sign-in can change passwords */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_saved_api_account_password_saved_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No new password is waiting (`nothing_pending`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_team_api_account_team_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the app's own sign-in can change passwords */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset_password_api_account_team__user_id__password_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedPasswordResponse"];
+                };
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such member of your organisation */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description That member's password is not reset here (`not_resettable`), or another sign-in provider is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_key_api_account_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStatusResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotate_key_api_account_key_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRotatedResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key is set in .env, or another FinHive process is open */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The backup failed or the ledger is busy (nothing changed), or the new key is in place and a restart finishes moving the ledger (`reencrypt_pending`) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_key_backup_api_account_key_backup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyBackupResponse"];
+                };
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key is set in .env */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_key_backup_saved_api_account_key_backup_saved_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key is set in .env */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3378,7 +4316,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApprovalProblem"];
                 };
             };
-            /** @description The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar */
+            /** @description The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, a new date leaves the calendar, an interest rate is above the row's total rate (`rate_out_of_range`), or a commission rate is not the total less the interest (`rate_split_mismatch`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3464,6 +4402,84 @@ export interface operations {
                 };
             };
             /** @description The body is not valid, or a date leaves the calendar */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_report_api_reports__report_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can delete a report */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No report with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `edit_conflict`: the report changed since it was read (`current_version` says to what). `reject_first`: a pending report cannot be deleted; reject it first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalProblem"];
+                };
+            };
+            /** @description Validation failed */
             422: {
                 headers: {
                     [name: string]: unknown;

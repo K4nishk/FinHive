@@ -61,6 +61,11 @@ class ReportSummary(BaseModel):
     # Q43: the report's own version. An approve, reject or revert names it in `If-Match`, so
     # the owner decides on what he saw (a record edit after his read raises it: 409).
     row_version: int
+    # Q121, Q122 (lane DEL): when the report was approved, rejected or reverted (null while
+    # pending, and for a report decided before the upgrade that added it), and when the server
+    # deletes it. Both UTC.
+    decided_at: datetime | None = None
+    expires_at: datetime | None = None
 
 
 class ApprovalSummary(ReportSummary):
@@ -119,6 +124,8 @@ def _head(dto: ReportDTO) -> dict[str, Any]:
         "created_at": dto.created_at,
         "updated_at": dto.updated_at,
         "row_version": dto.row_version,
+        "decided_at": dto.decided_at,
+        "expires_at": dto.expires_at,
     }
 
 

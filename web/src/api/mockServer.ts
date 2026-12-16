@@ -15,10 +15,11 @@
 // "conflict" acts as if someone else edited the loan first (409); `simulateOtherEdit()` does it
 // on purpose.
 import { outcomeFor, type Action } from "@/auth/permissions";
+import { addMonthsIst } from "@/features/reports/ReportLifecycle";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
-import { calcRow, parseRate, totalsOf, type Unit } from "@/lib/money";
+import { calcRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
 import { DEMO_DELETED_ID, seedLoans, type Stored } from "./mockSeed";
 import {
   FEEDBACK_NOTE_MAX,
@@ -67,6 +68,8 @@ interface MockReport {
   modified_by_role: Role | null;
   modified_at: string | null;
   decided_by_role: Role | null;
+  /** When it was decided (approved, rejected or reverted): the expiry counts from it (Q117 to Q123). */
+  decided_at: string | null;
   /** Replace mode: the new field values per reference id. */
   replacements: Record<string, Partial<Loan>>;
   /** What each loan looked like before the report was applied, for a revert. */
@@ -219,7 +222,8 @@ function checkVersion(ifMatch: string | null, current: number): Response | null 
   return null;
 }
 
-const parseRateOrNull = (text: string) => parseRate(text);
+// Two decimals at most, like the API: the ledger keeps NUMERIC(5, 2).
+const parseRateOrNull = (text: string) => parseInterestInput(text);
 const notFound = () => problem(404, "loan_not_found", "Loan not found");
 const notActive = () => problem(409, "loan_not_active", "The loan is paid off and archived");
 
@@ -400,6 +404,7 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): Mock
     modified_by_role: null,
     modified_at: null,
     decided_by_role: null,
+    decided_at: null,
     replacements: {},
     before: {},
     after: {},
@@ -409,7 +414,7 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): Mock
 }
 
 function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<ReportRow> = {}): ReportRow {
-  return {
+  const row: ReportRow = {
     id,
     report_id: reportId,
     reference_id: loan.reference_id,
@@ -436,6 +441,8 @@ function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<Rep
     row_version: loan.row_version,
     ...extra,
   };
+  // Q131 (migration 0012): a row keeps the rate pair it was made with; Modify never changes it.
+  return { ...row, original_interest_rate: row.interest_rate, original_commission_rate: row.commission_rate };
 }
 
 function queueDelete(loans: Stored[]): MockReport {
@@ -532,7 +539,17 @@ function summaryOf(report: MockReport): ApprovalSummary {
     updated_at: report.updated_at,
     row_version: report.row_version,
     conflict_ref_ids: shared,
+    decided_at: report.decided_at,
+    expires_at: expiresAt(report),
   };
+}
+
+/** When the server deletes the report, as `domain/services/report_expiry.py` counts it (India's calendar): pending 3 months from its making, rejected 7 days and approved or reverted 6 months from the decision. */
+function expiresAt(report: MockReport): string {
+  if (report.status === "pending") return addMonthsIst(new Date(report.created_at), 3).toISOString();
+  const decided = new Date(report.decided_at ?? report.updated_at);
+  if (report.status === "rejected") return new Date(decided.getTime() + 7 * 86_400_000).toISOString();
+  return addMonthsIst(decided, 6).toISOString();
 }
 
 function applyReport(report: MockReport): void {
@@ -562,6 +579,7 @@ function mark(report: MockReport, status: ApiReportStatus, by?: Role) {
   if (by) report.decided_by_role = by;
   report.row_version += 2;
   report.updated_at = new Date().toISOString();
+  report.decided_at = report.updated_at;
   return { report_id: report.report_id, status, row_version: report.row_version };
 }
 
@@ -639,6 +657,15 @@ function listReports({ query }: Ctx): Response {
   return json(200, { items, next_cursor: null });
 }
 
+/** `DELETE /api/reports/{id}`: the owner's, a decided report only; 204. The loans are not touched (Q120). */
+function deleteReport(ctx: Ctx): Response {
+  const report = loadForAction(ctx);
+  if (report instanceof Response) return report;
+  if (report.status === "pending") return problem(409, "reject_first", "Reject the report first");
+  state.reports = state.reports.filter((r) => r !== report);
+  return new Response(null, { status: 204 });
+}
+
 function readApproval({ params }: Ctx): Response {
   const report = state.reports.find((r) => r.report_id === params[0]);
   if (!report) return problem(404, "not_found", "Not found");
@@ -677,8 +704,8 @@ function checkInputs(body: CalcBody | undefined, rows: RowOverride[] | undefined
   if (!body || !["Monthly", "Daily", "Both"].includes(String(body.mode))) return invalid(["mode"]);
   if (!Number.isInteger(body.extension_period) || body.extension_period! < 1 || body.extension_period! > 999)
     return invalid(["extension_period"]);
-  if (parseRate(String(body.interest_rate)) === null) return invalid(["interest_rate"]);
-  if (parseRate(String(body.commission_rate)) === null) return invalid(["commission_rate"]);
+  if (parseInterestInput(String(body.interest_rate)) === null) return invalid(["interest_rate"]);
+  if (parseInterestInput(String(body.commission_rate)) === null) return invalid(["commission_rate"]);
   if (body.mode === "Both" && !UNITS.includes(String(body.extension_period_unit)))
     return invalid(["extension_period_unit"]);
   const seen = new Set<string>();
@@ -803,6 +830,15 @@ function generateReport({ body }: Ctx): Response {
 }
 
 const SAVE_KEYS = ["record_id", "extension_period", "extension_period_unit", "tds_flag"];
+/** Q113: a row may also name its new `interest_rate`; `commission_rate` only with it, and only as the total less it. */
+const RATE_KEYS = ["interest_rate", "commission_rate"];
+
+/** Ten-thousandths as the two-place text the ledger keeps: 135000n -> "13.50". */
+const twoPlaces = (scaled: bigint): string => `${scaled / 10000n}.${String((scaled % 10000n) / 100n).padStart(2, "0")}`;
+
+/** Does this edit name an interest rate other than the row's own? */
+const rateMoved = (record: ReportRow, edit: RowEdit): boolean =>
+  edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate);
 
 /** One transaction: every row is checked first, and nothing is written unless all pass (Q69). */
 function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
@@ -819,12 +855,24 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
   if (!Array.isArray(rows) || rows.length === 0) return invalid(["rows"]);
   const plan: { record: ReportRow; edit: RowEdit }[] = [];
   for (const raw of rows) {
-    // The rates are not accepted (Q78): a row that names either, or anything else, is a 422.
-    if (Object.keys(raw).some((k) => !SAVE_KEYS.includes(k)) || SAVE_KEYS.some((k) => !(k in raw)))
+    // Anything but the three cells and the two rates is a 422; a commission rate comes only with an interest rate.
+    if (
+      Object.keys(raw).some((k) => !SAVE_KEYS.includes(k) && !RATE_KEYS.includes(k)) ||
+      SAVE_KEYS.some((k) => !(k in raw)) ||
+      ("commission_rate" in raw && !("interest_rate" in raw))
+    )
       return invalid(["rows"]);
     const edit = raw as unknown as RowEdit;
     const record = report.records.find((r) => r.id === edit.record_id);
     if (!record || plan.some((p) => p.record === record)) return invalid(["rows", "record_id"]);
+    if (edit.interest_rate != null) {
+      const total = totalRateOf(record);
+      const interest = parseInterestInput(String(edit.interest_rate));
+      if (interest === null || total === null) return invalid(["rows", "interest_rate"]);
+      if (interest > total) return problem(422, "rate_out_of_range", "Interest rate is above the total rate");
+      if (edit.commission_rate != null && parseRate(String(edit.commission_rate)) !== total - interest)
+        return problem(422, "rate_split_mismatch", "Commission rate is not the total less the interest");
+    }
     if (
       !Number.isInteger(edit.extension_period) ||
       typeof edit.tds_flag !== "boolean" ||
@@ -834,7 +882,8 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     const changed =
       edit.extension_period !== record.extension_period ||
       edit.extension_period_unit !== record.extension_period_unit ||
-      edit.tds_flag !== record.tds_flag;
+      edit.tds_flag !== record.tds_flag ||
+      rateMoved(record, edit);
     if (changed && (edit.extension_period < 0 || edit.extension_period > 999))
       return problem(422, "period_out_of_range", "Period must be 0 to 999");
     plan.push({ record, edit });
@@ -844,18 +893,31 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     if (
       edit.extension_period === record.extension_period &&
       edit.extension_period_unit === record.extension_period_unit &&
-      edit.tds_flag === record.tds_flag
+      edit.tds_flag === record.tds_flag &&
+      !rateMoved(record, edit)
     )
       continue; // sent back as it is: no change, no "original"
     touched = true;
-    if (record.original_period == null) {
+    if (
+      record.original_period == null &&
+      (edit.extension_period !== record.extension_period ||
+        edit.extension_period_unit !== record.extension_period_unit ||
+        edit.tds_flag !== record.tds_flag)
+    ) {
       record.original_period = record.extension_period;
       record.original_unit = record.extension_period_unit;
       record.original_tds = record.tds_flag;
     }
+    if (rateMoved(record, edit)) {
+      // Q113: the total (interest + commission) stays; the commission follows the interest.
+      const total = totalRateOf(record)!;
+      const interest = parseInterestInput(String(edit.interest_rate))!;
+      record.interest_rate = twoPlaces(interest);
+      record.commission_rate = twoPlaces(total - interest);
+    }
     const out = calcRow({
       amount: record.amount,
-      interestRate: record.interest_rate, // never editable (Q78)
+      interestRate: record.interest_rate,
       commissionRate: record.commission_rate,
       tds: edit.tds_flag,
       period: edit.extension_period,
@@ -1139,6 +1201,7 @@ const ROUTES: Route[] = [
   ["DELETE", /^\/api\/loans\/([^/]+)$/, "loan.delete", deleteLoan],
   ["POST", /^\/api\/loans\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
   ["GET", /^\/api\/reports$/, null, listReports],
+  ["DELETE", /^\/api\/reports\/([^/]+)$/, "approval.decide", deleteReport],
   ["GET", /^\/api\/approvals$/, null, listApprovals],
   ["GET", /^\/api\/approvals\/([^/]+)$/, null, readApproval],
   ["POST", /^\/api\/approvals\/([^/]+)\/approve$/, "approval.decide", approve],

@@ -152,3 +152,11 @@ def test_postgres_integration_lane_runs_and_cannot_pass_by_skipping() -> None:
         "without FINHIVE_REQUIRE_INTEGRATION a misconfigured lane skips and "
         "reports green -- see tests/integration/conftest.py"
     )
+
+
+def test_the_mvp1_matrix_has_room_for_the_whole_suite() -> None:
+    # CI run 49741479175 (PR #159, 2026-12-16): with 8,444 tests the 3.12 suite took 18m10s and
+    # the job 19m30s; 3.11 and 3.13 hit the 20-minute limit and were cancelled with no failure.
+    # Keep about 15 minutes of headroom over the slowest Python.
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    assert workflow["jobs"]["mvp1-regression-matrix"]["timeout-minutes"] >= 35

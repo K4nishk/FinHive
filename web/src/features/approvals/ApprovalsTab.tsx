@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { loansKey } from "@/features/loans/useLoans";
+import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
   blockingMessage,
@@ -374,6 +375,7 @@ export function ApprovalsTab() {
                 ) : null}
               </div>
             </header>
+            <ReportLifecycle report={report} onDeleted={() => select(null)} />
 
             {report.modified_by_role && report.modified_at ? (
               <p className="text-sm" data-testid="modified-by">
@@ -387,7 +389,8 @@ export function ApprovalsTab() {
               <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
                 <p className="text-muted-foreground">
                   Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server;
-                  nothing is saved until you press Save changes. Interest % and Comm % cannot change here.
+                  nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its
+                  commission rate follows, because the report's total rate stays the same.
                 </p>
                 {blocked ? (
                   <p role="alert" className="text-destructive">

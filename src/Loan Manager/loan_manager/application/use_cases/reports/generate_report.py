@@ -5,11 +5,13 @@ from typing import Callable
 
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportDTO, ReportRecordDTO
 from loan_manager.application.event_bus import EventBus
+from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
 from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.report_events import ReportGenerated
 from loan_manager.domain.repositories.report_repository import DuplicateReportIdError
+from loan_manager.domain.services.report_expiry import expires_at_for
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import ReportStatus
 
@@ -28,9 +30,12 @@ class GenerateReport:
     `report_id` refuses the second, and the whole request runs again, reads included.
     """
 
-    def __init__(self, uow_factory: Callable, event_bus: EventBus) -> None:
+    def __init__(
+        self, uow_factory: Callable, event_bus: EventBus, clock: Clock | None = None
+    ) -> None:
         self._uow_factory = uow_factory
         self._event_bus = event_bus
+        self._clock = clock or SystemClock()
 
     def execute(self, dto: GenerateReportDTO) -> ReportDTO:
         return self.execute_locked(lambda uow: dto)
@@ -113,6 +118,9 @@ class GenerateReport:
             actor=dto.actor,
             user_request=dto.user_request,
             turn_id=dto.turn_id,
+            # Q121: a pending report deletes itself 3 calendar months after it was made. A
+            # Modify does not move this (it never saves the report again).
+            expires_at=expires_at_for(ReportStatus.PENDING, self._clock.now()),
         )
 
         saved = uow.reports.save(report)

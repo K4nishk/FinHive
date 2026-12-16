@@ -316,9 +316,16 @@ def test_start_up_runs_the_desktop_steps_in_the_desktop_order(monkeypatch):
     spy(Container, "get_key_ring", "key ring")
     spy(Container, "upgrade_ledger", "ledger upgrade")
     spy(desktop, "recompute_statuses", "status recompute")
+    # Lane W-ACCT (Q147): the key rotation check comes right after the upgrade, as in main.py.
+    # Stubbed: the real one reads the (cached) key ring again, which this order does not count.
+    monkeypatch.setattr(
+        Container, "rotate_key_at_start", lambda self: order.append("key rotation check")
+    )
     with TestClient(create_app()):
         pass
-    assert order == ["recovery file", "key ring", "ledger upgrade", "status recompute"]
+    assert order == [
+        "recovery file", "key ring", "ledger upgrade", "key rotation check", "status recompute",
+    ]
 
 
 def test_a_waiting_recovery_file_is_reported_by_health_like_the_desktop_warns():

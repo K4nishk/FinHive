@@ -22,6 +22,13 @@ _REAL_STATE_VARS = (
 )
 
 
+def is_selfcheck_run() -> bool:
+    """True when this process runs under the launcher self-check: the flag is set and a
+    throwaway data folder is given. The desktop (`main`) and the service (`web_service`) both
+    read it here, so the service never imports the desktop's entry point."""
+    return os.environ.get("FINHIVE_SELFCHECK") == "1" and bool(os.environ.get("FINHIVE_DATA_DIR"))
+
+
 def prepare_environment(data_dir: Path) -> None:
     """Point the process at `data_dir` and away from any real key or ledger."""
     for name in list(os.environ):

@@ -229,7 +229,7 @@ def _shared_loans(holders: dict[str, set[str]], ref_ids: list[str]) -> list[Shar
 def _outcome(container: Any, report_id: str, response: Response) -> dict[str, Any]:
     """The report's status and version after the action; the version is also the `ETag`."""
     report = GetReportById(container.get_uow).execute(report_id)
-    assert report is not None  # the action just ran on it, and reports are never deleted
+    assert report is not None  # the action just ran on it and restarted its expiry clock
     response.headers["ETag"] = etag_for(report.row_version)
     return {
         "report_id": report_id,
@@ -336,6 +336,7 @@ def reject(
             container, _expect(report_id, version, pending=True, decided_by=principal.user_id)
         ),
         container.event_bus,
+        clock=container.clock,  # the rejection starts the 7-day clock (Q121)
     )
     try:
         use_case.execute(report_id)

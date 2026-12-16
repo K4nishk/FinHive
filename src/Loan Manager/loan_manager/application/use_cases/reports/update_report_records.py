@@ -1,7 +1,9 @@
 """Modify a pending report: save a batch of row changes in one transaction (wave 4, lane W-M).
 
-Decisions Q63 to Q71, Q77 to Q79. The rows a Modify may change are Period, Unit and TDS; the
-rates never change here (Q78). Each changed row is worked out again with `recalculate_record`
+Decisions Q63 to Q71, Q77 to Q79, Q113. The rows a Modify may change are Period, Unit, TDS and
+the row's Interest %. A report has one total rate (interest + commission) that never changes
+here: a new Interest % moves the commission to the row's total less it (Q113, which reverses
+Q78's lock on both rates). Each changed row is worked out again with `recalculate_record`
 (interest, commission from the commission rate whatever TDS says, TDS amount, cheque, new
 dates; a same-day row keeps the loan's amount and every new figure is 0.00).
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from loan_manager.application.dtos.report_dto import ReportDTO
 from loan_manager.application.errors import StaleVersionError
@@ -27,9 +30,11 @@ from loan_manager.application.use_cases.reports.get_reports import (
     recalculate_record,
     remember_original,
     report_to_dto,
+    split_commission,
 )
 from loan_manager.application.use_cases.reports.report_errors import (
     PeriodOutOfRange,
+    RateSplitMismatch,
     RecordNotFoundError,
     ReportNotFoundError,
     ReportNotModifiableError,
@@ -58,6 +63,23 @@ class RecordChange:
     extension_period: int
     extension_period_unit: ExtensionPeriodUnit
     tds_flag: bool
+    # Q113: the row's new Interest %, or None to leave its split alone. `commission_rate`, when
+    # given, must equal the row's total less `interest_rate`.
+    interest_rate: Decimal | None = None
+    commission_rate: Decimal | None = None
+
+
+def commission_after(row, change: RecordChange, index: int) -> Decimal | None:
+    """The commission rate a row has after `change`: its current total (interest + commission)
+    less the new interest rate. None when the change names no interest rate. Raises
+    `RateOutOfRange` for an interest rate below 0 or above the total, and `RateSplitMismatch`
+    for a commission rate that is not the total less the interest."""
+    if change.interest_rate is None:
+        return None
+    commission = split_commission(row, change.interest_rate, index)
+    if change.commission_rate is not None and change.commission_rate != commission:
+        raise RateSplitMismatch(index)
+    return commission
 
 
 class UpdateReportRecords:
@@ -79,17 +101,16 @@ class UpdateReportRecords:
 
         Raises `ReportNotFoundError`, `StaleVersionError`, `ReportNotPendingError`,
         `ReportNotModifiableError`, `RecordNotFoundError` (a row that is not in this report) or
-        `PeriodOutOfRange` (a row changed to a period outside 0 to 999), each before anything is
-        written. After a change, the report takes the label of the units its rows hold (Q103)."""
+        `PeriodOutOfRange` (a row changed to a period outside 0 to 999), `RateOutOfRange` (an
+        interest rate outside 0 to the row's total) or `RateSplitMismatch`, each before anything
+        is written. After a change, the report takes the label of the units its rows hold (Q103)."""
         from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
         from loan_manager.infrastructure.database.versioning import compare_and_swap
 
         with self._uow_factory() as uow:
             lock_for_write(uow)
             session = uow.session
-            parent = (
-                session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
-            )
+            parent = session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
             if parent is None:
                 raise ReportNotFoundError
             if parent.row_version != expected_version:
@@ -109,10 +130,14 @@ class UpdateReportRecords:
             wanted = {change.record_id: change for change in changes}
             if len(wanted) != len(changes) or not set(wanted) <= set(rows):
                 raise RecordNotFoundError
+            new_commission: dict[int, Decimal | None] = {}
             for index, change in enumerate(changes):
                 kept = rows[change.record_id].extension_period == change.extension_period
                 if not kept and not MIN_PERIOD <= change.extension_period <= MAX_PERIOD:
                     raise PeriodOutOfRange(index)
+                new_commission[change.record_id] = commission_after(
+                    rows[change.record_id], change, index
+                )
             changed = [
                 change
                 for change in wanted.values()
@@ -120,8 +145,16 @@ class UpdateReportRecords:
                     rows[change.record_id].extension_period,
                     rows[change.record_id].extension_period_unit,
                     rows[change.record_id].tds_flag,
+                    rows[change.record_id].interest_rate,
                 )
-                != (change.extension_period, change.extension_period_unit.value, change.tds_flag)
+                != (
+                    change.extension_period,
+                    change.extension_period_unit.value,
+                    change.tds_flag,
+                    rows[change.record_id].interest_rate
+                    if change.interest_rate is None
+                    else change.interest_rate,
+                )
             ]
 
             if changed:
@@ -150,6 +183,9 @@ class UpdateReportRecords:
                     row.extension_period = change.extension_period
                     row.extension_period_unit = change.extension_period_unit.value
                     row.tds_flag = change.tds_flag
+                    if change.interest_rate is not None:
+                        row.interest_rate = change.interest_rate
+                        row.commission_rate = new_commission[change.record_id]
                     recalculate_record(row)
                     remember_original(row, before)
                 session.flush()

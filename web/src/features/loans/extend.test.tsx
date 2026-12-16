@@ -33,6 +33,12 @@ function show(loans: Loan[]) {
   return { onSubmit, send };
 }
 
+/** The rates start empty (Q115): type them, as the person does. */
+function typeRates() {
+  fireEvent.change(screen.getByLabelText("Annual Interest Rate (%)"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Annual Commission Rate (%)"), { target: { value: "0" } });
+}
+
 describe("the Extend dialog", () => {
   it("refuses a loan with no due date, says what to do, and shows no date worked out from the giving date", () => {
     const { send, onSubmit } = show([undated]);
@@ -55,6 +61,7 @@ describe("the Extend dialog", () => {
 
   it("shows the new due date from the loan's due date and sends it for approval", () => {
     const { send, onSubmit } = show([dated]);
+    typeRates();
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText(/New due date/).textContent).toBe(`New due date: ${formatDate("2025-07-10")}`); // 3 months after 10 April

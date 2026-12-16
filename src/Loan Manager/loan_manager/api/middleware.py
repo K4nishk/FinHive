@@ -3,7 +3,9 @@
 It does three jobs, in one place so no response can skip any of them:
 
 1. Headers on EVERY response (also errors and the docs): `X-Content-Type-Options: nosniff`
-   and `Cache-Control: no-store` (identity and loan data must not sit in a cache).
+   and `Cache-Control: no-store` (identity and loan data must not sit in a cache), plus the
+   hardening three (`Permissions-Policy`, `Cross-Origin-Opener-Policy` and
+   `Cross-Origin-Resource-Policy`; wave 4b, lane W-SEC).
 2. An unhandled error becomes a 500 problem body with the exception TYPE name only. It is
    answered here, not by Starlette's outer handler, so the headers are on it. The log line
    names the type, the route template and the code locations, never `str(exc)`.
@@ -40,9 +42,21 @@ Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
+# Hardening headers (wave 4b, lane W-SEC; OWASP Top 10:2025 A02). The desktop's pages and files
+# (`static_web.py`) carry the same three, so a page and the API answer alike.
+HARDENING_HEADERS = {
+    # No powerful browser feature is used by the web app, so none may be asked for.
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    # No window another origin opened may hold a reference to this one.
+    "Cross-Origin-Opener-Policy": "same-origin",
+    # No other origin may load our responses (images, scripts, fetches without CORS).
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
+    **HARDENING_HEADERS,
 }
 
 KNOWN_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
@@ -65,6 +79,10 @@ ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/auth/token": 4 * 1024,
     "/api/auth/refresh": 4 * 1024,
     "/api/auth/sign-out": 4 * 1024,
+    # Lane W-ACCT: the current password and a kind, a few hundred bytes.
+    "/api/account/password": 4 * 1024,
+    # Fix cycle (Q182): the owner's current password before the key backup.
+    "/api/account/key/backup": 4 * 1024,
 }
 MAX_BODY_REQUESTS = 120
 BODY_WINDOW_SECONDS = 60.0

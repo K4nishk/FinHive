@@ -13,7 +13,7 @@ async function signIn(page: Page, role: RoleName) {
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByTestId("signed-in-role")).toHaveText(`Signed in as ${role}`);
-  await expect(page.getByText(/^Showing \d+ of \d+ loans$/)).toBeVisible();
+  await expect(page.getByText(/^Showing \d+ of \d+ loans\b/)).toBeVisible();
 }
 
 const firstAmountCell = (page: Page) => page.locator('.ag-row[row-index="0"] [col-id="amount"]').first();

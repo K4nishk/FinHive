@@ -31,6 +31,7 @@ import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { AMOUNT_PROBLEM, MAX_AMOUNT, wholeNumber } from "@/lib/money";
 import { formatInr } from "@/lib/utils";
 import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, loanIdsText, PaidOffDialog } from "./ActionDialogs";
@@ -84,10 +85,16 @@ const dateText = (p: ValueFormatterParams<Loan, string | null>) =>
   p.value ? new Date(`${p.value}T00:00:00`).toLocaleDateString("en-IN") : "";
 
 /** Turns what the editor produced into a typed change, or a reason to refuse it. */
-function toPatch(field: keyof LoanPatch, raw: unknown): LoanPatch | string {
+export function toPatch(field: keyof LoanPatch, raw: unknown): LoanPatch | string {
   if (field === "amount") {
-    const amount = typeof raw === "number" ? raw : Number(raw);
-    return Number.isInteger(amount) && amount >= 0 ? { amount } : "The amount is whole rupees, zero or more.";
+    // A number from the grid's editor, or text. An empty cell is not 0 (Number(null) and Number("") are).
+    const amount =
+      typeof raw === "number"
+        ? Number.isInteger(raw) && raw >= 0 && raw <= MAX_AMOUNT
+          ? raw
+          : null
+        : wholeNumber(String(raw ?? ""), 0, MAX_AMOUNT);
+    return amount === null ? AMOUNT_PROBLEM : { amount };
   }
   if (field === "due_date") {
     return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? { due_date: raw } : "Pick a due date.";
@@ -109,6 +116,11 @@ export function dropHiddenSelection(api: GridApi<Loan>): number {
   const hidden = api.getSelectedNodes().filter((node) => node.id !== undefined && !shown.has(node.id));
   if (hidden.length > 0) api.setNodesSelected({ nodes: hidden, newValue: false });
   return hidden.length;
+}
+
+/** The grid's empty state, as a component: AG Grid's own empty-overlay option takes an HTML string, which the sink scan refuses. */
+export function NoLoansOverlay() {
+  return <span className="ag-overlay-no-rows-center">No loans match these filters.</span>;
 }
 
 export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
@@ -458,7 +470,7 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
             onSelectionChanged={onSelectionChanged}
             onFilterChanged={onFilterChanged}
             onModelUpdated={(e) => setShown(e.api.getDisplayedRowCount())}
-            overlayNoRowsTemplate="No loans match these filters."
+            noRowsOverlayComponent={NoLoansOverlay}
           />
         )}
       </div>

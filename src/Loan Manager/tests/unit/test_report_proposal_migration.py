@@ -329,13 +329,20 @@ class TestMigratedSchemaMatchesCreateAll:
                 )
                 assert legacy_idx == fresh_idx, f"{table}: index name set mismatch"
 
+                # Each PRAGMA index_info row is (seqno, cid, name). The cid is
+                # the indexed column's position, which an appended column
+                # moves (Alembic 0011 indexes `expires_at`, added by ADD
+                # COLUMN), so only (seqno, name) is compared: same columns,
+                # same order inside the index.
                 for index_name in legacy_idx:
-                    legacy_cols = legacy_conn.execute(
-                        f"PRAGMA index_info({index_name})"
-                    ).fetchall()
-                    fresh_cols = fresh_conn.execute(
-                        f"PRAGMA index_info({index_name})"
-                    ).fetchall()
+                    legacy_cols = [
+                        (r[0], r[2])
+                        for r in legacy_conn.execute(f"PRAGMA index_info({index_name})")
+                    ]
+                    fresh_cols = [
+                        (r[0], r[2])
+                        for r in fresh_conn.execute(f"PRAGMA index_info({index_name})")
+                    ]
                     assert legacy_cols == fresh_cols, f"{index_name}: index_info mismatch"
         finally:
             legacy_conn.close()

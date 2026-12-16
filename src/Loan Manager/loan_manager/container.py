@@ -317,6 +317,127 @@ class Container:
         except Exception as exc:  # noqa: BLE001
             log.warning("metrics not started: %s", type(exc).__name__)
 
+    # ---- the master key: status, rotation, backup (lane W-ACCT; Q139 to Q149) ----------------
+
+    def _key_rotation_calls(self) -> dict:
+        """What `key_rotation.rotate` / `at_start_up` act on, for this app: the ledger engine,
+        the key file, a backup named for the rotation, this process's single-instance slot
+        (Q146), the ring swap, and the sign-in key rotation that follows (Q141)."""
+        import os
+        from datetime import datetime
+        from pathlib import Path
+
+        from loan_manager import config
+        from loan_manager.infrastructure import single_instance
+
+        engine = DatabaseSession.get_engine()
+
+        def backup():
+            name = f"before-key-rotation-{datetime.now():%Y%m%d_%H%M%S}"
+            return self.backup_service.create_backup(Path(str(engine.url.database)), name=name)
+
+        def others_alive() -> bool:
+            # Fails closed (review N1): a process that holds no slot cannot see another
+            # FinHive, so it counts as "another may be open" and the rotation is refused.
+            slot = single_instance.process_slot()
+            return slot is None or slot.others_alive()
+
+        def adopt(ring) -> None:
+            self._key_ring = ring
+            set_active_key_ring(ring)
+
+        def after() -> None:
+            rotate_signing = getattr(self.identity_provider(), "rotate_signing_key", None)
+            if rotate_signing is not None:
+                rotate_signing()
+
+        return {
+            "engine": engine,
+            "key_file": config.KEY_FILE,
+            "backup": backup,
+            "env": os.environ,
+            "today": self.clock.today(),
+            "others_alive": others_alive,
+            "adopt_ring": adopt,
+            "after": after,
+        }
+
+    def key_status(self):
+        """The Account page's key section: where the key lives, its version, the rotation
+        dates and the banner (`key_rotation.KeyStatus`)."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_rotation
+
+        return key_rotation.status(
+            key_file=config.KEY_FILE,
+            env=os.environ,
+            today=self.clock.today(),
+            version=self.get_key_ring().current_version,
+        )
+
+    def rotate_key(self) -> int:
+        """"Rotate now": the new version, or `key_rotation.RotationRefused`."""
+        from loan_manager.infrastructure.security import key_rotation
+
+        self.get_key_ring()
+        return key_rotation.rotate(**self._key_rotation_calls())
+
+    def rotate_key_at_start(self) -> str:
+        """Start-up (desktop and FinHive Web, Q147): finish a rotation that was cut off, rotate
+        when 90 days have passed. Never raises; call after `upgrade_ledger`."""
+        import logging
+
+        from loan_manager.infrastructure.security import key_rotation
+
+        try:
+            ring = self.get_key_ring()
+            calls = self._key_rotation_calls()
+        except Exception as exc:  # noqa: BLE001 - start-up goes on
+            logging.getLogger(__name__).error(
+                "key rotation not checked at start-up (%s)", type(exc).__name__
+            )
+            return "failed"
+        return key_rotation.at_start_up(ring=ring, **calls)
+
+    def export_key_backup(self) -> tuple[str, str, str]:
+        """(file name, the 6-word passphrase, the backup file's text) for the key file. The
+        passphrase is shown once and never stored. Refuses a key from the environment with
+        `RotationRefused("key_from_environment")`."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.auth.passphrase import generate_backup_passphrase
+        from loan_manager.infrastructure.security import key_backup, key_rotation
+        from loan_manager.infrastructure.security.key_provider import (
+            key_source,
+            read_key_file_vars,
+        )
+
+        if key_source(os.environ) == "environment":
+            raise key_rotation.RotationRefused("key_from_environment")
+        self.get_key_ring()
+        today = self.clock.today()
+        words = generate_backup_passphrase()
+        text = key_backup.export_backup(read_key_file_vars(config.KEY_FILE), words)
+        key_rotation.record_backup_export(config.KEY_FILE, today)
+        return key_backup.backup_filename(today), words, text
+
+    def confirm_key_backup_saved(self) -> None:
+        """The owner wrote down the passphrase of the backup they downloaded: only this clears
+        the "download a new key backup" banner (Q183, review N4). Refuses a key from the
+        environment with `RotationRefused("key_from_environment")`."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_rotation
+        from loan_manager.infrastructure.security.key_provider import key_source
+
+        if key_source(os.environ) == "environment":
+            raise key_rotation.RotationRefused("key_from_environment")
+        key_rotation.record_backup_saved(config.KEY_FILE)
+
     def shutdown(self) -> None:
         """Stop the background work, then release the ledger. Call once when the app or the
         API ends, and in every test that built a Container.

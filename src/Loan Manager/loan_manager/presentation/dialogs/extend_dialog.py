@@ -3,11 +3,14 @@ from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QFormLayout, QHBoxLayout,
-    QSpinBox, QComboBox, QPushButton, QLabel,
+    QComboBox, QPushButton, QLabel,
 )
 
 from loan_manager.application.dtos.loan_dto import ExtendLoanDTO, LoanDTO
 from loan_manager.presentation.widgets.date_edit import DateEditFixed
+from loan_manager.presentation.widgets.whole_number_spin_box import (
+    WholeNumberSpinBox, confirm_whole_number,
+)
 from PySide6.QtCore import QDate
 
 
@@ -34,7 +37,7 @@ class ExtendDialog(QDialog):
 
         form = QFormLayout()
 
-        self._period_spin = QSpinBox()
+        self._period_spin = WholeNumberSpinBox("Extension Period")
         self._period_spin.setRange(1, 999)
         self._period_spin.setValue(1)
         form.addRow("Extension Period:", self._period_spin)
@@ -83,6 +86,8 @@ class ExtendDialog(QDialog):
         )
 
     def _on_accept(self) -> None:
+        if not confirm_whole_number(self._period_spin, self):
+            return
         period = self._period_spin.value()
         unit = self._unit_combo.currentText()
         new_due_date = None

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { LoanCreate } from "@/api/types";
+import { AMOUNT_PROBLEM, MAX_AMOUNT, wholeNumber } from "@/lib/money";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const empty = (): Record<keyof LoanCreate, string> => ({
@@ -33,13 +34,18 @@ export function NewLoanDialog(props: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const amount = Number(form.amount);
+    const amount = wholeNumber(form.amount, 0, MAX_AMOUNT);
+    const duePeriod = form.due_period.trim() === "" ? null : wholeNumber(form.due_period, 1, 999);
     if (!form.borrower_name.trim() || !form.borrower_group.trim() || !form.depositor_name.trim()) {
       setError("Borrower, borrower group and depositor are required.");
       return;
     }
-    if (!Number.isInteger(amount) || amount < 0) {
-      setError("The amount is whole rupees, zero or more.");
+    if (amount === null) {
+      setError(AMOUNT_PROBLEM);
+      return;
+    }
+    if (form.due_period.trim() !== "" && duePeriod === null) {
+      setError("The due period is a whole number of months, 1 to 999.");
       return;
     }
     setError(null);
@@ -51,7 +57,7 @@ export function NewLoanDialog(props: {
         depositor_group: form.depositor_group.trim() || null,
         amount,
         giving_date: form.giving_date,
-        due_period: form.due_period ? Number(form.due_period) : null,
+        due_period: duePeriod,
         due_date: form.due_date || null,
       });
     } catch {

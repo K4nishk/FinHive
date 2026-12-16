@@ -8,11 +8,71 @@ import { addToDate } from "./dates";
 
 export type Unit = "months" | "days";
 
-/** Rate % as a whole number of ten-thousandths (2.5 -> 25000), or null when it is not a plain decimal. */
+/** A plain decimal with up to `places` decimals, as ten-thousandths. ".5" and "5." count: the browser's number box and the server take both. */
+function scaled(text: string, places: number): bigint | null {
+  const match = new RegExp(`^(\\d*)(?:\\.(\\d{0,${places}}))?$`).exec(text.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  return BigInt(match[1] || "0") * 10000n + BigInt((match[2] ?? "").padEnd(4, "0") || "0");
+}
+
+/** Rate % as a whole number of ten-thousandths (2.5 -> 25000), or null when it is not a plain decimal of up to four places. */
 export function parseRate(text: string): bigint | null {
-  const match = /^(\d+)(?:\.(\d{1,4}))?$/.exec(text.trim());
+  return scaled(text, 4);
+}
+
+/** A rate as typed in a Modify row: a plain decimal with at most two places (the ledger keeps two), as ten-thousandths. */
+export function parseInterestInput(text: string): bigint | null {
+  return scaled(text, 2);
+}
+
+/** The most a rate typed into Extend, Paid off or the calculator may be (the API: 0 to 100). */
+const MAX_RATE = 100n * 10000n;
+
+/**
+ * Why a typed Annual Interest or Commission Rate cannot be sent, in the field's own words, or null.
+ * The API takes 0 to 100 with at most two decimals on every route a person types a rate into: the
+ * ledger keeps two, so a third would be rounded away beside amounts worked out at the unrounded rate.
+ */
+export function rateProblem(text: string, kind: "interest" | "commission"): string | null {
+  if (text.trim() === "") return `Enter the annual ${kind} rate.`;
+  const value = parseInterestInput(text);
+  if (value === null || value > MAX_RATE) {
+    return `Annual ${kind} rate must be a number from 0 to 100, with at most two decimals.`;
+  }
+  return null;
+}
+
+/** The rate as the API wants it ("0.5" for ".5", no spaces or leading zeros), or null when `rateProblem` has a complaint. */
+export function rateToSend(text: string): string | null {
+  const value = parseInterestInput(text);
+  return value === null || value > MAX_RATE ? null : formatRate(value);
+}
+
+/** A whole number from `min` to `max` (a period, an amount), or null. "12.0" is 12; "12.5", "1e2" and "0x10" are not. */
+export function wholeNumber(text: string, min: number, max: number): number | null {
+  const match = /^(\d+)(?:\.0*)?$/.exec(text.trim());
   if (!match) return null;
-  return BigInt(match[1]!) * 10000n + BigInt((match[2] ?? "").padEnd(4, "0") || "0");
+  const value = Number(match[1]);
+  return value >= min && value <= max ? value : null;
+}
+
+/** The most a loan amount may be, in whole rupees (the API: 10^12). */
+export const MAX_AMOUNT = 10 ** 12;
+export const AMOUNT_PROBLEM = "The amount is whole rupees, from 0 to 1,000,000,000,000.";
+
+/** Ten-thousandths back to a rate without trailing zeros: 150000n -> "15", 135000n -> "13.5". */
+export function formatRate(scaled: bigint): string {
+  const fraction = String(scaled % 10000n)
+    .padStart(4, "0")
+    .replace(/0+$/, "");
+  return fraction ? `${scaled / 10000n}.${fraction}` : String(scaled / 10000n);
+}
+
+/** A row's total rate (interest + commission) in ten-thousandths, or null if either is not a plain decimal. */
+export function totalRateOf(row: { interest_rate: string; commission_rate: string }): bigint | null {
+  const interest = parseRate(row.interest_rate);
+  const commission = parseRate(row.commission_rate);
+  return interest === null || commission === null ? null : interest + commission;
 }
 
 /** Half up for non-negative values. */

@@ -13,6 +13,7 @@ from loan_manager.application.use_cases.reports.get_reports import SAME_DAY
 from loan_manager.domain.entities.report import ReportRecord
 from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.events.report_events import ReportApproved
+from loan_manager.domain.repositories.report_repository import ReportGoneError
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
@@ -321,7 +322,15 @@ class ApproveReport:
                 if status_updates:
                     uow.loans.bulk_update_status(status_updates)
 
-            uow.reports.mark_approved(report_id)
+            try:
+                uow.reports.mark_approved(report_id, self._clock.now())  # its 6-month clock (Q121)
+            except ReportGoneError:
+                # The expiry purge deleted the report after it was read above. Nothing is
+                # applied: leaving the `with` rolls every loan write back. So no approval is
+                # in progress either, and the marker goes, or the next start would warn about
+                # an approval that never happened (lane DEL fix cycle, N1).
+                self._recovery_service.clear()
+                raise
             uow.commit()
 
             self._recovery_service.clear()

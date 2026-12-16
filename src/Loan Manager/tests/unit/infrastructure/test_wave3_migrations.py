@@ -11,7 +11,6 @@ reads it (Q38), and downgrade puts the empty table back.
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -52,6 +51,8 @@ from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TO
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import sessionmaker
 
+from tests.sqlite_support import committed_connection
+
 R0004 = "0004_spend_ledger_and_unpriced_flag"
 R0005 = "0005_row_version"
 R0006 = "0006_agent_turn_feedback_note"
@@ -59,14 +60,25 @@ R0007 = "0007_drop_ledger_spend_table"
 R0008 = "0008_user_preferences"
 R0009 = "0009_who_asked_modified_decided"
 R0010 = "0010_report_record_originals"
+R0011 = "0011_report_decided_and_expires"
+R0012 = "0012_report_record_original_rates"
 
 VERSIONED = ("loans", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
 # others.
 NEW_COLUMNS = {
     "loans": {"row_version"},
-    "reports": {"row_version", "modified_by", "modified_at", "decided_by"},
-    "report_records": {"row_version", "original_period", "original_unit", "original_tds"},
+    "reports": {
+        "row_version", "modified_by", "modified_at", "decided_by", "decided_at", "expires_at"
+    },
+    "report_records": {
+        "row_version",
+        "original_period",
+        "original_unit",
+        "original_tds",
+        "original_interest_rate",
+        "original_commission_rate",
+    },
     "agent_turns": {"feedback_note_ct", "asked_by"},
 }
 OLD_MODELS = (
@@ -144,12 +156,18 @@ def _seed_report_and_turn(factory) -> None:
 
 
 def _strip_wave3(path: Path) -> None:
-    """Make the file look like a ledger from before wave 3 (and so before 0009 and 0010 as well)."""
-    with sqlite3.connect(path) as raw:
+    """Make the file look like a ledger from before wave 3 (so before 0009 to 0012 too)."""
+    with committed_connection(path) as raw:
+        for column in ("original_interest_rate", "original_commission_rate"):  # 0012 (stack)
+            raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
         # SQLite will not drop a column that an index uses
         raw.execute("DROP INDEX ix_agent_turns_asked_by_created_at")
         raw.execute("ALTER TABLE agent_turns DROP COLUMN asked_by")
         for column in ("modified_by", "modified_at", "decided_by"):
+            raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
+        raw.execute("DROP TABLE agent_decision_tally")  # 0011 (lane DEL, N2)
+        raw.execute("DROP INDEX ix_reports_expires_at")  # 0011 (lane DEL)
+        for column in ("decided_at", "expires_at"):
             raw.execute(f"ALTER TABLE reports DROP COLUMN {column}")
         for column in ("original_period", "original_unit", "original_tds"):  # 0010 (W-M)
             raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
@@ -183,7 +201,7 @@ class SimpleLedger:
         self.engine, self.factory, self.path = engine, factory, path
 
     def columns(self, table: str) -> dict[str, tuple]:
-        with sqlite3.connect(self.path) as raw:
+        with committed_connection(self.path) as raw:
             return {r[1]: tuple(r) for r in raw.execute(f"PRAGMA table_info({table})")}
 
     def tables(self) -> set[str]:
@@ -193,7 +211,7 @@ class SimpleLedger:
         """What must survive every step: the raw bytes of every pre-wave-3 column (so no
         ciphertext was rewritten) and the decrypted values of them (so every one still opens)."""
         raw_rows: dict[str, list] = {}
-        with sqlite3.connect(self.path) as raw:
+        with committed_connection(self.path) as raw:
             for model in OLD_MODELS:
                 table = model.__table__.name
                 old = [c for c in self.columns(table) if c not in NEW_COLUMNS.get(table, ())]
@@ -226,7 +244,7 @@ def _fresh_columns(tmp_path: Path, table: str) -> dict[str, tuple]:
         engine = create_sqlite_engine(path)
         Base.metadata.create_all(engine)
         engine.dispose()
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         return {r[1]: tuple(r)[1:] for r in raw.execute(f"PRAGMA table_info({table})")}
 
 
@@ -255,9 +273,9 @@ def test_there_is_one_alembic_head_and_it_is_the_wave_4_migration():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0010]
+    assert script.get_heads() == [R0012]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:7] == [R0010, R0009, R0008, R0007, R0006, R0005, R0004]
+    assert chain[:9] == [R0012, R0011, R0010, R0009, R0008, R0007, R0006, R0005, R0004]
 
 
 # --- 0005: row_version -------------------------------------------------------------------
@@ -270,7 +288,7 @@ def test_0005_gives_every_existing_row_version_1_and_touches_no_stored_byte(ledg
 
     for table in VERSIONED:
         assert "row_version" in ledger.columns(table)
-        with sqlite3.connect(ledger.path) as raw:
+        with committed_connection(ledger.path) as raw:
             rows = raw.execute(f"SELECT row_version FROM {table}")  # noqa: S608 - fixed names
             versions = {v for (v,) in rows}
         assert versions == {1}
@@ -295,7 +313,7 @@ def test_0005_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_column(tmp
 
     upgrade_to(engine, R0005)
 
-    with sqlite3.connect(tmp_path / "new.db") as raw:
+    with committed_connection(tmp_path / "new.db") as raw:
         names = [r[1] for r in raw.execute("PRAGMA table_info(loans)")]
     assert names.count("row_version") == 1
     engine.dispose()
@@ -321,7 +339,7 @@ def test_0006_adds_a_nullable_encrypted_note_column_and_touches_no_stored_byte(l
 
     assert "feedback_note_ct" in ledger.columns("agent_turns")
     assert ledger.columns("agent_turns")["feedback_note_ct"][3] == 0  # nullable
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         assert raw.execute("SELECT feedback_note_ct FROM agent_turns").fetchall() == [(None,)]
     _same_shape(ledger, tmp_path, "agent_turns", ["feedback_note_ct"])
     _check_untouched(ledger, before)
@@ -335,7 +353,7 @@ def test_0006_note_is_stored_as_ciphertext_and_reads_back(ledger):
         turn.feedback_note = NOTE
         session.commit()
 
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         (stored,) = raw.execute("SELECT feedback_note_ct FROM agent_turns").fetchone()
     assert isinstance(stored, bytes) and NOTE.encode() not in stored
     with ledger.factory() as session:
@@ -424,7 +442,7 @@ def test_the_spend_file_still_has_the_table_on_its_own_metadata(tmp_path):
     meter, close = open_spend_meter("sk-test-key-for-migrations", tmp_path)
     try:
         assert meter.calls_today() == 0
-        with sqlite3.connect(next(tmp_path.glob("spend-*.db"))) as raw:
+        with committed_connection(next(tmp_path.glob("spend-*.db"))) as raw:
             found = raw.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = {r[0] for r in found}
         assert tables == {"spend_ledger"}
@@ -512,7 +530,7 @@ def test_round_trip_up_down_up_leaves_every_row_and_decrypted_value_unchanged(le
     upgrade_to_head(ledger.engine)
     _check_untouched(ledger, before)
     for table in VERSIONED:
-        with sqlite3.connect(ledger.path) as raw:
+        with committed_connection(ledger.path) as raw:
             rows = raw.execute(f"SELECT row_version FROM {table}")  # noqa: S608 - fixed names
             assert {v for (v,) in rows} == {1}
 
@@ -521,7 +539,7 @@ def test_upgrading_twice_with_the_stamp_forgotten_changes_nothing(ledger):
     upgrade_to_head(ledger.engine)
     before = ledger.snapshot()
     shape = {t: list(ledger.columns(t)) for t in (*VERSIONED, "agent_turns", "user_preferences")}
-    with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
+    with committed_connection(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)

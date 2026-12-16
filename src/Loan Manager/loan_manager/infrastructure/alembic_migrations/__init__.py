@@ -8,9 +8,7 @@ The ledger's older tables still come from `Base.metadata.create_all` (see
 from __future__ import annotations
 
 import contextlib
-import errno
 import logging
-import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -21,16 +19,11 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy.engine import Engine
 
+from loan_manager.infrastructure import file_lock
+
 SCRIPT_LOCATION = Path(__file__).parent
 
 logger = logging.getLogger(__name__)
-
-# What a failed non-blocking lock says when ANOTHER process holds it. Any other OSError (ENOLCK on
-# a network folder with no lock daemon, EOPNOTSUPP, EBADF, ...) is not "busy": waiting does not
-# help, so it is raised at once.
-_HELD = {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES}
-if sys.platform == "win32":  # pragma: no cover - msvcrt.locking: EACCES, or EDEADLK after 10 tries
-    _HELD.add(errno.EDEADLK)
 
 # How long a start-up waits for another process that is upgrading the same ledger (#111).
 UPGRADE_LOCK_WAIT_SECONDS = 60.0
@@ -46,32 +39,6 @@ class LedgerUpgradeBusyError(RuntimeError):
 
 
 _held = threading.local()  # the lock files THIS thread holds: a nested ask goes straight through
-
-
-def _try_lock(handle) -> None:
-    """Take the lock without waiting; raises OSError while another process holds it. The OS
-    drops the lock when the process ends, so a crash never leaves a stale one."""
-    if sys.platform == "win32":
-        import msvcrt
-
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-
-def _unlock(handle) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @contextlib.contextmanager
@@ -110,10 +77,10 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
     with open(lock_path, "a+b") as handle:  # noqa: PTH123 - the handle is what is locked
         while True:
             try:
-                _try_lock(handle)
+                file_lock.try_lock(handle)
                 break
             except OSError as exc:
-                if exc.errno not in _HELD:
+                if exc.errno not in file_lock.HELD_ERRNOS:
                     raise  # not "held": fail now, `main.py` reports the upgrade as failed
                 if time.monotonic() >= deadline:
                     raise LedgerUpgradeBusyError from None
@@ -130,7 +97,7 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
         finally:
             held.pop(key, None)
             with contextlib.suppress(OSError):
-                _unlock(handle)
+                file_lock.unlock(handle)
 
 
 def _config(connection) -> Config:

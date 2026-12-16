@@ -363,6 +363,45 @@ def _create_key_file(path: Path) -> tuple[dict[str, str], bool]:
     return values, True
 
 
+def key_source(env: Mapping[str, str] | None = None) -> str:
+    """`"environment"` when any FINHIVE key variable is set (it wins over the file, see
+    `load_or_create_keys`), else `"file"`. Lane W-ACCT: a key from the environment is never
+    rotated by the app."""
+    return "environment" if _key_vars(os.environ if env is None else env) else "file"
+
+
+def read_key_file_vars(path: Path) -> dict[str, str]:
+    """The key file's FINHIVE_* variables (lane W-ACCT: rotation and the key backup)."""
+    return _key_vars(_read_key_file(path))
+
+
+def replace_key_file(path: Path, values: Mapping[str, str]) -> None:
+    """Replace the key file with `values` in one step (lane W-ACCT key rotation and restore).
+
+    The new text goes to a temporary file in the same folder, is fsynced, is restricted to the
+    current Windows user, and only then replaces the old file with `os.replace` (atomic on POSIX
+    and on NTFS). A crash leaves either the old file or the new one, never half of either; a
+    failed restriction leaves the old file untouched."""
+    import tempfile
+
+    body = (_KEY_FILE_HEADER + "".join(f"{k}={v}\n" for k, v in values.items())).encode()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _restrict_or_refuse(path.parent, directory=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".master_key.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        try:
+            os.write(fd, body)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _restrict_or_refuse(tmp, directory=False)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    _fsync_dir(path.parent)
+
+
 _ACCESS_HELP = (
     "Run Loan Manager from a folder inside your user profile on an NTFS drive (a drive "
     "that cannot hold access rules, such as FAT or exFAT, cannot be used), or give your own "
@@ -433,6 +472,12 @@ def _verify_reads(ring: KeyRing, dbs: list[Path], source: str) -> KeyRing:
                 "synthetic demo ledger, start it over with demo-reset."
             )
     return ring
+
+def check_key_reads(ring: KeyRing, dbs: Iterable[Path | str], source: str) -> KeyRing:
+    """Refuse `ring` (`KeyConfigurationError`) if it cannot read a database in `dbs` that holds
+    ciphertext. Lane W-ACCT: a restored key backup is checked before it is written."""
+    return _verify_reads(ring, [Path(d) for d in dbs], source)
+
 
 def _announce_new_key(path: Path) -> None:
     from loan_manager.infrastructure.logging.logger import get_logger

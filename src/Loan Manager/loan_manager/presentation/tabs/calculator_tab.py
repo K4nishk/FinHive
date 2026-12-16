@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGridLayout, QGroupBox,
-    QComboBox, QDoubleSpinBox, QSpinBox, QCheckBox, QPushButton,
+    QComboBox, QDoubleSpinBox, QCheckBox, QPushButton,
     QLabel, QMessageBox,
 )
 
@@ -19,6 +19,9 @@ from loan_manager.domain.value_objects.status import (
 )
 from loan_manager.presentation.dialogs.calculation_dialog import CalculationDialog
 from loan_manager.presentation.errors import surfacing_storage_errors
+from loan_manager.presentation.widgets.whole_number_spin_box import (
+    WholeNumberSpinBox, confirm_whole_number,
+)
 
 
 class CalculatorTab(QWidget):
@@ -91,15 +94,15 @@ class CalculatorTab(QWidget):
         self._interest_rate.setRange(0.0, 100.0)
         self._interest_rate.setDecimals(2)
         self._interest_rate.setValue(0.0)
-        inputs_layout.addRow("Interest Rate (%):", self._interest_rate)
+        inputs_layout.addRow("Annual Interest Rate (%):", self._interest_rate)
 
         self._commission_rate = QDoubleSpinBox()
         self._commission_rate.setRange(0.0, 100.0)
         self._commission_rate.setDecimals(2)
         self._commission_rate.setValue(0.0)
-        inputs_layout.addRow("Commission Rate (%):", self._commission_rate)
+        inputs_layout.addRow("Annual Commission Rate (%):", self._commission_rate)
 
-        self._extension_period = QSpinBox()
+        self._extension_period = WholeNumberSpinBox("Extension Period")
         self._extension_period.setRange(1, 999)
         self._extension_period.setValue(1)
         inputs_layout.addRow("Extension Period:", self._extension_period)
@@ -137,6 +140,8 @@ class CalculatorTab(QWidget):
                     combo.addItem(v)
 
     def _on_calculate(self) -> None:
+        if not confirm_whole_number(self._extension_period, self):
+            return
         mode_text = self._mode_combo.currentText()
         mode = CalculationMode(mode_text)
 
@@ -221,6 +226,7 @@ class CalculatorTab(QWidget):
             gen_uc = GenerateReport(
                 self._container.get_uow,
                 self._container.event_bus,
+                self._container.clock,
             )
             report = gen_uc.execute(gen_dto)
 

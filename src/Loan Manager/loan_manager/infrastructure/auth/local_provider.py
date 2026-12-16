@@ -47,6 +47,8 @@ ACCESS_TTL_S = 60 * 60
 REFRESH_TTL_S = 30 * 24 * 60 * 60
 REUSE_GRACE_S = 10  # a reuse this soon after rotation gets a fresh pair, as Supabase does
 MIN_PASSWORD_LENGTH = 12
+PENDING_TTL_S = 24 * 60 * 60  # Q152: a pending password not confirmed in a day is dropped
+SESSION_CLAIM = "sep"  # the account's session number when the token was issued (W-ACCT)
 _ALGORITHM = "HS256"
 _hasher = PasswordHasher()  # argon2id by default
 # Verified against when the email is unknown, so both failures take the same time.
@@ -66,6 +68,14 @@ def _write_private(path: Path, data: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _matches(password_hash: str, password: str) -> bool:
+    try:
+        _hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        return False
+    return True
 
 
 def _digest(token: str) -> str:
@@ -192,6 +202,173 @@ class LocalIdentityProvider:
         account = self._find(email)
         return account["user_id"] if account else None
 
+    # --- password changes (lane W-ACCT: Q134 to Q138, Q150, Q152, Q153) ------------------------
+    #
+    # An account may carry `pending`: {password_hash, expires_at, saved} (only the argon2 hash of
+    # the new password, Q137) and `session`: a number every token carries as `sep`. Raising it
+    # ends every session of that user at once: access tokens stop verifying and the refresh
+    # tokens are deleted. Single instance (Q160) means this process is the only writer.
+
+    def _accounts(self) -> dict:
+        return self._load(self.accounts_file, {"accounts": []})
+
+    @staticmethod
+    def _by_id(accounts: dict, user_id: str) -> dict | None:
+        return next((a for a in accounts["accounts"] if a["user_id"] == user_id), None)
+
+    def _live_pending(self, account: dict) -> dict | None:
+        pending = account.get("pending")
+        if pending is None or pending["expires_at"] <= int(self._now()):
+            return None
+        return pending
+
+    def _drop_expired(self, accounts: dict, account: dict) -> None:
+        if account.get("pending") is not None and self._live_pending(account) is None:
+            del account["pending"]  # Q152: unconfirmed for 24 hours, the old password stays
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+
+    def rotate_signing_key(self) -> None:
+        """Lane W-ACCT (Q141): a new sign-in key, used at once; every web session ends.
+
+        The new key goes to a restricted temporary file that replaces `signing.key` in one step
+        (`os.replace`), so a crash leaves the old key or the new one. Tokens signed with the old
+        key stop verifying, and every refresh token is deleted."""
+        with self._lock:
+            self._ensure_dir()
+            fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
+            try:
+                key = secrets.token_hex(32)
+                with os.fdopen(fd, "w") as handle:
+                    handle.write(key)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                windows_acl.restrict_to_current_user(Path(tmp), directory=False)
+                os.replace(tmp, self._key_file)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            self._key = bytes.fromhex(key)
+        session = self._sessions()
+        try:
+            session.execute(delete(RefreshTokenModel))
+            session.commit()
+        finally:
+            session.close()
+        logger.warning("sign-in key rotated: every web session ended")
+
+    def _end_sessions(self, user_id: str) -> None:
+        session = self._sessions()
+        try:
+            session.execute(delete(RefreshTokenModel).where(RefreshTokenModel.user_id == user_id))
+            session.commit()
+        finally:
+            session.close()
+
+    def email_of(self, user_id: str) -> str | None:
+        account = self._by_id(self._accounts(), user_id)
+        return account["email"] if account else None
+
+    def user_number(self, user_id: str) -> int | None:
+        """The account's place in the accounts file, from 1: what audit lines name (Q150), never
+        the user id or the email."""
+        for number, account in enumerate(self._accounts()["accounts"], start=1):
+            if account["user_id"] == user_id:
+                return number
+        return None
+
+    def start_password_change(self, user_id: str, current_password: str, new_password: str) -> int:
+        """Q136: store `new_password` as PENDING (its argon2 hash only) once `current_password`
+        is right. The current password keeps working. Returns when the pending one expires (Unix
+        seconds). Raises InvalidCredentialsError for a wrong current password, ValueError for a
+        short new one, LookupError for an unknown user."""
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+        account = self._by_id(self._accounts(), user_id)
+        if account is None:
+            raise LookupError("no such account")
+        if not _matches(account["password_hash"], current_password):
+            raise InvalidCredentialsError("invalid credentials")
+        new_hash = _hasher.hash(new_password)
+        expires_at = int(self._now()) + PENDING_TTL_S
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            if account is None:  # pragma: no cover - accounts are never deleted
+                raise LookupError("no such account")
+            account["pending"] = {
+                "password_hash": new_hash,
+                "expires_at": expires_at,
+                "saved": False,
+            }
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+        return expires_at
+
+    def check_password(self, user_id: str, password: str) -> bool:
+        """True when `password` is the user's current password (argon2 `verify`). The step-up
+        check before the owner's key backup and team reset (Q182). Never logs either value."""
+        account = self._by_id(self._accounts(), user_id)
+        return account is not None and _matches(account["password_hash"], password)
+
+    def confirm_pending_saved(self, user_id: str) -> bool:
+        """The user says they saved the pending password: its first sign-in may now make it
+        current. False when nothing is pending (or it expired, which drops it)."""
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            if account is None:
+                return False
+            self._drop_expired(accounts, account)
+            pending = self._live_pending(account)
+            if pending is None:
+                return False
+            pending["saved"] = True
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+            return True
+
+    def pending_expires_at(self, user_id: str) -> int | None:
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            if account is None:
+                return None
+            self._drop_expired(accounts, account)
+            pending = self._live_pending(account)
+            return pending["expires_at"] if pending else None
+
+    def reset_password(self, user_id: str, new_password: str) -> None:
+        """Q153: the owner's reset is immediate. The old password stops, any pending one is
+        dropped and every session of that user ends. The caller checks who may be reset."""
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+        new_hash = _hasher.hash(new_password)
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            if account is None:
+                raise LookupError("no such account")
+            account["password_hash"] = new_hash
+            account.pop("pending", None)
+            account["session"] = int(account.get("session", 0)) + 1
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+        self._end_sessions(user_id)
+        logger.warning("password reset for user %d by owner", self.user_number(user_id) or 0)
+
+    def _promote_pending(self, user_id: str, pending_hash: str) -> dict:
+        """Q136 completed: the saved pending password signed in. It becomes current, and every
+        other session of the user ends (Q152). Returns the updated account."""
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            pending = self._live_pending(account) if account else None
+            if account is None or pending is None or pending["password_hash"] != pending_hash:
+                raise InvalidCredentialsError("invalid credentials")  # changed under us
+            account["password_hash"] = pending_hash
+            del account["pending"]
+            account["session"] = int(account.get("session", 0)) + 1
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+        self._end_sessions(user_id)
+        logger.warning("password changed by user %d", self.user_number(user_id) or 0)
+        return account
+
     # --- tokens ---------------------------------------------------------------
     def _issue(self, session: Session, account: dict) -> SessionTokens:
         now = int(self._now())
@@ -205,6 +382,7 @@ class LocalIdentityProvider:
                 "iat": now,
                 "exp": expires_at,
                 "role": "authenticated",
+                SESSION_CLAIM: int(account.get("session", 0)),
             },
             self._signing_key(),
             algorithm=_ALGORITHM,
@@ -224,11 +402,18 @@ class LocalIdentityProvider:
 
     # --- IdentityProvider ------------------------------------------------------
     def sign_in(self, email: str, password: str) -> SessionTokens:
+        """The current password signs in. If it does not match, the account's pending password
+        (Q136), once the user confirmed they saved it, is tried: a match makes it current. A
+        failure always costs two argon2 checks (the second against a dummy hash when nothing is
+        pending, or for an unknown email), so the time taken says neither."""
         account = self._find(email)
-        try:
-            _hasher.verify(account["password_hash"] if account else _DUMMY_HASH, password)
-        except (VerificationError, InvalidHashError):
-            raise InvalidCredentialsError("invalid credentials") from None
+        if not _matches(account["password_hash"] if account else _DUMMY_HASH, password):
+            pending = self._live_pending(account) if account else None
+            usable = pending is not None and pending.get("saved") is True
+            candidate = pending["password_hash"] if usable else _DUMMY_HASH
+            if not (_matches(candidate, password) and usable and account is not None):
+                raise InvalidCredentialsError("invalid credentials")
+            account = self._promote_pending(account["user_id"], candidate)
         if account is None:  # pragma: no cover - only if the dummy hash matched
             raise InvalidCredentialsError("invalid credentials")
         session = self._sessions()
@@ -264,6 +449,8 @@ class LocalIdentityProvider:
                         delete(RefreshTokenModel).where(RefreshTokenModel.user_id == user_id)
                     )
                     session.commit()
+                    # A fixed event name only (OWASP A09): no token, user id or address.
+                    logger.warning("refresh_token_reuse")
                     raise InvalidTokenError("refresh token already used")
                 # Within the grace window (two requests raced): fall through and
                 # hand this caller a fresh pair too.
@@ -300,6 +487,12 @@ class LocalIdentityProvider:
         if claims["exp"] <= int(self._now()):
             raise TokenExpiredError("token expired")
         if not isinstance(claims["sub"], str) or not isinstance(claims.get("email"), str):
+            raise InvalidTokenError("invalid token")
+        # A password change or reset (and a key rotation) raises the account's session number:
+        # a token issued before it no longer verifies. A token with no number (issued by the build
+        # before W-ACCT) counts as session 0.
+        account = self._by_id(self._accounts(), claims["sub"])
+        if account is None or claims.get(SESSION_CLAIM, 0) != int(account.get("session", 0)):
             raise InvalidTokenError("invalid token")
         return VerifiedIdentity(user_id=claims["sub"], email=claims["email"], provider=self.name)
 

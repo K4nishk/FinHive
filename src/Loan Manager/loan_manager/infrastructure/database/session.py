@@ -10,10 +10,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_DIR
 from loan_manager.infrastructure.database.models import Base
 
-
 # `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
 # metadata no longer holds it and `create_all` cannot make it.
-ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily"})
+# `agent_decision_tally` (Alembic 0011, lane DEL N2) likewise: two instances starting at once
+# would otherwise race to create it on a ledger from before 0011, and one of them would hang.
+ALEMBIC_ONLY_TABLES = frozenset({"metrics_events", "metrics_daily", "agent_decision_tally"})
 
 
 def _set_sqlite_pragmas(dbapi_connection, connection_record) -> None:
@@ -147,11 +148,20 @@ class DatabaseSession:
 
         cls._engine = create_sqlite_engine(db_path)
         # The metrics tables are left to Alembic 0003 (idempotent), so two
-        # instances starting at once cannot race to create them here.
-        Base.metadata.create_all(
-            cls._engine,
-            tables=[t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES],
-        )
+        # instances starting at once cannot race to create them here. For the
+        # other tables the same holds under the #111 upgrade lock (review N1,
+        # Q157): two start-ups on a fresh data folder take turns, so neither
+        # fails with "table loans already exists". The lock is re-entrant per
+        # thread and is released before `upgrade_ledger` asks for it again.
+        from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
+
+        with ledger_upgrade_lock(cls._engine):
+            Base.metadata.create_all(
+                cls._engine,
+                tables=[
+                    t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES
+                ],
+            )
         cls._SessionLocal = sessionmaker(bind=cls._engine, expire_on_commit=False)
 
     @classmethod

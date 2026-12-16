@@ -13,7 +13,44 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# OWASP Top 10:2025 A03 and A08 (release check, 2026-12-16): the GITHUB_TOKEN only reads. With
+# no `permissions` key it gets the repository's default, which may write code and releases, so a
+# poisoned action or dependency in any job could push. `pull-requests: read` lets gitleaks list
+# a pull request's commits. `tests/security/test_supply_chain.py` checks every workflow.
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known vulnerability in a Python dependency
+  # fails the build. Its own job, not a fast-gates step: `pip-audit -r` installs the desktop
+  # app's requirements (PySide6 among them) into a temporary environment, which does not fit
+  # the fast gates' two-minute budget.
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install the root package with its dev and server extras
+        run: pip install -e ".[dev,server]"
+
+      # The first command audits what is installed above (the root pyproject's dependencies and
+      # its dev and server extras); the second resolves the desktop app's requirements and audits
+      # them. pip-audit's own version is pinned. An ignore (`--ignore-vuln ID`) is allowed only
+      # with a written reason on the line above it.
+      - name: pip-audit (known vulnerabilities in the Python dependencies)
+        run: |
+          pip install "pip-audit==2.10.1"
+          pip-audit --skip-editable
+          pip-audit -r "src/Loan Manager/requirements.txt"
+
   fast-gates:
     name: Fast gates
     runs-on: ubuntu-latest
@@ -78,6 +115,9 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The token cannot write a pull request comment (read-only, above). A leak still fails
+          # this step and is listed in the job summary.
+          GITLEAKS_ENABLE_COMMENTS: "false"
 
   # The web app (wave 4b, lane 4b-1). Its own jobs: the fast tier above has a two-minute budget.
   # Node 22: Vite 8 needs 20.19 or later; 22 is the version this lane built and tested on.
@@ -99,6 +139,11 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known high or critical vulnerability in any
+      # npm dependency fails the build. An override needs a written reason next to it.
+      - name: npm audit (high and critical)
+        run: npm audit --audit-level=high
 
       - name: typecheck
         run: npm run typecheck
@@ -268,7 +313,9 @@ jobs:
     # paths changed. The required check is the gate job below, which needs all three.
     # 20 minutes, raised from 10 on 2026-12-05: at W-L (#123) the suite alone took 9.5 minutes
     # on 3.13 (6858 tests) and the job hit the limit; W-I and W-F add about 450 tests.
-    timeout-minutes: 20
+    # 35 minutes, raised from 20 on 2026-12-16: at the release PR (#159, run 49741479175) the
+    # suite had 8,444 tests, 3.12 took 19.5 minutes and 3.11 and 3.13 hit the limit.
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: src/Loan Manager

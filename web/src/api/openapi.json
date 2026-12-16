@@ -483,6 +483,802 @@
         }
       }
     },
+    "/api/account": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "My account",
+        "operationId": "read_account_api_account_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/password": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change my password",
+        "operationId": "change_password_api_account_password_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedPasswordResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The current password is wrong (`wrong_password`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Only the app's own sign-in can change passwords",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords; wait `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/password/saved": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "I saved my new password",
+        "operationId": "confirm_saved_api_account_password_saved_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No new password is waiting (`nothing_pending`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/team": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "My team (owner)",
+        "operationId": "read_team_api_account_team_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Only the app's own sign-in can change passwords",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/team/{user_id}/password": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Reset a team member's password (owner)",
+        "operationId": "reset_password_api_account_team__user_id__password_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedPasswordResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The current password is wrong (`wrong_password`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such member of your organisation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That member's password is not reset here (`not_resettable`), or another sign-in provider is used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords; wait `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The encryption key (owner)",
+        "operationId": "read_key_api_account_key_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/rotate": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Rotate the encryption key now (owner)",
+        "operationId": "rotate_key_api_account_key_rotate_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyRotatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is set in .env, or another FinHive process is open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The backup failed or the ledger is busy (nothing changed), or the new key is in place and a restart finishes moving the ledger (`reencrypt_pending`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/backup": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Download an encrypted backup of the key (owner)",
+        "operationId": "export_key_backup_api_account_key_backup_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyBackupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyBackupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The current password is wrong (`wrong_password`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is set in .env",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords; wait `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/backup/saved": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "I wrote down the key backup's passphrase (owner)",
+        "operationId": "confirm_key_backup_saved_api_account_key_backup_saved_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is set in .env",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans": {
       "get": {
         "tags": [
@@ -2642,7 +3438,7 @@
           "reports"
         ],
         "summary": "Save Report Records",
-        "description": "Modify a pending report: save the Period, Unit and TDS of its rows, all or none (Q69).\n`If-Match` names the REPORT's version. Each changed row's interest, commission, TDS amount,\ncheque and new dates are worked out again; the rates never change here (Q78). Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
+        "description": "Modify a pending report: save the Period, Unit, TDS and Interest % of its rows, all or none\n(Q69). `If-Match` names the REPORT's version. Each changed row's interest, commission, TDS\namount, cheque and new dates are worked out again. A report has one total rate (interest +\ncommission): a row's `interest_rate` moves its split of it, and the server sets the row's\ncommission rate to the total less the interest (Q113, which reverses Q78's lock). An\ninterest rate below 0 or above the total is 422 `rate_out_of_range`; a `commission_rate`\nthat is not the total less the interest is 422 `rate_split_mismatch`. Period 0 is\n\"Same day\" (Q67). After a save a Monthly, Daily or Both report takes the label of the units its\nrows hold: all months, Monthly; all days, Daily; mixed, Both (Q103). A Paid-off report is\nrefused (Q102). A row may be sent back with the period it already has, even outside 0 to\n999. The first change of a row keeps what it said before, as `original_period`,\n`original_unit` and `original_tds` (Q70). `modified_by_role` and `decided_by_role` in the\nanswer are the person's role today, not the role they had at the time. Owner and bookkeeper\nonly; a viewer is refused before `If-Match` is read. The answer is the report as\n`GET /api/approvals/{id}` gives it, with `conflict_ref_ids`.",
         "operationId": "save_report_records_api_reports__report_id__records_put",
         "parameters": [
           {
@@ -2721,7 +3517,7 @@
             }
           },
           "422": {
-            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, or a new date leaves the calendar",
+            "description": "The body is not valid, a row is not in this report, a row is changed to a period outside 0 to 999, a new date leaves the calendar, an interest rate is above the row's total rate (`rate_out_of_range`), or a commission rate is not the total less the interest (`rate_split_mismatch`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2789,7 +3585,7 @@
           "reports"
         ],
         "summary": "Update Report Record",
-        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
+        "description": "Edit one record of a Pending report in line (R5.7). `If-Match` names the record's\nversion (`\"v<n>\"`); a stale one is 409 `edit_conflict`. A report already decided is 409\n`conflict`. The parent report's version goes up with the edit. A report has one total rate\n(interest + commission): `interest_rate` moves the row's split, the commission rate becomes the\ntotal less it, and a value outside 0 to that total is 422 `rate_out_of_range` (Q113). The\ncommission rate cannot be sent. Like the Modify save, it\nrecords who modified the report and when, and a Monthly, Daily or Both report takes the label\nof the units its rows hold (Q103). A Paid-off report is 409 `mode_not_modifiable` (Q102).",
         "operationId": "update_report_record_api_reports__report_id__records__record_id__patch",
         "parameters": [
           {
@@ -2922,6 +3718,128 @@
           },
           "404": {
             "description": "No such record in that report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/{report_id}": {
+      "delete": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Delete Report",
+        "description": "Delete an approved, rejected or reverted report for good, with its records (Q117). The\nowner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the\nreport's version. A pending report is 409 `reject_first`. The loans are not changed: an\napproved report's new dates stay, and its Revert goes with it, here and on the desktop\n(Q119). One security log line names the report and the role, never a name or an amount.",
+        "operationId": "delete_report_api_reports__report_id__delete",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 24,
+              "pattern": "^RPT_\\d{8}_\\d{1,6}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can delete a report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No report with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`edit_conflict`: the report changed since it was read (`current_version` says to what). `reject_first`: a pending report cannot be deleted; reject it first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalProblem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
             "content": {
               "application/json": {
                 "schema": {
@@ -3886,6 +4804,39 @@
   },
   "components": {
     "schemas": {
+      "AccountResponse": {
+        "properties": {
+          "user_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "User Number",
+            "description": "This account's number, as audit lines name it"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "pending_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Expires At",
+            "description": "A new password waits for its first sign-in until then; null when none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_number",
+          "role",
+          "pending_expires_at"
+        ],
+        "title": "AccountResponse"
+      },
       "ApiReportStatus": {
         "type": "string",
         "enum": [
@@ -4062,6 +5013,30 @@
             "type": "integer",
             "title": "Row Version"
           },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "conflict_ref_ids": {
             "items": {
               "type": "string"
@@ -4156,6 +5131,30 @@
           "row_version": {
             "type": "integer",
             "title": "Row Version"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "conflict_ref_ids": {
             "items": {
@@ -4917,6 +5916,34 @@
         "title": "GenerateReportRequest",
         "description": "The loans to put in the report (each with its own overrides, if any), and the inputs\nthat apply to all. The report is Pending until an owner decides (Q45: no submit step)."
       },
+      "GeneratedPasswordResponse": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "title": "Password"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Own change: when the pending password goes if it is not used. Reset: null"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password",
+          "expires_at"
+        ],
+        "title": "GeneratedPasswordResponse",
+        "description": "Shown once (Q137): the web keeps it in memory while its dialog is open, never in storage."
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -5203,6 +6230,160 @@
         ],
         "title": "ImportPreview",
         "description": "What the file would do. Nothing has been written."
+      },
+      "KeyBackupRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "The owner's own password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password"
+        ],
+        "title": "KeyBackupRequest"
+      },
+      "KeyBackupResponse": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "passphrase": {
+            "type": "string",
+            "title": "Passphrase",
+            "description": "6 words; not stored anywhere, shown once"
+          },
+          "file_text": {
+            "type": "string",
+            "title": "File Text",
+            "description": "The encrypted backup file (JSON text)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "passphrase",
+          "file_text"
+        ],
+        "title": "KeyBackupResponse",
+        "description": "Answered once: the web saves `file_text` as `filename` and shows `passphrase`."
+      },
+      "KeyRotatedResponse": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 2.0,
+            "title": "Version"
+          },
+          "rotated_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Rotated On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "rotated_on"
+        ],
+        "title": "KeyRotatedResponse"
+      },
+      "KeyStatusResponse": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "file",
+              "environment"
+            ],
+            "title": "Source",
+            "description": "The key file the app made, or variables set in .env (never rotated here)"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "The version new data is encrypted with"
+          },
+          "rotated_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotated On",
+            "description": "The last rotation; null when none yet"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On",
+            "description": "The next automatic rotation; null for .env"
+          },
+          "banner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "due_soon",
+                  "overdue",
+                  "environment"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banner",
+            "description": "due_soon from 14 days before due_on; overdue on and after it"
+          },
+          "backup_exported_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Exported On",
+            "description": "The last key backup download"
+          },
+          "backup_due": {
+            "type": "boolean",
+            "title": "Backup Due",
+            "description": "True after a rotation until the next key backup download (Q149)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "version",
+          "rotated_on",
+          "due_on",
+          "banner",
+          "backup_exported_on",
+          "backup_due"
+        ],
+        "title": "KeyStatusResponse"
       },
       "LoanCreateRequest": {
         "properties": {
@@ -6064,6 +7245,57 @@
         "title": "PaidOffResponse",
         "description": "The Daily paid-off report that now waits for the owner (R3.3). `Location` is its URL."
       },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "words",
+              "random"
+            ],
+            "title": "Kind",
+            "default": "words"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password"
+        ],
+        "title": "PasswordChangeRequest"
+      },
+      "PasswordResetRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "The OWNER's own password"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "words",
+              "random"
+            ],
+            "title": "Kind",
+            "default": "words"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password"
+        ],
+        "title": "PasswordResetRequest"
+      },
       "PendingApproval": {
         "properties": {
           "report_id": {
@@ -6319,7 +7551,7 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 100.0,
+                "maximum": 200.0,
                 "minimum": 0.0
               },
               {
@@ -6330,22 +7562,6 @@
               }
             ],
             "title": "Interest Rate"
-          },
-          "commission_rate": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commission Rate"
           },
           "tds_flag": {
             "anyOf": [
@@ -6384,6 +7600,38 @@
           "tds_flag": {
             "type": "boolean",
             "title": "Tds Flag"
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Rate"
           }
         },
         "additionalProperties": false,
@@ -6395,7 +7643,7 @@
           "tds_flag"
         ],
         "title": "RecordSaveRow",
-        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save. Period is 0 to 999 when it changes; a row may be sent back with the period it\nalready has. Interest % and Commission % are not accepted (Q78): a body that names either is a\n422, like any other field the route does not declare. Strict types, so `\"yes\"` and `1` do\nnot tick TDS and `3.0` is not a period."
+        "description": "One row of a Modify save: Period, Unit and TDS, all three, as the row should read after\nthe save, and optionally the row's Interest % (Q113, which reverses Q78's lock). Period is 0\nto 999 when it changes; a row may be sent back with the period it already has.\n\nA report has ONE total rate (interest + commission), fixed when it was made. `interest_rate`\nmoves the row's split of it: the server sets the commission rate to the row's current total\nless the new interest rate, and answers 422 `rate_out_of_range` when the interest rate is\nbelow 0 or above that total. `commission_rate` is accepted only together with `interest_rate`\nand only when it equals the total less the interest (else 422 `rate_split_mismatch`); it is\nnever a way to change the total. Rates have at most two decimals, as the ledger stores them.\nStrict types, so `\"yes\"` and `1` do not tick TDS and `3.0` is not a period."
       },
       "RecordsSave": {
         "properties": {
@@ -6699,6 +7947,28 @@
               }
             ],
             "title": "Original Tds"
+          },
+          "original_interest_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Interest Rate"
+          },
+          "original_commission_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Commission Rate"
           }
         },
         "type": "object",
@@ -6759,6 +8029,30 @@
           "row_version": {
             "type": "integer",
             "title": "Row Version"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           }
         },
         "type": "object",
@@ -7015,6 +8309,55 @@
         ],
         "title": "StatusRecomputeResponse",
         "description": "How many loans changed. Never a name, a reference id or an amount."
+      },
+      "TeamMember": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "User Number"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "can_reset": {
+            "type": "boolean",
+            "title": "Can Reset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "user_number",
+          "email",
+          "role",
+          "can_reset"
+        ],
+        "title": "TeamMember"
+      },
+      "TeamResponse": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMember"
+            },
+            "type": "array",
+            "title": "Members"
+          }
+        },
+        "type": "object",
+        "required": [
+          "members"
+        ],
+        "title": "TeamResponse"
       },
       "TokenResponse": {
         "properties": {

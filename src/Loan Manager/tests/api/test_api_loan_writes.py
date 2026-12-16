@@ -838,7 +838,14 @@ def test_paid_off_of_a_missing_loan_is_404_and_of_an_archived_loan_is_409(stack)
 
 @pytest.mark.parametrize(
     "bad",
-    [{"interest_rate": "-1"}, {"interest_rate": "101"}, {"paidoff_date": "soon"}, {"extra": 1}],
+    [
+        {"interest_rate": "-1"},
+        {"interest_rate": "101"},
+        {"interest_rate": "2.255"},  # the report row keeps two decimals: refuse, do not round
+        {"commission_rate": "1.1234"},
+        {"paidoff_date": "soon"},
+        {"extra": 1},
+    ],
 )
 def test_paid_off_refuses_a_bad_body(stack, bad):
     r = paid_off(stack, **bad)
@@ -1034,6 +1041,21 @@ def test_extend_of_one_loan_gives_the_same_record_as_extend_of_several(stack):
 def test_extend_of_one_loan_needs_no_if_match_and_ignores_one(stack):
     assert extend(stack, [A], interest_rate="12").status_code == 202
     assert extend(stack, [D], v(99), interest_rate="12").status_code == 202
+
+
+@pytest.mark.parametrize("bad", [{"interest_rate": "2.2575"}, {"commission_rate": "1.1234"}])
+def test_extend_refuses_a_third_decimal_and_makes_no_report(stack, bad):
+    """The report row keeps NUMERIC(5, 2); amounts at the unrounded rate would disagree with it."""
+    body = {"interest_rate": "12", "commission_rate": "1", **bad}
+    r = extend(stack, [A, D], **body)
+
+    assert r.status_code == 422 and r.json()["code"] == "validation_failed"
+    assert pending_reports(stack) == []
+
+
+def test_extend_and_paid_off_take_two_decimals(stack):
+    assert extend(stack, [A], interest_rate="2.25", commission_rate="0.5").status_code == 202
+    assert paid_off(stack, ref=D, interest_rate="2.25", commission_rate="0.5").status_code == 201
 
 
 def test_extend_of_one_loan_needs_an_interest_rate(stack):

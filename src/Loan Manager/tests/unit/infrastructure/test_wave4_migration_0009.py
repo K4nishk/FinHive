@@ -7,7 +7,6 @@ ciphertext byte was rewritten: the columns are added in place and no table is re
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 
 import pytest
@@ -30,11 +29,13 @@ from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
 )
 from sqlalchemy import inspect, text
 
+from tests.sqlite_support import committed_connection
+
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
     R0008,
     R0009,
-    R0010,
+    R0012,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -95,7 +96,7 @@ def test_0009_adds_nullable_columns_and_touches_no_stored_byte(ledger, tmp_path)
             assert name in ledger.columns(table), f"{table}.{name} was not added"
             assert ledger.columns(table)[name][3] == 0, f"{table}.{name} must be nullable"
         _same_shape(ledger, tmp_path, table, names)
-    with sqlite3.connect(ledger.path) as raw:  # every existing row: NULL (accepted)
+    with committed_connection(ledger.path) as raw:  # every existing row: NULL (accepted)
         assert raw.execute("SELECT asked_by FROM agent_turns").fetchall() == [(None,)]
         found = raw.execute("SELECT modified_by, modified_at, decided_by FROM reports")
         assert found.fetchall() == [(None, None, None)]
@@ -166,7 +167,7 @@ def test_0009_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_columns(tm
 
     upgrade_to(engine, R0009)
 
-    with sqlite3.connect(path) as raw:
+    with committed_connection(path) as raw:
         assert [r[1] for r in raw.execute("PRAGMA table_info(agent_turns)")].count("asked_by") == 1
         assert [r[1] for r in raw.execute("PRAGMA table_info(reports)")].count("decided_by") == 1
     assert [i["name"] for i in inspect(engine).get_indexes("agent_turns")].count(INDEX) == 1
@@ -186,13 +187,20 @@ def test_0009_skips_a_ledger_that_has_no_tables_yet(tmp_path):
 def test_upgrading_to_0009_twice_with_the_stamp_forgotten_changes_nothing(ledger):
     upgrade_to(ledger.engine, R0009)
     before = ledger.snapshot()
-    shape = {t: list(ledger.columns(t)) for t in ("agent_turns", "reports")}
-    with sqlite3.connect(ledger.path) as raw:  # forget the stamp: every step must check first
+    later = {"decided_at", "expires_at"}  # 0011 (lane DEL) adds these on the way to the head
+
+    def shape_now() -> dict:
+        return {
+            t: [c for c in ledger.columns(t) if c not in later] for t in ("agent_turns", "reports")
+        }
+
+    shape = shape_now()
+    with committed_connection(ledger.path) as raw:  # forget the stamp: every step must check first
         raw.execute("DROP TABLE alembic_version")
 
     upgrade_to_head(ledger.engine)
 
-    assert {t: list(ledger.columns(t)) for t in shape} == shape
+    assert shape_now() == shape
     assert list(_index_columns(ledger)).count(INDEX) == 1
     _check_untouched(ledger, before)
 
@@ -224,7 +232,8 @@ def test_there_is_still_exactly_one_alembic_head():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
 
-    assert ScriptDirectory.from_config(cfg).get_heads() == [R0010]  # 0010 is W-M's, on top
+    # 0010 is W-M's, 0011 DEL's, 0012 the stack's (Q131)
+    assert ScriptDirectory.from_config(cfg).get_heads() == [R0012]
 
 
 # --- the turn recorder ------------------------------------------------------------------
@@ -254,7 +263,7 @@ def test_the_turn_recorder_writes_asked_by_to_the_column_and_keeps_the_copy_in_t
     recorder.record(_turn_record("user-42"))
 
     assert recorder.failure_count == 0
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         (stored,) = raw.execute("SELECT asked_by FROM agent_turns WHERE id='turn-9'").fetchone()
     assert stored == "user-42"
     with ledger.factory() as session:
@@ -267,14 +276,14 @@ def test_a_turn_with_no_known_asker_leaves_the_column_null(ledger):
 
     recorder.record(_turn_record(None))
 
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         (stored,) = raw.execute("SELECT asked_by FROM agent_turns WHERE id='turn-9'").fetchone()
     assert stored is None
 
 
 def test_a_per_user_list_of_turns_is_served_by_the_index(ledger):
     upgrade_to_head(ledger.engine)
-    with sqlite3.connect(ledger.path) as raw:
+    with committed_connection(ledger.path) as raw:
         plan = raw.execute(
             "EXPLAIN QUERY PLAN SELECT id FROM agent_turns "
             "WHERE asked_by = 'u' ORDER BY created_at DESC"
@@ -302,7 +311,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0010-")  # to the head, 0010 (W-M)
+    assert copy.name.startswith("pre-migration-0008-to-0012-")  # to the head, 0012 (stack)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -310,7 +319,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
         assert "asked_by" not in names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0010
+    assert _revision(ledger) == R0012
 
     container.upgrade_ledger()  # second start: already at head
 

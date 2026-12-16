@@ -2,13 +2,14 @@
 table. Idempotent, keeps every existing row byte for byte, and reverses."""
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
 from loan_manager.infrastructure.alembic_migrations import downgrade_to, upgrade_to
 from loan_manager.infrastructure.database.models import Base
 from sqlalchemy import create_engine, inspect
+
+from tests.sqlite_support import committed_connection
 
 # This module tests 0004 itself. Alembic 0007 (wave 3) drops the table 0004 makes, so the
 # head no longer has it: every upgrade here stops at 0004.
@@ -28,7 +29,7 @@ LEGACY_AGENT_TURNS = (
 @pytest.fixture()
 def legacy_db(tmp_path: Path) -> Path:
     path = tmp_path / "legacy.db"
-    with sqlite3.connect(path) as c:
+    with committed_connection(path) as c:
         c.execute(LEGACY_AGENT_TURNS)
         c.execute(
             "INSERT INTO agent_turns VALUES ('t1', 'c1', x'0102', x'0304', 5, 6, NULL, 7, 'm', "
@@ -39,12 +40,12 @@ def legacy_db(tmp_path: Path) -> Path:
 
 
 def _cols(path: Path, table: str) -> list[str]:
-    with sqlite3.connect(path) as c:
+    with committed_connection(path) as c:
         return [r[1] for r in c.execute(f"pragma table_info({table})")]
 
 
 def test_upgrade_adds_the_flag_and_the_ledger_and_keeps_every_existing_row(legacy_db) -> None:
-    with sqlite3.connect(legacy_db) as c:
+    with committed_connection(legacy_db) as c:
         before = c.execute("select * from agent_turns").fetchall()
     engine = create_engine(f"sqlite:///{legacy_db}")
 
@@ -52,7 +53,7 @@ def test_upgrade_adds_the_flag_and_the_ledger_and_keeps_every_existing_row(legac
 
     assert "partly_unpriced" in _cols(legacy_db, "agent_turns")
     assert "spend_ledger" in inspect(engine).get_table_names()
-    with sqlite3.connect(legacy_db) as c:
+    with committed_connection(legacy_db) as c:
         after = c.execute("select * from agent_turns").fetchall()
     assert [r[:-1] for r in after] == before  # old columns identical, BLOBs included
     assert after[0][-1] is None  # unknown, never False, for a turn that predates the flag
@@ -75,7 +76,7 @@ def test_upgrade_twice_is_a_no_op(legacy_db) -> None:
     engine = create_engine(f"sqlite:///{legacy_db}")
     upgrade_to(engine, REV_0004)
     snapshot = _cols(legacy_db, "agent_turns")
-    with sqlite3.connect(legacy_db) as c:  # forget the stamp: every step must check first
+    with committed_connection(legacy_db) as c:  # forget the stamp: every step must check first
         c.execute("DROP TABLE alembic_version")
 
     upgrade_to(engine, REV_0004)
@@ -96,7 +97,7 @@ def test_upgrade_after_create_all_leaves_a_fresh_ledger_alone(tmp_path) -> None:
 
 
 def test_a_table_made_without_its_indexes_gets_them(legacy_db) -> None:
-    with sqlite3.connect(legacy_db) as c:
+    with committed_connection(legacy_db) as c:
         c.execute(
             "CREATE TABLE spend_ledger (id VARCHAR(32) PRIMARY KEY, turn_id VARCHAR(36) NOT NULL, "
             "created_at DATETIME NOT NULL, reserved_usd VARCHAR(24) NOT NULL, "
@@ -119,7 +120,7 @@ def test_downgrade_removes_only_what_the_migration_added(legacy_db) -> None:
 
     assert "partly_unpriced" not in _cols(legacy_db, "agent_turns")
     assert "spend_ledger" not in inspect(engine).get_table_names()
-    with sqlite3.connect(legacy_db) as c:
+    with committed_connection(legacy_db) as c:
         assert c.execute("select id, user_message_ct, cost_usd from agent_turns").fetchall() == [
             ("t1", b"\x01\x02", None)
         ]

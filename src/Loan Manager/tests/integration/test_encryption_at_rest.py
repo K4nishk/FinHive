@@ -388,6 +388,9 @@ def world(tmp_path_factory):
         "original_period": None,
         "original_unit": None,
         "original_tds": None,
+        # Alembic 0012 (Q131): the rate pair the row was made with, so its own pair.
+        "original_interest_rate": Decimal("12.00"),
+        "original_commission_rate": Decimal("6.00"),
     }
 
     # Same trap, same fix, for loan A/B: `world["loan_a"]`/`world["loan_b"]`

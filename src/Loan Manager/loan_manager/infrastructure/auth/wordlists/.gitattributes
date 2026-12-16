@@ -1,0 +1,4 @@
+# The EFF word list and its licence are checked by a SHA-256 of their bytes in git
+# (tests/unit/test_passphrase.py). Never convert their line endings at checkout: on Windows,
+# core.autocrlf made them CRLF and the hash failed (CI run 49735593607, 2026-12-16).
+*.txt -text
