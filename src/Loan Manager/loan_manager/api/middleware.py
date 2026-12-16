@@ -17,6 +17,8 @@ It does three jobs, in one place so no response can skip any of them:
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
 import logging
 import os
 import time
@@ -149,10 +151,43 @@ def _capped(receive: Receive, limit: int) -> Receive:
     return capped
 
 
+# Hosted mode (H1 threat model T3): behind Cloud Run and the Cloudflare Pages Function every peer
+# is the proxy. The Function sets these two headers; the API believes the first only when the
+# second equals the shared secret `FINHIVE_PROXY_KEY`. `X-Forwarded-For` is never read.
+CLIENT_IP_HEADER = b"x-finhive-client-ip"
+PROXY_KEY_HEADER = b"x-finhive-proxy-key"
+
+
 class ApiPlatformMiddleware:
     def __init__(self, app: ASGIApp) -> None:
+        from loan_manager import config
+
         self.app = app
         self._recent: dict[str, deque[float]] = {}
+        key = config.proxy_key()
+        self._proxy_key = key.encode("utf-8") if key else None
+        if config.hosted_mode() and self._proxy_key is None:
+            logger.warning("hosted mode without FINHIVE_PROXY_KEY: every client is the proxy")
+
+    def _behind_proxy(self, scope: Scope) -> Scope:
+        """The scope with `client` set to the address the Pages Function reported, when the
+        request carries the right proxy key and exactly one valid client address. Otherwise the
+        scope as it came (the peer address). Every later reader of the client address (the
+        rate limit here, the sign-in throttle, the account routes) then sees the real client."""
+        if self._proxy_key is None:
+            return scope
+        headers = scope.get("headers", ())
+        keys = [v for k, v in headers if k.lower() == PROXY_KEY_HEADER]
+        addresses = [v for k, v in headers if k.lower() == CLIENT_IP_HEADER]
+        if len(keys) != 1 or len(addresses) != 1:
+            return scope
+        if not hmac.compare_digest(keys[0], self._proxy_key):
+            return scope
+        try:
+            address = str(ipaddress.ip_address(addresses[0].decode("ascii").strip()))
+        except ValueError:
+            return scope
+        return {**scope, "client": (address, 0)}
 
     def _rate_limited(self, scope: Scope) -> bool:
         client = scope.get("client")
@@ -170,6 +205,7 @@ class ApiPlatformMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        scope = self._behind_proxy(scope)
 
         started_at = time.perf_counter()
         status: int | None = None

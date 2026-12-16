@@ -79,3 +79,12 @@ def _flag(name: str, env: Mapping[str, str] | None) -> bool:
 def hosted_mode(env: Mapping[str, str] | None = None) -> bool:
     """True only when `FINHIVE_HOSTED` is exactly "1". Off for the desktop and FinHive Web."""
     return _flag(HOSTED_ENV, env)
+
+
+def proxy_key(env: Mapping[str, str] | None = None) -> str | None:
+    """The secret the Pages Function sends in `X-FinHive-Proxy-Key` (T3). None outside hosted
+    mode, and None when no key is set: then no header names the client, whoever sends it."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    return env.get(PROXY_KEY_ENV, "").strip() or None
