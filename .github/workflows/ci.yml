@@ -313,7 +313,9 @@ jobs:
     # paths changed. The required check is the gate job below, which needs all three.
     # 20 minutes, raised from 10 on 2026-12-05: at W-L (#123) the suite alone took 9.5 minutes
     # on 3.13 (6858 tests) and the job hit the limit; W-I and W-F add about 450 tests.
-    timeout-minutes: 20
+    # 35 minutes, raised from 20 on 2026-12-16: at the release PR (#159, run 49741479175) the
+    # suite had 8,444 tests, 3.12 took 19.5 minutes and 3.11 and 3.13 hit the limit.
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: src/Loan Manager
