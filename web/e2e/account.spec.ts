@@ -66,8 +66,9 @@ test("a viewer sees only Your password, and a new password waits masked until Re
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText(/Sign in with your new password once/)).toBeVisible();
 
-  // Never signed in with: the old password still works (the other specs rely on it).
-  await page.getByRole("button", { name: "Sign out" }).click();
+  // Never signed in with: the old password still works (the other specs rely on it). The top bar's
+  // "Sign out", not this page's "Sign out now" (that one says "Sign in with your new password").
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await signIn(page, "viewer");
   expect(await csp()).toEqual([]);
 });
