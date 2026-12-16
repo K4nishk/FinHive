@@ -53,3 +53,29 @@ EXPORT_DIR = DATA_DIR / "exports"
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 LOG_MAX_BYTES = 5 * 1024 * 1024  # 5MB
 LOG_BACKUP_COUNT = 3
+
+
+# --- Hosted mode (lane H-FIX1; H1 threat model) --------------------------------------------
+#
+# One switch for the service that runs in the cloud behind a proxy. OFF by default: the desktop
+# and FinHive Web on this PC never set it, so every default below is the one they have always
+# had. The deployment (Cloud Run) sets these four. They are read here and nowhere else.
+#
+#   FINHIVE_HOSTED        "1" turns hosted mode on; anything else (or unset) is off.
+#   FINHIVE_PROXY_KEY     the secret the Pages Function sends in `X-FinHive-Proxy-Key`.
+#   FINHIVE_ALLOWED_HOSTS comma-separated Host names the hosted API answers to.
+#   FINHIVE_GO_LIVE       "1" lets the hosted service start on a ledger that is not demo data.
+HOSTED_ENV = "FINHIVE_HOSTED"
+PROXY_KEY_ENV = "FINHIVE_PROXY_KEY"
+ALLOWED_HOSTS_ENV = "FINHIVE_ALLOWED_HOSTS"
+GO_LIVE_ENV = "FINHIVE_GO_LIVE"
+
+
+def _flag(name: str, env: Mapping[str, str] | None) -> bool:
+    env = os.environ if env is None else env
+    return env.get(name, "").strip() == "1"
+
+
+def hosted_mode(env: Mapping[str, str] | None = None) -> bool:
+    """True only when `FINHIVE_HOSTED` is exactly "1". Off for the desktop and FinHive Web."""
+    return _flag(HOSTED_ENV, env)
