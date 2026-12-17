@@ -285,6 +285,15 @@ class Container:
         from datetime import datetime
         from pathlib import Path
 
+        if engine.dialect.name != "sqlite":
+            # A server database (lane PG) is not a file this app can copy: its provider's backups
+            # (Supabase's daily backups or point-in-time recovery) cover the upgrade instead.
+            import logging
+
+            logging.getLogger(__name__).info(
+                "Ledger upgrade %s to %s on a server database: no file copy taken", *span
+            )
+            return
         name = f"pre-migration-{span[0]}-to-{span[1]}-{datetime.now():%Y%m%d_%H%M%S}"
         try:
             self.backup_service.create_backup(Path(str(engine.url.database)), name=name)

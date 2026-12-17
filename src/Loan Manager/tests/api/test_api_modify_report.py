@@ -9,7 +9,6 @@ who decided. Through the real Container and the real use cases on a throwaway le
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -37,6 +36,8 @@ from loan_manager.domain.value_objects.status import (
 from loan_manager.infrastructure.auth.models import MembershipModel
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession
+
+from tests.postgres_support import ledger_rows
 
 from . import test_api_approval_actions as base
 from .test_api_approval_actions import (
@@ -115,14 +116,9 @@ def me(stack, role=Role.OWNER) -> str:
 def dump() -> list[tuple]:
     """Every stored byte of the loan book and the report tables (not the sign-in and metrics
     tables, which every request writes to). Equal before and after means nothing was written."""
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return [
-            tuple(conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall())  # noqa: S608
-            for table in ("loans", "loan_history", "reports", "report_records")
-        ]
-    finally:
-        conn.close()
+    return ledger_rows(
+        DatabaseSession.get_engine(), ("loans", "loan_history", "reports", "report_records")
+    )
 
 
 def stored_report(stack, rid) -> ReportModel:
@@ -1327,18 +1323,10 @@ def test_the_new_columns_hold_no_name_or_amount_in_clear(stack):
     rid, first, _second = two_loan_report(stack)
     put(stack, rid, [row(first, period=10, unit="days", tds=True)])
 
-    raw = repr(dump()) + "\n".join(sqlite3_dump())
+    raw = repr(dump()) + repr(ledger_rows(DatabaseSession.get_engine()))
 
     for secret in (NAME, DEPOSITOR, GROUP, str(AMOUNT)):
         assert secret not in raw
-
-
-def sqlite3_dump() -> list[str]:
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return list(conn.iterdump())
-    finally:
-        conn.close()
 
 
 # ---- fix cycle (Opus review of 9247526; Q100 to Q103) ----------------------------------

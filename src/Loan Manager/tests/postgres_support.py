@@ -22,7 +22,7 @@ import psycopg
 from loan_manager import config
 from loan_manager.infrastructure.database.database_url import resolve_database_url
 from psycopg import sql
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, Engine
 
 TEST_POSTGRES_ENV = "FINHIVE_TEST_POSTGRES_URL"
 THROWAWAY_PREFIX = "finhive_test_"
@@ -89,3 +89,34 @@ def sqlite_only_reason(marks: list, postgres_on: bool) -> str | None:
             why = mark.args[0] if mark.args else mark.kwargs.get("reason", "no reason given")
             return f"SQLite-only: {why}"
     return None
+
+
+def reset_database(url: URL) -> None:
+    """Empty the throwaway database for the next test: end its other sessions, then drop and
+    recreate the `public` schema. Refuses any database the harness did not create."""
+    name = assert_throwaway(url.database)
+    with psycopg.connect(_admin_dsn(url), autocommit=True) as conn:
+        conn.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE datname = %s AND pid <> pg_backend_pid()",
+            (name,),
+        )
+        conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
+
+def ledger_rows(engine: Engine, tables: tuple[str, ...] | None = None) -> list[tuple]:
+    """Every stored row of `tables` (default: every table), each table's rows sorted by all of
+    their repr: equal before and after means nothing was written. Works on SQLite and on
+    Postgres, through SQLAlchemy Core (table names come from the database's own schema)."""
+    from sqlalchemy import MetaData, Table, inspect, select
+
+    with engine.connect() as conn:
+        names = tables if tables is not None else tuple(sorted(inspect(conn).get_table_names()))
+        meta = MetaData()
+        out = []
+        for name in names:
+            table = Table(name, meta, autoload_with=conn)
+            rows = (tuple(row) for row in conn.execute(select(table)))
+            out.append((name, tuple(sorted(rows, key=repr))))  # json has no SQL ordering
+        return out

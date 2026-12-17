@@ -34,6 +34,8 @@ from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import Sq
 from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
 from sqlalchemy import inspect
 
+from tests.postgres_support import assert_throwaway
+
 SRC_DIR = Path(__file__).resolve().parents[2]
 TARGET = "loan_manager.api.app:app"
 
@@ -161,7 +163,11 @@ def test_uvicorn_starts_the_app_on_a_loopback_port_and_health_answers(
     # the ledger upgrade ran once, BEFORE the server accepted a connection
     assert seen == {"started_when_upgrade_ran": False, "upgrades": 1}
     # ... on the tmp_path ledger, and it is at the latest revision
-    assert config.DB_PATH.is_relative_to(tmp_path) and config.DB_PATH.exists()
+    engine = DatabaseSession.get_engine()
+    if engine.dialect.name == "sqlite":
+        assert config.DB_PATH.is_relative_to(tmp_path) and config.DB_PATH.exists()
+    else:  # a Postgres run (lane PG): the throwaway database, never a real ledger
+        assert assert_throwaway(engine.url.database)
     assert "metrics_events" in inspect(DatabaseSession.get_engine()).get_table_names()
     # an unknown path is a problem body even through the real stack
     nope = httpx.get(f"http://127.0.0.1:{server.port}/api/nope", timeout=10)

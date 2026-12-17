@@ -71,7 +71,10 @@ def is_lock_timeout(exc: BaseException) -> bool:
     """True for SQLite's "database is locked": another connection held the write lock for
     longer than the engine's busy timeout. Reads the DBAPI message only to classify it; the
     text is never shown or logged (it can carry bound values on other errors)."""
-    return "database is locked" in str(getattr(exc, "orig", exc)).lower()
+    orig = getattr(exc, "orig", exc)
+    if getattr(orig, "sqlstate", None) == "55P03":  # Postgres: lock_not_available (lock_timeout)
+        return True
+    return "database is locked" in str(orig).lower()
 
 
 # A session that needs the database's write lock for its whole transaction

@@ -298,6 +298,33 @@ def postgres_test_url():
         yield url
 
 
+@pytest.fixture(autouse=True)
+def _app_ledger_on_postgres(postgres_test_url, monkeypatch):
+    """In a Postgres run, the app's own ledger is the throwaway database, emptied before each
+    test: `DatabaseSession.initialize()` and `initialize(config.DB_PATH)` both open it (with
+    FINHIVE_DATABASE_URL set, as the hosted service would). Any other path stays a SQLite file
+    (the demo seeder's, a test's own). Off: nothing changes."""
+    if postgres_test_url is None:
+        yield
+        return
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    _pg.reset_database(postgres_test_url)
+    monkeypatch.setenv(_config.DATABASE_URL_ENV, postgres_test_url.render_as_string(False))
+    real_initialize = DatabaseSession.initialize.__func__
+
+    def initialize(cls, db_path=None):
+        if db_path is not None and Path(db_path) == Path(_db_session_module.DB_PATH):
+            db_path = None
+        return real_initialize(cls, db_path)
+
+    monkeypatch.setattr(DatabaseSession, "initialize", classmethod(initialize))
+    yield
+    engine = DatabaseSession.get_engine()
+    if engine is not None and engine.dialect.name == "postgresql":
+        engine.dispose()
+
+
 def _shared_engine(postgres_url):
     if postgres_url is None:
         return configure_sqlite_transactions(

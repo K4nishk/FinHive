@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import sqlite3
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -28,6 +27,8 @@ from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession
+
+from tests.postgres_support import ledger_rows
 
 NAME = "zorbaxquill"  # fake NPI: must never appear in an error body
 OTHER = "perwinkle"
@@ -108,12 +109,8 @@ def generate(stack, body=None, role=Role.OWNER):
     return stack.client.post("/api/reports", json=body or report_body(), headers=stack.auth(role))
 
 
-def dump(stack) -> list[str]:
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return list(conn.iterdump())
-    finally:
-        conn.close()
+def dump(stack) -> list[tuple]:
+    return ledger_rows(DatabaseSession.get_engine())
 
 
 def records_of(stack, rid):
