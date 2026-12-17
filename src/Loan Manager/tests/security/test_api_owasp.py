@@ -1104,7 +1104,10 @@ def test_the_local_server_binds_to_127_0_0_1_only():
                     offenders.append(f"{path.name}:{number}: {line.strip()}")
     assert offenders == []
     for path in g.python_files(g.PACKAGE_DIR):
-        assert '"0.0.0.0"' not in path.read_text() or path.name == "app.py", path
+        # `hosted_service.py` is the container's entry point (lane DEMO-CLOUD): it binds every
+        # interface behind Cloud Run, and refuses to start unless FINHIVE_HOSTED=1 (tested).
+        bind_all_allowed = {"app.py", "hosted_service.py"}
+        assert '"0.0.0.0"' not in path.read_text() or path.name in bind_all_allowed, path
 
 
 def test_error_bodies_hold_no_stack_trace_path_or_input(stack):
