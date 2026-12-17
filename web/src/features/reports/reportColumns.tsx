@@ -4,15 +4,7 @@
 import type { ReactNode } from "react";
 
 export type ReportColumnKey =
-  | "amount"
-  | "depositor"
-  | "date"
-  | "period"
-  | "newDue"
-  | "interest"
-  | "tds"
-  | "cheque"
-  | "commission";
+  "amount" | "depositor" | "date" | "period" | "newDue" | "interest" | "tds" | "cheque" | "commission";
 
 export interface ReportColumn {
   key: ReportColumnKey;

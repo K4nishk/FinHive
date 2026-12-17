@@ -13,17 +13,7 @@ import { ReportSheet } from "./ReportPrintPage";
 
 afterEach(cleanup);
 
-const CLIENT_COLUMNS = [
-  "Amount",
-  "Depositor",
-  "Date",
-  "Period",
-  "New_Due",
-  "Interest",
-  "TDS",
-  "CHQ",
-  "Commission",
-];
+const CLIENT_COLUMNS = ["Amount", "Depositor", "Date", "Period", "New_Due", "Interest", "TDS", "CHQ", "Commission"];
 
 const row = (over: Record<string, unknown>) => ({
   id: 1,
@@ -118,10 +108,7 @@ describe("the interest report on paper (Q190)", () => {
   it("each borrower has a centred heading (the name alone, no prefix) above that borrower's own table, A to Z", () => {
     const page = sheet(reportOf());
     const sections = [...page.querySelectorAll("section.print-section")];
-    expect(sections.map((s) => s.querySelector("h2")!.textContent)).toEqual([
-      "asha traders",
-      "zed finance",
-    ]);
+    expect(sections.map((s) => s.querySelector("h2")!.textContent)).toEqual(["asha traders", "zed finance"]);
     for (const section of sections) {
       const heading = section.querySelector("h2")!;
       const table = section.querySelector("table")!;

@@ -971,14 +971,20 @@ describe("the print view (rules 15 and 16)", () => {
     expect(sections[sections.length - 1]!.contains(grand)).toBe(true); // the grand total ends the last table
     expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
     expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).cheque));
-    expect(within(sheet as HTMLElement).getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%"); // 12 + 3
+    expect(within(sheet as HTMLElement).getByTestId("report-rate").textContent).toBe(
+      "Total Annual Interest rate = 15%",
+    ); // 12 + 3
     expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
     const reference = screen.getAllByTestId("report-reference");
     expect(reference).toHaveLength(1); // once
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(follows(sections[sections.length - 1]!, reference[0]!)).toBe(true); // the footer ends the sheet
-    expect([...reference[0]!.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Mode", "Modified", "Status"]);
+    expect([...reference[0]!.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
+      "Mode",
+      "Modified",
+      "Status",
+    ]);
     expect(sheet.textContent).not.toContain(report.records[0]!.reference_id!); // no Ref ID on paper
   });
 

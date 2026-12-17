@@ -133,7 +133,12 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                   ))}
                 </tr>
               ))}
-              <PrintTotal label={TOTAL_LABEL} rows={section.rows} testId="subtotal-row" className="border-t border-black" />
+              <PrintTotal
+                label={TOTAL_LABEL}
+                rows={section.rows}
+                testId="subtotal-row"
+                className="border-t border-black"
+              />
             </tbody>
             {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
             {i === sections.length - 1 ? (

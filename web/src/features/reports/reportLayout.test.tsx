@@ -42,7 +42,13 @@ function row(id: number, name: string): ReportRow {
 }
 
 const records = [row(1, "zed finance"), row(2, "asha traders")];
-const report = { report_id: "RPT_1", status: "pending", mode: "Both", records, modified_at: null } as unknown as ReportDetail;
+const report = {
+  report_id: "RPT_1",
+  status: "pending",
+  mode: "Both",
+  records,
+  modified_at: null,
+} as unknown as ReportDetail;
 
 const headsOf = (root: ParentNode) => [...root.querySelectorAll("thead th")].map((th) => th.textContent);
 
