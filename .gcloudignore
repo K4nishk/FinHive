@@ -1,0 +1,3 @@
+# gcloud builds submit uploads the source with THIS file (it would otherwise use .gitignore, which keeps
+# neither `output/` nor an untracked .env out of the upload). The same list as .dockerignore.
+#!include:.dockerignore
