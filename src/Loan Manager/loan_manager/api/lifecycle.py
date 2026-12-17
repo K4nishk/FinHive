@@ -65,6 +65,12 @@ NO_PROXY_KEY_STEP = (
 )
 
 
+WRONG_PUBLIC_ORIGIN_STEP = (
+    "FINHIVE_PUBLIC_ORIGIN must be the site's origin and nothing more: https://, the host name, "
+    "no port, no path, no trailing slash (or leave it unset)"
+)
+
+
 def _refuse_unsafe_hosted_settings() -> None:
     """Hosted mode only (H-FIX part 1 review, B1 and S1): no allowed hosts means the Host guard
     would answer nobody (T1), and no proxy key means every client is the proxy (T3). Both are a
@@ -79,6 +85,8 @@ def _refuse_unsafe_hosted_settings() -> None:
         raise _refuse(HOSTED_NO_HOSTS)
     if config.proxy_key() is None:
         raise _refuse(NO_PROXY_KEY_STEP)
+    if config.public_origin_is_wrong():
+        raise _refuse(WRONG_PUBLIC_ORIGIN_STEP)
 
 
 def start_runtime(app: FastAPI) -> Any:

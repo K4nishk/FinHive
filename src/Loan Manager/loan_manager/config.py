@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -149,3 +150,19 @@ def public_origin(env: Mapping[str, str] | None = None) -> str | None:
     if parts.query or parts.fragment or parts.username or parts.password:
         return None
     return f"https://{host}" + (f":{port}" if port else "")
+
+
+# Strictly `https://host`: no port, no path, no trailing slash, no query, no user, no other scheme.
+_BARE_HTTPS_ORIGIN = re.compile(r"https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?", re.IGNORECASE)
+
+
+def public_origin_is_wrong(env: Mapping[str, str] | None = None) -> bool:
+    """True when hosted mode has `FINHIVE_PUBLIC_ORIGIN` set (not blank) to anything but a bare
+    `https://host`. `public_origin` drops such a value without a word and every cookie sign-in is
+    then refused; start-up refuses it instead (lane HFIX-FU, democloud N3). Unset or blank: False
+    (today's behaviour). Outside hosted mode: False."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return False
+    raw = env.get(PUBLIC_ORIGIN_ENV, "").strip()
+    return bool(raw) and _BARE_HTTPS_ORIGIN.fullmatch(raw) is None

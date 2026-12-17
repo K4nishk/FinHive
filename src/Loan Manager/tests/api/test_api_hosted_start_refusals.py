@@ -25,6 +25,7 @@ def env(monkeypatch):
         config.ALLOWED_HOSTS_ENV,
         config.PROXY_KEY_ENV,
         config.GO_LIVE_ENV,
+        config.PUBLIC_ORIGIN_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -93,4 +94,58 @@ def test_an_unlisted_host_never_reaches_the_purge_route(env):
 
 
 def test_outside_hosted_mode_neither_setting_is_needed(env):
+    _start()  # the desktop's headless run: as always
+
+
+# ---- a wrong FINHIVE_PUBLIC_ORIGIN refuses to start (lane HFIX-FU, democloud N3) --------------
+
+PAGES = "https://finhive-demo.pages.dev"
+BAD_ORIGINS = [
+    "https://finhive-demo.pages.dev:443",  # a port, even the default one
+    "https://finhive-demo.pages.dev:8443",
+    "https://finhive-demo.pages.dev/",  # a trailing slash
+    "https://finhive-demo.pages.dev/app",  # a path
+    "https://finhive-demo.pages.dev?x=1",
+    "http://finhive-demo.pages.dev",  # not https
+    "finhive-demo.pages.dev",  # no scheme
+    "https://user@finhive-demo.pages.dev",
+    "https://",
+    "javascript:alert(1)",
+]
+
+
+def _hosted(env, **extra: str) -> None:
+    env(
+        FINHIVE_HOSTED="1",
+        FINHIVE_ALLOWED_HOSTS=HOST,
+        FINHIVE_PROXY_KEY="k" * 20,
+        FINHIVE_GO_LIVE="1",  # a fresh ledger: T12 is not what is tested here
+        **extra,
+    )
+
+
+@pytest.mark.parametrize("bad", BAD_ORIGINS)
+def test_a_wrong_public_origin_refuses_to_start_and_names_the_setting_not_the_value(env, bad):
+    _hosted(env, FINHIVE_PUBLIC_ORIGIN=bad)
+    with pytest.raises(StartupError) as refused:
+        _start()
+    assert str(refused.value) == lifecycle.WRONG_PUBLIC_ORIGIN_STEP
+    assert "FINHIVE_PUBLIC_ORIGIN" in str(refused.value)
+    assert not config.DB_PATH.exists()  # a fixed sentence (compared above): no value in it
+
+
+@pytest.mark.parametrize("good", [PAGES, " " + PAGES + " ", "https://Finhive-Demo.Pages.Dev"])
+def test_a_bare_https_origin_starts(env, good):
+    _hosted(env, FINHIVE_PUBLIC_ORIGIN=good)
+    _start()  # does not raise
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_an_unset_or_blank_public_origin_keeps_todays_behaviour(env, blank):
+    _hosted(env, **({} if blank is None else {"FINHIVE_PUBLIC_ORIGIN": blank}))
+    _start()  # does not raise
+
+
+def test_outside_hosted_mode_a_wrong_public_origin_is_ignored(env):
+    env(FINHIVE_PUBLIC_ORIGIN="https://finhive-demo.pages.dev:443")
     _start()  # the desktop's headless run: as always
