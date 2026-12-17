@@ -300,6 +300,10 @@ def create_app(
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)
     if hosted_mode():
+        # Behind the Pages Function the API sees plain http and its own host, so a slash
+        # redirect would send the browser to `http://<cloud-run-host>/...`: off in hosted mode
+        # (lane HFIX-FU, democloud N1). The web app never calls a path with a trailing slash.
+        app.router.redirect_slashes = False
         # T1, also for the headless app (`uvicorn ...:app`, the container's): only the listed
         # Host names are answered. No list means no name is answered (fail closed); the desktop
         # never gets here. `create_embedded_app` adds the same guard again, harmlessly.
