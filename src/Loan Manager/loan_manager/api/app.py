@@ -67,6 +67,7 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.purge_endpoint import GoogleOidcVerifier, build_purge_router
 from loan_manager.api.routers import account as account_routes
 from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
@@ -79,7 +80,7 @@ from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 from loan_manager.api.static_web import StaticWebMiddleware
-from loan_manager.config import hosted_allowed_hosts, hosted_mode
+from loan_manager.config import hosted_allowed_hosts, hosted_mode, purge_settings
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -300,6 +301,9 @@ def create_app(
     app.add_middleware(ApiPlatformMiddleware)
     app.include_router(identity_router)
     app.include_router(admin_router)
+    if hosted_mode():  # T6: only the hosted service has the purge route; the desktop has none
+        app.state.oidc_verifier = GoogleOidcVerifier()
+        app.include_router(build_purge_router(*purge_settings()))
     for router in extra_routers:
         app.include_router(router)
     return app

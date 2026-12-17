@@ -65,10 +65,14 @@ LOG_BACKUP_COUNT = 3
 #   FINHIVE_PROXY_KEY     the secret the Pages Function sends in `X-FinHive-Proxy-Key`.
 #   FINHIVE_ALLOWED_HOSTS comma-separated Host names the hosted API answers to.
 #   FINHIVE_GO_LIVE       "1" lets the hosted service start on a ledger that is not demo data.
+#   FINHIVE_PURGE_AUDIENCE, FINHIVE_PURGE_CALLER  the service URL and the Cloud Scheduler service
+#                         account's email that may call the hosted purge endpoint (T6).
 HOSTED_ENV = "FINHIVE_HOSTED"
 PROXY_KEY_ENV = "FINHIVE_PROXY_KEY"
 ALLOWED_HOSTS_ENV = "FINHIVE_ALLOWED_HOSTS"
 GO_LIVE_ENV = "FINHIVE_GO_LIVE"
+PURGE_AUDIENCE_ENV = "FINHIVE_PURGE_AUDIENCE"
+PURGE_CALLER_ENV = "FINHIVE_PURGE_CALLER"
 
 
 def _flag(name: str, env: Mapping[str, str] | None) -> bool:
@@ -85,6 +89,15 @@ def go_live(env: Mapping[str, str] | None = None) -> bool:
     """True when hosted mode is on and `FINHIVE_GO_LIVE` is "1": the owner has said go (T12), and
     the hosted service may start on a ledger that is not demo data. Never true outside it."""
     return hosted_mode(env) and _flag(GO_LIVE_ENV, env)
+
+
+def purge_settings(env: Mapping[str, str] | None = None) -> tuple[str | None, str | None]:
+    """(audience, caller email) of the hosted purge endpoint (T6); each None when unset."""
+    env = os.environ if env is None else env
+    return (
+        env.get(PURGE_AUDIENCE_ENV, "").strip() or None,
+        env.get(PURGE_CALLER_ENV, "").strip() or None,
+    )
 
 
 def proxy_key(env: Mapping[str, str] | None = None) -> str | None:
