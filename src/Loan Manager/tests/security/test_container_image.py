@@ -169,7 +169,7 @@ def test_what_the_dockerfile_copies_holds_no_secret_or_ledger_file():
 
 
 def test_cloud_build_uploads_only_what_dockerignore_allows():
-    """`gcloud builds submit` reads .gcloudignore for the upload; without one it reads .gitignore."""
+    """`gcloud builds submit` uploads by .gcloudignore; without one it uses .gitignore."""
     text = (ROOT / ".gcloudignore").read_text(encoding="utf-8")
     assert "#!include:.dockerignore" in text.splitlines()
 
