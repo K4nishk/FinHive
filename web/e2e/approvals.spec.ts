@@ -131,7 +131,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(sheet.locator("section.print-section").first().locator("thead tr:last-child th")).toHaveText([
     "Amount",
     "Depositor",
-    "Giving_Date",
+    "Date",
     "Period",
     "New_Due_Date",
     "Interest_amount",

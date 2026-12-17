@@ -1,6 +1,6 @@
 // A report's table on screen (Q105 to Q107): one short list of columns, grouped by borrower. Each
 // borrower is a section with a header (the name and its Total Interest Rate), its rows, and a subtotal;
-// a grand total ends the table. The columns are Depositor, Amount, New Giving Date, New Due Date, Period,
+// a grand total ends the table. The columns are Depositor, Amount, Date (the new giving date), New Due Date, Period,
 // Interest Amount, Commission Amount, CHQ Amount and TDS Amount. The Ref ID stays in the labels and the
 // `data-record` attribute. It sits in its own box that scrolls sideways, so a phone keeps the whole
 // width. With a draft (Modify) the Period cell is the number box and the months/days picker, three more
@@ -150,7 +150,7 @@ export function ReportTable(props: {
           <tr>
             <th className={head}>Depositor</th>
             <th className={cn(head, "text-right")}>Amount</th>
-            <th className={head}>New Giving Date</th>
+            <th className={head}>Date</th>
             <th className={head}>New Due Date</th>
             <th className={head}>Period</th>
             {modify ? (

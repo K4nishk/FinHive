@@ -778,7 +778,7 @@ async function twoBorrowerReport() {
 const TEXT_COLUMNS = [
   "Depositor",
   "Amount",
-  "New Giving Date",
+  "Date",
   "New Due Date",
   "Period",
   "Interest Amount",
@@ -845,7 +845,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     expect(heads).toEqual([
       "Depositor",
       "Amount",
-      "New Giving Date",
+      "Date",
       "New Due Date",
       "Period",
       "Annual Interest Rate (%)",

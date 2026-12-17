@@ -25,7 +25,7 @@ const STATUS_TEXT = { pending: "Pending", approved: "Approved", rejected: "Rejec
 export const PRINT_COLUMNS = [
   "Amount",
   "Depositor",
-  "Giving_Date",
+  "Date",
   "Period",
   "New_Due_Date",
   "Interest_amount",
