@@ -3,8 +3,8 @@
 // own print. Every value is a React text node: nothing here writes HTML.
 //   - The title, then the report's one total rate, then one block per borrower (a centred
 //     `Borrower = <name>` above that borrower's table), then a footer once: Mode, Modified, Status.
-//   - Nothing else is on the sheet: no pending banner, no expiry date, no subtotals or grand total, no
-//     notes. The desktop's print and the on-screen tables are unchanged.
+//   - Each borrower's table ends with a subtotal row and the last table with the grand total (Q190a).
+//   - Nothing else is on the sheet: no pending banner, no expiry date, no notes. The desktop's print and the on-screen tables are unchanged.
 //   - Each borrower after the first starts a new page (Q108); the column headers repeat when a table
 //     runs onto another page, and the borrower's heading stays with its table (index.css).
 // Page numbers are an `@page` margin box (index.css): Chromium draws them, and a browser that does
@@ -17,7 +17,7 @@ import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
 import { showMoney } from "@/lib/money";
 import { formatDate, formatWhenIst } from "@/lib/utils";
-import { groupBorrowers, periodWords, rateTotalsOf } from "./sections";
+import { groupBorrowers, periodWords, rateTotalsOf, totalsOfRows } from "./sections";
 
 const STATUS_TEXT = { pending: "Pending", approved: "Approved", rejected: "Rejected", reverted: "Reverted" } as const;
 
@@ -30,7 +30,7 @@ export const PRINT_COLUMNS = [
   "New_Due_Date",
   "Interest_amount",
   "TDS_amount",
-  "CHG_amount",
+  "CHQ_amount",
   "Commision_amount",
 ] as const;
 
@@ -55,8 +55,36 @@ export function modifiedLine(report: ReportDetail): string {
   return report.modified_by_role ? `${when} · ${capitalised(report.modified_by_role)}` : when;
 }
 
+type Totals = ReturnType<typeof totalsOfRows>;
+
+/** A total row: the amount first, the label under Depositor, then the four money columns (the dates and period are blank). */
+function TotalRow({
+  label,
+  totals,
+  testId,
+  className,
+}: {
+  label: string;
+  totals: Totals;
+  testId: string;
+  className: string;
+}) {
+  return (
+    <tr className={`font-semibold ${className}`} data-testid={testId}>
+      <td className="p-1 text-right">{showMoney(totals.amount)}</td>
+      <td className="p-1">{label}</td>
+      <td colSpan={3} />
+      <td className="p-1 text-right">{showMoney(totals.interest)}</td>
+      <td className="p-1 text-right">{showMoney(totals.tds)}</td>
+      <td className="p-1 text-right">{showMoney(totals.cheque)}</td>
+      <td className="p-1 text-right">{showMoney(totals.commission)}</td>
+    </tr>
+  );
+}
+
 export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
+  const grand = totalsOfRows(report.records);
   return (
     <article
       aria-label="Loan interest report"
@@ -66,7 +94,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
       <p className="mt-1 text-sm" data-testid="report-rate">
         {totalRateLine(report)}
       </p>
-      {sections.map((section) => (
+      {sections.map((section, i) => (
         <section key={section.key} className="print-section mt-4" data-section={section.key}>
           <h2 className="print-borrower mb-1 text-center text-sm font-semibold" data-testid="print-borrower">
             Borrower = <span>{section.name}</span>
@@ -100,7 +128,19 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                   <td className="p-1 text-right">{showMoney(r.commission_amount)}</td>
                 </tr>
               ))}
+              <TotalRow
+                label="Subtotal"
+                totals={totalsOfRows(section.rows)}
+                testId="subtotal-row"
+                className="border-t border-black"
+              />
             </tbody>
+            {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
+            {i === sections.length - 1 ? (
+              <tbody className="print-grand-total">
+                <TotalRow label="Grand total" totals={grand} testId="totals-row" className="border-t-2 border-black" />
+              </tbody>
+            ) : null}
           </table>
         </section>
       ))}

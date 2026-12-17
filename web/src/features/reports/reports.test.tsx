@@ -936,7 +936,6 @@ describe("the print view (rules 15 and 16)", () => {
     expect(sheet.queryByText(/expires/)).toBeNull();
     expect(sheet.queryByText(/Same day: no new interest or commission/)).toBeNull();
     expect(sheet.queryByText("* changed after the report was made")).toBeNull();
-    expect(sheet.queryByText("Grand total")).toBeNull();
     expect(sheet.getByRole("heading", { level: 1 }).textContent).toBe(`Interest Report ${report.report_id}`);
     const zero = report.records[0]!;
     const zeroRow = document.querySelector(`.print-sheet tr[data-record="${zero.reference_id}"]`)!;
@@ -959,7 +958,7 @@ describe("the print view (rules 15 and 16)", () => {
     expect(sheet.queryByText("* changed after the report was made")).toBeNull();
   });
 
-  it("prints a title, the rate line, one block per borrower (a centred heading, the client's nine columns), then one footer (Q190)", async () => {
+  it("prints a title, the rate line, one block per borrower (a centred heading, the client's nine columns, a subtotal), the grand total, then one footer (Q190, Q190a)", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
@@ -975,10 +974,15 @@ describe("the print view (rules 15 and 16)", () => {
       expect(section.querySelector("h2")!.className).toContain("text-center");
       expect(section.querySelectorAll("table")).toHaveLength(1); // its own table, so its own header group
       expect(section.querySelectorAll("thead")).toHaveLength(1);
-      expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(0);
+      expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(1); // Q190a
+      expect(section.querySelector("tbody")!.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row");
     }
+    const grand = sheet.querySelector("[data-testid=totals-row]")!;
+    expect(sections[sections.length - 1]!.contains(grand)).toBe(true); // the grand total ends the last table
+    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
+    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).cheque));
     expect(within(sheet as HTMLElement).getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%"); // 12 + 3
-    expect(sheet.querySelectorAll("[data-testid=totals-row], tfoot")).toHaveLength(0);
+    expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
     const reference = screen.getAllByTestId("report-reference");
     expect(reference).toHaveLength(1); // once
     const follows = (a: Element, b: Element) =>

@@ -114,10 +114,12 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
   await expect(sheet.getByTestId("print-borrower")).toHaveCount(1); // this report has one borrower
   await expect(sheet.getByTestId("print-borrower")).toHaveCSS("text-align", "center");
-  // No banner, no expiry date and no totals on paper.
+  // No banner and no expiry date on paper.
   await expect(sheet.getByText("Pending approval")).toHaveCount(0);
   await expect(sheet).not.toContainText(/expire/i);
-  await expect(sheet.getByText("Grand total")).toHaveCount(0);
+  // Q190a: one subtotal for the one borrower, then the grand total.
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(1);
+  await expect(sheet.getByTestId("totals-row")).toHaveCount(1);
   // The footer is Mode, Modified and Status, once, and carries no rate.
   const reference = sheet.getByTestId("report-reference");
   await expect(reference).toHaveCount(1);
@@ -134,7 +136,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
     "New_Due_Date",
     "Interest_amount",
     "TDS_amount",
-    "CHG_amount",
+    "CHQ_amount",
     "Commision_amount",
   ]);
   for (const ref of refs) await expect(sheet).not.toContainText(ref); // no Ref ID on paper
@@ -232,7 +234,7 @@ test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commiss
   expect(await csp()).toEqual([]);
 });
 
-test("the print view of a three-borrower report: a Borrower heading per section A to Z, the footer after the last table, and each borrower after the first on a new page", async ({
+test("the print view of a three-borrower report: a Borrower heading and subtotal per section A to Z, the grand total, the footer after it, and each borrower after the first on a new page", async ({
   page,
   request,
   browserName,
@@ -249,13 +251,12 @@ test("the print view of a three-borrower report: a Borrower heading per section 
   await expect(sheet).toBeVisible();
 
   // One section per borrower, A to Z, each under a centred "Borrower = <name>" heading (Q190). The one
-  // total rate (2 + 1) is said once, under the title. There are no subtotals and no grand total.
+  // total rate (2 + 1) is said once, under the title. Each section ends with a subtotal (Q190a).
   const headings = sheet.getByTestId("print-borrower");
   await expect(headings).toHaveCount(3);
   await expect(headings).toHaveText(names.map((n) => `Borrower = ${n}`));
   await expect(sheet.getByTestId("report-rate")).toHaveText("Total Annual Interest rate = 3%");
-  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(0);
-  await expect(sheet.getByTestId("totals-row")).toHaveCount(0);
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(3);
   for (const record of detail.records) {
     const section = sheet.locator("section.print-section", {
       has: page.locator(`tr[data-record="${record.reference_id}"]`),
@@ -267,8 +268,15 @@ test("the print view of a three-borrower report: a Borrower heading per section 
     await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
       inr(BigInt(record.amount) * 100n),
     );
+    await expect(section.getByTestId("subtotal-row")).toContainText(inr(toPaise(record.interest_amount)));
+    await expect(section.getByTestId("subtotal-row")).toContainText(inr(BigInt(record.amount) * 100n));
   }
-  // The footer comes once, after the last table.
+  // The grand total is the sum and ends the last table; the footer comes once, after it.
+  const sum = (pick: (r: (typeof detail.records)[number]) => string) =>
+    detail.records.reduce((total, r) => total + toPaise(pick(r)), 0n);
+  const grand = sheet.getByTestId("totals-row");
+  await expect(grand).toContainText(inr(sum((r) => r.interest_amount)));
+  await expect(grand).toContainText(inr(sum((r) => r.chq_amount)));
   await expect(sheet.getByTestId("report-reference")).toHaveCount(1);
   const order = await sheet.evaluate((root) => {
     const at = (selector: string) => root.querySelector(selector)!;
@@ -278,11 +286,17 @@ test("the print view of a three-borrower report: a Borrower heading per section 
     const headings = [...root.querySelectorAll("[data-testid=print-borrower]")];
     return {
       headingAboveItsTable: headings.every((h, i) => follows(h, tables[i]!)),
-      referenceAfterLastTable: follows(tables[tables.length - 1]!, at("[data-testid=report-reference]")),
+      grandEndsLastTable: tables[tables.length - 1]!.contains(at("[data-testid=totals-row]")),
+      referenceAfterGrand: follows(at("[data-testid=totals-row]"), at("[data-testid=report-reference]")),
       referenceBeforeTitle: follows(at("[data-testid=report-reference]"), at("h1")),
     };
   });
-  expect(order).toEqual({ headingAboveItsTable: true, referenceAfterLastTable: true, referenceBeforeTitle: false });
+  expect(order).toEqual({
+    headingAboveItsTable: true,
+    grandEndsLastTable: true,
+    referenceAfterGrand: true,
+    referenceBeforeTitle: false,
+  });
   for (const ref of refs) await expect(sheet).not.toContainText(ref);
 
   // The print rules, as the browser computes them (Chromium and WebKit): a break before each section

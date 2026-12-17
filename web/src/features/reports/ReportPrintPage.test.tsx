@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReportDetail } from "@/api/types";
+import { showMoney } from "@/lib/money";
 import { ReportSheet } from "./ReportPrintPage";
 
 afterEach(cleanup);
@@ -20,7 +21,7 @@ const CLIENT_COLUMNS = [
   "New_Due_Date",
   "Interest_amount",
   "TDS_amount",
-  "CHG_amount",
+  "CHQ_amount",
   "Commision_amount",
 ];
 
@@ -73,9 +74,21 @@ function defaultRecords() {
       extension_period_unit: "days",
       original_period: 3, // changed after the report was made: no asterisk on this sheet
       interest_amount: "1500.00",
+      tds_amount: "150.00",
+      chq_amount: "1350.00",
       post_extension_due_date: "2026-05-16",
     }),
-    row({ id: 3, reference_id: "2026_05_003", borrower_name: "asha traders", depositor_name: "kiran", extension_period: 0 }),
+    row({
+      id: 3,
+      reference_id: "2026_05_003",
+      borrower_name: "asha traders",
+      depositor_name: "kiran",
+      extension_period: 0,
+      interest_amount: "0.00",
+      commission_amount: "0.00",
+      tds_amount: "0.00",
+      chq_amount: "0.00",
+    }),
   ];
 }
 
@@ -95,7 +108,11 @@ describe("the interest report on paper (Q190)", () => {
     const page = sheet(reportOf());
     expect(within(page).getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%");
     const title = page.querySelector("h1")!;
-    expect(Boolean(title.compareDocumentPosition(within(page).getByTestId("report-rate")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(
+      Boolean(
+        title.compareDocumentPosition(within(page).getByTestId("report-rate")) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
   });
 
   it("each borrower has a centred 'Borrower = <name>' heading above that borrower's own table, A to Z", () => {
@@ -112,8 +129,8 @@ describe("the interest report on paper (Q190)", () => {
       expect(Boolean(heading.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true); // above
       expect(section.querySelectorAll("table")).toHaveLength(1);
     }
-    expect(sections[0]!.querySelectorAll("tbody tr")).toHaveLength(2);
-    expect(sections[1]!.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(sections[0]!.querySelectorAll("tr[data-record]")).toHaveLength(2);
+    expect(sections[1]!.querySelectorAll("tr[data-record]")).toHaveLength(1);
   });
 
   it("every table has the client's nine columns, in that order, spelled as the client wrote them", () => {
@@ -125,7 +142,7 @@ describe("the interest report on paper (Q190)", () => {
     }
   });
 
-  it("a row reads in those columns: giving date, period in words, due date, interest, TDS, CHG and commission", () => {
+  it("a row reads in those columns: giving date, period in words, due date, interest, TDS, CHQ and commission", () => {
     const page = sheet(reportOf());
     const cells = (ref: string) =>
       [...page.querySelector(`tr[data-record="${ref}"]`)!.querySelectorAll("td")].map((td) => td.textContent);
@@ -137,7 +154,7 @@ describe("the interest report on paper (Q190)", () => {
       "1/7/2026",
       "3,000.00",
       "300.00", // TDS_amount
-      "2,700.00", // CHG_amount: the cheque amount (interest less TDS)
+      "2,700.00", // CHQ_amount: the cheque amount (interest less TDS)
       "750.00", // Commision_amount
     ]);
     expect(cells("2026_05_002")[3]).toBe("45 days");
@@ -148,14 +165,19 @@ describe("the interest report on paper (Q190)", () => {
     const page = sheet(reportOf());
     const footer = within(page).getAllByTestId("report-reference");
     expect(footer).toHaveLength(1);
-    const pairs = [...footer[0]!.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+    const pairs = [...footer[0]!.querySelectorAll("dt")].map((dt) => [
+      dt.textContent,
+      dt.nextElementSibling!.textContent,
+    ]);
     expect(pairs).toEqual([
       ["Mode", "Both"],
       ["Modified", "17 Dec 2026, 14:05 · Bookkeeper"],
       ["Status", "Pending"],
     ]);
     const tables = page.querySelectorAll("table");
-    expect(Boolean(tables[tables.length - 1]!.compareDocumentPosition(footer[0]!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(
+      Boolean(tables[tables.length - 1]!.compareDocumentPosition(footer[0]!) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
   });
 
   it("the modified time is India's clock whatever this computer's zone is", () => {
@@ -186,13 +208,34 @@ describe("the interest report on paper (Q190)", () => {
     }
   });
 
-  it("has no expiry date, no pending banner, no subtotal, no grand total, no note and no asterisk", () => {
+  it("each borrower's table ends with a subtotal row and the last table with the grand total (Q190a)", () => {
+    const page = sheet(reportOf());
+    const cells = (el: Element) => [...el.querySelectorAll("td")].map((td) => td.textContent);
+    const sections = [...page.querySelectorAll("section.print-section")];
+    const subtotals = within(page).getAllByTestId("subtotal-row");
+    expect(subtotals).toHaveLength(2);
+    // asha traders: 45 days + same day; zed finance: 3 months. Amount, label, a blank span over the dates and period, then Interest, TDS, CHQ, Commision.
+    expect(cells(subtotals[0]!)).toEqual(["2,00,000.00", "Subtotal", "", "1,500.00", "150.00", "1,350.00", "750.00"]);
+    expect(cells(subtotals[1]!)).toEqual(["1,00,000.00", "Subtotal", "", "3,000.00", "300.00", "2,700.00", "750.00"]);
+    for (const [i, section] of sections.entries()) {
+      expect(section.querySelector("tbody")!.lastElementChild).toBe(subtotals[i]); // the section ends with its subtotal
+    }
+    const grand = within(page).getAllByTestId("totals-row");
+    expect(grand).toHaveLength(1);
+    expect(cells(grand[0]!)).toEqual(["3,00,000.00", "Grand total", "", "4,500.00", "450.00", "4,050.00", "1,500.00"]);
+    expect(sections[1]!.contains(grand[0]!)).toBe(true); // it ends the last table
+    expect(sections[0]!.contains(grand[0]!)).toBe(false);
+    const footer = within(page).getByTestId("report-reference");
+    expect(Boolean(grand[0]!.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(page.querySelector("tfoot")).toBeNull(); // a table footer would repeat on every printed page
+    expect(cells(grand[0]!)[0]).toBe(showMoney(300000));
+  });
+
+  it("has no expiry date, no pending banner, no note and no asterisk", () => {
     const page = sheet(reportOf());
     expect(page.textContent).not.toMatch(/expire/i);
     expect(page.textContent).not.toMatch(/2027/); // the expiry is 17 Mar 2027
     expect(page.textContent).not.toContain("Pending approval");
-    expect(page.textContent).not.toMatch(/subtotal|grand total|total$/i);
-    expect(page.querySelector("[data-testid=subtotal-row], [data-testid=totals-row], tfoot")).toBeNull();
     expect(page.textContent).not.toContain("*");
     expect(page.textContent).not.toMatch(/changed after|no new interest/i);
     for (const gone of ["Created", "Last modified", "Report"]) {
@@ -209,7 +252,9 @@ describe("the interest report on paper (Q190)", () => {
   it("a hostile borrower or depositor name stays text (no element is made from it)", () => {
     const hostile = "<img src=x onerror=alert(1)>";
     const page = sheet(
-      reportOf({}, [row({ borrower_name: hostile, depositor_name: hostile })] as unknown as ReturnType<typeof defaultRecords>),
+      reportOf({}, [row({ borrower_name: hostile, depositor_name: hostile })] as unknown as ReturnType<
+        typeof defaultRecords
+      >),
     );
     expect(within(page).getAllByText(hostile)).toHaveLength(2); // the heading's name and the depositor cell
     expect(page.querySelector("h2")!.textContent).toBe(`Borrower = ${hostile}`);
