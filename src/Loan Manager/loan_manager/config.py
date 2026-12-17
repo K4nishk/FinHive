@@ -118,3 +118,18 @@ def hosted_allowed_hosts(env: Mapping[str, str] | None = None) -> frozenset[str]
         return None
     names = (part.strip().lower() for part in env.get(ALLOWED_HOSTS_ENV, "").split(","))
     return frozenset(name for name in names if name)
+
+
+# --- The database setting (lane PG) ---------------------------------------------------------
+#
+# FINHIVE_DATABASE_URL  a Postgres URL (`postgresql://user:password@host:port/name`) for the
+#                       hosted service. Unset or blank: the SQLite file above, exactly as today.
+#                       Read here and nowhere else; parsed and checked in
+#                       `infrastructure/database/database_url.py`. Never log it: it has a password.
+DATABASE_URL_ENV = "FINHIVE_DATABASE_URL"
+
+
+def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
+    """The raw `FINHIVE_DATABASE_URL`, or None when it is unset or blank."""
+    env = os.environ if env is None else env
+    return env.get(DATABASE_URL_ENV, "").strip() or None

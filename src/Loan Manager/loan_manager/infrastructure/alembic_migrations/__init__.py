@@ -59,6 +59,11 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
     if not database or database == ":memory:":
         yield
         return
+    if engine.dialect.name != "sqlite":
+        # DEBT (lane PG): a server database takes no cross-process upgrade lock yet. Its name is
+        # not a path, and a lock file named after it would land in the working directory.
+        yield
+        return
     lock_path = Path(f"{database}.upgrade-lock")
     if not hasattr(_held, "paths"):
         _held.paths = {}

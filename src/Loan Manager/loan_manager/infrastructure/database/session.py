@@ -126,6 +126,13 @@ def create_sqlite_engine(db_path: Path) -> Engine:
     return configure_sqlite_transactions(engine)
 
 
+def create_database_engine(url):
+    """Indirection so a test can see which URL the session built its engine from."""
+    from loan_manager.infrastructure.database.database_url import create_database_engine as make
+
+    return make(url)
+
+
 class DatabaseSession:
     _engine: Engine | None = None
     _SessionLocal = None
@@ -139,14 +146,27 @@ class DatabaseSession:
         callers (`main.py`) are unaffected; the demo seeder passes an
         explicit path instead of relying on the environment.
         """
-        db_path = DB_PATH if db_path is None else db_path
+        from loan_manager.infrastructure.database.database_url import (
+            is_sqlite,
+            resolve_database_url,
+        )
 
-        # Create required directories, including db_path's own parent when
-        # it differs from DATA_DIR (a demo DB living elsewhere).
-        for d in [DATA_DIR, LOG_DIR, BACKUP_DIR, EXPORT_DIR, db_path.parent]:
+        # No path given: `FINHIVE_DATABASE_URL` (lane PG) if set, else today's SQLite file.
+        # An explicit path (the demo seeder, tests) is always that SQLite file.
+        if db_path is None:
+            url = resolve_database_url(sqlite_path=DB_PATH)
+        else:
+            url = URL.create("sqlite", database=str(db_path))
+
+        # Create required directories, including the SQLite file's own parent
+        # when it differs from DATA_DIR (a demo DB living elsewhere).
+        folders = [DATA_DIR, LOG_DIR, BACKUP_DIR, EXPORT_DIR]
+        if is_sqlite(url):
+            folders.append(Path(url.database or "").parent)
+        for d in folders:
             d.mkdir(parents=True, exist_ok=True)
 
-        cls._engine = create_sqlite_engine(db_path)
+        cls._engine = create_database_engine(url)
         # The metrics tables are left to Alembic 0003 (idempotent), so two
         # instances starting at once cannot race to create them here. For the
         # other tables the same holds under the #111 upgrade lock (review N1,
