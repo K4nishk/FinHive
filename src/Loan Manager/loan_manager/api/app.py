@@ -299,6 +299,11 @@ def create_app(
     app.state.import_store = ImportStore()  # previews waiting for a commit: memory only (W-I)
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)
+    if hosted_mode():
+        # T1, also for the headless app (`uvicorn ...:app`, the container's): only the listed
+        # Host names are answered. No list means no name is answered (fail closed); the desktop
+        # never gets here. `create_embedded_app` adds the same guard again, harmlessly.
+        app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT, hosts=hosted_allowed_hosts())
     app.include_router(identity_router)
     app.include_router(admin_router)
     if hosted_mode():  # T6: only the hosted service has the purge route; the desktop has none

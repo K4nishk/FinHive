@@ -59,6 +59,28 @@ def claim_process_slot() -> bool:
     return True
 
 
+NO_PROXY_KEY_STEP = (
+    "hosted mode needs FINHIVE_PROXY_KEY: the secret the Pages Function sends, so that each "
+    "user has a rate-limit bucket of their own (without it every user shares one)"
+)
+
+
+def _refuse_unsafe_hosted_settings() -> None:
+    """Hosted mode only (H-FIX part 1 review, B1 and S1): no allowed hosts means the Host guard
+    would answer nobody (T1), and no proxy key means every client is the proxy (T3). Both are a
+    refusal to start, with a fixed sentence. The desktop never gets here."""
+    from loan_manager import config
+
+    if not config.hosted_mode():
+        return
+    if not config.hosted_allowed_hosts():
+        from loan_manager.api.app import HOSTED_NO_HOSTS
+
+        raise _refuse(HOSTED_NO_HOSTS)
+    if config.proxy_key() is None:
+        raise _refuse(NO_PROXY_KEY_STEP)
+
+
 def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
@@ -68,6 +90,7 @@ def start_runtime(app: FastAPI) -> Any:
     from loan_manager.infrastructure.logging.logger import setup_logging
     from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
 
+    _refuse_unsafe_hosted_settings()  # before anything is seeded, opened or written
     setup_logging()
     warn_if_data_dir_overridden()
 

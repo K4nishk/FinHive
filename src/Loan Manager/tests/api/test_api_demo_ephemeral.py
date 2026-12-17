@@ -30,6 +30,8 @@ def cloud(monkeypatch):
     for name in (
         config.HOSTED_ENV,
         config.GO_LIVE_ENV,
+        config.ALLOWED_HOSTS_ENV,
+        config.PROXY_KEY_ENV,
         demo_ephemeral.DEMO_EPHEMERAL_ENV,
         demo_ephemeral.DEMO_PASSWORD_ENV,
         "FINHIVE_KEY_VERSION",
@@ -40,6 +42,8 @@ def cloud(monkeypatch):
     def set_up(**changes: str | None) -> None:
         values = {
             config.HOSTED_ENV: "1",
+            config.ALLOWED_HOSTS_ENV: "testserver",  # TestClient's own Host
+            config.PROXY_KEY_ENV: "k" * 20,
             demo_ephemeral.DEMO_EPHEMERAL_ENV: "1",
             demo_ephemeral.DEMO_PASSWORD_ENV: PASSWORD,
             "FINHIVE_KEY_VERSION": "1",

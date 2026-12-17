@@ -36,6 +36,9 @@ def env(monkeypatch):
     def set_up(*, hosted: bool, go_live: bool = False) -> None:
         if hosted:
             monkeypatch.setenv(config.HOSTED_ENV, "1")
+            # a hosted start needs its hosts and its proxy key (review B1, S1)
+            monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")
+            monkeypatch.setenv(config.PROXY_KEY_ENV, "k" * 20)
         if go_live:
             monkeypatch.setenv(config.GO_LIVE_ENV, "1")
 

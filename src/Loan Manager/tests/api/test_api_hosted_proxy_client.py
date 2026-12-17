@@ -39,6 +39,8 @@ def _client(monkeypatch, *, hosted: bool = True, key: str | None = KEY) -> TestC
         monkeypatch.delenv(name, raising=False)
     if hosted:
         monkeypatch.setenv(config.HOSTED_ENV, "1")
+        # the hosted Host guard (review B1) answers only listed hosts; TestClient's is this one
+        monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")
     if key is not None:
         monkeypatch.setenv(config.PROXY_KEY_ENV, key)
     return TestClient(create_app(extra_routers=(_probe_router(),)))

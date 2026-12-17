@@ -31,6 +31,8 @@ def hosted(monkeypatch):
             monkeypatch.delenv(name, raising=False)
         if on:
             monkeypatch.setenv(config.HOSTED_ENV, "1")
+            # the Host guard (B1) answers only listed hosts; TestClient's own Host is `testserver`
+            monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")
         if audience:
             monkeypatch.setenv(config.PURGE_AUDIENCE_ENV, audience)
         if caller:
