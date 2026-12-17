@@ -23,7 +23,7 @@ import logging
 import os
 import time
 import traceback
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
@@ -88,6 +88,10 @@ ROUTE_BODY_CAPS: dict[str, int] = {
 }
 MAX_BODY_REQUESTS = 120
 BODY_WINDOW_SECONDS = 60.0
+# Hosted mode (lane HFIX-FU, hfix1 S2): the most buckets kept at once. An attacker who cycles
+# addresses can fill the store; past the cap the least recently used bucket goes, so memory stays
+# bounded.
+MAX_BUCKETS = 10_000
 # Hosted mode (hfix1 S3): paths whose rate limit the ROUTE applies, only to the calls it does not
 # verify. The scheduler's purge call carries a Google token the middleware cannot check; the
 # route counts the calls whose token fails, in the same bucket (`scope[COUNT_UNVERIFIED]`).
@@ -163,13 +167,31 @@ CLIENT_IP_HEADER = b"x-finhive-client-ip"
 PROXY_KEY_HEADER = b"x-finhive-proxy-key"
 
 
+def bucket_key(address: str, *, hosted: bool) -> str:
+    """The rate-limit key of a client address. Hosted mode counts an IPv6 client by its /64
+    (one host owns a whole /64, so a /128 key lets it rotate addresses for free); IPv4 and the
+    desktop path count by the address itself."""
+    if not hosted:
+        return address
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return address
+
+
 class ApiPlatformMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         from loan_manager import config
 
         self.app = app
         self._hosted = config.hosted_mode()
-        self._recent: dict[str, deque[float]] = {}
+        # Least recently used first, so idle buckets sit at the front and go first.
+        self._recent: OrderedDict[str, deque[float]] = OrderedDict()
         key = config.proxy_key()
         self._proxy_key = key.encode("utf-8") if key else None
         if config.hosted_mode() and self._proxy_key is None:
@@ -197,9 +219,15 @@ class ApiPlatformMiddleware:
 
     def _rate_limited(self, scope: Scope) -> bool:
         client = scope.get("client")
-        key = client[0] if client else ""
+        key = bucket_key(client[0] if client else "", hosted=self._hosted)
         now = time.monotonic()
-        window = self._recent.setdefault(key, deque())
+        self._drop_idle(now)
+        window = self._recent.get(key)
+        if window is None:
+            while len(self._recent) >= MAX_BUCKETS:
+                self._recent.popitem(last=False)
+            window = self._recent[key] = deque()
+        self._recent.move_to_end(key)
         while window and now - window[0] > BODY_WINDOW_SECONDS:
             window.popleft()
         if len(window) >= MAX_BODY_REQUESTS:
@@ -209,6 +237,15 @@ class ApiPlatformMiddleware:
 
     def _counted_by_route(self, scope: Scope) -> bool:
         return self._hosted and str(scope.get("path", "")) in COUNTED_BY_ROUTE
+
+    def _drop_idle(self, now: float) -> None:
+        """Forget the buckets whose newest request is older than the window (from the front:
+        the least recently used come first, so this stops at the first live one)."""
+        while self._recent:
+            oldest = next(iter(self._recent.values()))
+            if oldest and now - oldest[-1] <= BODY_WINDOW_SECONDS:
+                return
+            self._recent.popitem(last=False)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

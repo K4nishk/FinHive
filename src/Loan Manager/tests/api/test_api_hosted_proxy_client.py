@@ -175,3 +175,73 @@ def test_the_key_is_compared_in_constant_time(monkeypatch):
 )
 def test_the_proxy_key_exists_only_in_hosted_mode_with_a_value(env, expected):
     assert config.proxy_key(env) == expected
+
+
+# ---- IPv6 buckets and bounded memory (lane HFIX-FU, item 3; hfix1 S2) ------------------------
+
+
+def test_in_hosted_mode_one_ipv6_prefix_is_one_bucket(monkeypatch):
+    """A host owns its whole /64: rotating the low 64 bits must not buy fresh buckets."""
+    client = _client(monkeypatch)
+    codes = [
+        client.post("/api/_probe/write", headers=_via(f"2001:db8:1:2::{n:x}")).status_code
+        for n in range(1, 301)
+    ]
+    assert codes[:LIMIT] == [200] * LIMIT
+    assert set(codes[LIMIT:]) == {429}
+
+
+def test_another_ipv6_prefix_has_its_own_bucket(monkeypatch):
+    client = _client(monkeypatch)
+    _fill(client, _via("2001:db8:1:2::1"))
+    assert client.post("/api/_probe/write", headers=_via("2001:db8:1:3::1")).status_code == 200
+    assert client.post("/api/_probe/write", headers=_via("2001:db8:1:2::ffff")).status_code == 429
+
+
+def test_an_ipv4_mapped_ipv6_address_counts_as_its_ipv4(monkeypatch):
+    client = _client(monkeypatch)
+    _fill(client, _via("203.0.113.7"))
+    assert client.post("/api/_probe/write", headers=_via("::ffff:203.0.113.7")).status_code == 429
+
+
+def test_ipv4_keeps_one_bucket_per_address(monkeypatch):
+    client = _client(monkeypatch)
+    _fill(client, _via("203.0.113.7"))
+    assert client.post("/api/_probe/write", headers=_via("203.0.113.8")).status_code == 200
+
+
+def test_outside_hosted_mode_an_ipv6_peer_is_still_counted_by_its_own_address():
+    assert middleware.bucket_key("2001:db8:1:2::1", hosted=False) == "2001:db8:1:2::1"
+    assert middleware.bucket_key("2001:db8:1:2::1", hosted=True) == "2001:db8:1:2::/64"
+    assert middleware.bucket_key("203.0.113.7", hosted=True) == "203.0.113.7"
+
+
+def test_the_bucket_store_never_holds_more_than_its_cap(monkeypatch):
+    monkeypatch.setattr(middleware, "MAX_BUCKETS", 5)
+    mw = middleware.ApiPlatformMiddleware(None)
+    for n in range(50):
+        mw._rate_limited({"client": (f"198.51.100.{n}", 0)})
+        assert len(mw._recent) <= 5
+
+
+def test_the_cap_drops_the_least_recently_used_bucket_not_a_busy_one(monkeypatch):
+    monkeypatch.setattr(middleware, "MAX_BUCKETS", 3)
+    monkeypatch.setattr(middleware, "MAX_BODY_REQUESTS", 2)
+    mw = middleware.ApiPlatformMiddleware(None)
+    busy = {"client": ("198.51.100.1", 0)}
+    for n in range(2, 10):
+        mw._rate_limited(busy)
+        mw._rate_limited({"client": (f"198.51.100.{n}", 0)})
+    assert mw._rate_limited(busy) is True  # still counted: it was never the oldest
+
+
+def test_idle_buckets_are_dropped_once_their_window_has_passed(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "monotonic", lambda: now[0])
+    mw = middleware.ApiPlatformMiddleware(None)
+    for n in range(20):
+        mw._rate_limited({"client": (f"198.51.100.{n}", 0)})
+    assert len(mw._recent) == 20
+    now[0] += middleware.BODY_WINDOW_SECONDS + 1
+    mw._rate_limited({"client": ("203.0.113.1", 0)})
+    assert list(mw._recent) == ["203.0.113.1"]
