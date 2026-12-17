@@ -71,6 +71,12 @@ def start_runtime(app: FastAPI) -> Any:
     setup_logging()
     warn_if_data_dir_overridden()
 
+    # DEMO ONLY (lane DEMO-CLOUD): in hosted mode with FINHIVE_DEMO_EPHEMERAL=1, seed the demo
+    # ledger and accounts into the empty data folder first. A no-op everywhere else.
+    from loan_manager.api import demo_ephemeral
+
+    demo_ephemeral.prepare()
+
     # main.py step 1: an approval-recovery file means an approval was in progress. Like the
     # desktop, warn and carry on; the health route reports it. A file that cannot even be
     # inspected stops start-up.
