@@ -34,6 +34,10 @@ def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
     return StartupError(f"{step}{detail}")
 
 
+NOT_DEMO_STEP = (
+    "hosted mode starts only on a demo ledger until go-live: load the demo data, "
+    "or set FINHIVE_GO_LIVE=1 when the owner has said go"
+)
 ALREADY_OPEN_STEP = "FinHive is already open: close it first"
 
 
@@ -100,6 +104,7 @@ def _prepare(app: FastAPI, container: Any) -> None:
         needs_migration as needs_encryption_migration,
     )
     from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
+    from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
     from loan_manager.main import recompute_statuses
 
     # The master key must be usable before anything can write (main.py step 3a).
@@ -107,6 +112,13 @@ def _prepare(app: FastAPI, container: Any) -> None:
         container.get_key_ring()
     except KeyConfigurationError as exc:
         raise _refuse("the encryption key is not usable", exc) from None
+
+    # Hosted mode (T12): demo data only, until the owner sets go-live. Checked before anything
+    # upgrades, rotates or writes the ledger.
+    if config.hosted_mode() and not config.go_live():
+        with container.get_uow() as uow:
+            if not is_demo_ledger(uow.loan_meta):
+                raise _refuse(NOT_DEMO_STEP)
 
     # A ledger that predates encryption or report proposals is migrated by hand, never by the
     # server (main.py steps 3b and 3c): refuse and say which.

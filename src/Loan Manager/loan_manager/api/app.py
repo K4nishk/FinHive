@@ -274,7 +274,7 @@ def create_app(
     """Build the app. With no `container`, the lifespan builds the real one on start-up.
     `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
     it from the real Container. `cursor_key` is for tests; by default a fresh key per app.
-    `docs=False`, or hosted mode (`FINHIVE_HOSTED=1`, threat T9), serves no `/api/docs` and no
+    `docs=False`, or hosted mode (threat T9), serves no `/api/docs` and no
     `/api/openapi.json` (the desktop's app: see
     `create_embedded_app`); the default keeps both, as before. `purge_every` (seconds) runs the
     report expiry purge at start-up and then on that period (lane DEL); None runs none, so a

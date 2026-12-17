@@ -38,6 +38,7 @@ from loan_manager.infrastructure.seed.demo_fixture import (
     FIXTURE_TODAY,
     FixtureLoan,
 )
+from loan_manager.infrastructure.seed.demo_marker import mark_demo_ledger
 
 logger = get_logger(__name__)
 
@@ -231,6 +232,7 @@ def seed(
 
         for year_month, last_order in last_order_by_year_month.items():
             uow.loan_meta.set_last_order(year_month, last_order)
+        mark_demo_ledger(uow.loan_meta)  # the hosted service starts only on a marked ledger (T12)
 
         uow.commit()
     except Exception:

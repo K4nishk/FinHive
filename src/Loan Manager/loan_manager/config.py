@@ -81,6 +81,12 @@ def hosted_mode(env: Mapping[str, str] | None = None) -> bool:
     return _flag(HOSTED_ENV, env)
 
 
+def go_live(env: Mapping[str, str] | None = None) -> bool:
+    """True when hosted mode is on and `FINHIVE_GO_LIVE` is "1": the owner has said go (T12), and
+    the hosted service may start on a ledger that is not demo data. Never true outside it."""
+    return hosted_mode(env) and _flag(GO_LIVE_ENV, env)
+
+
 def proxy_key(env: Mapping[str, str] | None = None) -> str | None:
     """The secret the Pages Function sends in `X-FinHive-Proxy-Key` (T3). None outside hosted
     mode, and None when no key is set: then no header names the client, whoever sends it."""
