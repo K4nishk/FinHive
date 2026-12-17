@@ -36,6 +36,13 @@ export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 export const periodShort = (period: number, unit: ReportUnit): string =>
   period === 0 ? "Same day" : `${period}${unit === "months" ? "M" : "D"}`;
 
+/** `3 months`, `1 month`, `45 days`, `1 day`; a 0-day row keeps "Same day". The printed report's Period (Q190). */
+export const periodWords = (period: number, unit: ReportUnit): string => {
+  if (period === 0) return "Same day";
+  const word = unit === "months" ? "month" : "day";
+  return `${period} ${word}${period === 1 ? "" : "s"}`;
+};
+
 /** The row's saved figures, as a subtotal counts them. */
 export const savedFigures = (r: ReportRow): Figures => ({
   amount: r.amount,
@@ -96,7 +103,8 @@ function mostCommonSpelling(rows: ReportRow[]): string {
   return best;
 }
 
-function rateTotalsOf(rows: ReportRow[]): string[] {
+/** Each distinct total rate (interest + commission) of the rows, ascending, without trailing zeros. A report has one. */
+export function rateTotalsOf(rows: ReportRow[]): string[] {
   const totals = new Set<bigint>();
   for (const row of rows) {
     const total = totalRateOf(row);
