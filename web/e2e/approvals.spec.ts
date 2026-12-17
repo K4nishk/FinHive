@@ -51,7 +51,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   expect((await saved).status()).toBe(200);
   await expect(page.getByTestId("modified-by")).toHaveText(/^Modified by bookkeeper, \d{2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
   await expect(page.getByLabel("Report mode")).toHaveText("Both"); // months and days together (Q103)
-  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3M → 10D");
+  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3 months → 10 days");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0); // the bookkeeper cannot decide
   await page.getByRole("button", { name: "Sign out" }).click();
 
@@ -100,7 +100,7 @@ test("the viewer sees the report and no control", async ({ page, request }) => {
   expect(await csp()).toEqual([]);
 });
 
-test("the print view: A4 landscape page, the header and the rows, and no CSP violation", async ({ page, request }) => {
+test("the print view: A4 portrait page, the header and the rows, and no CSP violation", async ({ page, request }) => {
   const csp = await watchCsp(page);
   const { id, refs } = await createReport(request, LOANS.print.refs);
   await signInAs(page, "owner");
@@ -109,7 +109,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
-  // Q190: the title, the one total rate, a centred Borrower heading, the client's nine columns, a footer.
+  // Q190: the title, the one total rate, a centred borrower heading, the client's nine columns, a footer.
   await expect(sheet.getByRole("heading", { level: 1 })).toHaveText(`Interest Report ${id}`);
   await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
   await expect(sheet.getByTestId("print-borrower")).toHaveCount(1); // this report has one borrower
@@ -133,11 +133,11 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
     "Depositor",
     "Date",
     "Period",
-    "New_Due_Date",
-    "Interest_amount",
-    "TDS_amount",
-    "CHQ_amount",
-    "Commision_amount",
+    "New_Due",
+    "Interest",
+    "TDS",
+    "CHQ",
+    "Commission",
   ]);
   for (const ref of refs) await expect(sheet).not.toContainText(ref); // no Ref ID on paper
   // On paper the toolbar is gone.
@@ -152,7 +152,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   expect(await csp()).toEqual([]);
 });
 
-test("the print view's page size is A4 landscape, in the PDF Chromium makes from it", async ({
+test("the print view's page size is A4 portrait, in the PDF Chromium makes from it", async ({
   page,
   request,
   browserName,
@@ -166,9 +166,9 @@ test("the print view's page size is A4 landscape, in the PDF Chromium makes from
   const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf.toString("latin1"));
   expect(box).not.toBeNull();
   const [width, height] = [Number(box![1]), Number(box![2])];
-  expect(width).toBeGreaterThan(height); // landscape
-  expect(Math.round(width)).toBeGreaterThanOrEqual(841); // A4: 841.9 x 595.3 points
-  expect(Math.round(width)).toBeLessThanOrEqual(842);
+  expect(height).toBeGreaterThan(width); // portrait
+  expect(Math.round(height)).toBeGreaterThanOrEqual(841); // A4: 595.3 x 841.9 points
+  expect(Math.round(height)).toBeLessThanOrEqual(842);
 });
 
 test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commission follows, the row is worked out again, and one PUT saves it", async ({
@@ -250,18 +250,18 @@ test("the print view of a three-borrower report: a Borrower heading and subtotal
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
 
-  // One section per borrower, A to Z, each under a centred "Borrower = <name>" heading (Q190). The one
+  // One section per borrower, A to Z, each under a centred heading of the name alone (Q190, Q191). The one
   // total rate (2 + 1) is said once, under the title. Each section ends with a subtotal (Q190a).
   const headings = sheet.getByTestId("print-borrower");
   await expect(headings).toHaveCount(3);
-  await expect(headings).toHaveText(names.map((n) => `Borrower = ${n}`));
+  await expect(headings).toHaveText(names); // the name alone, in capitals by CSS (Q191)
   await expect(sheet.getByTestId("report-rate")).toHaveText("Total Annual Interest rate = 3%");
   await expect(sheet.getByTestId("subtotal-row")).toHaveCount(3);
   for (const record of detail.records) {
     const section = sheet.locator("section.print-section", {
       has: page.locator(`tr[data-record="${record.reference_id}"]`),
     });
-    await expect(section.getByTestId("print-borrower")).toHaveText(`Borrower = ${record.borrower_name}`);
+    await expect(section.getByTestId("print-borrower")).toHaveText(record.borrower_name);
     await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
       inr(toPaise(record.interest_amount)),
     );

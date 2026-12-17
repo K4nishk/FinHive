@@ -1,9 +1,9 @@
-// The print view (Q190): an A4 landscape "Interest Report <id>" in the client's layout, for a report in
+// The print view (Q190, Q191): an A4 portrait "Interest Report <id>" in the client's layout, for a report in
 // any status. It is a React route (`/reports/<id>/print`, see lib/route.ts), printed with the browser's
 // own print. Every value is a React text node: nothing here writes HTML.
-//   - The title, then the report's one total rate, then one block per borrower (a centred
-//     `Borrower = <name>` above that borrower's table), then a footer once: Mode, Modified, Status.
-//   - Each borrower's table ends with a subtotal row and the last table with the grand total (Q190a).
+//   - The title, then the report's one total rate, then one block per borrower (the borrower's
+//     name, centred on a highlight above that borrower's table), then a footer once: Mode, Modified, Status.
+//   - Each borrower's table ends with a Total row and the last table with the Grand Total (Q190a, Q191).
 //   - Nothing else is on the sheet: no pending banner, no expiry date, no notes. The desktop's print and the on-screen tables are unchanged.
 //   - Each borrower after the first starts a new page (Q108); the column headers repeat when a table
 //     runs onto another page, and the borrower's heading stays with its table (index.css).
@@ -11,31 +11,32 @@
 // not support margin boxes prints with its own page numbers.
 import { ArrowLeft, Printer } from "lucide-react";
 import { useState } from "react";
-import type { ReportDetail } from "@/api/types";
+import type { ReportDetail, ReportRow } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
 import { showMoney } from "@/lib/money";
 import { formatDate, formatWhenIst } from "@/lib/utils";
+import {
+  BORROWER_HEADING_BOX,
+  BORROWER_NAME_STYLE,
+  GRAND_TOTAL_LABEL,
+  GrandTotalSpacer,
+  REPORT_COLUMNS,
+  REPORT_LABELS,
+  ReportColGroup,
+  TEXT_CELL,
+  NUM_CELL,
+  TOTAL_LABEL,
+  TotalRow,
+  cellClass,
+} from "./reportColumns";
 import { groupBorrowers, periodWords, rateTotalsOf, totalsOfRows } from "./sections";
 
 const STATUS_TEXT = { pending: "Pending", approved: "Approved", rejected: "Rejected", reverted: "Reverted" } as const;
 
-/** The client's column labels, exactly as written (including "Commision"), in this order (Q190). */
-export const PRINT_COLUMNS = [
-  "Amount",
-  "Depositor",
-  "Date",
-  "Period",
-  "New_Due_Date",
-  "Interest_amount",
-  "TDS_amount",
-  "CHQ_amount",
-  "Commision_amount",
-] as const;
-
-// Column widths: the separate tables of the borrowers line up like one table (they are fixed layout).
-const COLUMN_WIDTHS = ["11%", "22%", "11%", "11%", "11%", "9%", "8%", "8%", "9%"] as const;
+/** The column labels, in order: one shared definition with the screen table (Q191). */
+export const PRINT_COLUMNS = REPORT_LABELS;
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
@@ -55,40 +56,52 @@ export function modifiedLine(report: ReportDetail): string {
   return report.modified_by_role ? `${when} · ${capitalised(report.modified_by_role)}` : when;
 }
 
-type Totals = ReturnType<typeof totalsOfRows>;
+function printCell(r: ReportRow, key: (typeof REPORT_COLUMNS)[number]["key"]): string {
+  switch (key) {
+    case "amount":
+      return showMoney(r.amount);
+    case "depositor":
+      return r.depositor_name;
+    case "date":
+      return formatDate(r.post_extension_giving_date);
+    case "period":
+      return periodWords(r.extension_period, r.extension_period_unit);
+    case "newDue":
+      return formatDate(r.post_extension_due_date);
+    case "interest":
+      return showMoney(r.interest_amount);
+    case "tds":
+      return showMoney(r.tds_amount);
+    case "cheque":
+      return showMoney(r.chq_amount);
+    case "commission":
+      return showMoney(r.commission_amount);
+  }
+}
 
-/** A total row: the amount first, the label under Depositor, then the four money columns (the dates and period are blank). */
-function TotalRow({
-  label,
-  totals,
-  testId,
-  className,
-}: {
-  label: string;
-  totals: Totals;
-  testId: string;
-  className: string;
-}) {
+function PrintTotal(props: { label: string; rows: ReportRow[]; testId: string; className: string }) {
+  const t = totalsOfRows(props.rows);
   return (
-    <tr className={`font-semibold ${className}`} data-testid={testId}>
-      <td className="p-1 text-right">{showMoney(totals.amount)}</td>
-      <td className="p-1">{label}</td>
-      <td colSpan={3} />
-      <td className="p-1 text-right">{showMoney(totals.interest)}</td>
-      <td className="p-1 text-right">{showMoney(totals.tds)}</td>
-      <td className="p-1 text-right">{showMoney(totals.cheque)}</td>
-      <td className="p-1 text-right">{showMoney(totals.commission)}</td>
-    </tr>
+    <TotalRow
+      label={props.label}
+      amount={showMoney(t.amount)}
+      interest={showMoney(t.interest)}
+      tds={showMoney(t.tds)}
+      cheque={showMoney(t.cheque)}
+      commission={showMoney(t.commission)}
+      blank={3}
+      testId={props.testId}
+      className={props.className}
+    />
   );
 }
 
 export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
-  const grand = totalsOfRows(report.records);
   return (
     <article
       aria-label="Loan interest report"
-      className="print-sheet mx-auto my-4 w-full max-w-[1123px] bg-white p-6 text-xs text-black shadow-sm"
+      className="print-sheet mx-auto my-4 w-full max-w-[794px] bg-white p-6 text-xs text-black shadow-sm"
     >
       <h1 className="text-lg font-semibold">Interest Report {report.report_id}</h1>
       <p className="mt-1 text-sm" data-testid="report-rate">
@@ -96,20 +109,16 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
       </p>
       {sections.map((section, i) => (
         <section key={section.key} className="print-section mt-4" data-section={section.key}>
-          <h2 className="print-borrower mb-1 text-center text-sm font-semibold" data-testid="print-borrower">
-            Borrower = <span>{section.name}</span>
+          <h2 className={`print-borrower mb-1 text-sm ${BORROWER_HEADING_BOX}`} data-testid="print-borrower">
+            <span className={BORROWER_NAME_STYLE}>{section.name}</span>
           </h2>
           <table className="w-full table-fixed border-collapse text-left">
-            <colgroup>
-              {COLUMN_WIDTHS.map((width, i) => (
-                <col key={i} style={{ width }} />
-              ))}
-            </colgroup>
+            <ReportColGroup />
             <thead>
               <tr className="border-y border-black">
-                {PRINT_COLUMNS.map((label, i) => (
-                  <th key={label} className={`p-1 font-semibold ${i === 0 || i >= 5 ? "text-right" : ""}`}>
-                    {label}
+                {REPORT_COLUMNS.map((c) => (
+                  <th key={c.key} className={`${c.numeric ? NUM_CELL : TEXT_CELL} font-semibold`}>
+                    {c.label}
                   </th>
                 ))}
               </tr>
@@ -117,28 +126,25 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
             <tbody>
               {section.rows.map((r) => (
                 <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
-                  <td className="p-1 text-right">{showMoney(r.amount)}</td>
-                  <td className="break-words p-1">{r.depositor_name}</td>
-                  <td className="p-1">{formatDate(r.post_extension_giving_date)}</td>
-                  <td className="p-1">{periodWords(r.extension_period, r.extension_period_unit)}</td>
-                  <td className="p-1">{formatDate(r.post_extension_due_date)}</td>
-                  <td className="p-1 text-right">{showMoney(r.interest_amount)}</td>
-                  <td className="p-1 text-right">{showMoney(r.tds_amount)}</td>
-                  <td className="p-1 text-right">{showMoney(r.chq_amount)}</td>
-                  <td className="p-1 text-right">{showMoney(r.commission_amount)}</td>
+                  {REPORT_COLUMNS.map((c) => (
+                    <td key={c.key} className={cellClass(c)}>
+                      {printCell(r, c.key)}
+                    </td>
+                  ))}
                 </tr>
               ))}
-              <TotalRow
-                label="Subtotal"
-                totals={totalsOfRows(section.rows)}
-                testId="subtotal-row"
-                className="border-t border-black"
-              />
+              <PrintTotal label={TOTAL_LABEL} rows={section.rows} testId="subtotal-row" className="border-t border-black" />
             </tbody>
             {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
             {i === sections.length - 1 ? (
               <tbody className="print-grand-total">
-                <TotalRow label="Grand total" totals={grand} testId="totals-row" className="border-t-2 border-black" />
+                <GrandTotalSpacer columns={REPORT_COLUMNS.length} />
+                <PrintTotal
+                  label={GRAND_TOTAL_LABEL}
+                  rows={report.records}
+                  testId="totals-row"
+                  className="border-t-2 border-black"
+                />
               </tbody>
             ) : null}
           </table>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The printed interest report in the client's layout (Q190): the title, the one total rate, a centred
-// "Borrower = <name>" above each borrower's table with the client's nine columns, and a footer of
+// The printed interest report in the client's layout (Q190): the title, the one total rate, the borrower's
+// name above each borrower's table with the client's nine columns, and a footer of
 // Mode, Modified and Status. Nothing else is on the sheet. The sheet is drawn from a plain report here;
 // the stand-in server's reports are printed in reports.test.tsx.
 import { readFileSync } from "node:fs";
@@ -18,11 +18,11 @@ const CLIENT_COLUMNS = [
   "Depositor",
   "Date",
   "Period",
-  "New_Due_Date",
-  "Interest_amount",
-  "TDS_amount",
-  "CHQ_amount",
-  "Commision_amount",
+  "New_Due",
+  "Interest",
+  "TDS",
+  "CHQ",
+  "Commission",
 ];
 
 const row = (over: Record<string, unknown>) => ({
@@ -115,12 +115,12 @@ describe("the interest report on paper (Q190)", () => {
     ).toBe(true);
   });
 
-  it("each borrower has a centred 'Borrower = <name>' heading above that borrower's own table, A to Z", () => {
+  it("each borrower has a centred heading (the name alone, no prefix) above that borrower's own table, A to Z", () => {
     const page = sheet(reportOf());
     const sections = [...page.querySelectorAll("section.print-section")];
     expect(sections.map((s) => s.querySelector("h2")!.textContent)).toEqual([
-      "Borrower = asha traders",
-      "Borrower = zed finance",
+      "asha traders",
+      "zed finance",
     ]);
     for (const section of sections) {
       const heading = section.querySelector("h2")!;
@@ -215,14 +215,14 @@ describe("the interest report on paper (Q190)", () => {
     const subtotals = within(page).getAllByTestId("subtotal-row");
     expect(subtotals).toHaveLength(2);
     // asha traders: 45 days + same day; zed finance: 3 months. Amount, label, a blank span over the dates and period, then Interest, TDS, CHQ, Commision.
-    expect(cells(subtotals[0]!)).toEqual(["2,00,000.00", "Subtotal", "", "1,500.00", "150.00", "1,350.00", "750.00"]);
-    expect(cells(subtotals[1]!)).toEqual(["1,00,000.00", "Subtotal", "", "3,000.00", "300.00", "2,700.00", "750.00"]);
+    expect(cells(subtotals[0]!)).toEqual(["2,00,000.00", "Total", "", "1,500.00", "150.00", "1,350.00", "750.00"]);
+    expect(cells(subtotals[1]!)).toEqual(["1,00,000.00", "Total", "", "3,000.00", "300.00", "2,700.00", "750.00"]);
     for (const [i, section] of sections.entries()) {
       expect(section.querySelector("tbody")!.lastElementChild).toBe(subtotals[i]); // the section ends with its subtotal
     }
     const grand = within(page).getAllByTestId("totals-row");
     expect(grand).toHaveLength(1);
-    expect(cells(grand[0]!)).toEqual(["3,00,000.00", "Grand total", "", "4,500.00", "450.00", "4,050.00", "1,500.00"]);
+    expect(cells(grand[0]!)).toEqual(["3,00,000.00", "Grand Total", "", "4,500.00", "450.00", "4,050.00", "1,500.00"]);
     expect(sections[1]!.contains(grand[0]!)).toBe(true); // it ends the last table
     expect(sections[0]!.contains(grand[0]!)).toBe(false);
     const footer = within(page).getByTestId("report-reference");
@@ -257,7 +257,7 @@ describe("the interest report on paper (Q190)", () => {
       >),
     );
     expect(within(page).getAllByText(hostile)).toHaveLength(2); // the heading's name and the depositor cell
-    expect(page.querySelector("h2")!.textContent).toBe(`Borrower = ${hostile}`);
+    expect(page.querySelector("h2")!.textContent).toBe(hostile);
     expect(page.querySelectorAll("img")).toHaveLength(0);
   });
 
@@ -266,6 +266,6 @@ describe("the interest report on paper (Q190)", () => {
     expect(css).toMatch(/\.print-sheet \.print-borrower\s*\{[^}]*break-after:\s*avoid/);
     expect(css).toMatch(/\.print-sheet thead\s*\{[^}]*display:\s*table-header-group/);
     expect(css).toMatch(/\.print-sheet section\.print-section \+ section\.print-section\s*\{[^}]*break-before:\s*page/);
-    expect(css).toMatch(/size:\s*A4 landscape/);
+    expect(css).toMatch(/size:\s*A4 portrait/);
   });
 });

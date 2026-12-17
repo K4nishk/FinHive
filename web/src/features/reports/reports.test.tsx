@@ -128,8 +128,8 @@ describe("Modify, as a draft", () => {
     );
     expect(screen.getByTestId("modified-by").textContent).not.toMatch(/@|user/i); // a role, never an email or an id
     expect(screen.getByLabelText("Report mode").textContent).toBe("Both"); // the label the server sent (Q103)
-    expect(rowOf(a!.reference_id!).textContent).toContain("3M → 10D");
-    expect(rowOf(b!.reference_id!).textContent).toContain("3M → Same day");
+    expect(rowOf(a!.reference_id!).textContent).toContain("3 months → 10 days");
+    expect(rowOf(b!.reference_id!).textContent).toContain("3 months → Same day");
     expect(button(/Approve/).disabled).toBe(false);
     const saved = await getApproval(report.report_id);
     expect(saved.mode).toBe("Both");
@@ -184,8 +184,8 @@ describe("Modify, as a draft", () => {
     fireEvent.click(screen.getByLabelText(`TDS for ${ref}`));
     await waitFor(() => {
       const now = cells();
-      // Depositor, Amount, New Giving, New Due, Period, Interest %, Commission %, TDS (a tick: no text), Interest, Commission, CHQ, TDS Amount
-      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([10, 11]); // CHQ Amount and TDS Amount only
+      // Amount, Depositor, Date, Period, Interest %, Commission %, TDS (a tick: no text), New_Due, Interest, TDS, CHQ, Commission
+      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([9, 10]); // TDS and CHQ amounts only
     });
     expect(button(/Save changes/).disabled).toBe(false); // nothing about commission blocks the save
   });
@@ -692,7 +692,7 @@ describe("the Reports tab", () => {
     const second = mine[1]!.reference_id;
     await screen.findByLabelText(`Unit for ${second}`);
     fireEvent.change(screen.getByLabelText(`Unit for ${second}`), { target: { value: "days" } });
-    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3D"));
+    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3 days"));
     fireEvent.click(button(/Send for approval/));
     await screen.findByRole("status");
     const sent = (await listApprovals("pending")).find((r) => r.record_count === mine.length && r.mode === "Both")!;
@@ -775,17 +775,7 @@ async function twoBorrowerReport() {
   return report;
 }
 
-const TEXT_COLUMNS = [
-  "Depositor",
-  "Amount",
-  "Date",
-  "New Due Date",
-  "Period",
-  "Interest Amount",
-  "Commission Amount",
-  "CHQ Amount",
-  "TDS Amount",
-];
+const TEXT_COLUMNS = PRINT_COLUMNS; // one definition for screen and paper (Q191)
 
 describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
   it("shows the nine columns in that order and no Ref ID, Borrower, old date, Unit or rate column", async () => {
@@ -799,7 +789,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     const row = rowOf(report.records[0]!.reference_id!);
     expect(row.querySelectorAll("td")).toHaveLength(9);
     expect(row.textContent).not.toContain(report.records[0]!.reference_id!); // the Ref ID stays in labels and attributes
-    expect(row.textContent).toContain("3M"); // Period reads 3M, not "3 months"
+    expect(row.textContent).toContain("3 months"); // Period reads in words, as on paper (Q191)
   });
 
   it("groups by borrower A to Z: a header with the name and the total rate, the rows, a subtotal, then one grand total that is the sum", async () => {
@@ -825,7 +815,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     }
     const grand = totalsOfRows(report.records);
     const grandRow = screen.getByTestId("totals-row");
-    expect(grandRow.textContent).toContain("Grand total");
+    expect(grandRow.textContent).toContain("Grand Total");
     expect(grandRow.textContent).toContain(showMoney(grand.interest));
     expect(grandRow.textContent).toContain(showMoney(grand.cheque));
     // the grand total is the last thing in the table
@@ -843,18 +833,18 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
       ...screen.getByRole("region", { name: `Rows of ${report.report_id}` }).querySelectorAll("thead th"),
     ].map((th) => th.textContent);
     expect(heads).toEqual([
-      "Depositor",
       "Amount",
+      "Depositor",
       "Date",
-      "New Due Date",
       "Period",
       "Annual Interest Rate (%)",
       "Annual Commission Rate (%)",
       "TDS",
-      "Interest Amount",
-      "Commission Amount",
-      "CHQ Amount",
-      "TDS Amount",
+      "New_Due",
+      "Interest",
+      "TDS",
+      "CHQ",
+      "Commission",
     ]);
     const periodCell = screen.getByLabelText(`Period for ${ref}`).closest("td")!;
     expect(periodCell.contains(screen.getByLabelText(`Unit for ${ref}`))).toBe(true);
@@ -868,7 +858,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     await openScreen("Approvals");
     await openReport(saved.report_id);
     const text = rowOf(saved.records[0]!.reference_id!).textContent!;
-    expect(text).toContain("3M → 10D");
+    expect(text).toContain("3 months → 10 days");
     expect(text).toContain(
       `${formatDate(addToDate(saved.records[0]!.due_date!, 3, "months"))} → ${formatDate(saved.records[0]!.post_extension_due_date)}`,
     );
@@ -968,7 +958,7 @@ describe("the print view (rules 15 and 16)", () => {
     const sections = [...sheet.querySelectorAll("section.print-section")];
     expect(sections).toHaveLength(names.length); // each after the first starts a page (index.css)
     expect(sections.map((s) => s.querySelector("h2")!.textContent)).toEqual(
-      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })).map((n) => `Borrower = ${n}`),
+      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })).map((n) => n),
     );
     for (const section of sections) {
       expect(section.querySelector("h2")!.className).toContain("text-center");
@@ -1004,7 +994,7 @@ describe("the print view (rules 15 and 16)", () => {
     const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
     expect(css).toMatch(/\.print-sheet section\.print-section \+ section\.print-section\s*\{[^}]*break-before:\s*page/);
     expect(css).toMatch(/\.print-sheet thead\s*\{[^}]*display:\s*table-header-group/);
-    expect(css).toMatch(/size:\s*A4 landscape/);
+    expect(css).toMatch(/size:\s*A4 portrait/);
   });
 
   it("an approved report prints the same layout with its status in the footer", async () => {

@@ -7,6 +7,7 @@
 // cells open (Annual Interest Rate, the Commission rate that follows it, and TDS), and each changed row
 // shows its new figures. Outside Modify a row whose rates moved shows old -> new under the Interest and
 // Commission amounts (Q131), as a TDS change does under TDS Amount.
+import { Fragment } from "react";
 import type { ReportRow, ReportUnit } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -14,7 +15,19 @@ import { addToDate } from "@/lib/dates";
 import { formatRate, parseRate, showMoney, type Totals } from "@/lib/money";
 import { cn, formatDate } from "@/lib/utils";
 import { commissionText, isChanged, periodOf, type Draft, type RowDraft } from "./modifyDraft";
-import { groupBorrowers, periodShort, rateTotalLabel, totalsOfRows, type Figures, type Section } from "./sections";
+import {
+  BORROWER_HEADING_BOX,
+  BORROWER_NAME_STYLE,
+  GRAND_TOTAL_LABEL,
+  GrandTotalSpacer,
+  NUM_CELL as num,
+  REPORT_COLUMNS,
+  ReportColGroup,
+  TEXT_CELL as cell,
+  TOTAL_LABEL,
+  TotalRow,
+} from "./reportColumns";
+import { groupBorrowers, periodWords, rateTotalLabel, totalsOfRows, type Figures, type Section } from "./sections";
 import type { Preview } from "./useRowPreviews";
 
 /** What a row said before its first Modify (Q70), or null when it was never changed. */
@@ -106,9 +119,7 @@ export function figuresFor(draft?: Draft | null, previews?: Record<number, Previ
 export const totalsFor = (records: ReportRow[], draft?: Draft | null, previews?: Record<number, Preview>): Totals =>
   totalsOfRows(records, figuresFor(draft, previews));
 
-const head = "whitespace-nowrap p-2 font-medium";
-const cell = "whitespace-nowrap p-2";
-const num = "whitespace-nowrap p-2 text-right";
+const head = "px-1 py-1 font-medium";
 
 export function ReportTable(props: {
   records: ReportRow[];
@@ -134,7 +145,7 @@ export function ReportTable(props: {
   const shown = (text: string, waiting: boolean) => (waiting ? "…" : showMoney(text));
   const grand = totalsOfRows(records, figures);
   const grandWaiting = waitingIn(records);
-  // Columns before the first money column: Depositor, Amount, New Giving, New Due, Period (+ the two rates and TDS in Modify).
+  // Columns before Interest: Amount, Depositor, Date, Period, New_Due (+ the two rates and TDS in Modify).
   const lead = modify ? 8 : 5;
   const width = lead + 4;
   return (
@@ -145,25 +156,22 @@ export function ReportTable(props: {
       tabIndex={0}
       data-testid="report-scroll"
     >
-      <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "min-w-[960px]")}>
+      <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[720px]")}>
+        {modify ? null : <ReportColGroup />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>
-            <th className={head}>Depositor</th>
-            <th className={cn(head, "text-right")}>Amount</th>
-            <th className={head}>Date</th>
-            <th className={head}>New Due Date</th>
-            <th className={head}>Period</th>
-            {modify ? (
-              <>
-                <th className={cn(head, "text-right")}>Annual Interest Rate (%)</th>
-                <th className={cn(head, "text-right")}>Annual Commission Rate (%)</th>
-                <th className={head}>TDS</th>
-              </>
-            ) : null}
-            <th className={cn(head, "text-right")}>Interest Amount</th>
-            <th className={cn(head, "text-right")}>Commission Amount</th>
-            <th className={cn(head, "text-right")}>CHQ Amount</th>
-            <th className={cn(head, "text-right")}>TDS Amount</th>
+            {REPORT_COLUMNS.map((c) => (
+              <Fragment key={c.key}>
+                <th className={cn(head, c.numeric && "text-right")}>{c.label}</th>
+                {modify && c.key === "period" ? (
+                  <>
+                    <th className={cn(head, "text-right")}>Annual Interest Rate (%)</th>
+                    <th className={cn(head, "text-right")}>Annual Commission Rate (%)</th>
+                    <th className={head}>TDS</th>
+                  </>
+                ) : null}
+              </Fragment>
+            ))}
           </tr>
         </thead>
         {sections.map((section) => (
@@ -181,15 +189,18 @@ export function ReportTable(props: {
           />
         ))}
         <tbody>
-          <tr className="border-t-2 border-border bg-muted font-medium" data-testid="totals-row">
-            <td className={cell}>Grand total</td>
-            <td className={num}>{showMoney(grand.amount)}</td>
-            <td colSpan={lead - 2} />
-            <td className={num}>{shown(grand.interest, grandWaiting)}</td>
-            <td className={num}>{shown(grand.commission, grandWaiting)}</td>
-            <td className={num}>{shown(grand.cheque, grandWaiting)}</td>
-            <td className={num}>{shown(grand.tds, grandWaiting)}</td>
-          </tr>
+          <GrandTotalSpacer columns={width} />
+          <TotalRow
+            label={GRAND_TOTAL_LABEL}
+            amount={showMoney(grand.amount)}
+            interest={shown(grand.interest, grandWaiting)}
+            tds={shown(grand.tds, grandWaiting)}
+            cheque={shown(grand.cheque, grandWaiting)}
+            commission={shown(grand.commission, grandWaiting)}
+            blank={lead - 2}
+            testId="totals-row"
+            className="border-t-2 border-border bg-muted"
+          />
         </tbody>
       </table>
     </div>
@@ -211,10 +222,10 @@ function SectionBody(props: {
   const subtotal = totalsOfRows(section.rows, figures);
   return (
     <tbody data-section={section.key}>
-      <tr className="border-t-2 border-border bg-muted/50" data-testid="section-header">
-        <th colSpan={width} scope="colgroup" className="whitespace-nowrap p-2 text-left font-semibold">
-          <span>{section.name}</span>
-          <span className="ml-3 font-normal text-muted-foreground">{rateTotalLabel(section)}</span>
+      <tr className="border-t-2 border-border" data-testid="section-header">
+        <th colSpan={width} scope="colgroup" className={BORROWER_HEADING_BOX} data-testid="borrower-heading">
+          <span className={BORROWER_NAME_STYLE}>{section.name}</span>
+          <span className="ml-3 text-xs font-normal">{rateTotalLabel(section)}</span>
         </th>
       </tr>
       {section.rows.map((r) => {
@@ -228,19 +239,9 @@ function SectionBody(props: {
         const rateWas = editing ? null : rateWasOf(r);
         return (
           <tr key={r.id ?? r.reference_id} className="border-t border-border align-top" data-record={r.reference_id}>
-            <td className={cell}>{r.depositor_name}</td>
             <td className={num}>{showMoney(r.amount)}</td>
+            <td className={cell}>{r.depositor_name}</td>
             <td className={cell}>{wait ?? formatDate(v.newGiving)}</td>
-            <td className={cell}>
-              {wait ??
-                (was && !d && was.newDue !== v.newDue ? (
-                  <span>
-                    {formatDate(was.newDue)} → {formatDate(v.newDue)}
-                  </span>
-                ) : (
-                  formatDate(v.newDue)
-                ))}
-            </td>
             {editing ? (
               <>
                 <td className={cell}>
@@ -305,16 +306,26 @@ function SectionBody(props: {
               <td className={cell}>
                 {was && (was.period !== v.period || was.unit !== v.unit) ? (
                   <span>
-                    {periodShort(was.period, was.unit)} → {periodShort(v.period, v.unit)}
+                    {periodWords(was.period, was.unit)} → {periodWords(v.period, v.unit)}
                   </span>
                 ) : (
-                  periodShort(v.period, v.unit)
+                  periodWords(v.period, v.unit)
                 )}
                 {v.period === 0 ? (
                   <p className="mt-1 text-xs text-muted-foreground">no new interest or commission</p>
                 ) : null}
               </td>
             )}
+            <td className={cell}>
+              {wait ??
+                (was && !d && was.newDue !== v.newDue ? (
+                  <span>
+                    {formatDate(was.newDue)} → {formatDate(v.newDue)}
+                  </span>
+                ) : (
+                  formatDate(v.newDue)
+                ))}
+            </td>
             <td className={num}>
               {wait ?? showMoney(v.interest)}
               {rateWas ? (
@@ -324,15 +335,6 @@ function SectionBody(props: {
               ) : null}
             </td>
             <td className={num}>
-              {wait ?? showMoney(v.commission)}
-              {rateWas ? (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Commission rate {rateWas.commission}% → {formatRate(parseRate(r.commission_rate)!)}%
-                </p>
-              ) : null}
-            </td>
-            <td className={num}>{wait ?? showMoney(v.cheque)}</td>
-            <td className={num}>
               {wait ?? showMoney(v.tdsAmount)}
               {was && was.tds !== v.tds && !editing ? (
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -340,18 +342,29 @@ function SectionBody(props: {
                 </p>
               ) : null}
             </td>
+            <td className={num}>{wait ?? showMoney(v.cheque)}</td>
+            <td className={num}>
+              {wait ?? showMoney(v.commission)}
+              {rateWas ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Commission rate {rateWas.commission}% → {formatRate(parseRate(r.commission_rate)!)}%
+                </p>
+              ) : null}
+            </td>
           </tr>
         );
       })}
-      <tr className="border-t border-border bg-muted/30 font-medium" data-testid="subtotal-row">
-        <td className={cell}>Subtotal</td>
-        <td className={num}>{showMoney(subtotal.amount)}</td>
-        <td colSpan={lead - 2} />
-        <td className={num}>{shown(subtotal.interest, waiting)}</td>
-        <td className={num}>{shown(subtotal.commission, waiting)}</td>
-        <td className={num}>{shown(subtotal.cheque, waiting)}</td>
-        <td className={num}>{shown(subtotal.tds, waiting)}</td>
-      </tr>
+      <TotalRow
+        label={TOTAL_LABEL}
+        amount={showMoney(subtotal.amount)}
+        interest={shown(subtotal.interest, waiting)}
+        tds={shown(subtotal.tds, waiting)}
+        cheque={shown(subtotal.cheque, waiting)}
+        commission={shown(subtotal.commission, waiting)}
+        blank={lead - 2}
+        testId="subtotal-row"
+        className="border-t border-border bg-muted/30"
+      />
     </tbody>
   );
 }

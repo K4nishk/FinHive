@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+// Q191: the on-screen report and the printed sheet share one layout definition (reportColumns.tsx).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ReportDetail, ReportRow } from "@/api/types";
+import { startDraft } from "./modifyDraft";
+import { ReportSheet } from "./ReportPrintPage";
+import { ReportTable } from "./ReportTable";
+import { GRAND_TOTAL_LABEL, REPORT_COLUMNS, REPORT_LABELS, TOTAL_LABEL } from "./reportColumns";
+
+afterEach(cleanup);
+
+const LABELS = ["Amount", "Depositor", "Date", "Period", "New_Due", "Interest", "TDS", "CHQ", "Commission"];
+
+function row(id: number, name: string): ReportRow {
+  return {
+    id,
+    report_id: "RPT_20261217_001",
+    reference_id: `2026_01_00${id}`,
+    borrower_name: name,
+    depositor_name: "A very long depositor name that must wrap inside its own cell",
+    depositor_group: null,
+    amount: 100000,
+    giving_date: "2026-01-01",
+    due_date: "2026-04-01",
+    extension_period: 3,
+    extension_period_unit: "months",
+    interest_rate: "12.00",
+    commission_rate: "3.00",
+    tds_flag: false,
+    interest_amount: "3000.00",
+    commission_amount: "750.00",
+    tds_amount: "0.00",
+    chq_amount: "3000.00",
+    post_extension_giving_date: "2026-04-01",
+    post_extension_due_date: "2026-07-01",
+    paidoff_date: null,
+    row_version: 1,
+  } as unknown as ReportRow;
+}
+
+const records = [row(1, "zed finance"), row(2, "asha traders")];
+const report = { report_id: "RPT_1", status: "pending", mode: "Both", records, modified_at: null } as unknown as ReportDetail;
+
+const headsOf = (root: ParentNode) => [...root.querySelectorAll("thead th")].map((th) => th.textContent);
+
+describe("one layout for screen and paper (Q191)", () => {
+  it("the shared definition holds the client's nine labels in order, New_Due and Commission spelt as asked", () => {
+    expect(REPORT_LABELS).toEqual(LABELS);
+    expect(REPORT_COLUMNS.reduce((n, c) => n + parseInt(c.width), 0)).toBe(100);
+  });
+
+  it("the screen and the print sheet show the same labels in the same order", () => {
+    const { unmount } = render(<ReportTable records={records} />);
+    const onScreen = headsOf(document.body);
+    unmount();
+    render(<ReportSheet report={report} />);
+    const onPaper = headsOf(document.body);
+    expect(onScreen).toEqual(LABELS);
+    expect(onPaper).toEqual([...LABELS, ...LABELS]); // one header group per borrower
+  });
+
+  it("screen: the heading is the name alone, bold italic underlined capitals, centred on a highlight", () => {
+    render(<ReportTable records={records} />);
+    const heading = screen.getAllByTestId("borrower-heading")[0]!;
+    const name = heading.querySelector("span")!;
+    expect(name.textContent).toBe("asha traders"); // as stored: capitals come from CSS, after escaping
+    expect(heading.textContent).not.toContain("Borrower =");
+    expect(name.className).toMatch(/font-bold/);
+    expect(name.className).toMatch(/italic/);
+    expect(name.className).toMatch(/underline/);
+    expect(name.className).toMatch(/uppercase/);
+    expect(heading.className).toMatch(/text-center/);
+    expect(heading.className).toMatch(/bg-highlight/);
+  });
+
+  it("print: the same heading style", () => {
+    render(<ReportSheet report={report} />);
+    const h2 = screen.getAllByTestId("print-borrower")[0]!;
+    expect(h2.className).toMatch(/text-center/);
+    expect(h2.className).toMatch(/bg-highlight/);
+    const name = h2.querySelector("span")!;
+    for (const c of ["font-bold", "italic", "underline", "uppercase"]) expect(name.className).toContain(c);
+  });
+
+  it("each borrower ends with Total, the report with Grand Total, set apart by a blank spacer row, on screen and on paper", () => {
+    for (const ui of [<ReportTable key="s" records={records} />, <ReportSheet key="p" report={report} />]) {
+      const { unmount } = render(ui);
+      const totals = screen.getAllByTestId("subtotal-row");
+      expect(totals).toHaveLength(2);
+      for (const t of totals) expect(t.textContent).toContain(TOTAL_LABEL);
+      expect(TOTAL_LABEL).toBe("Total");
+      expect(GRAND_TOTAL_LABEL).toBe("Grand Total");
+      const grand = screen.getByTestId("totals-row");
+      expect(within(grand).getByText("Grand Total")).toBeTruthy();
+      const spacer = screen.getByTestId("grand-total-spacer");
+      expect(spacer.nextElementSibling).toBe(grand); // the blank line comes right before it
+      expect(spacer.textContent).toBe("");
+      expect(document.body.textContent).not.toContain("Subtotal");
+      unmount();
+    }
+  });
+
+  it("names wrap inside their cell and numbers stay on one line, right-aligned (both views)", () => {
+    for (const ui of [<ReportTable key="s" records={records} />, <ReportSheet key="p" report={report} />]) {
+      const { unmount } = render(ui);
+      const tr = document.querySelector("tr[data-record]")!;
+      const cells = [...tr.querySelectorAll("td")];
+      expect(cells).toHaveLength(9);
+      const depositor = cells[1]!;
+      expect(depositor.className).toContain("break-words");
+      expect(depositor.className).not.toContain("whitespace-nowrap");
+      for (const i of [0, 5, 6, 7, 8]) {
+        expect(cells[i]!.className).toContain("whitespace-nowrap");
+        expect(cells[i]!.className).toContain("text-right");
+      }
+      unmount();
+    }
+  });
+
+  it("Modify keeps its controls and puts them beside Period", () => {
+    const draft = startDraft(records);
+    render(<ReportTable records={records} draft={draft} onRow={() => {}} previews={{}} />);
+    expect(headsOf(document.body)).toEqual([
+      "Amount",
+      "Depositor",
+      "Date",
+      "Period",
+      "Annual Interest Rate (%)",
+      "Annual Commission Rate (%)",
+      "TDS",
+      "New_Due",
+      "Interest",
+      "TDS",
+      "CHQ",
+      "Commission",
+    ]);
+    expect(screen.getAllByLabelText(/^Period for /)).toHaveLength(2);
+  });
+
+  it("the paper is A4 portrait and prints the heading's background (print-color-adjust: exact)", () => {
+    const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
+    expect(css).toMatch(/size:\s*A4 portrait/);
+    expect(css).toMatch(/-webkit-print-color-adjust:\s*exact/);
+    expect(css).toMatch(/[^-]print-color-adjust:\s*exact/);
+  });
+});
