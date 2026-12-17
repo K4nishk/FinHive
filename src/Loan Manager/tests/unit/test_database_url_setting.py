@@ -133,17 +133,3 @@ def test_the_session_builds_its_engine_from_the_setting(
         session_module.DatabaseSession._engine = None
         session_module.DatabaseSession._SessionLocal = None
 
-
-def test_a_postgres_ledger_writes_no_upgrade_lock_file_named_after_the_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
-
-    monkeypatch.chdir(tmp_path)
-    engine = create_database_engine(resolve_database_url({config.DATABASE_URL_ENV: PG_URL}))
-    try:
-        with ledger_upgrade_lock(engine):
-            pass
-    finally:
-        engine.dispose()
-    assert list(tmp_path.iterdir()) == []

@@ -60,9 +60,10 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
         yield
         return
     if engine.dialect.name != "sqlite":
-        # DEBT (lane PG): a server database takes no cross-process upgrade lock yet. Its name is
-        # not a path, and a lock file named after it would land in the working directory.
-        yield
+        # A server database (lane PG): a Postgres session advisory lock, never a file (its name is
+        # not a path). Same wait and the same error as the file lock below.
+        with _server_upgrade_lock(engine, wait_seconds):
+            yield
         return
     lock_path = Path(f"{database}.upgrade-lock")
     if not hasattr(_held, "paths"):
@@ -103,6 +104,50 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
             held.pop(key, None)
             with contextlib.suppress(OSError):
                 file_lock.unlock(handle)
+
+
+# The advisory lock's key: any fixed bigint, the same in every process that upgrades a ledger.
+SERVER_UPGRADE_LOCK_KEY = 0x46_48_55_50  # "FHUP"
+
+
+@contextlib.contextmanager
+def _server_upgrade_lock(engine: Engine, wait_seconds: float | None) -> Iterator[None]:
+    """`pg_try_advisory_lock` on a connection of its own, polled until `wait_seconds` pass, then
+    `LedgerUpgradeBusyError`. Re-entrant per thread, like the file lock. The lock ends with the
+    session, so a process that dies mid-upgrade does not hold it."""
+    from sqlalchemy import func, select
+
+    if not hasattr(_held, "paths"):
+        _held.paths = {}
+    held: dict[str, int] = _held.paths
+    key = "server:" + engine.url.render_as_string(hide_password=True)
+    if held.get(key):
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    wait = UPGRADE_LOCK_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    deadline = time.monotonic() + wait
+    said_waiting = False
+    with engine.connect() as conn:
+        conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        while not conn.execute(select(func.pg_try_advisory_lock(SERVER_UPGRADE_LOCK_KEY))).scalar():
+            if time.monotonic() >= deadline:
+                raise LedgerUpgradeBusyError from None
+            if not said_waiting:
+                said_waiting = True
+                logger.warning(
+                    "Another Loan Manager is updating the ledger: waiting up to %d s", int(wait)
+                )
+            time.sleep(_LOCK_POLL_SECONDS)
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
+            conn.execute(select(func.pg_advisory_unlock(SERVER_UPGRADE_LOCK_KEY)))
 
 
 def _config(connection) -> Config:
