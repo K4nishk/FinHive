@@ -1,5 +1,7 @@
 """InterestCalculator unit tests."""
+import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -30,20 +32,44 @@ class TestInterestCalculatorMonthly:
 
 
 class TestInterestCalculatorDaily:
+    """The client's day formula (Q187): amount x (rate / (100 x 12)) x (days / 30), which is
+    amount x rate x days / 36000. A 30-day period earns exactly one month."""
+
     def test_basic_daily(self):
-        # (10000 * 12 * 90) / (365 * 100) = 295.890... -> 295.89
+        # (10000 * 12 * 90) / 36000 = 300.00 (three months of 30 days)
         result = InterestCalculator.calculate_daily(10000, Decimal("12"), 90)
-        assert result == Decimal("295.89")
+        assert result == Decimal("300.00")
 
     def test_daily_single_day(self):
-        # (10000 * 12 * 1) / 36500 = 3.287... -> 3.29
+        # (10000 * 12 * 1) / 36000 = 3.333... -> 3.33
         result = InterestCalculator.calculate_daily(10000, Decimal("12"), 1)
-        assert result == Decimal("3.29")
+        assert result == Decimal("3.33")
 
     def test_daily_full_year(self):
-        # (10000 * 12 * 365) / 36500 = 1200.00
+        # (10000 * 12 * 365) / 36000 = 1216.666... -> 1216.67 (a 365-day year is not 360 days)
         result = InterestCalculator.calculate_daily(10000, Decimal("12"), 365)
-        assert result == Decimal("1200.00")
+        assert result == Decimal("1216.67")
+
+    def test_thirty_days_is_exactly_one_month(self):
+        # 1,00,000 at 12% for 30 days: 1,000.00 -- the same as one month
+        daily = InterestCalculator.calculate_daily(100000, Decimal("12"), 30)
+        assert daily == Decimal("1000.00")
+        assert daily == InterestCalculator.calculate_monthly(100000, Decimal("12"), 1)
+
+    def test_forty_five_days_is_a_month_and_a_half(self):
+        result = InterestCalculator.calculate_daily(100000, Decimal("12"), 45)
+        assert result == Decimal("1500.00")
+
+    def test_a_half_paisa_rounds_up_once_at_the_end(self):
+        # 25 x 12 x 3 / 36000 = 0.025 -> 0.03 (half up, not half even)
+        assert InterestCalculator.calculate_daily(25, Decimal("12"), 3) == Decimal("0.03")
+
+    def test_the_formula_reads_as_the_clients_three_factors(self):
+        amount, rate, days = 123456, Decimal("13.5"), 47
+        client = Decimal(amount) * (rate / (Decimal(100) * 12)) * (Decimal(days) / 30)
+        assert InterestCalculator.calculate_daily(amount, rate, days) == client.quantize(
+            Decimal("0.01"), rounding="ROUND_HALF_UP"
+        )
 
 
 class TestTdsAndChq:
@@ -75,7 +101,7 @@ class TestCalculateDispatch:
 
     def test_dispatch_daily(self):
         result = InterestCalculator.calculate(10000, Decimal("12"), 90, ExtensionPeriodUnit.DAYS)
-        assert result == Decimal("295.89")
+        assert result == Decimal("300.00")
 
 
 class TestBothOrchestrator:
@@ -118,7 +144,7 @@ class TestBothOrchestrator:
         ]
         results = InterestCalculator.calculate_both_orchestrator(records)
         assert results[0]["interest_amount"] == Decimal("300.00")
-        assert results[1]["interest_amount"] == Decimal("295.89")
+        assert results[1]["interest_amount"] == Decimal("300.00")
 
     def test_no_tds(self):
         records = [{
@@ -145,3 +171,55 @@ class TestBothOrchestrator:
         }]
         results = InterestCalculator.calculate_both_orchestrator(records)
         assert results[0]["interest_amount"] == Decimal("300.00")
+
+
+class TestDailySplitFollowsTheSameRule:
+    def test_commission_uses_the_day_rule_with_the_commission_rate(self):
+        records = [{
+            "amount": 100000,
+            "interest_rate": Decimal("12"),
+            "commission_rate": Decimal("6"),
+            "extension_period": 45,
+            "extension_period_unit": ExtensionPeriodUnit.DAYS,
+            "tds_flag": True,
+        }]
+        r = InterestCalculator.calculate_both_orchestrator(records)[0]
+        assert r["interest_amount"] == Decimal("1500.00")  # 100000 x 12 x 45 / 36000
+        assert r["commission_amount"] == Decimal("750.00")  # 100000 x 6 x 45 / 36000
+        assert r["tds_amount"] == Decimal("150.00")  # 10% of the new interest
+        assert r["chq_amount"] == Decimal("1350.00")  # interest less TDS
+
+    def test_monthly_results_are_unchanged(self):
+        records = [{
+            "amount": 100000,
+            "interest_rate": Decimal("12"),
+            "commission_rate": Decimal("6"),
+            "extension_period": 3,
+            "extension_period_unit": ExtensionPeriodUnit.MONTHS,
+            "tds_flag": True,
+        }]
+        r = InterestCalculator.calculate_both_orchestrator(records)[0]
+        assert r["interest_amount"] == Decimal("3000.00")
+        assert r["commission_amount"] == Decimal("1500.00")
+        assert r["tds_amount"] == Decimal("300.00")
+        assert r["chq_amount"] == Decimal("2700.00")
+
+
+CASES = json.loads((Path(__file__).parent / "day_formula_cases.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c['amount']}-{c['days']}d")
+def test_the_shared_day_cases_hold(case):
+    """The same table the web's calcRow is tested against (web/src/lib/money.test.ts)."""
+    r = InterestCalculator.calculate_both_orchestrator([{
+        "amount": case["amount"],
+        "interest_rate": Decimal(case["interest_rate"]),
+        "commission_rate": Decimal(case["commission_rate"]),
+        "extension_period": case["days"],
+        "extension_period_unit": ExtensionPeriodUnit.DAYS,
+        "tds_flag": case["tds"],
+    }])[0]
+    assert str(r["interest_amount"]) == case["interest"]
+    assert str(r["commission_amount"]) == case["commission"]
+    assert str(r["tds_amount"]) == case["tds_amount"]
+    assert str(r["chq_amount"]) == case["cheque"]

@@ -1,6 +1,6 @@
 // The report sums, exact (REQ_APPROVALS_MODIFY.md, "The sums"; the desktop's InterestCalculator).
 // Money is counted in paise as BigInt, so nothing drifts, and every figure is rounded half up to
-// paise. Interest = amount x rate x period / 1200 (months) or / 36500 (days). Commission is the same
+// paise. Interest = amount x rate x period / 1200 (months) or / 36000 (days; Q187: a day is 1/30 of a month). Commission is the same
 // sum with the commission rate, whatever TDS says (Q77). TDS is 10% of the interest when ticked. The
 // cheque is the interest less the TDS. A 0-period row ("Same day") has no new interest or commission
 // and keeps both dates.
@@ -85,7 +85,7 @@ export const toPaise = (rupees: number): bigint => BigInt(Math.round(rupees * 10
 export function sumPaise(amount: number, rate: string, period: number, unit: Unit): bigint {
   const scaled = parseRate(rate);
   if (scaled === null || period <= 0) return 0n;
-  return divRound(toPaise(amount) * scaled * BigInt(period), 10000n * (unit === "months" ? 1200n : 36500n));
+  return divRound(toPaise(amount) * scaled * BigInt(period), 10000n * (unit === "months" ? 1200n : 36000n));
 }
 
 /** 12345 paise -> "123.45". */

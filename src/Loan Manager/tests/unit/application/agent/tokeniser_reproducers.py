@@ -369,7 +369,7 @@ SYSTEM_PROMPT: str = (
     "Pending; a loan with no due date is Overdue; before the due date it is Active; "
     "otherwise Overdue.\n"
     "- Monthly interest = amount x rate x months/1200. Daily interest = amount x rate x "
-    "days/36500. Rate is a percent (12 means 12%).\n"
+    "days/36000 (a day is 1/30 of a month). Rate is a percent (12 means 12%).\n"
     "- TDS is 10% of interest when the TDS flag is set; the cheque amount is interest "
     "minus TDS.\n"
     "- The giving date is never used for interest; only the extension period counts.\n"
