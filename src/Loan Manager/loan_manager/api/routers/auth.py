@@ -50,6 +50,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from loan_manager import config
 from loan_manager.api.deps import ContainerDep
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.common import Problem
@@ -190,10 +191,15 @@ def _cross_site(request: Request) -> JSONResponse | None:
     origin = request.headers.get("origin")
     if origin is None:
         return None
-    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    # Hosted mode behind the Pages Function: the browser's origin is the public one, not this host.
+    own = config.public_origin() or f"{request.url.scheme}://{request.headers.get('host', '')}"
     if origin.strip().lower() != own.lower():
         return problem_response(403, "cross_site_refused", "Cross-site request refused")
     return None
+
+
+def _secure_cookie(request: Request) -> bool:
+    return request.url.scheme == "https" or config.public_origin() is not None
 
 
 def _set_refresh_cookie(response: Response, request: Request, token: str) -> None:
@@ -204,7 +210,9 @@ def _set_refresh_cookie(response: Response, request: Request, token: str) -> Non
         path=COOKIE_PATH,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",  # http://127.0.0.1 cannot carry a Secure cookie
+        # http://127.0.0.1 cannot carry a Secure cookie; behind the Function the API sees http
+        # while the browser is on https, so the public origin decides there.
+        secure=_secure_cookie(request),
     )
 
 
@@ -214,7 +222,7 @@ def _clear_refresh_cookie(response: Response, request: Request) -> None:
         path=COOKIE_PATH,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=_secure_cookie(request),
     )
 
 

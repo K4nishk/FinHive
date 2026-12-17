@@ -118,3 +118,34 @@ def hosted_allowed_hosts(env: Mapping[str, str] | None = None) -> frozenset[str]
         return None
     names = (part.strip().lower() for part in env.get(ALLOWED_HOSTS_ENV, "").split(","))
     return frozenset(name for name in names if name)
+
+
+# --- Public web origin behind the Pages Function (lane DEMO-CLOUD, H1 threat T2) ----------------
+#
+#   FINHIVE_PUBLIC_ORIGIN the origin the browser sees, e.g. https://finhive-demo.pages.dev. The API
+#                         behind the Function sees plain http and the Cloud Run host, so the cookie
+#                         mode's Origin check (`api/routers/auth.py`) and the cookie's Secure flag
+#                         would be wrong without it. Hosted mode only; one https origin, no path.
+PUBLIC_ORIGIN_ENV = "FINHIVE_PUBLIC_ORIGIN"
+
+
+def public_origin(env: Mapping[str, str] | None = None) -> str | None:
+    """The browser-facing origin (`https://host[:port]`, lower case), or None: not hosted mode,
+    unset, or not exactly one https origin (a path, a query, another scheme: all refused)."""
+    from urllib.parse import urlsplit
+
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    raw = env.get(PUBLIC_ORIGIN_ENV, "").strip().lower()
+    try:
+        parts = urlsplit(raw)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not host or parts.path not in ("", "/"):
+        return None
+    if parts.query or parts.fragment or parts.username or parts.password:
+        return None
+    return f"https://{host}" + (f":{port}" if port else "")

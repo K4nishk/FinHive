@@ -4,7 +4,7 @@ DEMO ONLY. It must not reach the pilot: the ledger lives on the container's disk
 when Cloud Run starts a new instance. The pilot plan (H-Q25, H-Q26) stays: real data waits for
 lane PG, H-FIX part 2 and the Part E gate.
 
-With `FINHIVE_HOSTED=1` and `FINHIVE_DEMO_EPHEMERAL=1`, `start_runtime` calls `prepare()` first.
+In hosted mode with `FINHIVE_DEMO_EPHEMERAL=1`, `start_runtime` calls `prepare()` first.
 It seeds the same synthetic ledger that `run_windows.bat web demo` uses (`demo_seed.seed`, which
 also writes the demo marker that lets T12 start the service) and the three demo accounts
 (`auth.seed.seed`) into an EMPTY data folder. Then the normal start-up goes on as always.
