@@ -245,7 +245,10 @@ def sign_in_throttle(request: Request) -> SignInThrottle:
         with _throttle_lock:
             throttle = getattr(request.app.state, "sign_in_throttle", None)
             if throttle is None:
-                throttle = request.app.state.sign_in_throttle = SignInThrottle()
+                # Hosted mode counts a lock-out per account AND client address (democloud S2).
+                throttle = request.app.state.sign_in_throttle = SignInThrottle(
+                    per_client_accounts=config.hosted_mode()
+                )
     return throttle
 
 
@@ -286,10 +289,12 @@ def sign_in(
     cookie = wants_cookie(session_mode)
     if cookie and (refusal := _cross_site(request)) is not None:
         return refusal
+    throttle = sign_in_throttle(request)
+    if (delay := throttle.delay_for(body.email)) > 0:
+        time.sleep(delay)  # hosted: a spread guess at one account is held back, never refused
     if not _VERIFY_SLOTS.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
-        throttle = sign_in_throttle(request)
         client = _client_of(request)
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:

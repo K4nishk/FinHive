@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from loan_manager.infrastructure.auth.throttle import (
+    ACCOUNT_CEILING,
+    CEILING_DELAY_SECONDS,
     MAX_FAILURES,
     WINDOW_SECONDS,
     SignInThrottle,
@@ -178,3 +180,69 @@ def test_no_email_is_kept_in_memory(throttle):
     _fail(throttle, email="secret.person@finhive.local")
     assert not any("secret.person" in key for key in throttle._failures)
     assert account_key("Secret.Person@finhive.local ") in throttle._failures
+
+
+# ---- hosted mode: per account AND client address (lane HFIX-FU, democloud S2) -----------------
+
+
+@pytest.fixture
+def hosted(clock):
+    return SignInThrottle(now=clock, per_client_accounts=True)
+
+
+def test_hosted_one_clients_failures_do_not_lock_another_client_out_of_the_account(hosted):
+    _fail(hosted, client="198.51.100.1", times=MAX_FAILURES)
+    assert _wait(hosted, "198.51.100.1") is not None  # client A is locked
+    assert _wait(hosted, "198.51.100.2") is None  # client B signs in to the same account
+
+
+def test_hosted_a_spread_attack_never_locks_the_account_but_slows_it(hosted):
+    for number in range(ACCOUNT_CEILING):
+        _fail(hosted, client=f"198.51.100.{number}")
+    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS
+    assert _wait(hosted, "203.0.113.9") is None  # the owner is still let in
+    assert hosted.delay_for("someone-else@finhive.local") == 0
+
+
+def test_hosted_below_the_ceiling_there_is_no_delay(hosted):
+    for number in range(ACCOUNT_CEILING - 1):
+        _fail(hosted, client=f"198.51.100.{number}")
+    assert hosted.delay_for(EMAIL) == 0
+
+
+def test_hosted_the_ceiling_clears_as_the_window_passes(hosted, clock):
+    for number in range(ACCOUNT_CEILING):
+        _fail(hosted, client=f"198.51.100.{number}")
+    clock.now += WINDOW_SECONDS + 1
+    assert hosted.delay_for(EMAIL) == 0
+
+
+def test_hosted_a_right_password_gives_its_own_attempt_back_but_not_the_attackers(hosted):
+    for number in range(ACCOUNT_CEILING - 1):
+        _fail(hosted, client=f"198.51.100.{number}")
+    _wait_, stamp = hosted.begin("203.0.113.9", EMAIL)
+    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS
+    hosted.succeed("203.0.113.9", EMAIL, stamp)
+    assert hosted.delay_for(EMAIL) == 0  # the attempt came back
+    _fail(hosted, client="198.51.100.200")
+    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS  # the attackers' count stayed
+
+
+def test_hosted_abandon_gives_back_all_three_counts(hosted):
+    _wait_, stamp = hosted.begin("198.51.100.1", EMAIL)
+    hosted.abandon("198.51.100.1", EMAIL, stamp)
+    assert hosted._failures == {}
+
+
+def test_a_ceiling_key_is_never_what_keeps_the_store_from_taking_a_new_key(clock):
+    small = SignInThrottle(now=clock, per_client_accounts=True, max_keys=3, max_failures=2)
+    _fail(small, client="198.51.100.1", times=2)  # c:, a: and t: keys, each with 2 failures
+    assert len(small._failures) == 3
+    wait, stamp = small.begin("203.0.113.9", "fresh@finhive.local")  # the t: key may go
+    assert wait is None and stamp is not None
+
+
+def test_outside_hosted_mode_there_is_no_delay_and_the_account_key_is_the_old_one(throttle):
+    _fail(throttle, times=MAX_FAILURES)
+    assert throttle.delay_for(EMAIL) == 0
+    assert set(throttle._failures) == {account_key(EMAIL), "c:10.0.0.1"}
