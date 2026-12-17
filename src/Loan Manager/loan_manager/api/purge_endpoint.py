@@ -96,6 +96,13 @@ def build_purge_router(audience: str | None, caller_email: str | None) -> APIRou
         if claims.get("email") != caller_email or claims.get("email_verified") is not True:
             logger.warning("purge call refused: token is for another caller")
             return problem_response(403, "forbidden", "Not allowed")
-        return JSONResponse({"purged": lifecycle.purge_expired(container)})
+        try:
+            purged = lifecycle.purge_expired_or_raise(container)
+        except Exception as exc:  # noqa: BLE001 - answered with a fixed body; type only in the log
+            # 5xx, so Cloud Scheduler retries and records a failure (a retention control that
+            # fails must not look like success). No detail in the body.
+            logger.error("purge call failed (%s)", type(exc).__name__)
+            return problem_response(500, "purge_failed", "The purge did not run")
+        return JSONResponse({"purged": purged})
 
     return router

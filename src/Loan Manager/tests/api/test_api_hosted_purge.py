@@ -49,7 +49,7 @@ def purges(monkeypatch):
         calls.append(container)
         return 3
 
-    monkeypatch.setattr(lifecycle, "purge_expired", fake)
+    monkeypatch.setattr(lifecycle, "purge_expired_or_raise", fake)
     return calls
 
 
@@ -127,6 +127,34 @@ def test_with_no_audience_or_caller_configured_every_call_is_403(hosted, purges)
         got = _client(lambda t, a: _claims()).post(PATH, headers=_bearer())
         assert got.status_code == 403
     assert purges == []
+
+
+def test_a_purge_that_fails_answers_5xx_with_a_fixed_body(hosted, monkeypatch):
+    hosted()
+
+    def boom(uow, clock):
+        raise RuntimeError("ledger said: borrower Asha 5000")
+
+    monkeypatch.setattr(
+        "loan_manager.application.use_cases.reports.purge_expired_reports.purge_expired_reports",
+        boom,
+    )
+    app = create_app(SimpleNamespace(get_uow=None, clock=None))
+    app.state.oidc_verifier = lambda t, a: _claims()
+    got = TestClient(app).post(PATH, headers=_bearer())
+    assert got.status_code in (500, 503)
+    assert "Asha" not in got.text and "RuntimeError" not in got.text and "ledger" not in got.text
+
+
+def test_the_in_process_purge_still_swallows_a_failure(monkeypatch):
+    def boom(uow, clock):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(
+        "loan_manager.application.use_cases.reports.purge_expired_reports.purge_expired_reports",
+        boom,
+    )
+    assert lifecycle.purge_expired(SimpleNamespace(get_uow=None, clock=None)) == 0
 
 
 def test_the_route_is_absent_outside_hosted_mode(hosted, purges):

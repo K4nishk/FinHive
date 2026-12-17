@@ -199,15 +199,22 @@ def purge_expired(container: Any) -> int:
     """Delete every expired report once (`PurgeExpiredReports`, with the container's clock).
     Returns how many went. Never raises: a purge that fails (the ledger busy past its timeout,
     say) logs the error TYPE only and is tried again at the next tick."""
+    try:
+        return purge_expired_or_raise(container)
+    except Exception as exc:  # noqa: BLE001 - the API keeps serving; the next tick tries again
+        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
+        return 0
+
+
+def purge_expired_or_raise(container: Any) -> int:
+    """The purge itself: how many reports went, and any failure raised. The scheduler endpoint
+    uses this one, so a purge that keeps failing shows as a failed call (lane HFIX-FU, hfix1 S4);
+    `purge_expired` above wraps it for the callers that must keep going."""
     from loan_manager.application.use_cases.reports.purge_expired_reports import (
         purge_expired_reports,
     )
 
-    try:
-        return len(purge_expired_reports(container.get_uow, container.clock))
-    except Exception as exc:  # noqa: BLE001 - the API keeps serving; the next tick tries again
-        logger.warning("report expiry purge failed (%s)", type(exc).__name__)
-        return 0
+    return len(purge_expired_reports(container.get_uow, container.clock))
 
 
 async def purge_on_timer(purge: Callable[[], Any], wait: Callable[[], Awaitable[Any]]) -> None:
