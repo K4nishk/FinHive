@@ -34,6 +34,7 @@ def cloud(monkeypatch):
         config.PROXY_KEY_ENV,
         demo_ephemeral.DEMO_EPHEMERAL_ENV,
         demo_ephemeral.DEMO_PASSWORD_ENV,
+        *demo_ephemeral.DEMO_ROLE_PASSWORD_ENVS.values(),
         "FINHIVE_KEY_VERSION",
         "FINHIVE_MASTER_KEY_V1",
     ):
@@ -88,6 +89,90 @@ def test_each_demo_account_signs_in_with_the_one_password_and_no_other(cloud, em
     with _client() as client:
         assert _sign_in(client, email).status_code == 200
         assert _sign_in(client, email, "not-the-demo-password").status_code == 401
+
+
+ROLE_PASSWORDS = {
+    "owner@finhive.local": "Owner-Demo-Pass-2026",  # noqa: S105 - fake passwords in a test
+    "bookkeeper@finhive.local": "Bookkeeper-Demo-Pass-2026",  # noqa: S105
+    "viewer@finhive.local": "Viewer-Demo-Pass-2026",  # noqa: S105
+}
+
+
+def _one_per_role() -> dict[str, str | None]:
+    return {
+        demo_ephemeral.DEMO_ROLE_PASSWORD_ENVS[email]: password
+        for email, password in ROLE_PASSWORDS.items()
+    }
+
+
+def test_three_role_variables_give_three_passwords(cloud):
+    cloud(**_one_per_role(), **{demo_ephemeral.DEMO_PASSWORD_ENV: None})
+    with _client() as client:
+        for email, password in ROLE_PASSWORDS.items():
+            assert _sign_in(client, email, password).status_code == 200
+        # the viewer's password does not open the owner account, nor the other way round
+        assert (
+            _sign_in(
+                client, "owner@finhive.local", ROLE_PASSWORDS["viewer@finhive.local"]
+            ).status_code
+            == 401
+        )
+        assert (
+            _sign_in(
+                client, "viewer@finhive.local", ROLE_PASSWORDS["owner@finhive.local"]
+            ).status_code
+            == 401
+        )
+
+
+def test_the_role_variables_win_over_the_shared_one_when_all_are_set(cloud):
+    cloud(**_one_per_role())  # FINHIVE_DEMO_PASSWORD is set too, by the fixture
+    with _client() as client:
+        assert _sign_in(client, "owner@finhive.local", PASSWORD).status_code == 401
+        owner = _sign_in(client, "owner@finhive.local", ROLE_PASSWORDS["owner@finhive.local"])
+        assert owner.status_code == 200
+
+
+def test_with_no_role_variable_the_shared_password_opens_all_three(cloud):
+    cloud()  # today's live deploy: FINHIVE_DEMO_PASSWORD only
+    with _client() as client:
+        for email in ACCOUNTS:
+            assert _sign_in(client, email).status_code == 200
+
+
+@pytest.mark.parametrize("missing", list(ROLE_PASSWORDS))
+def test_a_partial_set_refuses_and_seeds_nothing(cloud, missing):
+    settings = _one_per_role()
+    settings[demo_ephemeral.DEMO_ROLE_PASSWORD_ENVS[missing]] = None
+    cloud(**settings)  # the shared password is set too: still a refusal
+    with pytest.raises(StartupError) as refused, _client():
+        pass
+    assert str(refused.value) == demo_ephemeral.PARTIAL_PASSWORDS_STEP
+    for name in demo_ephemeral.DEMO_ROLE_PASSWORD_ENVS.values():
+        assert name in str(refused.value)
+    assert not config.DB_PATH.exists()
+
+
+def test_one_short_role_password_refuses_and_names_the_settings_not_the_value(cloud):
+    settings = _one_per_role()
+    settings["FINHIVE_DEMO_PASSWORD_VIEWER"] = "short-one"  # noqa: S105 - a fake password
+    cloud(**settings)
+    with pytest.raises(StartupError) as refused, _client():
+        pass
+    assert str(refused.value) == demo_ephemeral.SHORT_ROLE_PASSWORD_STEP
+    assert "short-one" not in str(refused.value)
+    assert not config.DB_PATH.exists()
+
+
+def test_no_role_password_is_logged_or_in_a_refusal(cloud, caplog):
+    cloud(**_one_per_role())
+    with caplog.at_level(logging.DEBUG), _client() as client:
+        _sign_in(client, "owner@finhive.local", "wrong-wrong-wrong")
+    cloud(**{**_one_per_role(), "FINHIVE_DEMO_PASSWORD_VIEWER": None})
+    with caplog.at_level(logging.DEBUG), pytest.raises(StartupError) as refused, _client():
+        pass
+    everything = caplog.text + str(refused.value)
+    assert not any(password in everything for password in ROLE_PASSWORDS.values())
 
 
 def test_the_accounts_have_their_roles(cloud):
