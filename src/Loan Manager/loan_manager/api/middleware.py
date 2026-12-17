@@ -88,6 +88,11 @@ ROUTE_BODY_CAPS: dict[str, int] = {
 }
 MAX_BODY_REQUESTS = 120
 BODY_WINDOW_SECONDS = 60.0
+# Hosted mode (hfix1 S3): paths whose rate limit the ROUTE applies, only to the calls it does not
+# verify. The scheduler's purge call carries a Google token the middleware cannot check; the
+# route counts the calls whose token fails, in the same bucket (`scope[COUNT_UNVERIFIED]`).
+COUNTED_BY_ROUTE = frozenset({"/api/internal/purge"})
+COUNT_UNVERIFIED = "finhive_count_unverified"
 
 
 class _BodyTooLarge(Exception):
@@ -163,6 +168,7 @@ class ApiPlatformMiddleware:
         from loan_manager import config
 
         self.app = app
+        self._hosted = config.hosted_mode()
         self._recent: dict[str, deque[float]] = {}
         key = config.proxy_key()
         self._proxy_key = key.encode("utf-8") if key else None
@@ -201,6 +207,9 @@ class ApiPlatformMiddleware:
         window.append(now)
         return False
 
+    def _counted_by_route(self, scope: Scope) -> bool:
+        return self._hosted and str(scope.get("path", "")) in COUNTED_BY_ROUTE
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
@@ -226,6 +235,9 @@ class ApiPlatformMiddleware:
             declared = dict(scope.get("headers", ())).get(b"content-length", b"")
             if declared.isdigit() and int(declared) > limit:
                 refusal = problem_response(413, "payload_too_large", "Request too large")
+            elif self._counted_by_route(scope):
+                scope = {**scope, COUNT_UNVERIFIED: lambda s=scope: self._rate_limited(s)}
+                receive = _capped(receive, limit)
             elif self._rate_limited(scope):
                 refusal = problem_response(
                     429, "rate_limited", "Too many requests", headers={"Retry-After": "60"}

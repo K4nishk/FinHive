@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from loan_manager.api import lifecycle
 from loan_manager.api.deps import ContainerDep
 from loan_manager.api.errors import problem_response
+from loan_manager.api.middleware import COUNT_UNVERIFIED
 
 logger = logging.getLogger(__name__)
 
@@ -79,23 +80,35 @@ def build_purge_router(audience: str | None, caller_email: str | None) -> APIRou
 
     @router.post("/purge")
     def purge(request: Request, container: ContainerDep) -> Response:
+        # The middleware leaves this route's rate limit to us (hfix1 S3): a call whose token we
+        # do not accept is counted in the shared bucket, so anonymous floods still meet 429 and
+        # the scheduler's verified call never does.
+        count_unverified: Callable[[], bool] = request.scope.get(COUNT_UNVERIFIED, lambda: False)
+
+        def refused(response: Response) -> Response:
+            if count_unverified():
+                return problem_response(
+                    429, "rate_limited", "Too many requests", headers={"Retry-After": "60"}
+                )
+            return response
+
         if not audience or not caller_email:
-            return problem_response(403, "forbidden", "Not allowed")
+            return refused(problem_response(403, "forbidden", "Not allowed"))
         token = _bearer(request.headers.get("authorization"))
         unauthorised = problem_response(
             401, "unauthorized", "Sign-in required", headers={"WWW-Authenticate": "Bearer"}
         )
         if token is None:
-            return unauthorised
+            return refused(unauthorised)
         verify: Verifier = request.app.state.oidc_verifier
         try:
             claims = verify(token, audience)
         except Exception as exc:  # noqa: BLE001 - any failure is "no usable token"; type only
             logger.warning("purge call refused: token not accepted (%s)", type(exc).__name__)
-            return unauthorised
+            return refused(unauthorised)
         if claims.get("email") != caller_email or claims.get("email_verified") is not True:
             logger.warning("purge call refused: token is for another caller")
-            return problem_response(403, "forbidden", "Not allowed")
+            return refused(problem_response(403, "forbidden", "Not allowed"))
         try:
             purged = lifecycle.purge_expired_or_raise(container)
         except Exception as exc:  # noqa: BLE001 - answered with a fixed body; type only in the log
