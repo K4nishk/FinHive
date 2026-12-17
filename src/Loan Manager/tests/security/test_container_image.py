@@ -117,7 +117,9 @@ def test_dockerignore_keeps_secrets_ledgers_history_and_dependencies_out():
     patterns = set(_ignore_patterns())
 
     def has(*names: str) -> bool:
-        return any(name in patterns or f"**/{name}" in patterns for name in names)
+        return any(
+            name in patterns or f"/{name}" in patterns or f"**/{name}" in patterns for name in names
+        )
 
     assert has(".env") and has(".env.*"), "no .env*"
     assert has("data") and "src/Loan Manager/data" in patterns, "no data/"
@@ -172,6 +174,74 @@ def test_cloud_build_uploads_only_what_dockerignore_allows():
     """`gcloud builds submit` uploads by .gcloudignore; without one it uses .gitignore."""
     text = (ROOT / ".gcloudignore").read_text(encoding="utf-8")
     assert "#!include:.dockerignore" in text.splitlines()
+
+
+def _gcloud_ignored(tmp_path: Path, paths: list[str]) -> list[str]:
+    """The paths `gcloud builds submit` would leave out of the upload.
+
+    gcloud reads .gcloudignore with gitignore rules, where a bare name (`api`) matches at ANY depth,
+    unlike .dockerignore, where it matches only at the root. `git check-ignore` applies the same
+    gitignore rules; it runs in an empty repository so FinHive's own .gitignore plays no part.
+    """
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed: the gitignore-rules check needs it")
+    patterns: list[str] = []
+    for line in (ROOT / ".gcloudignore").read_text(encoding="utf-8").splitlines():
+        if line.startswith("#!include:"):
+            included = ROOT / line.split(":", 1)[1].strip()
+            patterns += included.read_text(encoding="utf-8").splitlines()
+        else:
+            patterns.append(line)
+    excludes = tmp_path / "excludes"
+    excludes.write_text("\n".join(patterns) + "\n", encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603 - git, fixed args
+    command = [git, "-C", str(repo), "-c", f"core.excludesFile={excludes}"]
+    result = subprocess.run(  # noqa: S603 - git, fixed args, paths on stdin
+        [*command, "check-ignore", "--no-index", "--stdin"],
+        input="\n".join(paths) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return [line for line in result.stdout.splitlines() if line]
+
+
+def test_cloud_build_uploads_every_file_the_dockerfile_copies(tmp_path):
+    """Deploy 2026-12-17: `api` in the ignore list dropped loan_manager/api from the Cloud Build
+    upload (ModuleNotFoundError at start), while a local `docker build` kept it."""
+    copied = [
+        "pyproject.toml",
+        "src/Loan Manager/requirements.txt",
+        *(
+            str(path.relative_to(ROOT))
+            for base in (ROOT / "finhive", ROOT / "src" / "Loan Manager" / "loan_manager")
+            for path in base.rglob("*")
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and not path.name.startswith(".git")  # git metadata, not needed at run time
+        ),
+    ]
+    assert _gcloud_ignored(tmp_path, copied) == []
+
+
+def test_cloud_build_upload_still_leaves_out_secrets_and_ledgers(tmp_path):
+    secret_paths = [
+        ".env",
+        "src/Loan Manager/.env",
+        "data/loans.db",
+        "src/Loan Manager/data/loans.db",
+        "src/Loan Manager/data/encryption/master_key.key",
+        "output/notes.md",
+        "web/package.json",
+        "tests/unit/test_x.py",
+    ]
+    assert sorted(_gcloud_ignored(tmp_path, secret_paths)) == sorted(secret_paths)
 
 
 @pytest.mark.parametrize("name", ["Dockerfile", ".dockerignore", ".gcloudignore"])
