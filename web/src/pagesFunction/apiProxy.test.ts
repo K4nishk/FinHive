@@ -33,6 +33,13 @@ describe("what is forwarded", () => {
     expect(out.url).toBe("https://finhive-api-abc-el.a.run.app/api/loans?status=Active&limit=5");
   });
 
+  it("does not forward the browser's Host: the upstream request takes the host of API_ORIGIN", async () => {
+    await call("/api/me", { headers: { Host: "finhive.pages.dev" } });
+    const out = seen[0]!;
+    expect(out.headers.get("host")).toBeNull();
+    expect(new URL(out.url).host).toBe("finhive-api-abc-el.a.run.app");
+  });
+
   it("drops a forged X-FinHive header and sets the client address and the key itself", async () => {
     await call("/api/me", {
       headers: {

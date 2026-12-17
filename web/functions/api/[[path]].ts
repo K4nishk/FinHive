@@ -13,6 +13,7 @@
 //    cookie-mode switch, which the API needs);
 //  - sets `X-FinHive-Client-IP` from `CF-Connecting-IP` and `X-FinHive-Proxy-Key` from the secret, the
 //    two headers the API's `ApiPlatformMiddleware` reads (it believes the first only with the second);
+//  - drops the browser's `Host`, so the upstream request carries the host of `API_ORIGIN`;
 //  - passes method, path, query, the other headers (`If-Match` among them) and the body on.
 // And with the response: status, `ETag` and every `Set-Cookie` (each one, not folded) unchanged.
 
@@ -70,6 +71,8 @@ export async function onRequest({ request, env }: ProxyContext): Promise<Respons
       headers.delete(name);
     }
   }
+  // The upstream request names its own host (the one in `API_ORIGIN`): never the browser's.
+  headers.delete("host");
   const client = request.headers.get("CF-Connecting-IP")?.trim();
   if (client) headers.set(CLIENT_IP_HEADER, client);
   headers.set(PROXY_KEY_HEADER, key);
