@@ -15,8 +15,6 @@ import pytest
 
 from tests.sqlite_support import committed_connection
 
-pytestmark = pytest.mark.sqlite_only("it checks raw sqlite3 connections in the tests")
-
 TESTS = Path(__file__).resolve().parents[1]
 OLD_FORM = re.compile(r"\bwith\s+sqlite3\.connect\(")
 

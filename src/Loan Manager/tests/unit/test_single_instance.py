@@ -26,8 +26,6 @@ from loan_manager.infrastructure.single_instance import (
     claim,
 )
 
-pytestmark = pytest.mark.sqlite_only("the single-instance slot is a lock file in the data folder")
-
 
 def _slots(folder):
     return sorted(p.name for p in (folder / ".open").glob("slot-*.lock"))

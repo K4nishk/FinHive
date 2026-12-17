@@ -157,6 +157,7 @@ def _service_once(tmp_path: Path) -> subprocess.CompletedProcess:
     return _run(tmp_path, "-m", "loan_manager.web_service")
 
 
+@pytest.mark.sqlite_only("it fingerprints the ledger file to prove nothing was written")
 def test_service_first_then_the_desktop_says_already_open_and_quits_untouched(tmp_path):
     service = _Service(tmp_path)
     try:
