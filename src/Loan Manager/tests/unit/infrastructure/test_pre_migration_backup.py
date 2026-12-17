@@ -21,6 +21,8 @@ from sqlalchemy.orm import sessionmaker
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import R0004, SimpleLedger
 
+pytestmark = pytest.mark.sqlite_only("the pre-upgrade backup copies the ledger file")
+
 ledger = wave3.ledger  # the seeded pre-wave-3 ledger fixture, under its own name here
 
 

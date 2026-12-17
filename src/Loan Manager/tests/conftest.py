@@ -17,6 +17,8 @@ from loan_manager.infrastructure.security.key_provider import set_active_key_rin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from tests import postgres_support as _pg
+
 # KCH-227 (ARB D-15): every test that writes a LoanModel/LoanHistoryModel/
 # ReportRecordModel row now goes through an encrypted-column TypeDecorator,
 # which raises KeyConfigurationError unless a key ring is active. In the
@@ -274,11 +276,41 @@ def _redirect_data_paths(tmp_path, monkeypatch):
     yield
 
 
+# Lane PG: with FINHIVE_TEST_POSTGRES_URL set, the shared engine fixture runs on one throwaway
+# Postgres database per session (tests/postgres_support.py), and `sqlite_only` tests are skipped
+# with their reason. Unset: SQLite in memory, exactly as before.
+def pytest_collection_modifyitems(config, items):
+    postgres_on = _pg.server_url_for_tests() is not None
+    for item in items:
+        reason = _pg.sqlite_only_reason(list(item.iter_markers()), postgres_on)
+        if reason is not None:
+            item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(scope="session")
+def postgres_test_url():
+    """The throwaway database's URL in a Postgres run, else None."""
+    server = _pg.server_url_for_tests()
+    if server is None:
+        yield None
+        return
+    with _pg.throwaway_database(server) as url:
+        yield url
+
+
+def _shared_engine(postgres_url):
+    if postgres_url is None:
+        return configure_sqlite_transactions(
+            create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        )
+    from loan_manager.infrastructure.database.database_url import create_database_engine
+
+    return create_database_engine(postgres_url)
+
+
 @pytest.fixture(scope="function")
-def in_memory_engine():
-    engine = configure_sqlite_transactions(
-        create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    )
+def in_memory_engine(postgres_test_url):
+    engine = _shared_engine(postgres_test_url)
     Base.metadata.create_all(engine)
     yield engine
     Base.metadata.drop_all(engine)
