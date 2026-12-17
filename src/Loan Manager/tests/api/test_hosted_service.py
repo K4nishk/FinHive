@@ -114,3 +114,38 @@ def test_the_slot_and_the_container_are_released_when_it_stops(env):
     _cloud_env(env)
     assert hosted_service.main([], run=lambda app, port: None) == 0
     assert single_instance.process_slot() is None
+
+
+def test_a_slot_file_left_by_a_killed_process_does_not_block_a_new_cloud_run_instance(env):
+    """Lane HFIX-FU, item 10 (queue task 5). A new Cloud Run instance is a fresh container, so
+    its data folder is empty. Even with a slot file and a gate file from a process that was
+    killed (a restarted container on the same disk, say), the OS dropped the killed process's
+    lock: the file is only a file, the start finds it unlocked, deletes it and goes on. The
+    deploy flag `--max-instances 1` is the guard against two instances: each has its own disk,
+    so no slot file could ever stop the second one."""
+    from loan_manager.infrastructure import single_instance
+
+    _cloud_env(env)
+    folder = config.DATA_DIR / single_instance.SLOT_FOLDER
+    folder.mkdir(parents=True)
+    stale = folder / "slot-4242-deadbeef.lock"
+    stale.write_bytes(b"")
+    (folder / single_instance.GATE_NAME).write_bytes(b"")
+    started: list[bool] = []
+    assert hosted_service.main([], run=lambda app, port: started.append(True)) == 0
+    assert started == [True]
+    assert not stale.exists()  # cleared by the start
+    assert single_instance.process_slot() is None
+
+
+def test_a_slot_that_a_live_process_holds_still_refuses_a_second_start(env, capsys):
+    """The other half: the slot does its job when a process really holds it."""
+    from loan_manager.infrastructure import single_instance
+
+    _cloud_env(env)
+    holder = single_instance.claim(config.DATA_DIR)
+    try:
+        assert hosted_service.main([], run=lambda app, port: None) == 1
+        assert "single-instance slot" in capsys.readouterr().err
+    finally:
+        holder.release()
