@@ -1,4 +1,4 @@
-"""Lane DEMO-CLOUD, review items B1 and S1 (H-FIX part 1 Opus review): what the hosted service refuses.
+"""Lane DEMO-CLOUD, review items B1 and S1 (H-FIX part 1 Opus review): hosted start-up refusals.
 
 The headless app (`create_app`, so the module-level `app` that `uvicorn loan_manager.api.app:app`
 serves) must not start in hosted mode with no allowed hosts (B1, T1) or with no proxy key (S1, T3:
