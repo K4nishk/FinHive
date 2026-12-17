@@ -148,7 +148,7 @@ def test_daily_calculation_uses_days_whatever_unit_is_sent(stack):
     ).json()
     one = next(x for x in body["lines"] if x["reference_id"] == REF1)
     assert one["extension_period_unit"] == "days"
-    assert Decimal(one["interest_amount"]) == Decimal("9863.01")  # 1,000,000 x 12% x 30 / 36500
+    assert Decimal(one["interest_amount"]) == Decimal("10000.00")  # 30 days / 36000 (Q187)
     assert one["post_extension_due_date"] == "2026-08-31"
 
 
@@ -429,7 +429,7 @@ def test_a_record_edit_in_days_recomputes_the_due_date(stack):
     rid, (one, _two) = _report_with_records(stack)
     body = patch(stack, rid, one, {"extension_period_unit": "days", "extension_period": 10}).json()
     assert body["post_extension_due_date"] == "2026-08-11"
-    assert Decimal(body["interest_amount"]) == Decimal("3287.67")  # 1,000,000 x 12% x 10 / 36500
+    assert Decimal(body["interest_amount"]) == Decimal("3333.33")  # x 10 days / 36000 (Q187)
 
 
 def test_a_record_edit_changes_the_reports_update_date(stack):

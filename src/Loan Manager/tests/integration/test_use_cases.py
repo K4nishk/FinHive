@@ -413,6 +413,28 @@ class TestMarkPaidOff:
         assert report.records[0].paidoff_date == date(2026, 5, 1)
         assert report.records[0].tds_amount > Decimal("0")
 
+    def test_a_paidoff_report_uses_the_day_rule_where_30_days_is_one_month(
+        self, uow_factory, event_bus
+    ):
+        """Q187: due 1 Apr, paid off 1 May = 30 days, so 10,000 at 12% earns exactly one month."""
+        created = CreateLoan(uow_factory, ReferenceIdService(), event_bus).execute(LoanCreateDTO(
+            borrower_name="B1", borrower_group="G1", depositor_name="D1",
+            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
+        ))
+
+        paidoff_uc = MarkPaidOff(uow_factory, event_bus)
+        report = paidoff_uc.execute(created.reference_id, PaidOffRequestDTO(
+            paidoff_date=date(2026, 5, 1),
+            interest_rate=Decimal("12"),
+            commission_rate=Decimal("6"),
+            tds_flag=True,
+        ))
+
+        rec = report.records[0]
+        assert rec.extension_period == 30
+        assert (rec.interest_amount, rec.commission_amount) == (Decimal("100.00"), Decimal("50.00"))
+        assert (rec.tds_amount, rec.chq_amount) == (Decimal("10.00"), Decimal("90.00"))
+
     def test_mark_paidoff_no_due_date_raises(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
         create_uc = CreateLoan(uow_factory, ref_service, event_bus)
@@ -477,7 +499,7 @@ class TestCalculateInterest:
         ))
 
         assert len(result.lines) == 1
-        assert result.lines[0].interest_amount == Decimal("295.89")
+        assert result.lines[0].interest_amount == Decimal("300.00")  # 10000 x 12 x 90 / 36000 (Q187)
         assert result.lines[0].tds_amount > Decimal("0")
 
 

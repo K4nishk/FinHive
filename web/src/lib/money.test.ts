@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { calcRow, formatPaise, parseRate, totalsOf } from "./money";
 
@@ -16,17 +17,56 @@ describe("the report sums (REQ_APPROVALS_MODIFY.md, The sums)", () => {
     expect(r).toMatchObject({ interest: "500.00", commission: "0.00", tds: "0.00", cheque: "500.00" });
   });
 
-  it("days: amount x rate x days / 36500, rounded half up to paise", () => {
-    // 100000 x 2 x 10 / 36500 = 54.7945...
+  it("days: amount x rate x days / 36000 (Q187), rounded half up to paise", () => {
+    // 100000 x 2 x 10 / 36000 = 55.5555...
     const r = calcRow({ ...base, period: 10, unit: "days" });
-    expect(r.interest).toBe("54.79");
+    expect(r.interest).toBe("55.56");
+  });
+
+  it("30 days earn exactly one month and 45 days a month and a half (Q187)", () => {
+    const twelve = { ...base, interestRate: "12" } as const;
+    expect(calcRow({ ...twelve, period: 30, unit: "days" }).interest).toBe("1000.00");
+    expect(calcRow({ ...twelve, period: 30, unit: "days" }).interest).toBe(
+      calcRow({ ...twelve, period: 1, unit: "months" }).interest,
+    );
+    expect(calcRow({ ...twelve, period: 45, unit: "days" }).interest).toBe("1500.00");
+  });
+
+  it("gives the server's answer for every shared day case (the same table the desktop tests read)", () => {
+    const file = new URL("../../../src/Loan Manager/tests/unit/domain/day_formula_cases.json", import.meta.url);
+    const { cases } = JSON.parse(readFileSync(file, "utf8")) as {
+      cases: {
+        amount: number;
+        interest_rate: string;
+        commission_rate: string;
+        days: number;
+        tds: boolean;
+        interest: string;
+        commission: string;
+        tds_amount: string;
+        cheque: string;
+      }[];
+    };
+    expect(cases.length).toBeGreaterThan(3);
+    for (const c of cases) {
+      const r = calcRow({
+        ...base,
+        amount: c.amount,
+        interestRate: c.interest_rate,
+        commissionRate: c.commission_rate,
+        tds: c.tds,
+        period: c.days,
+        unit: "days",
+      });
+      expect(r).toMatchObject({ interest: c.interest, commission: c.commission, tds: c.tds_amount, cheque: c.cheque });
+    }
   });
 
   it("TDS is 10% of the interest and the cheque is the interest less the TDS", () => {
     const months = calcRow({ ...base, period: 3, unit: "months", tds: true, commissionRate: "1" });
     expect(months).toMatchObject({ interest: "500.00", tds: "50.00", cheque: "450.00", commission: "250.00" });
     const days = calcRow({ ...base, period: 10, unit: "days", tds: true, commissionRate: "1" });
-    expect(days).toMatchObject({ interest: "54.79", tds: "5.48", cheque: "49.31", commission: "27.40" }); // 5.479 -> 5.48, 27.397 -> 27.40
+    expect(days).toMatchObject({ interest: "55.56", tds: "5.56", cheque: "50.00", commission: "27.78" }); // 5.556 -> 5.56, 27.777 -> 27.78
   });
 
   it("commission does not depend on TDS (Q77): the same with TDS off or on, and TDS only adds its own amount", () => {
@@ -35,7 +75,7 @@ describe("the report sums (REQ_APPROVALS_MODIFY.md, The sums)", () => {
     const on = calcRow({ ...base, period: 3, unit: "months", tds: true, commissionRate: "5" });
     expect(on).toMatchObject({ commission: "1250.00", tds: "50.00", cheque: "450.00" });
     const days = calcRow({ ...base, period: 10, unit: "days", tds: false, commissionRate: "1" });
-    expect(days.commission).toBe("27.40"); // 100000 x 1 x 10 / 36500
+    expect(days.commission).toBe("27.78"); // 100000 x 1 x 10 / 36000
   });
 
   it("rounds a half paise up", () => {
