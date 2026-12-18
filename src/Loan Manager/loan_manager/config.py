@@ -194,6 +194,39 @@ def request_timeout_seconds(env: Mapping[str, str] | None = None) -> float | Non
     return seconds
 
 
+# The 504 above ends only the ANSWER. A sync route runs on a worker thread that cancellation
+# cannot stop, so the work behind it goes on, commits and spends until it ends by itself
+# (C2 review S2). These bound the work itself, each below the request limit R, so a turn or a
+# query ends on its own before the 504 (hosted mode only; None elsewhere):
+#   - one model call may take at most R/3 (the LLM client's `timeout_s`),
+#   - one agent turn stops starting new steps after R/2 (so R/2 + R/3 < R at the worst),
+#   - one database statement may run at most 0.9 R (`statement_timeout`).
+MODEL_CALL_SHARE = 1 / 3
+AGENT_TURN_SHARE = 1 / 2
+STATEMENT_SHARE = 0.9
+
+
+def _share_of_request_timeout(share: float, env: Mapping[str, str] | None) -> float | None:
+    limit = request_timeout_seconds(env)
+    return None if limit is None else limit * share
+
+
+def model_call_timeout_cap_seconds(env: Mapping[str, str] | None = None) -> float | None:
+    """The longest one model call may take in hosted mode, else None."""
+    return _share_of_request_timeout(MODEL_CALL_SHARE, env)
+
+
+def agent_turn_budget_seconds(env: Mapping[str, str] | None = None) -> float | None:
+    """The wall-clock time after which an agent turn starts no further step, else None."""
+    return _share_of_request_timeout(AGENT_TURN_SHARE, env)
+
+
+def statement_timeout_ms(env: Mapping[str, str] | None = None) -> int | None:
+    """The Postgres `statement_timeout` for the ledger's connections in hosted mode, else None."""
+    seconds = _share_of_request_timeout(STATEMENT_SHARE, env)
+    return None if seconds is None else max(1, int(seconds * 1000))
+
+
 # --- The database setting (lane PG) ---------------------------------------------------------
 #
 # FINHIVE_DATABASE_URL  a Postgres URL (`postgresql://user:password@host:port/name`) for the

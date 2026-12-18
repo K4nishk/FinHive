@@ -126,3 +126,35 @@ def test_a_hosted_get_with_a_small_body_or_none_is_untouched(client_for) -> None
     client = client_for(hosted=True)
     assert client.get("/api/admin/health").status_code != 413
     assert client.request("GET", "/api/admin/health", content=b"{}").status_code != 413
+
+
+# -- the 504 ends the answer, not a sync route's work (C2 review S2) ----------------------------
+
+
+def test_a_sync_route_runs_on_after_the_504_so_the_work_is_bounded_at_its_source(
+    client_for,
+) -> None:
+    """DOCUMENTED BEHAVIOUR, asserted so nobody assumes the work was cancelled: the timeout
+    answers 504 on time, but a sync `def` route runs on a worker thread that cancellation cannot
+    stop, so its side effect still lands afterwards. That is why the model call, the agent turn
+    and the database statement carry limits of their own (`tests/unit/test_hosted_work_limits.py`)
+    and why a write that may have landed is protected by `If-Match`, not by this timeout."""
+    import threading
+    import time
+
+    finished = threading.Event()
+    router = APIRouter()
+
+    @router.get("/api/test-sync-slow")
+    def sync_slow() -> dict[str, str]:  # a sync def: AnyIO's worker thread
+        time.sleep(0.8)
+        finished.set()  # the "commit" after the deadline
+        return {"done": "yes"}
+
+    client = client_for(hosted=True, timeout="0.2", extra=(router,))
+    started = time.monotonic()
+    got = client.get("/api/test-sync-slow")
+    answered_after = time.monotonic() - started
+    assert got.status_code == 504 and answered_after < 0.7  # the answer came at the limit
+    assert not finished.is_set()  # the work had not ended when the client was answered
+    assert finished.wait(5)  # ... and it still ran to its end: the 504 did not cancel it

@@ -147,6 +147,8 @@ class Container:
         route and the monthly spending cap (ARB D-18). Construction opens no
         connection -- the first `complete()` call does -- but a missing API
         key raises `LLMConfigError` here, at construction."""
+        from loan_manager import config
+
         if llm is None:
             from loan_manager.infrastructure.llm.router_factory import build_router
             from loan_manager.infrastructure.llm.settings import (
@@ -177,6 +179,8 @@ class Container:
             build_read_registry(uow_factory, self.clock),
             propose_registry_for,
             recorder=self.turn_recorder,
+            # hosted mode: a turn ends by itself before the request's time limit (C2 S2)
+            time_budget_s=config.agent_turn_budget_seconds(),
         )
 
     def turn_feedback_store(self) -> TurnFeedbackStore:
