@@ -156,7 +156,7 @@ export function ReportTable(props: {
       tabIndex={0}
       data-testid="report-scroll"
     >
-      <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[720px]")}>
+      <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[980px]")}>
         {modify ? null : <ReportColGroup />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>

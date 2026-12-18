@@ -12,20 +12,27 @@ export interface ReportColumn {
   label: string;
   /** Numbers stay on one line and sit right-aligned; text cells wrap inside their cell. */
   numeric: boolean;
-  /** Width on a fixed-layout table; the nine add up to 100%. */
+  /**
+   * Width on a fixed-layout table. A money column is `calc(<n>ch + padding)`: wide enough for a
+   * crore-sized total on one line (12,34,56,789.00), whatever the screen or the page. A text column
+   * is `auto`: the columns share what the money columns leave, and their words wrap (STACK-FIX 7).
+   */
   width: string;
 }
 
+/** `ch` is one digit's width. 12,34,56,789.00 is 11 digits and 4 separators, about 13; 14 leaves room. */
+const MONEY_WIDTH = "calc(14ch + 0.5rem)";
+
 export const REPORT_COLUMNS: readonly ReportColumn[] = [
-  { key: "amount", label: "Amount", numeric: true, width: "12%" },
-  { key: "depositor", label: "Depositor", numeric: false, width: "18%" },
-  { key: "date", label: "Date", numeric: false, width: "11%" },
-  { key: "period", label: "Period", numeric: false, width: "10%" },
-  { key: "newDue", label: "New_Due", numeric: false, width: "11%" },
-  { key: "interest", label: "Interest", numeric: true, width: "10%" },
-  { key: "tds", label: "TDS", numeric: true, width: "9%" },
-  { key: "cheque", label: "CHQ", numeric: true, width: "10%" },
-  { key: "commission", label: "Commission", numeric: true, width: "9%" },
+  { key: "amount", label: "Amount", numeric: true, width: MONEY_WIDTH },
+  { key: "depositor", label: "Depositor", numeric: false, width: "auto" },
+  { key: "date", label: "Date", numeric: false, width: "auto" },
+  { key: "period", label: "Period", numeric: false, width: "auto" },
+  { key: "newDue", label: "New_Due", numeric: false, width: "auto" },
+  { key: "interest", label: "Interest", numeric: true, width: MONEY_WIDTH },
+  { key: "tds", label: "TDS", numeric: true, width: MONEY_WIDTH },
+  { key: "cheque", label: "CHQ", numeric: true, width: MONEY_WIDTH },
+  { key: "commission", label: "Commission", numeric: true, width: MONEY_WIDTH },
 ];
 
 export const REPORT_LABELS: string[] = REPORT_COLUMNS.map((c) => c.label);

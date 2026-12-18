@@ -55,7 +55,41 @@ const headsOf = (root: ParentNode) => [...root.querySelectorAll("thead th")].map
 describe("one layout for screen and paper (Q191)", () => {
   it("the shared definition holds the client's nine labels in order, New_Due and Commission spelt as asked", () => {
     expect(REPORT_LABELS).toEqual(LABELS);
-    expect(REPORT_COLUMNS.reduce((n, c) => n + parseInt(c.width), 0)).toBe(100);
+  });
+
+  // STACK-FIX 7 (client-feedback review S1): the client's complaint was numbers that did not fit. A
+  // lakh or crore total must sit inside its money column on one line, at 1280 px and on A4. A browser is
+  // not run here (the owner checks the print preview by eye), so the widths are checked by character
+  // count: a money column's width is `calc(<n>ch + <padding>)`, and n must cover the widest total.
+  const CRORE_TOTAL = "12,34,56,789.00";
+  /** Width of a figure in `ch` (one digit): a digit is 1, a comma or a point about half. */
+  const chOf = (text: string) => [...text].reduce((n, c) => n + (/\d/.test(c) ? 1 : 0.5), 0);
+  const minChars = (width: string) => Number(/^calc\(([\d.]+)ch\b/.exec(width)?.[1] ?? 0);
+
+  it("every money column is at least as wide as a crore-sized total (12,34,56,789.00) needs", () => {
+    const money = REPORT_COLUMNS.filter((c) => c.numeric);
+    expect(money.map((c) => c.key)).toEqual(["amount", "interest", "tds", "cheque", "commission"]);
+    for (const c of money) expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
+  });
+
+  it("the text columns take what is left and wrap, so no percentage can push the money columns off the page", () => {
+    for (const c of REPORT_COLUMNS.filter((x) => !x.numeric)) expect(c.width).toBe("auto");
+  });
+
+  it("a crore-sized Grand Total is one unbroken, right-aligned cell, on screen and on paper", () => {
+    const big = (id: number, name: string): ReportRow =>
+      ({ ...row(id, name), amount: 123456789, interest_amount: "1234567.89", chq_amount: "1234567.89" }) as ReportRow;
+    const rows = [big(1, "asha traders")];
+    const bigReport = { ...report, records: rows } as unknown as ReportDetail;
+    for (const ui of [<ReportTable key="s" records={rows} />, <ReportSheet key="p" report={bigReport} />]) {
+      const { unmount } = render(ui);
+      const grand = screen.getByTestId("totals-row");
+      const amount = grand.querySelector("td")!;
+      expect(amount.textContent).toBe(CRORE_TOTAL);
+      expect(amount.className).toContain("whitespace-nowrap");
+      expect(amount.className).toContain("text-right");
+      unmount();
+    }
   });
 
   it("the screen and the print sheet show the same labels in the same order", () => {
