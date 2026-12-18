@@ -377,6 +377,12 @@ class KeyBackupResponse(BaseModel):
 _KEY_REFUSALS = {
     "key_from_environment": (409, "Your key is set in .env: change it there"),
     "another_finhive_open": (409, "Close the desktop app first"),
+    # Lane KEYROT (H-Q31): a hosted or server ledger is rotated by the owner's job, not here.
+    "server_ledger": (
+        409,
+        "This ledger is hosted: its key is rotated with the rotation job, not here. "
+        "See docs/security/key-rotation.md, A hosted ledger",
+    ),
     "backup_failed": (503, "The ledger could not be backed up, so the key was not rotated"),
     # Review N2: the key file moved to the new key, the rows did not; a restart finishes it.
     "reencrypt_pending": (
