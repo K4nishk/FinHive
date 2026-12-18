@@ -35,6 +35,9 @@ export const REPORT_COLUMNS: readonly ReportColumn[] = [
   { key: "commission", label: "Commission", numeric: true, width: MONEY_WIDTH },
 ];
 
+/** A date cell with no date (a Paid-off row has none: the loan is closed) shows a dash, not a blank. */
+export const dateOrDash = (formatted: string): string => (formatted === "" ? "-" : formatted);
+
 export const REPORT_LABELS: string[] = REPORT_COLUMNS.map((c) => c.label);
 
 export const TOTAL_LABEL = "Total";

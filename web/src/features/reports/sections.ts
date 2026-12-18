@@ -32,15 +32,16 @@ const tidy = (name: string): string => name.trim().replace(/\s+/g, " ");
 
 export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 
-/** `3M` for months, `10D` for days; a 0-day row keeps "Same day" (Q106). */
-export const periodShort = (period: number, unit: ReportUnit): string =>
-  period === 0 ? "Same day" : `${period}${unit === "months" ? "M" : "D"}`;
-
-/** `3 months`, `1 month`, `45 days`, `1 day`; a 0-day row keeps "Same day". The printed report's Period (Q190). */
+/**
+ * `3 months`, `1 month`, `45 days`, `1 day`; a 0-day row keeps "Same day". The printed report's Period (Q190).
+ * A Paid-off row paid before its due date stores a negative period (days early): it reads as its size,
+ * `5 days`, never `-5 days`, as the Paid-off amounts are worked out on the size too.
+ */
 export const periodWords = (period: number, unit: ReportUnit): string => {
-  if (period === 0) return "Same day";
+  const size = Math.abs(period);
+  if (size === 0) return "Same day";
   const word = unit === "months" ? "month" : "day";
-  return `${period} ${word}${period === 1 ? "" : "s"}`;
+  return `${size} ${word}${size === 1 ? "" : "s"}`;
 };
 
 /** The row's saved figures, as a subtotal counts them. */

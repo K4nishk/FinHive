@@ -170,7 +170,7 @@ describe("one layout for screen and paper (Q191)", () => {
       "Period",
       "Annual Interest Rate (%)",
       "Annual Commission Rate (%)",
-      "TDS",
+      "Apply TDS",
       "New_Due",
       "Interest",
       "TDS",
@@ -178,6 +178,44 @@ describe("one layout for screen and paper (Q191)", () => {
       "Commission",
     ]);
     expect(screen.getAllByLabelText(/^Period for /)).toHaveLength(2);
+  });
+
+  it("Modify has one TDS column header: the tick box is headed Apply TDS (review N3)", () => {
+    render(<ReportTable records={records} draft={startDraft(records)} onRow={() => {}} previews={{}} />);
+    const heads = headsOf(document.body);
+    expect(heads.filter((h) => h === "TDS")).toHaveLength(1);
+    expect(heads).toContain("Apply TDS");
+    expect(screen.getAllByRole("columnheader", { name: "TDS" })).toHaveLength(1);
+  });
+
+  // A Paid-off row has no new dates (the loan is closed), and a loan paid before its due date stores a
+  // negative period (review N2). Both views show a dash for the dates and the size of the period.
+  const paidOff = {
+    ...row(1, "asha traders"),
+    post_extension_giving_date: null,
+    post_extension_due_date: null,
+    extension_period: -5,
+    extension_period_unit: "days",
+    paidoff_date: "2026-03-27",
+  } as unknown as ReportRow;
+  const paidOffReport = { ...report, mode: "Paidoff", records: [paidOff] } as unknown as ReportDetail;
+
+  it("a Paid-off row shows a dash for Date and New_Due and no negative period, on screen and on paper", () => {
+    for (const ui of [<ReportTable key="s" records={[paidOff]} />, <ReportSheet key="p" report={paidOffReport} />]) {
+      const { unmount } = render(ui);
+      const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
+      expect(cells[2]).toBe("-"); // Date
+      expect(cells[3]).toBe("5 days"); // Period: its size, no minus sign
+      expect(cells[4]).toBe("-"); // New_Due
+      unmount();
+    }
+  });
+
+  it("a row with dates still shows them (the dash is only for no date)", () => {
+    render(<ReportTable records={records} />);
+    const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
+    expect(cells[2]).not.toBe("-");
+    expect(cells[4]).not.toBe("-");
   });
 
   it("the paper is A4 portrait and prints the heading's background (print-color-adjust: exact)", () => {

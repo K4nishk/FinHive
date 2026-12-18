@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReportRow } from "@/api/types";
 import { formatRate, parseInterestInput } from "@/lib/money";
-import { borrowerKey, compareRows, groupBorrowers, periodShort, rateTotalLabel, totalsOfRows } from "./sections";
+import { borrowerKey, compareRows, groupBorrowers, periodWords, rateTotalLabel, totalsOfRows } from "./sections";
 
 let next = 1;
 function row(extra: Partial<ReportRow> = {}): ReportRow {
@@ -213,11 +213,17 @@ describe("subtotals and the grand total are exact sums", () => {
   });
 });
 
-describe("the Period reads 3M or 10D", () => {
-  it("months and days are one letter, and 0 days keeps Same day (Q106)", () => {
-    expect(periodShort(3, "months")).toBe("3M");
-    expect(periodShort(10, "days")).toBe("10D");
-    expect(periodShort(0, "days")).toBe("Same day");
-    expect(periodShort(0, "months")).toBe("Same day");
+describe("the Period reads in words", () => {
+  it("months and days, and 0 keeps Same day (Q106, Q190)", () => {
+    expect(periodWords(3, "months")).toBe("3 months");
+    expect(periodWords(1, "months")).toBe("1 month");
+    expect(periodWords(10, "days")).toBe("10 days");
+    expect(periodWords(0, "days")).toBe("Same day");
+    expect(periodWords(0, "months")).toBe("Same day");
+  });
+
+  it("a Paid-off row paid early (a negative period) reads as its size, never with a minus sign", () => {
+    expect(periodWords(-5, "days")).toBe("5 days");
+    expect(periodWords(-1, "days")).toBe("1 day");
   });
 });

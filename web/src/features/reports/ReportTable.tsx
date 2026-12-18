@@ -1,12 +1,13 @@
-// A report's table on screen (Q105 to Q107): one short list of columns, grouped by borrower. Each
-// borrower is a section with a header (the name and its Total Interest Rate), its rows, and a subtotal;
-// a grand total ends the table. The columns are Depositor, Amount, Date (the new giving date), New Due Date, Period,
-// Interest Amount, Commission Amount, CHQ Amount and TDS Amount. The Ref ID stays in the labels and the
-// `data-record` attribute. It sits in its own box that scrolls sideways, so a phone keeps the whole
-// width. With a draft (Modify) the Period cell is the number box and the months/days picker, three more
-// cells open (Annual Interest Rate, the Commission rate that follows it, and TDS), and each changed row
-// shows its new figures. Outside Modify a row whose rates moved shows old -> new under the Interest and
-// Commission amounts (Q131), as a TDS change does under TDS Amount.
+// A report's table on screen (Q105 to Q107, Q191): grouped by borrower. Each borrower is a section
+// with a heading (the name and its Total Interest Rate), its rows and a Total; a Grand Total ends the
+// table. The nine columns and their labels come from `reportColumns.tsx`, one definition shared with the
+// print sheet: Amount, Depositor, Date (the new giving date), Period, New_Due, Interest, TDS, CHQ and
+// Commission. The Ref ID stays in the labels and the `data-record` attribute. It sits in its own box that
+// scrolls sideways, so a phone keeps the whole width. With a draft (Modify) the Period cell is the number
+// box and the months/days picker, and three more cells open (Annual Interest Rate, the Commission rate
+// that follows it, and Apply TDS), and each changed row shows its new figures. Outside Modify a row
+// whose rates moved shows old -> new under the Interest and Commission amounts (Q131), as a TDS change
+// does under TDS.
 import { Fragment } from "react";
 import type { ReportRow, ReportUnit } from "@/api/types";
 import { Input } from "@/components/ui/input";
@@ -18,6 +19,7 @@ import { commissionText, isChanged, periodOf, type Draft, type RowDraft } from "
 import {
   BORROWER_HEADING_BOX,
   BORROWER_NAME_STYLE,
+  dateOrDash,
   GRAND_TOTAL_LABEL,
   GrandTotalSpacer,
   NUM_CELL as num,
@@ -167,7 +169,7 @@ export function ReportTable(props: {
                   <>
                     <th className={cn(head, "text-right")}>Annual Interest Rate (%)</th>
                     <th className={cn(head, "text-right")}>Annual Commission Rate (%)</th>
-                    <th className={head}>TDS</th>
+                    <th className={head}>Apply TDS</th>
                   </>
                 ) : null}
               </Fragment>
@@ -241,7 +243,7 @@ function SectionBody(props: {
           <tr key={r.id ?? r.reference_id} className="border-t border-border align-top" data-record={r.reference_id}>
             <td className={num}>{showMoney(r.amount)}</td>
             <td className={cell}>{r.depositor_name}</td>
-            <td className={cell}>{wait ?? formatDate(v.newGiving)}</td>
+            <td className={cell}>{wait ?? dateOrDash(formatDate(v.newGiving))}</td>
             {editing ? (
               <>
                 <td className={cell}>
@@ -320,10 +322,10 @@ function SectionBody(props: {
               {wait ??
                 (was && !d && was.newDue !== v.newDue ? (
                   <span>
-                    {formatDate(was.newDue)} → {formatDate(v.newDue)}
+                    {dateOrDash(formatDate(was.newDue))} → {dateOrDash(formatDate(v.newDue))}
                   </span>
                 ) : (
-                  formatDate(v.newDue)
+                  dateOrDash(formatDate(v.newDue))
                 ))}
             </td>
             <td className={num}>
