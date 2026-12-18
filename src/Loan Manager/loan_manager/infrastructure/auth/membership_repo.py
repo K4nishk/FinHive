@@ -91,6 +91,20 @@ class SqlAlchemyMembershipRepository:
         finally:
             session.close()
 
+    def remove(self, user_id: str, org_id: str) -> bool:
+        """Delete a membership (lane AUTHENV: the `add_member --remove` command). True when a
+        row was there. The person's sign-in account is not touched: they get 403 no_membership."""
+        session = self._session_factory()
+        try:
+            row = session.get(MembershipModel, (user_id, org_id))
+            if row is None:
+                return False
+            session.delete(row)
+            session.commit()
+            return True
+        finally:
+            session.close()
+
     def org_of_any(self) -> tuple[str, str] | None:
         """(org_id, org_name) of the first membership row, for the seed command."""
         session = self._session_factory()
