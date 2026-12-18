@@ -31,7 +31,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--backup-confirmed",
         action="store_true",
         help=(
-            "A server database only: the A6 backup job has just run and is green. "
+            "A server database only: the A6 backup job has just run and is green. This is your "
+            "word: nothing checks that a backup ran. "
             "A SQLite ledger is copied to backups/ first and needs no flag."
         ),
     )

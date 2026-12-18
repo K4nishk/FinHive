@@ -163,3 +163,23 @@ def test_a_sqlite_engine_keeps_the_desktop_key_file_path(
     key_file = tmp_path / "enc" / "master_key.key"
     ring = load_or_create_keys({}, key_file, db_paths=[], engine=in_memory_engine)
     assert key_file.exists() and ring.current_version == 1
+
+
+# ---- C2 review N1: an older ledger is read for what it has, not what the model has ----------
+
+
+def test_a_ledger_missing_a_sealed_column_the_model_has_still_gets_the_key_check(
+    ledger_with_ciphertext, tmp_path: Path
+) -> None:
+    """Migration 0006 added `agent_turns.feedback_note_ct`. A ledger from before it made the
+    check's SELECT fail with `UndefinedColumn`, a raw driver error, instead of the key check."""
+    with ledger_with_ciphertext.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE agent_turns DROP COLUMN feedback_note_ct")
+    ring = load_or_create_keys(
+        _env(SUITES_KEY), tmp_path / "key", db_paths=[], engine=ledger_with_ciphertext
+    )
+    assert ring.current_version == 1
+    with pytest.raises(KeyConfigurationError, match="cannot read"):  # and it still checks
+        load_or_create_keys(
+            _env(OTHER_KEY), tmp_path / "key", db_paths=[], engine=ledger_with_ciphertext
+        )

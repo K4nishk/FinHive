@@ -454,6 +454,11 @@ def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
             sealed = [c.name for c in model_table.columns if c.name.endswith("_ct")]
             if not sealed or not inspector.has_table(model_table.name, schema=model_table.schema):
                 continue
+            # C2 review N1: a ledger from before a migration lacks the columns it added, and the
+            # check runs before the upgrade. Read only what the table has, so an older ledger gets
+            # the key check and not a raw driver error.
+            have = {c["name"] for c in inspector.get_columns(model_table.name, model_table.schema)}
+            sealed = [name for name in sealed if name in have]
             for name in sealed:
                 # plain bytes, not the model's decrypting type: this is the check of the key
                 raw = column(name, LargeBinary)
