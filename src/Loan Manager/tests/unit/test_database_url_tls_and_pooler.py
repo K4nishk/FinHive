@@ -64,3 +64,45 @@ def test_a_local_test_server_needs_neither_tls_nor_the_session_pooler(url: str) 
 def test_a_host_given_in_the_query_counts_as_the_host() -> None:
     with pytest.raises(DatabaseUrlError):
         _resolve("postgresql://postgres@/postgres?host=db.example.com")
+
+
+# ---- C2 review S3: the checks cannot be bypassed through query parameters libpq honours ----
+
+SUPABASE = "postgresql://postgres:s3cretpw@db.abcref.supabase.co/postgres"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # `port` in the query reaches the Transaction pooler past the URL's own port check
+        SUPABASE + "?sslmode=require&port=6543",
+        # `hostaddr` sends the connection to another address; the named host looks local
+        "postgresql://postgres:s3cretpw@localhost/postgres?hostaddr=203.0.113.9",
+        # only the first of several hosts used to be checked; libpq falls through to the rest
+        "postgresql://postgres:s3cretpw@/postgres?host=/tmp,db.abcref.supabase.co",
+        "postgresql://postgres:s3cretpw@/postgres?host=localhost&host=db.abcref.supabase.co",
+        "postgresql://postgres:s3cretpw@localhost,db.abcref.supabase.co/postgres",
+    ],
+)
+def test_a_query_parameter_that_moves_the_connection_is_refused(url: str) -> None:
+    with pytest.raises(DatabaseUrlError) as refused:
+        _resolve(url)
+    for secret in ("s3cretpw", "abcref", "supabase.co", "203.0.113.9"):
+        assert secret not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://postgres@/postgres?host=/tmp,localhost",
+        "postgresql://postgres@/postgres?host=localhost&host=127.0.0.1",
+        "postgresql://postgres@127.0.0.2:5432/postgres",  # all of 127/8 is loopback
+        "postgresql://postgres@[::1]:5432/postgres",
+    ],
+)
+def test_a_url_whose_every_host_is_local_is_accepted(url: str) -> None:
+    assert _resolve(url).drivername == "postgresql+psycopg"
+
+
+def test_a_remote_url_with_tls_and_the_session_port_is_still_accepted() -> None:
+    assert _resolve(SUPABASE + "?sslmode=require").host == "db.abcref.supabase.co"

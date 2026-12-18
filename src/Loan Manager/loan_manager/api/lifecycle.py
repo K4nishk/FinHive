@@ -43,6 +43,13 @@ NOT_DEMO_STEP = (
     "or set FINHIVE_GO_LIVE=1 when the owner has said go"
 )
 ALREADY_OPEN_STEP = "FinHive is already open: close it first"
+# Q198: a server database is migrated only by the command, after the owner's backup. The service
+# never runs a pending migration on it by itself: it refuses, and a deploy that forgot the step
+# fails its start while Cloud Run keeps traffic on the previous revision.
+UPGRADE_PENDING_STEP = (
+    "a ledger upgrade is pending on the server database: take the A6 backup, then run "
+    "`python -m loan_manager.tools.upgrade_ledger --backup-confirmed` before starting the service"
+)
 
 
 def claim_process_slot() -> bool:
@@ -98,6 +105,7 @@ def start_runtime(app: FastAPI) -> Any:
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
     from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
@@ -124,6 +132,8 @@ def start_runtime(app: FastAPI) -> Any:
         DatabaseSession.initialize()
     except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
         raise _refuse(_BUSY_STEP) from None
+    except LedgerInPublicSchemaError as exc:  # C2 review S4: fixed sentence and table names only
+        raise _refuse(str(exc)) from None
     except Exception:  # noqa: BLE001 - psycopg's text names the host and the user (rule 9)
         # STACK-FIX 3 (PG review S3): a wrong address, user or password, or a server that is down,
         # is one fixed sentence. No exception type, no driver text, nothing chained.
@@ -137,6 +147,32 @@ def start_runtime(app: FastAPI) -> Any:
         container.shutdown()
         raise
     return container
+
+
+def _server_upgrade_is_pending() -> bool:
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade_on_server
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    return pending_upgrade_on_server(DatabaseSession.get_engine()) is not None
+
+
+def _warn_about_tables_without_rls() -> None:
+    """Hosted mode on a server database: name (tables only) any `finhive` table whose row-level
+    security is off after the upgrade turned it on everywhere it could (C2 review S5). A warning,
+    not a refusal: the owner role still reads and writes; the Data API roles are what it guards."""
+    from loan_manager import config
+    from loan_manager.infrastructure.database.row_security import tables_without_rls
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    if not config.hosted_mode():
+        return
+    try:
+        bare = tables_without_rls(DatabaseSession.get_engine())
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run must not stop start-up
+        logger.warning("row-level security could not be checked (%s)", type(exc).__name__)
+        return
+    if bare:
+        logger.warning("tables without row-level security: %s", ", ".join(bare))
 
 
 def _prepare(app: FastAPI, container: Any) -> None:
@@ -157,6 +193,11 @@ def _prepare(app: FastAPI, container: Any) -> None:
         container.get_key_ring()
     except KeyConfigurationError as exc:
         raise _refuse("the encryption key is not usable", exc) from None
+
+    # Q198: in hosted mode a server database is never upgraded by the service itself. Before
+    # anything upgrades, rotates or writes (a brand-new empty ledger is exempt).
+    if config.hosted_mode() and _server_upgrade_is_pending():
+        raise _refuse(UPGRADE_PENDING_STEP)
 
     # Hosted mode (T12): demo data only, until the owner sets go-live. Checked before anything
     # upgrades, rotates or writes the ledger.
@@ -180,6 +221,8 @@ def _prepare(app: FastAPI, container: Any) -> None:
         raise _refuse(_BUSY_STEP) from None
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the ledger could not be upgraded", exc) from None
+
+    _warn_about_tables_without_rls()
 
     # Step 3d2 (lane W-ACCT, Q147): the key rotation check, as main.py. Never raises.
     container.rotate_key_at_start()

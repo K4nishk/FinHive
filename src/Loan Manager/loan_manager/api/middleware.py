@@ -310,6 +310,15 @@ class ApiPlatformMiddleware:
             self._record(scope, status, None, started_at)
             return
 
+        # T10 and what it does NOT do (C2 review S2): `asyncio.timeout` ends the ANSWER, not the
+        # work. Cancellation reaches an `async def` route at its next await, but 94 of 95 routes
+        # are sync `def` and run on AnyIO's worker threads, which nothing can stop: the thread
+        # runs on, commits, and spends model credit, until the work ends by itself or Cloud Run's
+        # `--timeout` kills the instance's request. So the work is bounded at its source instead,
+        # each below this limit (`config.model_call_timeout_cap_seconds`, `agent_turn_budget_
+        # seconds`, `statement_timeout_ms`): the LLM client's timeout, the agent turn's budget
+        # and Postgres's `statement_timeout`. A client that sees the 504 may retry: a write that
+        # may have landed is protected by `If-Match` / `row_version`, not by this timeout.
         try:
             cutoff = asyncio.timeout(self._timeout)  # None: no deadline
             try:

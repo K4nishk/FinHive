@@ -31,7 +31,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--backup-confirmed",
         action="store_true",
         help=(
-            "A server database only: the A6 backup job has just run and is green. "
+            "A server database only: the A6 backup job has just run and is green. This is your "
+            "word: nothing checks that a backup ran. "
             "A SQLite ledger is copied to backups/ first and needs no flag."
         ),
     )
@@ -54,10 +55,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from loan_manager.api.lifecycle import LEDGER_NOT_OPENED_STEP
     from loan_manager.container import Container
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     try:
         DatabaseSession.initialize()
+    except LedgerInPublicSchemaError as exc:  # C2 review S4: fixed sentence, table names only
+        print(f"Cannot upgrade: {exc}.", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - the driver's text names the host and the user
         print(f"Cannot upgrade: {LEDGER_NOT_OPENED_STEP}.", file=sys.stderr)
         return 1

@@ -147,6 +147,8 @@ class Container:
         route and the monthly spending cap (ARB D-18). Construction opens no
         connection -- the first `complete()` call does -- but a missing API
         key raises `LLMConfigError` here, at construction."""
+        from loan_manager import config
+
         if llm is None:
             from loan_manager.infrastructure.llm.router_factory import build_router
             from loan_manager.infrastructure.llm.settings import (
@@ -177,6 +179,8 @@ class Container:
             build_read_registry(uow_factory, self.clock),
             propose_registry_for,
             recorder=self.turn_recorder,
+            # hosted mode: a turn ends by itself before the request's time limit (C2 S2)
+            time_budget_s=config.agent_turn_budget_seconds(),
         )
 
     def turn_feedback_store(self) -> TurnFeedbackStore:
@@ -314,6 +318,13 @@ class Container:
             if span is not None:
                 self._backup_before_upgrade(engine, span)
             upgrade_to_head(engine)
+            if engine.dialect.name != "sqlite":
+                # C2 review S5: a table `create_all` made after migration 0013 has RLS off until
+                # something turns it on. Idempotent, so it runs at every upgrade, under the lock.
+                from loan_manager.infrastructure.database import row_security
+
+                with engine.begin() as connection:
+                    row_security.enable_row_level_security(connection)
 
     def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
         """Copy the ledger to `backups/` before a pending migration runs on it (a migration may

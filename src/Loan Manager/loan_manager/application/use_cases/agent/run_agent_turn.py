@@ -124,6 +124,7 @@ class RunAgentTurn:
         judge: StepJudge | None = None,
         new_id: Callable[[], str] = _default_new_id,
         monotonic: Callable[[], float] = time.monotonic,
+        time_budget_s: float | None = None,
     ) -> None:
         # A bare LLMPort (the recorded fakes) becomes a one-route router, so
         # there is exactly one path to a model and it always passes a gate.
@@ -140,6 +141,7 @@ class RunAgentTurn:
             judge=judge,
             recorder=self._recorder,
             monotonic=monotonic,
+            time_budget_s=time_budget_s,
         )
 
     def execute(

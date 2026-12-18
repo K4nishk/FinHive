@@ -256,6 +256,15 @@ def _client_of(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def throttle_client(request: Request) -> str:
+    """The client the sign-in throttle counts: the peer address, and in hosted mode an IPv6
+    client's /64 (one host owns a whole /64, so a /128 key would let it rotate addresses and
+    never be locked out). The same key the rate limiter uses (C2 review S6)."""
+    from loan_manager.api.middleware import bucket_key
+
+    return bucket_key(_client_of(request), hosted=config.hosted_mode())
+
+
 # At most this many password checks at once. Each argon2 verify holds 64 MiB, and an
 # unauthenticated caller must not be able to start dozens of them together (review S2).
 MAX_CONCURRENT_VERIFIES = 2
@@ -290,12 +299,14 @@ def sign_in(
     if cookie and (refusal := _cross_site(request)) is not None:
         return refusal
     throttle = sign_in_throttle(request)
-    if (delay := throttle.delay_for(body.email)) > 0:
-        time.sleep(delay)  # hosted: a spread guess at one account is held back, never refused
+    if (wait := throttle.pace(body.email)) is not None:
+        # Hosted, past the account's ceiling: one attempt a second gets in, across all clients.
+        # A 429 and no sleep: a sleeping route holds one of AnyIO's worker threads (C2 S6).
+        return _too_many(wait)
     if not _VERIFY_SLOTS.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
-        client = _client_of(request)
+        client = throttle_client(request)
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:
             logger.warning("sign_in_locked_out")

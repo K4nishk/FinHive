@@ -51,3 +51,11 @@ def test_a_sqlite_ledger_needs_no_flag_and_keeps_its_file_backup(
     assert "at head" in capsys.readouterr().out
     assert pending_upgrade(DatabaseSession.get_engine()) is None
     assert list(config.BACKUP_DIR.glob("pre-migration-*"))  # the copy taken before the upgrade
+
+
+def test_help_says_the_backup_flag_is_the_owners_word_and_is_not_checked(capsys) -> None:
+    """C2 review N2: nothing ties `--backup-confirmed` to a backup that ran."""
+    with pytest.raises(SystemExit):
+        upgrade_ledger.main(["--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "your word" in text and "nothing checks" in text

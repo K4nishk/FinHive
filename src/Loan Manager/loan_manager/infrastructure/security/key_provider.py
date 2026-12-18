@@ -454,6 +454,11 @@ def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
             sealed = [c.name for c in model_table.columns if c.name.endswith("_ct")]
             if not sealed or not inspector.has_table(model_table.name, schema=model_table.schema):
                 continue
+            # C2 review N1: a ledger from before a migration lacks the columns it added, and the
+            # check runs before the upgrade. Read only what the table has, so an older ledger gets
+            # the key check and not a raw driver error.
+            have = {c["name"] for c in inspector.get_columns(model_table.name, model_table.schema)}
+            sealed = [name for name in sealed if name in have]
             for name in sealed:
                 # plain bytes, not the model's decrypting type: this is the check of the key
                 raw = column(name, LargeBinary)
@@ -596,7 +601,8 @@ def load_or_create_keys(
     encrypted data; otherwise the person is told to restore their key.
 
     `engine` is the ledger itself, when it is a server database (Postgres) rather than a file:
-    the loaded key must read its ciphertext too (STACK-FIX item 2). In hosted mode, and with
+    the loaded key must read its ciphertext too (STACK-FIX item 2). In hosted mode, with a
+    non-SQLite `engine`, and with
     `server=True` (a tool that writes a server ledger from outside the service), the key comes
     from the environment alone: no key file is read and none is made, because a key minted on a
     container's disk is gone at the next start and cannot read what the old one wrote.
@@ -612,7 +618,10 @@ def load_or_create_keys(
     )
 
     env = os.environ if env is None else env
-    if (config.hosted_mode(env) or server) and not _key_vars(env):
+    # C2 review S1: a server ledger (any non-SQLite engine) takes its key from the environment
+    # whether or not this process is hosted: a key made beside it could not read its rows.
+    on_server_ledger = engine is not None and engine.dialect.name != "sqlite"
+    if (config.hosted_mode(env) or server or on_server_ledger) and not _key_vars(env):
         raise KeyConfigurationError(_HOSTED_KEY_HELP)
     path = Path(config.KEY_FILE if key_file is None else key_file)
     dbs = [Path(p) for p in ((config.DB_PATH,) if db_paths is None else db_paths)]

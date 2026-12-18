@@ -22,8 +22,9 @@ Hosted mode (lane HFIX-FU, democloud S2): the account's emails are public, so a 
 counts per account alone lets a stranger lock `owner@` out from any address. With
 `per_client_accounts` the lock-out counts per account AND client address: one address's failures
 lock that address out of that account, nobody else. A per-account CEILING (`ceiling` failures
-across all addresses) never refuses an attempt: past it, `delay_for` says how long to hold each
-attempt back, which slows a spread guess without ever locking the owner out.
+across all addresses) never LOCKS the account: past it, `pace` lets one attempt a second through
+and tells the route to answer the rest 429 `Retry-After: 1`, which slows a spread guess without
+ever locking the owner out and without a thread asleep in the route (C2 review S6).
 
 Memory only: a restart forgets the counts. Hosted-phase debt: key the client counter by the
 real peer behind the proxy, and keep the counts where every worker sees them.
@@ -42,8 +43,9 @@ from collections.abc import Callable
 MAX_FAILURES = 5
 WINDOW_SECONDS = 15 * 60
 MAX_KEYS = 10_000
-# Hosted mode: failures on one account, across every address, after which each attempt is held
-# back by CEILING_DELAY_SECONDS. It never refuses an attempt.
+# Hosted mode: failures on one account, across every address, after which only one attempt per
+# CEILING_DELAY_SECONDS goes through. It never locks the account: a second later the owner's
+# correct password signs in.
 ACCOUNT_CEILING = 25
 CEILING_DELAY_SECONDS = 1.0
 
@@ -85,6 +87,7 @@ class SignInThrottle:
         self._max_keys = max_keys
         self._now = now
         self._failures: dict[str, deque[float]] = {}
+        self._last_paced: dict[str, float] = {}  # ceiling key -> when the last attempt went through
         self._lock = threading.Lock()
 
     def _live(self, key: str, now: float) -> deque[float]:
@@ -122,14 +125,27 @@ class SignInThrottle:
         keys = (client_key(client), self._account(client, email))
         return (*keys, ceiling_key(email)) if self._per_client else keys
 
-    def delay_for(self, email: str) -> float:
-        """Seconds to hold an attempt back: CEILING_DELAY_SECONDS once the account's failures
-        from every address reach the ceiling, else 0. Always 0 outside hosted mode."""
+    def pace(self, email: str) -> int | None:
+        """Hosted mode, past the account's ceiling: one attempt per CEILING_DELAY_SECONDS goes
+        through across ALL clients; the others get the whole seconds to wait (the route answers
+        429 with that `Retry-After`) and nothing is counted. None: this attempt may go on (and,
+        past the ceiling, it is the one for this second). Always None outside hosted mode and
+        below the ceiling. A rate, not a lock-out: the owner is always let in one a second."""
         if not self._per_client:
-            return 0.0
+            return None
         with self._lock:
-            live = self._live(ceiling_key(email), self._now())
-            return CEILING_DELAY_SECONDS if len(live) >= self._ceiling else 0.0
+            now = self._now()
+            key = ceiling_key(email)
+            if len(self._live(key, now)) < self._ceiling:
+                self._last_paced.pop(key, None)
+                return None
+            last = self._last_paced.get(key)
+            if last is not None and now - last < CEILING_DELAY_SECONDS:
+                return max(1, math.ceil(CEILING_DELAY_SECONDS - (now - last)))
+            if len(self._last_paced) >= self._max_keys:  # a backstop: forget the oldest
+                self._last_paced.pop(next(iter(self._last_paced)))
+            self._last_paced[key] = now
+            return None
 
     def begin(self, client: str, email: str) -> tuple[int | None, float | None]:
         """Check and reserve in ONE locked step (review S1). Returns `(wait, None)` when the

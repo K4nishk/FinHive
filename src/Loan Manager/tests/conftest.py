@@ -1,3 +1,4 @@
+import base64
 import os
 import sys
 import threading
@@ -312,6 +313,12 @@ def _app_ledger_on_postgres(postgres_test_url, monkeypatch):
 
     _pg.reset_database(postgres_test_url)
     monkeypatch.setenv(_config.DATABASE_URL_ENV, postgres_test_url.render_as_string(False))
+    # C2 review S1: a server ledger takes its master key from the environment only, hosted or
+    # not, so a Postgres run gives the suite's own key (the one `_TEST_KEY_RING` holds) there.
+    # A test that wants no key deletes these two itself.
+    if "FINHIVE_KEY_VERSION" not in os.environ:
+        monkeypatch.setenv("FINHIVE_KEY_VERSION", "1")
+        monkeypatch.setenv("FINHIVE_MASTER_KEY_V1", base64.b64encode(b"\x42" * 32).decode())
     real_initialize = DatabaseSession.initialize.__func__
 
     def initialize(cls, db_path=None):

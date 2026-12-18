@@ -318,6 +318,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
     comes from the environment only (`get_key_ring`), and no message names the host, the user or
     the password."""
     from loan_manager.infrastructure.database.database_url import DatabaseUrlError
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     if args.replace:
@@ -329,7 +330,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
     today = date.fromisoformat(args.today)
     try:
         DatabaseSession.initialize()
-    except DatabaseUrlError as exc:
+    except (DatabaseUrlError, LedgerInPublicSchemaError) as exc:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1
     except Exception:  # noqa: BLE001 - the driver's text names the host and the user
@@ -343,6 +344,13 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
             return 1
         if not _server_ledger_is_empty(DatabaseSession.get_session):
             _log_cli_error(SERVER_LEDGER_NOT_EMPTY.format(env=config.DATABASE_URL_ENV))
+            return 1
+        # C2 review S5: bring the (empty) ledger to head, with RLS on, before the service starts,
+        # so a seeded ledger never reads as "pending from base". Nothing to back up: it is empty.
+        try:
+            Container().upgrade_ledger()
+        except Exception:  # noqa: BLE001 - the text can name the host and the user
+            _log_cli_error("Cannot seed demo database: the ledger could not be upgraded.")
             return 1
         count = seed_demo_book(DatabaseSession.get_session, today=today)
         _log_cli(
