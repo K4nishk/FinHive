@@ -188,7 +188,7 @@ def test_there_is_exactly_one_alembic_head_and_0012_sits_under_the_hosting_pair(
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == ["0015_hosted_key_state"]  # 0013, 0014: hosting lane HFIX2; 0015: lane KEYDUE
+    assert script.get_heads() == ["0015_hosted_key_state"]  # 0013-14 HFIX2, 0015 KEYDUE
     assert script.get_revision(R0012).down_revision == R0011  # the chain stays linear
 
 
