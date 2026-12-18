@@ -81,10 +81,16 @@ describe("one layout for screen and paper (Q191)", () => {
   const chOf = (text: string) => [...text].reduce((n, c) => n + (/\d/.test(c) ? 1 : 0.5), 0);
   const minChars = (width: string) => Number(/^calc\(([\d.]+)ch\b/.exec(width)?.[1] ?? 0);
 
-  it("every money column is at least as wide as a crore-sized total (12,34,56,789.00) needs", () => {
+  // Amount holds a crore-sized total. Interest, TDS, CHQ and Commission are a few per cent of it: they hold
+  // 99,99,999.99 (just under a crore), which leaves the Depositor room to wrap by words (demo 4, owner).
+  const LAKH_TOTAL = "99,99,999.99";
+  it("Amount holds a crore-sized total (12,34,56,789.00); the other money columns hold 99,99,999.99", () => {
     const money = REPORT_COLUMNS.filter((c) => c.numeric);
     expect(money.map((c) => c.key)).toEqual(["amount", "interest", "tds", "cheque", "commission"]);
-    for (const c of money) expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
+    const amount = money[0]!;
+    expect(minChars(amount.width), amount.width).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
+    for (const c of money.slice(1))
+      expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(LAKH_TOTAL));
   });
 
   // Q196 item 3: the nine columns fit the A4 printable width, by arithmetic. A column is `calc(<n>ch + <p>px)`,
@@ -96,11 +102,19 @@ describe("one layout for screen and paper (Q191)", () => {
   const printableMm = 210 - 2 * pageMargin;
   const printFontPt = Number(/\.print-sheet\s*{[^}]*?font-size:\s*([\d.]+)pt/s.exec(cssText)?.[1]);
   const chPx = 0.6 * printFontPt * (96 / 72);
-  const MIN_DEPOSITOR_PX = 60;
+  /** About 18 characters at 8pt: a name wraps by words, never one letter per line (demo 4: it had ~30 px). */
+  const MIN_DEPOSITOR_PX = 120;
   const fixedPx = (width: string) => {
     const m = /^calc\(([\d.]+)ch \+ ([\d.]+)px\)$/.exec(width);
     return m ? Number(m[1]) * chPx + Number(m[2]) : 0;
   };
+
+  it("the print page on screen uses the paper's 8pt font, so the screen preview has the paper's columns", () => {
+    const base = /(?:^|\n)\.print-sheet\s*{([^}]*)}/.exec(cssText)?.[1] ?? "";
+    expect(base).toMatch(/font-size:\s*8pt/);
+    const sheet = readFileSync(join(process.cwd(), "src/features/reports/ReportPrintPage.tsx"), "utf8");
+    expect(sheet).not.toMatch(/print-sheet[^"]*\btext-xs\b/);
+  });
 
   it("the A4 margins and the print font are read from the stylesheet (A4 portrait, 8pt)", () => {
     expect(printableMm).toBe(190);

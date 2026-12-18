@@ -101,7 +101,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
   return (
     <article
       aria-label="Loan interest report"
-      className="print-sheet mx-auto my-4 w-full max-w-[794px] bg-white p-6 text-xs text-black shadow-sm"
+      className="print-sheet mx-auto my-4 w-full max-w-[794px] bg-white p-6 text-black shadow-sm"
     >
       <h1 className="text-lg font-semibold">Interest Report {report.report_id}</h1>
       <p className="mt-1 text-sm" data-testid="report-rate">

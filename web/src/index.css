@@ -161,6 +161,8 @@ body {
 .print-sheet {
   --highlight: #e7edff;
   --highlight-foreground: #0b0b0c;
+  /* The paper's font on screen too, so the print page shows the paper's columns (demo 4). */
+  font-size: 8pt;
 }
 
 @media print {

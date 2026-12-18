@@ -13,8 +13,8 @@ export interface ReportColumn {
   /** Numbers stay on one line and sit right-aligned; text cells wrap inside their cell. */
   numeric: boolean;
   /**
-   * Width on a fixed-layout table. A money column is `calc(<n>ch + padding)`: wide enough for a
-   * crore-sized total on one line (12,34,56,789.00), whatever the screen or the page. A text column
+   * Width on a fixed-layout table. A money column is `calc(<n>ch + padding)`: Amount is wide enough for a
+   * crore-sized total on one line (12,34,56,789.00), the other four for 99,99,999.99. A text column
    * is `auto` (the Depositor): it takes what the other columns leave, and its words wrap (STACK-FIX 7, Q196).
    */
   width: string;
@@ -25,6 +25,12 @@ export interface ReportColumn {
  * room makes 13.5. The padding is in px (4 px each side) so the A4 arithmetic in reportLayout.test is exact.
  */
 const MONEY_WIDTH = "calc(13.5ch + 8px)";
+/**
+ * Interest, TDS, CHQ and Commission are a few per cent of the Amount: 99,99,999.99 is 9 digits and 3
+ * separators, 10.5 `ch`; 11 leaves room. Sizing all five for a crore left the Depositor about 30 px on the
+ * print page, one letter per line (demo 4, owner 2026-12-18).
+ */
+const SHARE_WIDTH = "calc(11ch + 8px)";
 /** A date such as 31/12/2026 is 8 digits and 2 slashes, about 9 `ch`; 9.5 leaves room. */
 const DATE_WIDTH = "calc(9.5ch + 8px)";
 /** `999M`, or `Same day` wrapped on two lines. */
@@ -36,10 +42,10 @@ export const REPORT_COLUMNS: readonly ReportColumn[] = [
   { key: "date", label: "Date", numeric: false, width: DATE_WIDTH },
   { key: "period", label: "Period", numeric: false, width: PERIOD_WIDTH },
   { key: "newDue", label: "New_Due", numeric: false, width: DATE_WIDTH },
-  { key: "interest", label: "Interest", numeric: true, width: MONEY_WIDTH },
-  { key: "tds", label: "TDS", numeric: true, width: MONEY_WIDTH },
-  { key: "cheque", label: "CHQ", numeric: true, width: MONEY_WIDTH },
-  { key: "commission", label: "Commission", numeric: true, width: MONEY_WIDTH },
+  { key: "interest", label: "Interest", numeric: true, width: SHARE_WIDTH },
+  { key: "tds", label: "TDS", numeric: true, width: SHARE_WIDTH },
+  { key: "cheque", label: "CHQ", numeric: true, width: SHARE_WIDTH },
+  { key: "commission", label: "Commission", numeric: true, width: SHARE_WIDTH },
 ];
 
 /** A date cell with no date (a Paid-off row has none: the loan is closed) shows a dash, not a blank. */
