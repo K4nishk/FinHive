@@ -32,6 +32,7 @@ from loan_manager.api.ask_service import (
     AskNotSetUp,
     AskService,
     drafted_report_of_turn,
+    loan_version_check,
     seconds_until_the_daily_cap_resets,
 )
 from loan_manager.api.ask_throttle import AskThrottle
@@ -56,6 +57,7 @@ from loan_manager.application.use_cases.agent.record_answer_feedback import (
     InvalidFeedbackError,
     TurnNotFoundError,
 )
+from loan_manager.domain.value_objects.status import CalculationMode
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -191,7 +193,9 @@ _DECISION_ERRORS: dict[int | str, dict] = {
 }
 
 
-def _drafted_report(request: Request, container: Any, turn_id: str, principal: Any) -> str:
+def _drafted_report(
+    request: Request, container: Any, turn_id: str, principal: Any
+) -> tuple[str, CalculationMode]:
     """The report id of the change this person's question drafted, if their role may decide that
     kind of change (as by hand, Q197a). 403 for a role that could decide none, so it learns
     nothing about turns; 404 for anything that is not this person's draft; 403 for a kind this
@@ -203,7 +207,7 @@ def _drafted_report(request: Request, container: Any, turn_id: str, principal: A
         raise HTTPException(status_code=404)
     report_id, mode = drafted
     require(principal, policy.role_for(mode))
-    return report_id
+    return report_id, mode
 
 
 @router.post("/turns/{turn_id}/confirm", response_model=ApproveResult, responses=_DECISION_ERRORS)
@@ -220,14 +224,19 @@ def confirm_proposal(
     conflict with another pending report; it never forces), and the role a person would need to
     make the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything
     else."""
-    report_id = _drafted_report(request, container, turn_id, principal)
-    return approvals_routes.approve(
-        principal=principal,
-        report_id=report_id,
-        version=version,
-        container=container,
-        response=response,
-        body=None,
+    report_id, mode = _drafted_report(request, container, turn_id, principal)
+    return approvals_routes.approve_report_as(
+        principal,
+        report_id,
+        version,
+        container,
+        response,
+        None,
+        # an edit is refused (409 edit_conflict, nothing changes) if its loan moved since the
+        # proposal was made
+        also_check=(
+            loan_version_check(turn_id, report_id) if mode is CalculationMode.UPDATE else None
+        ),
     )
 
 
@@ -244,7 +253,7 @@ def cancel_proposal(
 ) -> Any:
     """Cancel the change this question drafted: the report is rejected and the loans do not
     change (the same use case as `POST /api/approvals/{id}/reject`)."""
-    report_id = _drafted_report(request, container, turn_id, principal)
+    report_id, _ = _drafted_report(request, container, turn_id, principal)
     return approvals_routes.reject(
         principal=principal,
         report_id=report_id,

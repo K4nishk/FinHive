@@ -32,6 +32,7 @@ from loan_manager.application.agent.llm_port import LLMConfigError
 from loan_manager.application.agent.llm_router import ist_day_window_utc
 from loan_manager.application.agent.trace import TurnOutcome
 from loan_manager.application.dtos.report_dto import ReportDTO
+from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.use_cases.agent.run_agent_turn import (
     OUTCOME_TEXT,
@@ -148,6 +149,8 @@ class AskService:
         conversation = self._container.get_start_agent_conversation().execute()
         turn = run_turn.execute(conversation, question, principal)
         proposal = self.proposal_of(turn.turn_id)
+        if proposal is not None and proposal.report_mode is CalculationMode.UPDATE:
+            record_loan_versions(self._container, turn.turn_id, proposal)
         return AskResult(
             turn=turn,
             text=text_for(turn),
@@ -180,3 +183,67 @@ def drafted_report_of_turn(
             .first()
         )
         return None if row is None else (row[0], CalculationMode(row[1]))
+
+
+# ---- an edit is only confirmed if its loan has not moved (Q197a) --------------------------------
+
+LOAN_VERSIONS_KEY = "loan_versions"  # in the turn's encrypted trace: {reference_id: row_version}
+
+
+def _refs_of(proposal: ReportDTO) -> list[str]:
+    return sorted({r.reference_id for r in proposal.records if r.reference_id})
+
+
+def record_loan_versions(container: Any, turn_id: str, proposal: ReportDTO) -> None:
+    """Remember, with the turn, the version of each loan an edit proposal is about, as it is when
+    the proposal is made. The confirm compares it with the loan's version then. It lives in the
+    turn's own encrypted trace (reference ids and integers only), so no schema changes, and only
+    the web path writes it: the desktop's turns and approvals are untouched."""
+    from loan_manager.infrastructure.database.models import AgentTurnModel, LoanModel
+
+    refs = _refs_of(proposal)
+    with container.get_uow() as uow:
+        turn = uow.session.get(AgentTurnModel, turn_id)
+        if turn is None or not refs:
+            return
+        versions = {
+            ref: version
+            for ref, version in uow.session.query(LoanModel.reference_id, LoanModel.row_version)
+            .filter(LoanModel.reference_id.in_(refs))
+            .all()
+        }
+        turn.react_trace = {**turn.react_trace, LOAN_VERSIONS_KEY: versions}
+        uow.commit()
+
+
+def loan_version_check(turn_id: str, report_id: str) -> Any:
+    """A check for the start of the approval's transaction: every loan this edit names must still
+    be at the version recorded when it was proposed, else `StaleVersionError` (the normal PATCH
+    route's 409 `edit_conflict`) and nothing changes. A loan that is gone is left to the
+    approval's own conflict answer; a version that was never recorded counts as moved (fail
+    closed: ask again)."""
+
+    def check(uow: Any) -> None:
+        from loan_manager.infrastructure.database.models import (
+            AgentTurnModel,
+            LoanModel,
+            ReportRecordModel,
+        )
+
+        trace = uow.session.query(AgentTurnModel.react_trace).filter(
+            AgentTurnModel.id == turn_id
+        ).scalar()
+        seen = (trace or {}).get(LOAN_VERSIONS_KEY, {})
+        refs = [
+            ref
+            for (ref,) in uow.session.query(ReportRecordModel.reference_id).filter(
+                ReportRecordModel.report_id == report_id, ReportRecordModel.reference_id.isnot(None)
+            )
+        ]
+        for ref, now in uow.session.query(LoanModel.reference_id, LoanModel.row_version).filter(
+            LoanModel.reference_id.in_(refs)
+        ):
+            if seen.get(ref) != now:
+                raise StaleVersionError(now)
+
+    return check

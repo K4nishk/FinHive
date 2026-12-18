@@ -248,7 +248,7 @@ describe("a proposal", () => {
     [409, "edit_conflict", /changed since you saw it/],
     [409, "not_pending", /already decided/],
     [409, "approval_conflicts", /stands in the way/],
-    [403, "forbidden", /Only the owner/],
+    [403, "forbidden", /Your role cannot/],
     [404, "not_found", /is gone/],
     [500, "internal_error", /Nothing was changed/],
   ])("says why a confirm with %s %s did not go through, and keeps the proposal", async (status, code, words) => {
@@ -262,6 +262,46 @@ describe("a proposal", () => {
     expect(alert.textContent).not.toContain("server text that must not show");
     expect(alert.textContent).not.toContain("secret detail");
     expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy(); // can try again
+  });
+});
+
+describe("a proposal that went out of date", () => {
+  const withProposal = () =>
+    (answers["POST /api/agent/turns"] = () =>
+      json(answered({ answer: "I drafted that edit.", proposal: PROPOSAL, can_confirm: true })));
+
+  it("offers to ask again after an edit_conflict, which drops the old proposal and asks the same question", async () => {
+    withProposal();
+    answers["POST /api/agent/turns/turn-1/confirm"] = () => problem(409, "edit_conflict");
+    answers["POST /api/agent/turns/turn-1/cancel"] = () =>
+      json({ report_id: "RPT_20261218_1", status: "rejected", row_version: 4 });
+    show();
+    await ask("rename it");
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/changed since you saw it/)).toBeTruthy();
+
+    answers["POST /api/agent/turns"] = () =>
+      json(answered({ turn_id: "turn-2", answer: "Here is a fresh proposal.", proposal: PROPOSAL, can_confirm: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+
+    expect(await screen.findByText("Here is a fresh proposal.")).toBeTruthy();
+    expect(posted("/api/agent/turns/turn-1/cancel")).toHaveLength(1);
+    expect(posted("/api/agent/turns").map((c) => c.body)).toEqual([
+      { question: "rename it" },
+      { question: "rename it" },
+    ]);
+    expect(screen.getByText(PROPOSAL_CANCELLED)).toBeTruthy(); // the old card is closed
+  });
+
+  it("offers no Ask again for a refusal that is not a conflict", async () => {
+    withProposal();
+    answers["POST /api/agent/turns/turn-1/confirm"] = () => problem(403, "forbidden");
+    show();
+    await ask("rename it");
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+
+    await screen.findByText(/Your role cannot/);
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
   });
 });
 

@@ -251,3 +251,115 @@ def test_the_policy_follows_a_route_whose_role_changes():
 def test_a_route_with_no_role_rule_is_an_error_not_a_free_pass():
     with pytest.raises(RuntimeError):
         role_of_route(FastAPI(), "POST", "/api/loans")
+
+
+# ---- an edit is refused if its loan moved on after the proposal (Q197a, loan version) -------
+
+
+def amount_of(ref: str = REF) -> int:
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    with DatabaseSession.get_session() as session:
+        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().amount
+
+
+def loan_version(ref: str = REF) -> int:
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    with DatabaseSession.get_session() as session:
+        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().row_version
+
+
+def hand_edit(stack, role: Role = Role.OWNER, amount: int = 4242) -> None:
+    """The normal PATCH route, as a person editing the loan by hand."""
+    headers = {**stack.auth(role), "If-Match": f'"v{loan_version()}"'}
+    got = stack.client.patch(f"/api/loans/{REF}", json={"amount": amount}, headers=headers)
+    assert got.status_code == 200, got.text
+
+
+@pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.OWNER])
+def test_a_hand_edit_after_the_proposal_makes_the_confirm_409_and_the_hand_edit_survives(
+    stack, role
+):
+    body = drafted_rename(stack, role)
+    hand_edit(stack, amount=4242)
+    moved_to = loan_version()
+
+    got = decide(stack, "confirm", body["turn_id"], version_of(body), role)
+
+    assert got.status_code == 409
+    problem = got.json()
+    assert problem["code"] == "edit_conflict"
+    assert problem["current_version"] == moved_to  # the same body as the PATCH route's 409
+    assert amount_of() == 4242  # the hand edit survives
+    assert borrower_of() != NEW_BORROWER_STORED  # the proposed edit did not apply
+    assert report_row(body["proposal"]["report_id"]) == ("Pending", None)  # claim rolled back
+
+
+def test_with_no_hand_edit_in_between_the_confirm_applies(stack):
+    body = drafted_rename(stack, Role.BOOKKEEPER)
+
+    got = decide(stack, "confirm", body["turn_id"], version_of(body), Role.BOOKKEEPER)
+
+    assert got.status_code == 200 and got.json()["status"] == "approved"
+    assert borrower_of() == NEW_BORROWER_STORED
+
+
+def test_asking_again_after_a_conflict_gives_a_proposal_on_the_new_version(stack):
+    first = drafted_rename(stack, Role.OWNER)
+    hand_edit(stack)
+    stale = decide(stack, "confirm", first["turn_id"], version_of(first), Role.OWNER)
+    assert stale.status_code == 409
+    # what the card's "Ask again" does first: cancel the stale proposal
+    decide(stack, "cancel", first["turn_id"], version_of(first), Role.OWNER)
+
+    second = drafted_rename(stack, Role.OWNER)
+    got = decide(stack, "confirm", second["turn_id"], version_of(second), Role.OWNER)
+
+    assert got.status_code == 200
+    assert borrower_of() == NEW_BORROWER_STORED
+    assert amount_of() == 4242  # the hand edit is still there
+
+
+def test_an_edit_proposal_with_no_recorded_loan_version_is_refused_not_applied(stack):
+    from loan_manager.infrastructure.database.models import AgentTurnModel
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    body = drafted_rename(stack, Role.OWNER)
+    with DatabaseSession.get_session() as session:
+        turn = session.get(AgentTurnModel, body["turn_id"])
+        trace = dict(turn.react_trace)
+        assert trace.pop("loan_versions")  # it was recorded when the proposal was made
+        turn.react_trace = trace
+        session.commit()
+
+    got = decide(stack, "confirm", body["turn_id"], version_of(body), Role.OWNER)
+
+    assert (got.status_code, got.json()["code"]) == (409, "edit_conflict")
+    assert borrower_of() != NEW_BORROWER_STORED
+
+
+def test_the_approvals_route_is_unchanged_by_the_loan_version_check(stack):
+    """Desktop-visible behaviour stays: approving the same edit on the approvals route does not
+    look at the loan's version."""
+    body = drafted_rename(stack, Role.OWNER)
+    hand_edit(stack)
+
+    got = stack.client.post(
+        f"/api/approvals/{body['proposal']['report_id']}/approve",
+        headers={**stack.auth(Role.OWNER), "If-Match": f'"v{version_of(body)}"'},
+    )
+
+    assert got.status_code == 200
+    assert borrower_of() == NEW_BORROWER_STORED
+
+
+def test_a_new_loan_or_an_extension_has_no_loan_version_to_check(stack):
+    created = drafted_create(stack, Role.BOOKKEEPER)
+    got = decide(stack, "confirm", created["turn_id"], version_of(created), Role.BOOKKEEPER)
+    assert got.status_code == 200  # a create names no existing loan
+
+    extended = draft(stack, Role.OWNER)
+    hand_edit(stack)  # a hand edit does not stop an extension: its approval never read the version
+    got = decide(stack, "confirm", extended["turn_id"], version_of(extended), Role.OWNER)
+    assert got.status_code == 200

@@ -276,15 +276,36 @@ def approve(
     """Approve a pending report: the loans change as the report says (R5.10). Another pending
     report that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`
     approves anyway."""
+    return approve_report_as(principal, report_id, version, container, response, body)
+
+
+def approve_report_as(
+    principal: Any,
+    report_id: str,
+    version: int,
+    container: Any,
+    response: Response,
+    body: ApproveRequest | None = None,
+    *,
+    also_check: Callable[[Any], None] | None = None,
+) -> Any:
+    """The body of `approve`. `also_check`, when given, runs in the use case's own transaction
+    right after the report is claimed, so a refusal rolls the claim back and changes nothing
+    (Ask FinHive's confirm uses it to refuse an edit whose loan moved on, Q197a). The approvals
+    route itself never passes one."""
     force = body.force if body is not None else False
     holders: dict[str, set[str]] = {}
+    claim = _expect(
+        report_id, version, pending=True, decided_by=principal.user_id, holders=holders
+    )
+
+    def check(uow: Any) -> None:
+        claim(uow)
+        if also_check is not None:
+            also_check(uow)
+
     use_case = ApproveReport(
-        _guarded(
-            container,
-            _expect(
-                report_id, version, pending=True, decided_by=principal.user_id, holders=holders
-            ),
-        ),
+        _guarded(container, check),
         container.recovery_service,
         container.backup_service,
         container.event_bus,

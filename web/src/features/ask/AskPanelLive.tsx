@@ -37,6 +37,7 @@ interface Entry {
   sending: boolean;
   proposal: ProposalState;
   decisionError: string | null;
+  stale: boolean; // the confirm was refused as out of date: offer to ask again
 }
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
@@ -54,6 +55,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     event?.preventDefault();
     const question = text.trim();
     if (!question || thinking || blocked) return;
+    await submit(question, true);
+  }
+
+  async function submit(question: string, fromBox: boolean) {
     setThinking(true);
     setFailure(null);
     try {
@@ -70,9 +75,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           sending: false,
           proposal: "waiting",
           decisionError: null,
+          stale: false,
         },
       ]);
-      setText("");
+      if (fromBox) setText("");
       // the change Ask FinHive drafted is now a pending approval: the queue and its counts are stale
       if (answer.proposal) void client.invalidateQueries({ queryKey: approvalsKey });
     } catch (error) {
@@ -108,7 +114,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   }
 
   async function decide(entry: Entry, proposal: AskProposal, action: "confirm" | "cancel") {
-    patch(entry.key, { proposal: "deciding", decisionError: null });
+    patch(entry.key, { proposal: "deciding", decisionError: null, stale: false });
     try {
       await decideProposal(entry.answer.turn_id, proposal, action);
       patch(entry.key, { proposal: action === "confirm" ? "confirmed" : "cancelled" });
@@ -116,8 +122,26 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       void client.invalidateQueries({ queryKey: approvalsKey });
       if (action === "confirm") void client.invalidateQueries({ queryKey: loansKey });
     } catch (error) {
-      patch(entry.key, { proposal: "waiting", decisionError: decisionFailure(error) });
+      patch(entry.key, {
+        proposal: "waiting",
+        decisionError: decisionFailure(error),
+        stale: error instanceof ApiError && error.code === "edit_conflict",
+      });
     }
+  }
+
+  // The proposal is out of date (the loan or the proposal moved on): drop it, then ask the same
+  // question again so the new proposal is made from the loan as it is now.
+  async function askAgain(entry: Entry, proposal: AskProposal) {
+    if (thinking || blocked) return;
+    try {
+      await decideProposal(entry.answer.turn_id, proposal, "cancel");
+      patch(entry.key, { proposal: "cancelled", decisionError: null, stale: false });
+      void client.invalidateQueries({ queryKey: approvalsKey });
+    } catch {
+      // already decided or changed in Approvals: asking again is still right, the answer will say
+    }
+    await submit(entry.question, false);
   }
 
   return (
@@ -153,7 +177,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
                 canConfirm={entry.answer.can_confirm}
                 state={entry.proposal}
                 error={entry.decisionError}
+                stale={entry.stale}
                 onDecide={(action) => void decide(entry, entry.answer.proposal!, action)}
+                onAskAgain={() => void askAgain(entry, entry.answer.proposal!)}
               />
             ) : null}
 
@@ -209,13 +235,17 @@ function ProposalCard({
   canConfirm,
   state,
   error,
+  stale,
   onDecide,
+  onAskAgain,
 }: {
   proposal: AskProposal;
   canConfirm: boolean;
   state: ProposalState;
   error: string | null;
+  stale: boolean;
   onDecide: (action: "confirm" | "cancel") => void;
+  onAskAgain: () => void;
 }) {
   const busy = state === "deciding";
   return (
@@ -259,6 +289,13 @@ function ProposalCard({
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
+      ) : null}
+      {stale && state === "waiting" ? (
+        <div>
+          <Button size="sm" variant="outline" onClick={onAskAgain}>
+            Ask again
+          </Button>
+        </div>
       ) : null}
     </section>
   );
