@@ -432,6 +432,70 @@ class Container:
             env=os.environ,
             today=self.clock.today(),
             version=self.get_key_ring().current_version,
+            hosted=self._hosted_key_state(),
+        )
+
+    # ---- the hosted key's due date and reminders (lane KEYDUE, Q199) ------------------------
+
+    def _hosted_key_state(self):
+        """The hosted ledger's key row, or None: not hosted, not a server ledger, or no row yet.
+        The desktop and a SQLite ledger always get None, so their status is unchanged."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        if not config.hosted_mode():
+            return None
+        return hosted_key_state.read(DatabaseSession.get_engine())
+
+    def start_hosted_key_state(self) -> None:
+        """First hosted start: a ledger with no rotation date counts a year from today. Never
+        raises (start-up goes on; the next start tries again)."""
+        import logging
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        if not config.hosted_mode():
+            return
+        try:
+            hosted_key_state.ensure(
+                DatabaseSession.get_engine(),
+                today=self.clock.today(),
+                key_version=self.get_key_ring().current_version,
+            )
+        except Exception as exc:  # noqa: BLE001 - a fixed line; the type only
+            logging.getLogger(__name__).error(
+                "hosted key date not started (%s)", type(exc).__name__
+            )
+
+    def key_reminder_addresses(self) -> list[str]:
+        """The owner's reminder addresses (owner routes only)."""
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        return list(hosted_key_state.addresses(DatabaseSession.get_engine()))
+
+    def set_key_reminder_addresses(self, addresses: list[str]) -> list[str]:
+        """Replace the list. Raises `InvalidAddressesError` or `RotationRefused("not_hosted")`."""
+        from loan_manager.infrastructure.security import hosted_key_state, key_rotation
+
+        engine = DatabaseSession.get_engine()
+        if not hosted_key_state.is_available(engine):
+            raise key_rotation.RotationRefused("not_hosted")
+        return hosted_key_state.set_addresses(engine, addresses, today=self.clock.today())
+
+    def send_key_reminder(self, sender=None) -> str:
+        """The daily check: send the reminder due today, if any (`key_reminders.send_due`).
+        `sender` is the mail sender; None builds the Gmail one from the environment, or sends
+        nothing when no password is set. Returns a fixed outcome word; never raises."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_reminders
+
+        if not config.hosted_mode():
+            return "not_hosted"
+        return key_reminders.send_due(
+            DatabaseSession.get_engine(),
+            today=self.clock.today(),
+            sender=sender if sender is not None else key_reminders.sender_from_environment(),
         )
 
     def rotate_key(self) -> int:

@@ -17,7 +17,7 @@ import pytest
 from loan_manager import config
 from loan_manager.infrastructure.alembic_migrations import SERVER_UPGRADE_LOCK_KEY
 from loan_manager.infrastructure.database import database_url
-from loan_manager.infrastructure.database.models import Base, LoanModel
+from loan_manager.infrastructure.database.models import Base, HostedBase, LoanModel
 from loan_manager.infrastructure.database.schema import ensure_schema
 from loan_manager.infrastructure.security import key_rotation
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
@@ -59,6 +59,7 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Iterator[Ledger]:
         engine = database_url.create_database_engine(url)
         ensure_schema(engine)
         Base.metadata.create_all(engine)
+        HostedBase.metadata.create_all(engine)  # 0015 (lane KEYDUE): a ledger at the head has it
         set_active_key_ring(OLD_RING)
         _write_rows(engine)
         monkeypatch.setenv(config.DATABASE_URL_ENV, url.render_as_string(hide_password=False))
@@ -160,7 +161,10 @@ def test_the_rows_that_moved_are_in_schema_finhive_and_public_holds_none(
 def test_it_prints_counts_and_a_version_only(ledger: Ledger, capsys) -> None:
     code, out, err = _run(capsys, "--backup-confirmed")
     assert code == 0
-    assert out.strip() == "5 rows re-encrypted under key version 2"  # one row in each of 5 tables
+    # one row in each of 5 tables; then (lane KEYDUE, Q199) the next due date, one line
+    first, due = out.strip().splitlines()
+    assert first == "5 rows re-encrypted under key version 2"
+    assert due.startswith("next rotation due 20")
     assert err == ""
     _nothing_secret(out + err)
 

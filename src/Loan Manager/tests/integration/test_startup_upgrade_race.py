@@ -4,7 +4,7 @@ Before this lane, both ran `Container.upgrade_ledger()` against one ledger and o
 failed (10 times out of 10 in the probe that found it). Now one process upgrades while the other
 waits on a lock file, then finds the ledger at head and goes on. Two real interpreters race here,
 as in the spend-cap proof; nothing is mocked. The ledger starts at 0008, four revisions before
-the head (0014).
+the head (0015).
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from tests.sqlite_support import committed_connection
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_upgrade_race_child.py")
 R0008 = "0008_user_preferences"
-HEAD = "0014_spend_ledger_on_server"
+HEAD = "0015_hosted_key_state"
 INDEX = "ix_agent_turns_asked_by_created_at"
 
 
@@ -117,7 +117,7 @@ def test_two_processes_started_together_both_reach_head(tmp_path: Path, round_: 
     assert {"modified_by", "modified_at", "decided_by"} <= _columns(db, "reports")
     # one process upgraded and backed up; the other found the ledger at head and did neither
     (copy,) = _backups(tmp_path)
-    assert copy.name.startswith("pre-migration-0008-to-0014-")
+    assert copy.name.startswith("pre-migration-0008-to-0015-")
 
 
 def test_three_processes_started_together_still_upgrade_once(tmp_path: Path) -> None:

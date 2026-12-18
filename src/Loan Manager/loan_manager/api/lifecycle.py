@@ -227,6 +227,9 @@ def _prepare(app: FastAPI, container: Any) -> None:
     # Step 3d2 (lane W-ACCT, Q147): the key rotation check, as main.py. Never raises.
     container.rotate_key_at_start()
 
+    # Lane KEYDUE (Q199): a hosted ledger with no key date counts a year from this first start.
+    container.start_hosted_key_state()
+
     # Step 3e: never raises (a metrics fault must not stop the app).
     container.start_metrics()
     app.state.metrics = container.metrics_store()

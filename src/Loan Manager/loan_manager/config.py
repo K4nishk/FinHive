@@ -240,3 +240,30 @@ def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
     """The raw `FINHIVE_DATABASE_URL`, or None when it is unset or blank."""
     env = os.environ if env is None else env
     return env.get(DATABASE_URL_ENV, "").strip() or None
+
+
+# --- Key rotation reminders by email (lane KEYDUE, Q199) --------------------------------------
+#
+# The hosted key is rotated once a year (H-Q31). The daily Cloud Scheduler call sends a reminder
+# by Gmail SMTP at 30, 7 and 2 days before the due date and once when it is overdue.
+#
+#   FINHIVE_SMTP_FROM      the Gmail address the reminders are sent from (and log in as).
+#   FINHIVE_SMTP_PASSWORD  that account's app password. From Secret Manager only; never logged.
+#                          Unset: no email is sent (the banner in the web still shows).
+SMTP_FROM_ENV = "FINHIVE_SMTP_FROM"
+SMTP_PASSWORD_ENV = "FINHIVE_SMTP_PASSWORD"  # noqa: S105 - the variable's name, not a password
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 587  # STARTTLS
+
+
+def smtp_settings(env: Mapping[str, str] | None = None) -> tuple[str, str] | None:
+    """(from address, app password) for the reminder email, or None when either is unset or the
+    service is not hosted. Never logged."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    sender = env.get(SMTP_FROM_ENV, "").strip()
+    password = env.get(SMTP_PASSWORD_ENV, "")
+    if not sender or not password.strip():
+        return None
+    return sender, password

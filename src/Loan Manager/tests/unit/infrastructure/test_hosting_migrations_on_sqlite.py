@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, inspect
 R0012 = "0012_report_record_original_rates"
 R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
+R0015 = "0015_hosted_key_state"
 
 
 def _engine(tmp_path):
@@ -34,16 +35,17 @@ def _tables(engine) -> set[str]:
     return set(inspect(engine).get_table_names())
 
 
-def test_the_chain_is_linear_from_0012_to_0014() -> None:
+def test_the_chain_is_linear_from_0012_to_0015() -> None:
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == [R0014]
+    assert script.get_heads() == [R0015]
+    assert script.get_revision(R0015).down_revision == R0014
     assert script.get_revision(R0014).down_revision == R0013
     assert script.get_revision(R0013).down_revision == R0012
 
 
-def test_on_sqlite_0013_and_0014_change_nothing_but_the_revision(tmp_path) -> None:
+def test_on_sqlite_0013_to_0015_change_nothing_but_the_revision(tmp_path) -> None:
     engine = _engine(tmp_path)
     try:
         upgrade_to(engine, R0012)
@@ -51,6 +53,7 @@ def test_on_sqlite_0013_and_0014_change_nothing_but_the_revision(tmp_path) -> No
         upgrade_to_head(engine)
         assert _tables(engine) == before  # no spend_ledger, no schema: the desktop keeps its file
         assert "spend_ledger" not in _tables(engine)
+        assert "hosted_key_state" not in _tables(engine)  # 0015: a server ledger only
     finally:
         engine.dispose()
 
