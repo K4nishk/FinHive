@@ -244,6 +244,79 @@ def seed(
     return count
 
 
+SERVER_LEDGER_NOT_EMPTY = (
+    "Refusing to seed: the database in {env} already holds loans or a demo mark. "
+    "Seeding writes the same references again, so it only runs on an empty ledger."
+)
+
+
+def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
+    """True when the server ledger holds no loan, no archived loan and no demo mark: an
+    unseeded ledger is the only one this may write to."""
+    from sqlalchemy import func, select
+
+    from loan_manager.infrastructure.database.models import (
+        LoanHistoryModel,
+        LoanMetaModel,
+        LoanModel,
+    )
+
+    session = session_factory()
+    try:
+        return all(
+            session.scalar(select(func.count()).select_from(model)) == 0
+            for model in (LoanModel, LoanHistoryModel, LoanMetaModel)
+        )
+    finally:
+        session.close()
+
+
+def _seed_server_ledger(args: argparse.Namespace) -> int:
+    """`FINHIVE_DATABASE_URL` is set: write the demo ledger and its demo mark into that database
+    (STACK-FIX, PG review S1), so the hosted service passes the T12 gate on a Postgres ledger.
+
+    There is no file to protect, so the guards differ: `--db` and `--replace` are refused (a
+    server ledger is never wiped from here), and a ledger that holds anything is refused. The key
+    comes from the environment only (`get_key_ring`), and no message names the host, the user or
+    the password."""
+    from loan_manager.infrastructure.database.database_url import DatabaseUrlError
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    if args.replace:
+        _log_cli_error(
+            f"Refusing to seed: {config.DATABASE_URL_ENV} is set, so the demo data goes into "
+            "that database, and a server ledger is never replaced. Do not pass --replace."
+        )
+        return 1
+    today = date.fromisoformat(args.today)
+    try:
+        DatabaseSession.initialize()
+    except DatabaseUrlError as exc:
+        _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
+        return 1
+    except Exception:  # noqa: BLE001 - the driver's text names the host and the user
+        _log_cli_error("Cannot seed demo database: the ledger could not be opened.")
+        return 1
+    try:
+        try:
+            Container().get_key_ring()
+        except KeyConfigurationError as exc:
+            _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
+            return 1
+        if not _server_ledger_is_empty(DatabaseSession.get_session):
+            _log_cli_error(SERVER_LEDGER_NOT_EMPTY.format(env=config.DATABASE_URL_ENV))
+            return 1
+        count = seed(DatabaseSession.get_session, today=today)
+        _log_cli(
+            logging.INFO, f"Seeded {count} demo loans into the {config.DATABASE_URL_ENV} database"
+        )
+        return 0
+    finally:
+        engine = DatabaseSession.get_engine()
+        if engine is not None:
+            engine.dispose()
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m loan_manager.infrastructure.seed",
@@ -253,7 +326,12 @@ def main(argv: list | None = None) -> int:
         ),
     )
     parser.add_argument(
-        "--db", required=True, help="Path to the demo database file to create (or replace)."
+        "--db",
+        default=None,
+        help=(
+            "Path to the demo database file to create (or replace). Leave it out when "
+            f"{config.DATABASE_URL_ENV} is set: the demo data then goes into that server database."
+        ),
     )
     parser.add_argument(
         "--today",
@@ -269,6 +347,13 @@ def main(argv: list | None = None) -> int:
         help="Overwrite --db (and its -wal/-shm sidecars) if it already exists and is non-empty.",
     )
     args = parser.parse_args(argv)
+
+    # An explicit --db is the file seeder of old, whatever the environment says. No --db: the
+    # server ledger when FINHIVE_DATABASE_URL is set, else an error.
+    if args.db is None:
+        if config.database_url_setting() is None:
+            parser.error(f"--db is required (or set {config.DATABASE_URL_ENV})")
+        return _seed_server_ledger(args)
 
     db_path = Path(args.db).expanduser().resolve()
     today = date.fromisoformat(args.today)
