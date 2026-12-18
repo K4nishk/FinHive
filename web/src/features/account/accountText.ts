@@ -103,6 +103,9 @@ const MESSAGES: Record<string, string> = {
   ledger_busy: "The ledger is busy. Try again in a few seconds.",
   reencrypt_pending: "The new key is in place; restart FinHive to finish moving the ledger to it.",
   rotation_failed: "The key was not rotated. Try again, or restart FinHive.",
+  invalid_address: "That is not a valid email address. Nothing was saved.",
+  too_many_addresses: "At most 5 addresses can get the reminders. Remove one first.",
+  not_hosted: "Reminder emails are for the hosted service only.",
 };
 
 /** One plain sentence for a failed request. Never the server's detail text or the input. */

@@ -789,6 +789,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/loans/search",
         "POST /api/loans/{reference_id}/paid-off",
         "POST /api/reports",
+        # Lane KEYDUE (Q199): the owner's reminder address list (a body of at most 5 addresses).
+        "PUT /api/account/key/reminders",
         "PUT /api/me/preferences",
         "PUT /api/reports/{report_id}/records",
     ]

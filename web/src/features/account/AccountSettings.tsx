@@ -37,6 +37,7 @@ import {
   type Banner,
 } from "./accountText";
 import { PasswordCheckDialog } from "./PasswordCheckDialog";
+import { ReminderAddresses } from "./ReminderAddresses";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {
@@ -420,6 +421,7 @@ function EncryptionKey() {
         </Button>
       </div>
       <Failure text={failure} />
+      {hosted ? <ReminderAddresses /> : null}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

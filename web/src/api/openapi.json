@@ -1098,6 +1098,172 @@
         }
       }
     },
+    "/api/account/key/reminders": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The addresses that get the key rotation reminders (owner)",
+        "operationId": "read_key_reminders_api_account_key_reminders_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Replace the addresses that get the key rotation reminders (owner)",
+        "operationId": "write_key_reminders_api_account_key_reminders_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderAddressesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An address is not valid (`invalid_address`) or there are more than 5 (`too_many_addresses`); the list is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a hosted ledger (`not_hosted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/account/key/backup": {
       "post": {
         "tags": [
@@ -7707,6 +7873,60 @@
           "refresh_token"
         ],
         "title": "RefreshRequest"
+      },
+      "ReminderAddressesRequest": {
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Addresses",
+            "description": "At most 5 addresses once cleaned (lower case, no duplicates). An empty list turns the email reminders off"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "addresses"
+        ],
+        "title": "ReminderAddressesRequest",
+        "description": "The whole list, replacing the stored one (Q199). Addresses travel in the body only: a URL\ncan reach a log line, a body does not."
+      },
+      "ReminderAddressesResponse": {
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Addresses"
+          },
+          "max_addresses": {
+            "type": "integer",
+            "title": "Max Addresses",
+            "description": "How many addresses the list may hold"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False when this ledger is not a hosted server ledger: there is no list"
+          },
+          "email_configured": {
+            "type": "boolean",
+            "title": "Email Configured",
+            "description": "False until the mail address and its app password are set on the server; no email goes before that, the banner still shows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "addresses",
+          "max_addresses",
+          "available",
+          "email_configured"
+        ],
+        "title": "ReminderAddressesResponse"
       },
       "ReportActor": {
         "type": "string",

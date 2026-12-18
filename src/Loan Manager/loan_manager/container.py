@@ -468,6 +468,21 @@ class Container:
                 "hosted key date not started (%s)", type(exc).__name__
             )
 
+    def key_reminders_available(self) -> bool:
+        """True on a hosted server ledger at the head (the address list has a table to live in)."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        return config.hosted_mode() and hosted_key_state.is_available(
+            DatabaseSession.get_engine()
+        )
+
+    def key_reminder_email_configured(self) -> bool:
+        """True when the mail sender and its app password are set (never their values)."""
+        from loan_manager import config
+
+        return config.smtp_settings() is not None
+
     def key_reminder_addresses(self) -> list[str]:
         """The owner's reminder addresses (owner routes only)."""
         from loan_manager.infrastructure.security import hosted_key_state
@@ -478,10 +493,11 @@ class Container:
         """Replace the list. Raises `InvalidAddressesError` or `RotationRefused("not_hosted")`."""
         from loan_manager.infrastructure.security import hosted_key_state, key_rotation
 
-        engine = DatabaseSession.get_engine()
-        if not hosted_key_state.is_available(engine):
+        if not self.key_reminders_available():
             raise key_rotation.RotationRefused("not_hosted")
-        return hosted_key_state.set_addresses(engine, addresses, today=self.clock.today())
+        return hosted_key_state.set_addresses(
+            DatabaseSession.get_engine(), addresses, today=self.clock.today()
+        )
 
     def send_key_reminder(self, sender=None) -> str:
         """The daily check: send the reminder due today, if any (`key_reminders.send_due`).
