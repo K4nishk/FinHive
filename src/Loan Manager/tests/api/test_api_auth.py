@@ -181,20 +181,42 @@ def test_hosted_mode_one_clients_failures_do_not_lock_another_out_of_the_account
     assert _sign_in(b, EMAIL, stack.passwords[EMAIL]).status_code == 200  # client B: signs in
 
 
-def test_hosted_mode_a_spread_attack_holds_each_attempt_back_but_the_owner_signs_in(
+def test_hosted_mode_past_the_ceiling_a_quick_second_attempt_gets_429_and_no_thread_sleeps(
     stack, monkeypatch
 ):
-    from loan_manager.api.routers import auth as auth_router
-
-    waits: list[float] = []
-    monkeypatch.setattr(auth_router.time, "sleep", waits.append)
-    stack.app.state.sign_in_throttle = SignInThrottle(per_client_accounts=True, ceiling=3)
+    """C2 review S6: past the ceiling an attempt used to `time.sleep` in the route, holding one of
+    AnyIO's worker threads (and parallel requests all slept at once, so it capped nothing). Now one
+    attempt per second per account goes through and the rest get 429 `Retry-After: 1`."""
+    slept: list[float] = []
+    monkeypatch.setattr(time, "sleep", slept.append)  # nothing may sleep; nothing is waited for
+    now = [1000.0]
+    stack.app.state.sign_in_throttle = SignInThrottle(
+        per_client_accounts=True, ceiling=3, now=lambda: now[0]
+    )
     for number in range(3):
-        _sign_in(stack.client(f"198.51.100.{number}"), EMAIL, _wrong(stack))
-    assert waits == []
+        refused = _sign_in(stack.client(f"198.51.100.{number}"), EMAIL, _wrong(stack))
+        assert refused.status_code == 401
+    first = _sign_in(stack.client("198.51.100.50"), EMAIL, _wrong(stack))
+    assert first.status_code == 401  # the first past the ceiling goes through
+    quick = _sign_in(stack.client("198.51.100.51"), EMAIL, stack.passwords[EMAIL])
+    assert quick.status_code == 429 and quick.headers["Retry-After"] == "1"
+    now[0] += CEILING_DELAY_SECONDS + 0.5
     owner = _sign_in(stack.client("203.0.113.9"), EMAIL, stack.passwords[EMAIL])
-    assert owner.status_code == 200  # never locked out
-    assert waits == [CEILING_DELAY_SECONDS]  # but held back
+    assert owner.status_code == 200  # never locked out: one attempt a second still gets in
+    assert slept == []
+
+
+def test_hosted_mode_addresses_in_one_ipv6_64_share_the_lock_out(stack, monkeypatch):
+    """C2 review S6: a /64 is one host's whole range, so rotating addresses inside it must not
+    reset the count (the rate limiter already keys by /64; the throttle now does too)."""
+    monkeypatch.setenv(config.HOSTED_ENV, "1")
+    first = stack.client("2001:db8:1:2::1")
+    for _ in range(MAX_FAILURES):
+        assert _sign_in(first, EMAIL, _wrong(stack)).status_code == 401
+    same_64 = _sign_in(stack.client("2001:db8:1:2:aaaa::9"), EMAIL, stack.passwords[EMAIL])
+    assert same_64.status_code == 429  # the same /64: still locked out
+    other_64 = _sign_in(stack.client("2001:db8:1:3::1"), EMAIL, stack.passwords[EMAIL])
+    assert other_64.status_code == 200  # another /64 is another client
 
 
 def test_outside_hosted_mode_the_account_still_locks_from_any_client(stack, monkeypatch):

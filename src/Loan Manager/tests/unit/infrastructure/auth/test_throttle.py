@@ -199,33 +199,44 @@ def test_hosted_one_clients_failures_do_not_lock_another_client_out_of_the_accou
 def test_hosted_a_spread_attack_never_locks_the_account_but_slows_it(hosted):
     for number in range(ACCOUNT_CEILING):
         _fail(hosted, client=f"198.51.100.{number}")
-    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS
-    assert _wait(hosted, "203.0.113.9") is None  # the owner is still let in
-    assert hosted.delay_for("someone-else@finhive.local") == 0
+    assert hosted.pace(EMAIL) is None  # the first attempt past the ceiling is let through ...
+    assert hosted.pace(EMAIL) == 1  # ... then one per second per account, across all clients
+    assert _wait(hosted, "203.0.113.9") is None  # the owner is still let in (never locked out)
+    assert hosted.pace("someone-else@finhive.local") is None
 
 
 def test_hosted_below_the_ceiling_there_is_no_delay(hosted):
     for number in range(ACCOUNT_CEILING - 1):
         _fail(hosted, client=f"198.51.100.{number}")
-    assert hosted.delay_for(EMAIL) == 0
+    assert hosted.pace(EMAIL) is None and hosted.pace(EMAIL) is None  # no pacing below it
+
+
+def test_hosted_past_the_ceiling_each_second_lets_one_attempt_through(hosted, clock):
+    for number in range(ACCOUNT_CEILING):
+        _fail(hosted, client=f"198.51.100.{number}")
+    assert hosted.pace(EMAIL) is None
+    clock.now += CEILING_DELAY_SECONDS / 2
+    assert hosted.pace(EMAIL) == 1  # too soon
+    clock.now += CEILING_DELAY_SECONDS
+    assert hosted.pace(EMAIL) is None  # a second has passed: one more goes through
 
 
 def test_hosted_the_ceiling_clears_as_the_window_passes(hosted, clock):
     for number in range(ACCOUNT_CEILING):
         _fail(hosted, client=f"198.51.100.{number}")
     clock.now += WINDOW_SECONDS + 1
-    assert hosted.delay_for(EMAIL) == 0
+    assert hosted.pace(EMAIL) is None and hosted.pace(EMAIL) is None
 
 
 def test_hosted_a_right_password_gives_its_own_attempt_back_but_not_the_attackers(hosted):
     for number in range(ACCOUNT_CEILING - 1):
         _fail(hosted, client=f"198.51.100.{number}")
-    _wait_, stamp = hosted.begin("203.0.113.9", EMAIL)
-    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS
+    _wait_, stamp = hosted.begin("203.0.113.9", EMAIL)  # this attempt reaches the ceiling
+    assert hosted.pace(EMAIL) is None and hosted.pace(EMAIL) == 1  # paced
     hosted.succeed("203.0.113.9", EMAIL, stamp)
-    assert hosted.delay_for(EMAIL) == 0  # the attempt came back
+    assert hosted.pace(EMAIL) is None and hosted.pace(EMAIL) is None  # the attempt came back
     _fail(hosted, client="198.51.100.200")
-    assert hosted.delay_for(EMAIL) == CEILING_DELAY_SECONDS  # the attackers' count stayed
+    assert hosted.pace(EMAIL) is None and hosted.pace(EMAIL) == 1  # the attackers' count stayed
 
 
 def test_hosted_abandon_gives_back_all_three_counts(hosted):
@@ -242,7 +253,7 @@ def test_a_ceiling_key_is_never_what_keeps_the_store_from_taking_a_new_key(clock
     assert wait is None and stamp is not None
 
 
-def test_outside_hosted_mode_there_is_no_delay_and_the_account_key_is_the_old_one(throttle):
+def test_outside_hosted_mode_there_is_no_pacing_and_the_account_key_is_the_old_one(throttle):
     _fail(throttle, times=MAX_FAILURES)
-    assert throttle.delay_for(EMAIL) == 0
+    assert throttle.pace(EMAIL) is None and throttle.pace(EMAIL) is None
     assert set(throttle._failures) == {account_key(EMAIL), "c:10.0.0.1"}

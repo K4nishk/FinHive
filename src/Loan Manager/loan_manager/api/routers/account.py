@@ -58,6 +58,7 @@ from loan_manager.api.routers.auth import (
     MAX_PASSWORD_CHARS,
     _too_many,
     sign_in_throttle,
+    throttle_client,
 )
 from loan_manager.application.interfaces.identity import InvalidCredentialsError, Role
 from loan_manager.infrastructure.auth import passphrase
@@ -162,7 +163,7 @@ def _step_up(
         return _too_many(BUSY_RETRY_AFTER_S)
     try:
         throttle = sign_in_throttle(request)
-        client = request.client.host if request.client else ""
+        client = throttle_client(request)
         wait, stamp = throttle.begin(client, principal.email)
         if stamp is None:
             logger.warning("step_up_locked_out")
@@ -223,7 +224,7 @@ def change_password(
         return _too_many(BUSY_RETRY_AFTER_S)
     try:
         throttle = sign_in_throttle(request)
-        client = request.client.host if request.client else ""
+        client = throttle_client(request)
         wait, stamp = throttle.begin(client, principal.email)
         if stamp is None:
             logger.warning("password_change_locked_out")
