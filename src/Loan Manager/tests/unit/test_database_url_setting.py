@@ -21,7 +21,7 @@ from loan_manager.infrastructure.database.database_url import (
 )
 
 SECRET = "s3cret-Pa55word-xyz"  # noqa: S105 - made up; the tests look for it in error text
-PG_URL = f"postgresql://finhive:{SECRET}@db.example.invalid:5432/finhive"
+PG_URL = f"postgresql://finhive:{SECRET}@db.example.invalid:5432/finhive?sslmode=require"
 
 
 def _all_text(exc: BaseException) -> str:
