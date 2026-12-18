@@ -17,11 +17,19 @@ The encryption key (owner only; Q139 to Q149):
 
 - `GET  /api/account/key`: where the key lives (key file, or `.env`), its version, the last and
   next rotation dates and the banner (14 days before the due date, overdue, or "set in .env").
+  On a hosted server ledger (Q199) the due date is a year after the last rotation, `days_left`
+  counts down to it, and the banner is `due_30`, `due_7`, `due_2` or `overdue`.
 - `POST /api/account/key/rotate`: "Rotate now" (`key_rotation.rotate`): a backup first, then
   every encrypted value moves to a new key; the web sign-in key rotates with it, so every web
   session ends (the owner signs in again). A key from the environment is 409; another FinHive
   process open (or none seen, review N1) is 409; a failed backup is 503 and nothing changed; a
   re-encryption that fails after the key file moved is 503 `reencrypt_pending` (restart).
+- `GET  /api/account/key/reminders` and `PUT /api/account/key/reminders` (Q199, hosted only): the
+  addresses that get the rotation reminder emails (30, 7 and 2 days before, and overdue). The
+  PUT replaces the whole list (at most 5; lower case; bad ones are 400 `invalid_address` or
+  `too_many_addresses`; another ledger is 409 `not_hosted`). The addresses are personal data:
+  encrypted in the ledger, only in request and response BODIES, never in a URL, a log line or an
+  error body; the audit line names the user number and the count.
 - `POST /api/account/key/backup`: the key file encrypted under a new 6-word passphrase; the file
   text and the passphrase are answered ONCE (the web saves the file and shows the words). The
   owner's current password comes first (Q182): file plus passphrase is the master key in clear.
@@ -353,18 +361,56 @@ class KeyStatusResponse(BaseModel):
     version: int = Field(ge=1, description="The version new data is encrypted with")
     rotated_on: date | None = Field(description="The last rotation; null when none yet")
     due_on: date | None = Field(description="The next automatic rotation; null for .env")
-    banner: Literal["due_soon", "overdue", "environment"] | None = Field(
-        description="due_soon from 14 days before due_on; overdue on and after it"
+    banner: (
+        Literal["due_soon", "due_30", "due_7", "due_2", "overdue", "environment"] | None
+    ) = Field(
+        description="Desktop: due_soon from 14 days before due_on, overdue on and after it, or "
+        "environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 "
+        "from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null"
     )
     backup_exported_on: date | None = Field(description="The last key backup download")
     backup_due: bool = Field(
         description="True after a rotation until the next key backup download (Q149)"
+    )
+    hosted: bool | None = Field(
+        default=None,
+        description="True on a hosted server ledger (Q199): due_on is a year after rotated_on, "
+        "kept in the ledger, and reminder emails apply. Absent on the desktop",
+    )
+    days_left: int | None = Field(
+        default=None,
+        description="Hosted only: whole days to due_on (0 on the day, negative once past)",
     )
 
 
 class KeyRotatedResponse(BaseModel):
     version: int = Field(ge=2)
     rotated_on: date
+
+
+class ReminderAddressesRequest(BaseModel):
+    """The whole list, replacing the stored one (Q199). Addresses travel in the body only: a URL
+    can reach a log line, a body does not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    addresses: list[str] = Field(
+        max_length=50,
+        description="At most 5 addresses once cleaned (lower case, no duplicates). An empty list "
+        "turns the email reminders off",
+    )
+
+
+class ReminderAddressesResponse(BaseModel):
+    addresses: list[str]
+    max_addresses: int = Field(description="How many addresses the list may hold")
+    available: bool = Field(
+        description="False when this ledger is not a hosted server ledger: there is no list"
+    )
+    email_configured: bool = Field(
+        description="False until the mail address and its app password are set on the server; "
+        "no email goes before that, the banner still shows"
+    )
 
 
 class KeyBackupResponse(BaseModel):
@@ -384,6 +430,8 @@ _KEY_REFUSALS = {
         "This ledger is hosted: its key is rotated with the rotation job, not here. "
         "See docs/security/key-rotation.md, A hosted ledger",
     ),
+    # Lane KEYDUE (Q199): the reminder list lives in the hosted ledger only.
+    "not_hosted": (409, "Reminder emails are for a hosted ledger only"),
     "backup_failed": (503, "The ledger could not be backed up, so the key was not rotated"),
     # Review N2: the key file moved to the new key, the rows did not; a restart finishes it.
     "reencrypt_pending": (
@@ -400,10 +448,17 @@ def _key_refused(code: str) -> JSONResponse:
 
 
 @router.get(
-    "/key", response_model=KeyStatusResponse, responses=_AUTH, summary="The encryption key (owner)"
+    "/key",
+    response_model=KeyStatusResponse,
+    response_model_exclude_unset=True,
+    responses=_AUTH,
+    summary="The encryption key (owner)",
 )
 def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
     s = container.key_status()
+    # `hosted` and `days_left` are set only for a hosted server ledger (Q199), so the desktop's
+    # answer is the same bytes as before.
+    hosted = {"hosted": True, "days_left": s.days_left} if s.hosted else {}
     return KeyStatusResponse(
         source=s.source,
         version=s.version,
@@ -412,6 +467,7 @@ def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
         banner=s.banner,
         backup_exported_on=s.backup_exported_on,
         backup_due=s.backup_due,
+        **hosted,
     )
 
 
@@ -446,6 +502,72 @@ def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedRespon
         logger.error("key_rotation_failed (%s)", type(exc).__name__)
         return problem_response(500, "rotation_failed", "The key was not rotated")
     return KeyRotatedResponse(version=version, rotated_on=container.clock.today())
+
+
+def _reminders(container) -> ReminderAddressesResponse:
+    from loan_manager.infrastructure.security.hosted_key_state import MAX_ADDRESSES
+
+    available = container.key_reminders_available()
+    return ReminderAddressesResponse(
+        addresses=container.key_reminder_addresses() if available else [],
+        max_addresses=MAX_ADDRESSES,
+        available=available,
+        email_configured=container.key_reminder_email_configured(),
+    )
+
+
+@router.get(
+    "/key/reminders",
+    response_model=ReminderAddressesResponse,
+    responses=_AUTH,
+    summary="The addresses that get the key rotation reminders (owner)",
+)
+def read_key_reminders(principal: OwnerDep, container: ContainerDep) -> ReminderAddressesResponse:
+    return _reminders(container)
+
+
+@router.put(
+    "/key/reminders",
+    response_model=ReminderAddressesResponse,
+    responses={
+        **_AUTH,
+        400: {
+            "model": Problem,
+            "description": "An address is not valid (`invalid_address`) or there are more than 5 "
+            "(`too_many_addresses`); the list is unchanged",
+        },
+        409: {"model": Problem, "description": "Not a hosted ledger (`not_hosted`)"},
+    },
+    summary="Replace the addresses that get the key rotation reminders (owner)",
+)
+def write_key_reminders(
+    body: ReminderAddressesRequest,
+    principal: OwnerDep,
+    container: ContainerDep,
+) -> ReminderAddressesResponse | JSONResponse:
+    from loan_manager.infrastructure.security.hosted_key_state import InvalidAddressesError
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        stored = container.set_key_reminder_addresses(body.addresses)
+    except InvalidAddressesError as refused:
+        # Fixed words; never the address (rule 9). The list stays as it was.
+        if refused.code == "too_many":
+            return problem_response(
+                400, "too_many_addresses", "At most 5 addresses can get the reminders"
+            )
+        return problem_response(400, "invalid_address", "An address is not valid")
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    provider = _local(container)
+    number = provider.user_number(principal.user_id) if provider is not None else None
+    # The audit line: who changed the list and how long it is now, never an address.
+    logger.warning(
+        "key reminder addresses changed by user %d (%d addresses)",
+        number or 0,
+        len(stored),
+    )
+    return _reminders(container)
 
 
 @router.post(

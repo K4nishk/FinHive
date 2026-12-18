@@ -80,7 +80,8 @@ def test_the_right_token_runs_the_purge(hosted, purges):
         return _claims()
 
     got = _client(verifier).post(PATH, headers=_bearer("abc"))
-    assert got.status_code == 200 and got.json() == {"purged": 3}
+    # lane KEYDUE (Q199): the same call also runs the key reminder check; this container has none
+    assert got.status_code == 200 and got.json()["purged"] == 3
     assert seen == [("abc", AUDIENCE)]  # the audience asked for is the configured service URL
     assert len(purges) == 1
 

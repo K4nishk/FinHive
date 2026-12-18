@@ -235,6 +235,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/key/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The addresses that get the key rotation reminders (owner) */
+        get: operations["read_key_reminders_api_account_key_reminders_get"];
+        /** Replace the addresses that get the key rotation reminders (owner) */
+        put: operations["write_key_reminders_api_account_key_reminders_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/key/backup": {
         parameters: {
             query?: never;
@@ -1513,9 +1531,9 @@ export interface components {
             due_on: string | null;
             /**
              * Banner
-             * @description due_soon from 14 days before due_on; overdue on and after it
+             * @description Desktop: due_soon from 14 days before due_on, overdue on and after it, or environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null
              */
-            banner: ("due_soon" | "overdue" | "environment") | null;
+            banner: ("due_soon" | "due_30" | "due_7" | "due_2" | "overdue" | "environment") | null;
             /**
              * Backup Exported On
              * @description The last key backup download
@@ -1526,6 +1544,16 @@ export interface components {
              * @description True after a rotation until the next key backup download (Q149)
              */
             backup_due: boolean;
+            /**
+             * Hosted
+             * @description True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop
+             */
+            hosted?: boolean | null;
+            /**
+             * Days Left
+             * @description Hosted only: whole days to due_on (0 on the day, negative once past)
+             */
+            days_left?: number | null;
         };
         /**
          * LoanCreateRequest
@@ -1975,6 +2003,38 @@ export interface components {
         RefreshRequest: {
             /** Refresh Token */
             refresh_token: string;
+        };
+        /**
+         * ReminderAddressesRequest
+         * @description The whole list, replacing the stored one (Q199). Addresses travel in the body only: a URL
+         *     can reach a log line, a body does not.
+         */
+        ReminderAddressesRequest: {
+            /**
+             * Addresses
+             * @description At most 5 addresses once cleaned (lower case, no duplicates). An empty list turns the email reminders off
+             */
+            addresses: string[];
+        };
+        /** ReminderAddressesResponse */
+        ReminderAddressesResponse: {
+            /** Addresses */
+            addresses: string[];
+            /**
+             * Max Addresses
+             * @description How many addresses the list may hold
+             */
+            max_addresses: number;
+            /**
+             * Available
+             * @description False when this ledger is not a hosted server ledger: there is no list
+             */
+            available: boolean;
+            /**
+             * Email Configured
+             * @description False until the mail address and its app password are set on the server; no email goes before that, the banner still shows
+             */
+            email_configured: boolean;
         };
         /**
          * ReportActor
@@ -2953,6 +3013,126 @@ export interface operations {
             };
             /** @description The backup failed or the ledger is busy (nothing changed), or the new key is in place and a restart finishes moving the ledger (`reencrypt_pending`) */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_key_reminders_api_account_key_reminders_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    write_key_reminders_api_account_key_reminders_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderAddressesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description An address is not valid (`invalid_address`) or there are more than 5 (`too_many_addresses`); the list is unchanged */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -55,6 +55,11 @@ BUSY = (
     "Cannot rotate: another process is bringing the ledger up to date. Try again in a minute. "
     "Nothing was changed."
 )
+DATE_NOT_RECORDED = (
+    "The key's rotation date was not recorded: this ledger has no key-date table yet. Run the "
+    "ledger upgrade (python -m loan_manager.tools.upgrade_ledger --backup-confirmed), then run "
+    "this command again."
+)
 UNREADABLE = (
     "Cannot rotate: a stored value could not be read with the keys in the environment. Check "
     "that the old key is the one the ledger was last encrypted with. Nothing was changed."
@@ -110,10 +115,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         print(NEW_KEY_NOT_CURRENT, file=sys.stderr)
         return 1
 
+    from loan_manager.application.interfaces.clock import SystemClock
     from loan_manager.infrastructure.alembic_migrations import (
         LedgerUpgradeBusyError,
         ledger_upgrade_lock,
     )
+    from loan_manager.infrastructure.security import hosted_key_state
     from loan_manager.infrastructure.security.key_rotation import (
         UnreadableValueError,
         reencrypt,
@@ -124,10 +131,19 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     except Exception:  # noqa: BLE001 - the driver's text names the host and the user
         print(NOT_OPENED, file=sys.stderr)
         return 1
+    due_line: str | None = None
     try:
         try:
             with ledger_upgrade_lock(engine):
                 rows = reencrypt(engine, ring)
+                # Lane KEYDUE (Q199): the due date of the next rotation is one year from today.
+                today = SystemClock().today()
+                if hosted_key_state.record_rotation(
+                    engine, today=today, key_version=ring.current_version, rows_changed=rows
+                ):
+                    due_line = f"next rotation due {hosted_key_state.due_on_for(today):%Y-%m-%d}"
+                elif not hosted_key_state.is_available(engine):
+                    print(DATE_NOT_RECORDED, file=sys.stderr)
         except LedgerUpgradeBusyError:
             print(BUSY, file=sys.stderr)
             return 1
@@ -141,6 +157,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     finally:
         engine.dispose()
     print(f"{rows} rows re-encrypted under key version {ring.current_version}")
+    if due_line is not None:
+        print(due_line)
     return 0
 
 

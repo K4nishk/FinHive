@@ -13,6 +13,7 @@ export type TeamMember = Schemas["TeamMember"];
 export type KeyStatus = Schemas["KeyStatusResponse"];
 export type KeyRotated = Schemas["KeyRotatedResponse"];
 export type KeyBackup = Schemas["KeyBackupResponse"];
+export type KeyReminders = Schemas["ReminderAddressesResponse"];
 
 export function getAccount(): Promise<AccountInfo> {
   return requestJson<AccountInfo>("/api/account");
@@ -70,4 +71,14 @@ export function exportKeyBackup(ownerPassword: string): Promise<KeyBackup> {
 /** Owner only, 204: "I wrote down the 6 words". Only this clears `backup_due` (Q183). */
 export async function confirmKeyBackupSaved(): Promise<void> {
   await request("/api/account/key/backup/saved", { method: "POST" });
+}
+
+/** Owner only (Q199): who gets the hosted key's rotation reminder emails. Addresses travel in bodies only. */
+export function getKeyReminders(): Promise<KeyReminders> {
+  return requestJson<KeyReminders>("/api/account/key/reminders");
+}
+
+/** Owner only: replaces the whole list. 400 `invalid_address` or `too_many_addresses` leaves it as it was. */
+export function putKeyReminders(addresses: string[]): Promise<KeyReminders> {
+  return requestJson<KeyReminders>("/api/account/key/reminders", { method: "PUT", body: { addresses } });
 }
