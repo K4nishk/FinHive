@@ -129,3 +129,32 @@ def test_the_seeder_run_outside_hosted_mode_makes_no_key_for_a_server_ledger(
     assert _seed() == 1
     assert not config.KEY_FILE.exists()
 
+
+# ---- item 6: the upgrade command asks for the A6 backup on a server database ----------------
+
+
+def test_the_upgrade_command_refuses_a_server_database_without_the_backup_flag(
+    pg_ledger: URL, capsys
+) -> None:
+    from loan_manager.tools import upgrade_ledger
+    from sqlalchemy import create_engine, inspect
+
+    assert upgrade_ledger.main([]) == 1
+    assert "A6" in capsys.readouterr().err
+    engine = create_engine(pg_ledger)
+    try:
+        assert inspect(engine).get_table_names() == []  # nothing was opened, nothing created
+    finally:
+        engine.dispose()
+
+
+def test_the_upgrade_command_runs_on_a_server_database_with_the_flag(
+    pg_ledger: URL, capsys
+) -> None:
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade
+    from loan_manager.tools import upgrade_ledger
+
+    assert upgrade_ledger.main(["--backup-confirmed"]) == 0
+    assert "at head" in capsys.readouterr().out
+    engine = DatabaseSession.get_engine()
+    assert engine.dialect.name == "postgresql" and pending_upgrade(engine) is None
