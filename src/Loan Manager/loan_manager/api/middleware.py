@@ -17,6 +17,7 @@ It does three jobs, in one place so no response can skip any of them:
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import logging
@@ -145,7 +146,7 @@ def _frames(exc: BaseException, limit: int = 4) -> str:
     return "; ".join(f"{os.path.basename(f.filename)}:{f.lineno} in {f.name}" for f in frames)
 
 
-def _capped(receive: Receive, limit: int) -> Receive:
+def _capped(receive: Receive, limit: int, on_exceed: Callable[[], None] | None = None) -> Receive:
     seen = 0
 
     async def capped() -> Message:
@@ -154,6 +155,8 @@ def _capped(receive: Receive, limit: int) -> Receive:
         if message["type"] == "http.request":
             seen += len(message.get("body", b""))
             if seen > limit:
+                if on_exceed is not None:
+                    on_exceed()
                 raise _BodyTooLarge
         return message
 
@@ -190,6 +193,8 @@ class ApiPlatformMiddleware:
 
         self.app = app
         self._hosted = config.hosted_mode()
+        # T10: hosted mode only; None = no time limit (the desktop and FinHive Web).
+        self._timeout: float | None = config.request_timeout_seconds()
         # Least recently used first, so idle buckets sit at the front and go first.
         self._recent: OrderedDict[str, deque[float]] = OrderedDict()
         key = config.proxy_key()
@@ -257,9 +262,20 @@ class ApiPlatformMiddleware:
         status: int | None = None
         error_type: str | None = None
         response_started = False
+        exceeded = False  # a streamed body passed its cap (set by `_capped`)
+        swallowed = False  # the route's answer to that cut-off body was dropped: 413 goes instead
+
+        def body_exceeded() -> None:
+            nonlocal exceeded
+            exceeded = True
 
         async def send_with_headers(message: Message) -> None:
-            nonlocal status, response_started
+            nonlocal status, response_started, swallowed
+            if exceeded and not response_started and not swallowed:
+                # FastAPI turns the cut-off read into its own 400. The cap's answer is 413.
+                swallowed = True
+            if swallowed:
+                return
             if message["type"] == "http.response.start":
                 response_started = True
                 status = message["status"]
@@ -274,24 +290,55 @@ class ApiPlatformMiddleware:
                 refusal = problem_response(413, "payload_too_large", "Request too large")
             elif self._counted_by_route(scope):
                 scope = {**scope, COUNT_UNVERIFIED: lambda s=scope: self._rate_limited(s)}
-                receive = _capped(receive, limit)
+                receive = _capped(receive, limit, body_exceeded)
             elif self._rate_limited(scope):
                 refusal = problem_response(
                     429, "rate_limited", "Too many requests", headers={"Retry-After": "60"}
                 )
             else:
-                receive = _capped(receive, limit)
+                receive = _capped(receive, limit, body_exceeded)
+        elif self._hosted:
+            # T10: no route reads a body on a GET, HEAD or OPTIONS, so a body there is abuse. It
+            # gets the default cap and no rate-limit slot.
+            declared = dict(scope.get("headers", ())).get(b"content-length", b"")
+            if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+                refusal = problem_response(413, "payload_too_large", "Request too large")
+            else:
+                receive = _capped(receive, MAX_BODY_BYTES, body_exceeded)
         if refusal is not None:
             await refusal(scope, receive, send_with_headers)
             self._record(scope, status, None, started_at)
             return
 
         try:
-            await self.app(scope, receive, send_with_headers)
+            cutoff = asyncio.timeout(self._timeout)  # None: no deadline
+            try:
+                async with cutoff:
+                    await self.app(scope, receive, send_with_headers)
+            except TimeoutError:
+                if not cutoff.expired():
+                    raise
+                # T10: the request ran past the limit. Our own 504 if nothing was sent yet;
+                # else the response is cut off (the log has the route only).
+                logger.warning("request past its time limit: %s", endpoint_key(scope))
+                if response_started:
+                    self._record(scope, status, "RequestTimeout", started_at)
+                    return
+                await problem_response(504, "request_timeout", "Request took too long")(
+                    scope, receive, send_with_headers
+                )
+                self._record(scope, status, "RequestTimeout", started_at)
+                return
+            if swallowed:
+                swallowed, exceeded = False, False
+                await problem_response(413, "payload_too_large", "Request too large")(
+                    scope, receive, send_with_headers
+                )
         except _BodyTooLarge:
             if response_started:
                 self._record(scope, status, "BodyTooLarge", started_at)
                 return
+            exceeded = False  # the 413 below is the answer: let it through `send_with_headers`
             await problem_response(413, "payload_too_large", "Request too large")(
                 scope, receive, send_with_headers
             )
