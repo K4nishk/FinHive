@@ -180,6 +180,7 @@ class SqlAlchemyReportRepository(IReportRepository):
             self._session.query(ReportModel)
             .options(joinedload(ReportModel.records))
             .filter(ReportModel.status == ReportStatus.PENDING.value)
+            .order_by(ReportModel.id)  # the order they were made, whatever an UPDATE did to the heap
             .all()
         )
         # Deduplicate due to joinedload producing duplicates

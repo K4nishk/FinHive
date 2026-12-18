@@ -172,8 +172,13 @@ class ReportModel(Base):
 
     __mapper_args__ = {"version_id_col": row_version}
 
+    # Always in the order the records were made (STACK-FIX 4, PG review S4): Postgres moves an
+    # edited row in its heap, so a read with no ORDER BY would list it last after an edit.
     records: Mapped[list[ReportRecordModel]] = relationship(
-        "ReportRecordModel", back_populates="report", cascade="all, delete-orphan"
+        "ReportRecordModel",
+        back_populates="report",
+        cascade="all, delete-orphan",
+        order_by="ReportRecordModel.id",
     )
 
 
