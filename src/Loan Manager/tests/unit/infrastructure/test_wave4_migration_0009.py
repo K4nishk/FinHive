@@ -36,7 +36,6 @@ from .test_wave3_migrations import (
     HEAD,
     R0008,
     R0009,
-    R0012,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -312,7 +311,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0013-")  # to the head, 0013 (hosting)
+    assert copy.name.startswith("pre-migration-0008-to-0014-")  # to the head, 0014 (hosting)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:

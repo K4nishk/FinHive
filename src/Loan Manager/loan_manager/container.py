@@ -214,7 +214,9 @@ class Container:
     def get_spend_meter(self):
         """The spend meter: both caps count in ONE file per API key, outside every ledger
         (Q38, `infrastructure/llm/spend_store.py`), so every process that uses the key shares
-        one count. Built once per Container; it opens nothing until a key is set and used."""
+        one count. Built once per Container; it opens nothing until a key is set and used.
+        On a server database (Postgres, the hosted service) the count lives in the database
+        instead, so a restart does not reset the daily cap (T5)."""
         meter = getattr(self, "_spend_meter_instance", None)
         if meter is None:
             from loan_manager.application.agent.llm_port import LLMConfigError
@@ -223,13 +225,14 @@ class Container:
                 default_routes,
                 load_router_settings,
             )
-            from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
+            from loan_manager.infrastructure.llm.spend_store import spend_meter_for
 
             try:
                 settings = load_router_settings()
             except LLMConfigError:  # no settings file yet: the default route and key apply
                 settings = RouterSettings(routes=default_routes())
-            meter = keyed_spend_meter(settings)
+            # A server database counts in the database (T5); SQLite keeps the spend file.
+            meter = spend_meter_for(settings, DatabaseSession.get_engine())
             self._spend_meter_instance = meter
         return meter
 

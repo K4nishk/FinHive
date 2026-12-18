@@ -28,7 +28,7 @@ from .test_startup_upgrade_race import R0008, _ledger_at_0008, _revision
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_one_ledger_child.py")
 UPGRADE_CHILD = Path(__file__).with_name("_upgrade_race_child.py")
-HEAD = "0013_row_level_security"
+HEAD = "0014_spend_ledger_on_server"
 
 
 def _env(tmp_path: Path, db: Path) -> dict[str, str]:
@@ -140,7 +140,7 @@ def test_the_service_and_the_desktop_starting_together_upgrade_the_ledger_once(t
         assert (desktop["code"], desktop["ok"]) == (0, True), (round_, desktop)
         assert _revision(db) == HEAD
         backups = sorted((folder / "data" / "backups").glob("pre-migration-*"))
-        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0013"]]  # one
+        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0014"]]  # one
 
 
 # ---- the purge -------------------------------------------------------------------------------
