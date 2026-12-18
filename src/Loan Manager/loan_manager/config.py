@@ -168,6 +168,32 @@ def public_origin_is_wrong(env: Mapping[str, str] | None = None) -> bool:
     return bool(raw) and _BARE_HTTPS_ORIGIN.fullmatch(raw) is None
 
 
+# --- Cost and abuse limits (lane HFIX2, T10) ---------------------------------------------------
+#
+# FINHIVE_REQUEST_TIMEOUT_SECONDS  hosted mode only: the most seconds one request may run before
+#                       the API answers 504 and ends it. Unset, blank, not a number, zero,
+#                       negative or above 900: the default. Cloud Run's own `--timeout` is set
+#                       above this, so the API's answer comes first.
+REQUEST_TIMEOUT_ENV = "FINHIVE_REQUEST_TIMEOUT_SECONDS"
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 120.0
+MAX_REQUEST_TIMEOUT_SECONDS = 900.0
+
+
+def request_timeout_seconds(env: Mapping[str, str] | None = None) -> float | None:
+    """The per-request time limit in hosted mode, else None (the desktop and FinHive Web have
+    none). A setting that is not a finite number in (0, 900] is ignored: the default holds."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    try:
+        seconds = float(env.get(REQUEST_TIMEOUT_ENV, "").strip())
+    except ValueError:
+        return DEFAULT_REQUEST_TIMEOUT_SECONDS
+    if not 0 < seconds <= MAX_REQUEST_TIMEOUT_SECONDS:  # also False for nan
+        return DEFAULT_REQUEST_TIMEOUT_SECONDS
+    return seconds
+
+
 # --- The database setting (lane PG) ---------------------------------------------------------
 #
 # FINHIVE_DATABASE_URL  a Postgres URL (`postgresql://user:password@host:port/name`) for the

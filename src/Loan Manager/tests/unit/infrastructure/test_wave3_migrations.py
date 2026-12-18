@@ -62,6 +62,9 @@ R0009 = "0009_who_asked_modified_decided"
 R0010 = "0010_report_record_originals"
 R0011 = "0011_report_decided_and_expires"
 R0012 = "0012_report_record_original_rates"
+R0013 = "0013_row_level_security"
+R0014 = "0014_spend_ledger_on_server"
+HEAD = R0014  # the head; the later migration tests compare with it
 
 VERSIONED = ("loans", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
@@ -268,14 +271,16 @@ def test_the_seeded_ledger_is_a_real_pre_wave_3_ledger(ledger):
     assert isinstance(snap["raw"]["loans"][0][2], bytes)  # a `_ct` column, as stored
 
 
-def test_there_is_one_alembic_head_and_it_is_the_wave_4_migration():
+def test_there_is_one_alembic_head_and_the_chain_below_it_is_unbroken():
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0012]
+    assert script.get_heads() == [R0014]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:9] == [R0012, R0011, R0010, R0009, R0008, R0007, R0006, R0005, R0004]
+    assert chain[:11] == [
+        R0014, R0013, R0012, R0011, R0010, R0009, R0008, R0007, R0006, R0005, R0004
+    ]
 
 
 # --- 0005: row_version -------------------------------------------------------------------

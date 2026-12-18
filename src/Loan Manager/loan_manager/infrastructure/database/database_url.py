@@ -10,10 +10,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import URL, Engine, make_url
 
 from loan_manager import config
+from loan_manager.infrastructure.database.schema import pin_search_path
 
 POSTGRES_DRIVER = "postgresql+psycopg"
 # A bare `postgresql://` (what Supabase shows) means the pinned driver; any other driver is refused.
@@ -103,4 +104,7 @@ def create_database_engine(url: URL) -> Engine:
         from loan_manager.infrastructure.database.session import create_sqlite_engine
 
         return create_sqlite_engine(Path(url.database or ""))
-    return create_engine(url, echo=False, hide_parameters=True, pool_pre_ping=True)
+    engine = create_engine(url, echo=False, hide_parameters=True, pool_pre_ping=True)
+    # T8 (H-Q33): every connection searches schema `finhive` only, never `public`.
+    event.listen(engine, "connect", pin_search_path)
+    return engine

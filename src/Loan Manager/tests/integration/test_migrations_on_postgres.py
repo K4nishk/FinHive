@@ -19,7 +19,8 @@ from loan_manager.infrastructure.alembic_migrations import (
     upgrade_to_head,
 )
 from loan_manager.infrastructure.database.database_url import create_database_engine
-from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.models import Base, SpendBase
+from loan_manager.infrastructure.database.schema import ensure_schema
 from loan_manager.infrastructure.database.session import ALEMBIC_ONLY_TABLES
 from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
@@ -43,6 +44,7 @@ def pg_engine() -> Iterator[Engine]:
 
 
 def _build_like_the_app(engine: Engine) -> None:
+    ensure_schema(engine)  # T8: tables live in schema `finhive`
     Base.metadata.create_all(
         engine,
         tables=[t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES],
@@ -82,7 +84,9 @@ def test_the_postgres_schema_matches_the_models(pg_engine: Engine) -> None:
     _build_like_the_app(pg_engine)
     with pg_engine.connect() as conn:
         diffs = compare_metadata(
-            MigrationContext.configure(conn, opts={"compare_type": True}), Base.metadata
+            # `spend_ledger` (0014) sits on its own declarative base, as in the spend file
+            MigrationContext.configure(conn, opts={"compare_type": True}),
+            [Base.metadata, SpendBase.metadata],
         )
     missing = [t.name for t in Base.metadata.sorted_tables]
     present = set(inspect(pg_engine).get_table_names())
