@@ -215,12 +215,12 @@ describe("one layout for screen and paper (Q191)", () => {
   } as unknown as ReportRow;
   const paidOffReport = { ...report, mode: "Paidoff", records: [paidOff] } as unknown as ReportDetail;
 
-  it("a Paid-off row shows a dash for Date and New_Due and no negative period, on screen and on paper", () => {
+  it("a Paid-off row shows a dash for Date and New_Due and a dash for Period, on screen and on paper", () => {
     for (const ui of [<ReportTable key="s" records={[paidOff]} />, <ReportSheet key="p" report={paidOffReport} />]) {
       const { unmount } = render(ui);
       const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
       expect(cells[2]).toBe("-"); // Date
-      expect(cells[3]).toBe("5 days"); // Period: its size, no minus sign
+      expect(cells[3]).toBe("-"); // Period: a Paid-off row has none (Q196)
       expect(cells[4]).toBe("-"); // New_Due
       unmount();
     }

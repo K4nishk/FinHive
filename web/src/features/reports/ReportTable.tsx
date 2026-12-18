@@ -29,7 +29,7 @@ import {
   TOTAL_LABEL,
   TotalRow,
 } from "./reportColumns";
-import { groupBorrowers, periodWords, reportRateLine, totalsOfRows, type Figures, type Section } from "./sections";
+import { groupBorrowers, periodShort, reportRateLine, totalsOfRows, type Figures, type Section } from "./sections";
 import type { Preview } from "./useRowPreviews";
 
 /** What a row said before its first Modify (Q70), or null when it was never changed. */
@@ -310,10 +310,10 @@ function SectionBody(props: {
               <td className={cell}>
                 {was && (was.period !== v.period || was.unit !== v.unit) ? (
                   <span>
-                    {periodWords(was.period, was.unit)} → {periodWords(v.period, v.unit)}
+                    {periodShort(was.period, was.unit)} → {periodShort(v.period, v.unit)}
                   </span>
                 ) : (
-                  periodWords(v.period, v.unit)
+                  periodShort(v.period, v.unit, r.paidoff_date != null)
                 )}
                 {v.period === 0 ? (
                   <p className="mt-1 text-xs text-muted-foreground">no new interest or commission</p>

@@ -51,7 +51,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   expect((await saved).status()).toBe(200);
   await expect(page.getByTestId("modified-by")).toHaveText(/^Modified by bookkeeper, \d{2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
   await expect(page.getByLabel("Report mode")).toHaveText("Both"); // months and days together (Q103)
-  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3 months → 10 days");
+  await expect(page.locator(`tr[data-record="${first}"]`)).toContainText("3M → 10D");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0); // the bookkeeper cannot decide
   await page.getByRole("button", { name: "Sign out" }).click();
 
