@@ -3,10 +3,12 @@
 
 `POST /api/agent/turns` asks one question and answers it (`ask_service.py`). Every signed-in role
 may ask. A change is only ever a PROPOSAL: the answer carries the PENDING report Ask FinHive
-drafted, and nothing in the ledger moves until it is confirmed. Only a role that may approve a
-report (the owner) can `POST /api/agent/turns/{turn_id}/confirm` it, with the report's version
-in `If-Match`, through the same use case as `POST /api/approvals/{id}/approve`; `.../cancel`
-rejects it. A viewer is offered no change tool at all. With no model key, or with the hosted
+drafted, and nothing in the ledger moves until it is confirmed. A role that may decide a
+report can `POST /api/agent/turns/{turn_id}/confirm` it, with the report's version in
+`If-Match`, through the same use case as `POST /api/approvals/{id}/approve`; `.../cancel` rejects
+it. Who may is "as by hand" (Q197a, `confirm_policy.py`): a role that could make the same change
+on the normal route, so a bookkeeper confirms a new loan or an edit, the owner anything else.
+A viewer is offered no change tool at all. With no model key, or with the hosted
 switch off, the answer is a plain 503 `ask_not_set_up`; at the daily call cap (Q21) it is 429
 `daily_limit_reached`, at the monthly cap 429 `monthly_limit_reached`. No question, answer, name
 or amount is logged, counted or put in an error body.
@@ -27,14 +29,14 @@ from fastapi import APIRouter, HTTPException, Path, Request, Response
 
 from loan_manager import config
 from loan_manager.api.ask_service import (
-    CONFIRM_MIN_ROLE,
     AskNotSetUp,
     AskService,
-    report_id_of_turn,
+    drafted_report_of_turn,
     seconds_until_the_daily_cap_resets,
 )
 from loan_manager.api.ask_throttle import AskThrottle
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep
+from loan_manager.api.confirm_policy import ConfirmPolicy
 from loan_manager.api.deps import ContainerDep, PrincipalDep
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.agent import AskRequest, AskResponse, FeedbackRequest
@@ -116,6 +118,14 @@ def ask_service(request: Request, container: ContainerDep) -> AskService:
     return service
 
 
+def confirm_policy(request: Request) -> ConfirmPolicy:
+    """Who may confirm which kind of proposal, read from the app's own routes (Q197a)."""
+    policy = getattr(request.app.state, "confirm_policy", None)
+    if policy is None:
+        policy = request.app.state.confirm_policy = ConfirmPolicy(request.app)
+    return policy
+
+
 def _ask_throttle(request: Request) -> AskThrottle:
     throttle = getattr(request.app.state, "ask_throttle", None)
     if throttle is None:
@@ -167,7 +177,10 @@ def ask(
         outcome=outcome,
         answer=result.text,
         proposal=proposal,
-        can_confirm=result.can_confirm,
+        can_confirm=bool(
+            result.proposal
+            and confirm_policy(request).may_confirm(principal.role, result.proposal.report_mode)
+        ),
     )
 
 
@@ -178,17 +191,24 @@ _DECISION_ERRORS: dict[int | str, dict] = {
 }
 
 
-def _drafted_report(container: Any, turn_id: str, principal: Any) -> str:
-    """The report id of the change this person's question drafted. 404 for anything else."""
-    require(principal, CONFIRM_MIN_ROLE)  # 403 first: a role that cannot decide learns nothing
-    report_id = report_id_of_turn(container, turn_id, principal.user_id)
-    if report_id is None:
+def _drafted_report(request: Request, container: Any, turn_id: str, principal: Any) -> str:
+    """The report id of the change this person's question drafted, if their role may decide that
+    kind of change (as by hand, Q197a). 403 for a role that could decide none, so it learns
+    nothing about turns; 404 for anything that is not this person's draft; 403 for a kind this
+    role could not make itself."""
+    policy = confirm_policy(request)
+    require(principal, policy.lowest_role())
+    drafted = drafted_report_of_turn(container, turn_id, principal.user_id)
+    if drafted is None:
         raise HTTPException(status_code=404)
+    report_id, mode = drafted
+    require(principal, policy.role_for(mode))
     return report_id
 
 
 @router.post("/turns/{turn_id}/confirm", response_model=ApproveResult, responses=_DECISION_ERRORS)
 def confirm_proposal(
+    request: Request,
     turn_id: TurnIdPath,
     principal: PrincipalDep,
     version: IfMatchDep,
@@ -196,9 +216,11 @@ def confirm_proposal(
     response: Response,
 ) -> Any:
     """Confirm the change this question drafted: the loans change as the report says. The same
-    checks as `POST /api/approvals/{id}/approve` (the owner's role, the report's `If-Match`
-    version, still pending, no conflict with another pending report); it never forces."""
-    report_id = _drafted_report(container, turn_id, principal)
+    checks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no
+    conflict with another pending report; it never forces), and the role a person would need to
+    make the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything
+    else."""
+    report_id = _drafted_report(request, container, turn_id, principal)
     return approvals_routes.approve(
         principal=principal,
         report_id=report_id,
@@ -213,6 +235,7 @@ def confirm_proposal(
     "/turns/{turn_id}/cancel", response_model=ApprovalActionResult, responses=_DECISION_ERRORS
 )
 def cancel_proposal(
+    request: Request,
     turn_id: TurnIdPath,
     principal: PrincipalDep,
     version: IfMatchDep,
@@ -221,7 +244,7 @@ def cancel_proposal(
 ) -> Any:
     """Cancel the change this question drafted: the report is rejected and the loans do not
     change (the same use case as `POST /api/approvals/{id}/reject`)."""
-    report_id = _drafted_report(container, turn_id, principal)
+    report_id = _drafted_report(request, container, turn_id, principal)
     return approvals_routes.reject(
         principal=principal,
         report_id=report_id,

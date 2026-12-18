@@ -842,8 +842,10 @@ export interface paths {
         /**
          * Confirm Proposal
          * @description Confirm the change this question drafted: the loans change as the report says. The same
-         *     checks as `POST /api/approvals/{id}/approve` (the owner's role, the report's `If-Match`
-         *     version, still pending, no conflict with another pending report); it never forces.
+         *     checks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no
+         *     conflict with another pending report; it never forces), and the role a person would need to
+         *     make the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything
+         *     else.
          */
         post: operations["confirm_proposal_api_agent_turns__turn_id__confirm_post"];
         delete?: never;
@@ -1056,7 +1058,7 @@ export interface components {
          *     fixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive
          *     drafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the
          *     approval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it
-         *     (the owner), and `proposal.row_version` is the `If-Match` of the confirm.
+         *     (as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm.
          */
         AskResponse: {
             /** Turn Id */

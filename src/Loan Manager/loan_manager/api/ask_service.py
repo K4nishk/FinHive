@@ -8,8 +8,8 @@ may do:
 
 - a viewer is offered READ tools only (`TOOL_MIN_ROLE`), so a viewer gets answers and no proposal;
 - a change is a PROPOSAL: the PROPOSE tools write a PENDING report (actor AGENT) and nothing in
-  the loan book moves until the owner approves it (the same approval the desktop's Pending
-  Approval tab uses, here `POST /api/agent/turns/{id}/confirm`);
+  the loan book moves until a role that could make that change by hand confirms it (the same
+  approval the desktop's Pending Approval tab uses, here `POST /api/agent/turns/{id}/confirm`);
 - the web has no conversation: every question opens a fresh one (a new token map over the
   current book), so the service holds no state of a person's between requests.
 
@@ -32,19 +32,17 @@ from loan_manager.application.agent.llm_port import LLMConfigError
 from loan_manager.application.agent.llm_router import ist_day_window_utc
 from loan_manager.application.agent.trace import TurnOutcome
 from loan_manager.application.dtos.report_dto import ReportDTO
-from loan_manager.application.interfaces.identity import Principal, Role, at_least
+from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.use_cases.agent.run_agent_turn import (
     OUTCOME_TEXT,
     RunAgentTurn,
     TurnResult,
 )
 from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
-from loan_manager.domain.value_objects.status import ReportActor
+from loan_manager.domain.value_objects.status import CalculationMode, ReportActor
 
-# Who may confirm a drafted change: the same role the approval queue asks for (Q19, ARD section 8
-# `reports_approve_owner_only`). Proposing is one rung lower (`TOOL_MIN_ROLE`: a bookkeeper), so a
-# bookkeeper's proposal waits in the queue for the owner, as a form report does.
-CONFIRM_MIN_ROLE = Role.OWNER
+# Who may confirm a drafted change is `confirm_policy` (Q197a): the role the normal route for that
+# kind of change asks for, read from the route itself.
 
 # What the person sees when a turn ended without an answer and `OUTCOME_TEXT` has no sentence.
 GENERIC_FAILURE_TEXT = "Something went wrong with that question. Please try again."
@@ -59,7 +57,6 @@ class AskResult:
     turn: TurnResult
     text: str  # the answer, or the fixed sentence of a turn that did not answer
     proposal: ReportDTO | None
-    can_confirm: bool
 
 
 def text_for(turn: TurnResult) -> str:
@@ -155,7 +152,6 @@ class AskService:
             turn=turn,
             text=text_for(turn),
             proposal=proposal,
-            can_confirm=proposal is not None and at_least(principal.role, CONFIRM_MIN_ROLE),
         )
 
     def proposal_of(self, turn_id: str) -> ReportDTO | None:
@@ -164,10 +160,12 @@ class AskService:
         return next((r for r in pending if r.turn_id == turn_id), None)
 
 
-def report_id_of_turn(container: Any, turn_id: str, asked_by: str) -> str | None:
-    """The id of the report a turn drafted, whatever its status, but only when `asked_by` asked
-    the turn. None for another person's turn, a turn that drafted nothing and a turn that does
-    not exist: the caller cannot tell them apart, so a turn id cannot be probed."""
+def drafted_report_of_turn(
+    container: Any, turn_id: str, asked_by: str
+) -> tuple[str, CalculationMode] | None:
+    """The id and kind of the report a turn drafted, whatever its status, but only when `asked_by`
+    asked the turn. None for another person's turn, a turn that drafted nothing and a turn that
+    does not exist: the caller cannot tell them apart, so a turn id cannot be probed."""
     from loan_manager.infrastructure.database.models import AgentTurnModel, ReportModel
 
     with container.get_uow() as uow:
@@ -176,9 +174,9 @@ def report_id_of_turn(container: Any, turn_id: str, asked_by: str) -> str | None
         )
         if not asker or asker != asked_by:
             return None
-        return (
-            uow.session.query(ReportModel.report_id)
+        row = (
+            uow.session.query(ReportModel.report_id, ReportModel.report_mode)
             .filter(ReportModel.turn_id == turn_id, ReportModel.actor == ReportActor.AGENT.value)
-            .scalar()
+            .first()
         )
-
+        return None if row is None else (row[0], CalculationMode(row[1]))

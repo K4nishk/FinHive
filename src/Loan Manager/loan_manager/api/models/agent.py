@@ -30,7 +30,7 @@ class AskResponse(BaseModel):
     fixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive
     drafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the
     approval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it
-    (the owner), and `proposal.row_version` is the `If-Match` of the confirm."""
+    (as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm."""
 
     turn_id: str
     outcome: TurnOutcome

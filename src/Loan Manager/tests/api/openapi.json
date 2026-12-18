@@ -4897,7 +4897,7 @@
           "agent"
         ],
         "summary": "Confirm Proposal",
-        "description": "Confirm the change this question drafted: the loans change as the report says. The same\nchecks as `POST /api/approvals/{id}/approve` (the owner's role, the report's `If-Match`\nversion, still pending, no conflict with another pending report); it never forces.",
+        "description": "Confirm the change this question drafted: the loans change as the report says. The same\nchecks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no\nconflict with another pending report; it never forces), and the role a person would need to\nmake the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything\nelse.",
         "operationId": "confirm_proposal_api_agent_turns__turn_id__confirm_post",
         "parameters": [
           {
@@ -5619,7 +5619,7 @@
           "answer"
         ],
         "title": "AskResponse",
-        "description": "One answered question. `answer` is the model's answer when `outcome` is `answered`, and a\nfixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive\ndrafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the\napproval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it\n(the owner), and `proposal.row_version` is the `If-Match` of the confirm."
+        "description": "One answered question. `answer` is the model's answer when `outcome` is `answered`, and a\nfixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive\ndrafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the\napproval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it\n(as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm."
       },
       "BulkDeleteRequest": {
         "properties": {
