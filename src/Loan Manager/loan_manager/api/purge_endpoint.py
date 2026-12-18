@@ -9,6 +9,13 @@ valid token for another caller). The route does not exist outside hosted mode (`
 
 The verifier sits on `app.state.oidc_verifier`, so a test can replace it; the real one fetches
 Google's public keys with PyJWT and never logs a token or a claim.
+
+The same daily call also runs the hosted key's rotation reminder check (lane KEYDUE, Q199): after
+the purge, `Container.send_key_reminder` sends at most one reminder email for the stage the key
+is in, once per stage per due date. It cannot fail the purge: its outcome is one fixed word in
+the answer (`key_reminder`) and a failure is logged as a code only. The mail sender sits on
+`app.state.key_reminder_sender` (None: Gmail from the environment, or nothing when no password
+is set), so a test never sends mail.
 """
 
 from __future__ import annotations
@@ -71,6 +78,16 @@ def _bearer(header: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
+def _key_reminder(request: Request, container: Any) -> str:
+    """Q199: the daily reminder check, after the purge. One fixed word; never raises."""
+    try:
+        sender = getattr(request.app.state, "key_reminder_sender", None)
+        return str(container.send_key_reminder(sender))
+    except Exception as exc:  # noqa: BLE001 - the purge succeeded; the type only goes to the log
+        logger.error("key reminder check failed (%s)", type(exc).__name__)
+        return "failed"
+
+
 def build_purge_router(audience: str | None, caller_email: str | None) -> APIRouter:
     """The router with the one route. With no audience or no caller configured every call is 403:
     the endpoint is closed until the owner sets both."""
@@ -116,6 +133,6 @@ def build_purge_router(audience: str | None, caller_email: str | None) -> APIRou
             # fails must not look like success). No detail in the body.
             logger.error("purge call failed (%s)", type(exc).__name__)
             return problem_response(500, "purge_failed", "The purge did not run")
-        return JSONResponse({"purged": purged})
+        return JSONResponse({"purged": purged, "key_reminder": _key_reminder(request, container)})
 
     return router
