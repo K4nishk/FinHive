@@ -4,7 +4,7 @@
 The daily reminder only goes at 30, 7 and 2 days before the key is due and when it is
 overdue, so a wrong Gmail app password would stay hidden for months. This command sends one
 clearly marked TEST message to the owner's reminder addresses now, with the same sender and
-the same environment as the service (`FINHIVE_HOSTED=1`, `FINHIVE_DATABASE_URL`, the master
+the same environment as the service (the hosted setting, `FINHIVE_DATABASE_URL`, the master
 key, `FINHIVE_SMTP_FROM`, `FINHIVE_SMTP_PASSWORD`), so the owner finds out today. It changes
 nothing in the ledger: no stage is taken, no date moves.
 
@@ -22,8 +22,8 @@ from collections.abc import Mapping, Sequence
 from loan_manager import config
 
 NOT_HOSTED = (
-    "This command is for the hosted service: set FINHIVE_HOSTED=1 and the service's own "
-    "environment. Nothing was opened or sent."
+    "This command is for the hosted service: run it with the service's own environment (the "
+    "hosted setting included). Nothing was opened or sent."
 )
 SQLITE_LEDGER = (
     "The reminder addresses live in a server database. This ledger is a SQLite file. Nothing was "
