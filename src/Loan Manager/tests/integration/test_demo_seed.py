@@ -27,7 +27,12 @@ from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.seed import demo_seed
-from loan_manager.infrastructure.seed.demo_fixture import CHECKPOINTS, DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import (
+    CHECKPOINTS,
+    DEMO_BOOK,
+    DEMO_LOANS,
+    FIXTURE_TODAY,
+)
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
@@ -575,7 +580,8 @@ def test_cli_seeds_with_today_flag(tmp_path: Path, monkeypatch) -> None:
     try:
         session = sessionmaker(bind=engine, expire_on_commit=False)()
         repo = SqlAlchemyLoanRepository(session)
-        assert len(repo.get_all_active()) == len(DEMO_LOANS) - 1  # one paid off
+        # one paid off; the book adds the demo report's four
+        assert len(repo.get_all_active()) == len(DEMO_BOOK) - 1
         session.close()
     finally:
         engine.dispose()
@@ -598,7 +604,7 @@ def test_cli_prints_a_success_line_on_a_clean_run(
     captured = capsys.readouterr()
     output = captured.out + captured.err
     assert "Seeded" in output
-    assert str(len(DEMO_LOANS)) in output
+    assert str(len(DEMO_BOOK)) in output
     assert str(db_path) in output
 
 
