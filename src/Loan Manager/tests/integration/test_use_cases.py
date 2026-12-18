@@ -499,7 +499,7 @@ class TestCalculateInterest:
         ))
 
         assert len(result.lines) == 1
-        assert result.lines[0].interest_amount == Decimal("300.00")  # 10000 x 12 x 90 / 36000 (Q187)
+        assert result.lines[0].interest_amount == Decimal("300.00")  # 10000x12x90/36000 (Q187)
         assert result.lines[0].tds_amount > Decimal("0")
 
 
