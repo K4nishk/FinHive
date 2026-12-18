@@ -87,8 +87,42 @@ describe("one layout for screen and paper (Q191)", () => {
     for (const c of money) expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
   });
 
-  it("the text columns take what is left and wrap, so no percentage can push the money columns off the page", () => {
-    for (const c of REPORT_COLUMNS.filter((x) => !x.numeric)) expect(c.width).toBe("auto");
+  // Q196 item 3: the nine columns fit the A4 printable width, by arithmetic. A column is `calc(<n>ch + <p>px)`,
+  // or `auto` (the Depositor, which takes what is left and wraps). One `ch` is a digit's width: 0.6 em is
+  // wider than any common sans-serif digit (about 0.55 em), so the sum below is on the safe side.
+  const cssText = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
+  const MM_PX = 96 / 25.4;
+  const pageMargin = Number(/@page\s*{[^}]*?margin:\s*([\d.]+)mm/s.exec(cssText)?.[1]);
+  const printableMm = 210 - 2 * pageMargin;
+  const printFontPt = Number(/\.print-sheet\s*{[^}]*?font-size:\s*([\d.]+)pt/s.exec(cssText)?.[1]);
+  const chPx = 0.6 * printFontPt * (96 / 72);
+  const MIN_DEPOSITOR_PX = 60;
+  const fixedPx = (width: string) => {
+    const m = /^calc\(([\d.]+)ch \+ ([\d.]+)px\)$/.exec(width);
+    return m ? Number(m[1]) * chPx + Number(m[2]) : 0;
+  };
+
+  it("the A4 margins and the print font are read from the stylesheet (A4 portrait, 8pt)", () => {
+    expect(printableMm).toBe(190);
+    expect(printFontPt).toBe(8);
+  });
+
+  it("the date columns hold the widest date (31/12/2026) and Period holds 999M or Same day on two lines", () => {
+    const widthOf = (key: string) => REPORT_COLUMNS.find((c) => c.key === key)!.width;
+    expect(minChars(widthOf("date")), widthOf("date")).toBeGreaterThanOrEqual(chOf("31/12/2026"));
+    expect(minChars(widthOf("newDue")), widthOf("newDue")).toBeGreaterThanOrEqual(chOf("31/12/2026"));
+    expect(minChars(widthOf("period")), widthOf("period")).toBeGreaterThanOrEqual(chOf("999M"));
+    expect(widthOf("depositor")).toBe("auto");
+  });
+
+  it("the nine columns, Commission included, fit the A4 printable width and leave the Depositor room to wrap", () => {
+    const printablePx = printableMm * MM_PX;
+    const fixed = REPORT_COLUMNS.reduce((sum, c) => sum + fixedPx(c.width), 0);
+    expect(REPORT_COLUMNS.filter((c) => c.width === "auto").map((c) => c.key)).toEqual(["depositor"]);
+    expect(
+      fixed + MIN_DEPOSITOR_PX,
+      `fixed ${fixed.toFixed(1)} px of ${printablePx.toFixed(1)} px`,
+    ).toBeLessThanOrEqual(printablePx);
   });
 
   it("a crore-sized Grand Total is one unbroken, right-aligned cell, on screen and on paper", () => {

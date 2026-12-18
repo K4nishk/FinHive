@@ -15,20 +15,27 @@ export interface ReportColumn {
   /**
    * Width on a fixed-layout table. A money column is `calc(<n>ch + padding)`: wide enough for a
    * crore-sized total on one line (12,34,56,789.00), whatever the screen or the page. A text column
-   * is `auto`: the columns share what the money columns leave, and their words wrap (STACK-FIX 7).
+   * is `auto` (the Depositor): it takes what the other columns leave, and its words wrap (STACK-FIX 7, Q196).
    */
   width: string;
 }
 
-/** `ch` is one digit's width. 12,34,56,789.00 is 11 digits and 4 separators, about 13; 14 leaves room. */
-const MONEY_WIDTH = "calc(14ch + 0.5rem)";
+/**
+ * `ch` is one digit's width. 12,34,56,789.00 is 11 digits and 4 separators, about 13; one more half-digit of
+ * room makes 13.5. The padding is in px (4 px each side) so the A4 arithmetic in reportLayout.test is exact.
+ */
+const MONEY_WIDTH = "calc(13.5ch + 8px)";
+/** A date such as 31/12/2026 is 8 digits and 2 slashes, about 9 `ch`; 9.5 leaves room. */
+const DATE_WIDTH = "calc(9.5ch + 8px)";
+/** `999M`, or `Same day` wrapped on two lines. */
+const PERIOD_WIDTH = "calc(6ch + 8px)";
 
 export const REPORT_COLUMNS: readonly ReportColumn[] = [
   { key: "amount", label: "Amount", numeric: true, width: MONEY_WIDTH },
   { key: "depositor", label: "Depositor", numeric: false, width: "auto" },
-  { key: "date", label: "Date", numeric: false, width: "auto" },
-  { key: "period", label: "Period", numeric: false, width: "auto" },
-  { key: "newDue", label: "New_Due", numeric: false, width: "auto" },
+  { key: "date", label: "Date", numeric: false, width: DATE_WIDTH },
+  { key: "period", label: "Period", numeric: false, width: PERIOD_WIDTH },
+  { key: "newDue", label: "New_Due", numeric: false, width: DATE_WIDTH },
   { key: "interest", label: "Interest", numeric: true, width: MONEY_WIDTH },
   { key: "tds", label: "TDS", numeric: true, width: MONEY_WIDTH },
   { key: "cheque", label: "CHQ", numeric: true, width: MONEY_WIDTH },
