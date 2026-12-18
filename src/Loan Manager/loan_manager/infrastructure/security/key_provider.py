@@ -466,6 +466,29 @@ def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
     return None
 
 
+def key_versions_in_engine(engine: Engine) -> set[int]:
+    """Every `key_version` stamped on a row of the ledger behind `engine`, through the ORM's own
+    metadata (lane KEYROT item 2). During a key rotation the ledger holds rows under two versions,
+    and the one stored value `sample_ciphertext_in_engine` returns may be under the new one."""
+    from sqlalchemy import column, inspect, select, table
+
+    from loan_manager.infrastructure.database.models import Base
+
+    found: set[int] = set()
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        for model_table in Base.metadata.sorted_tables:
+            if "key_version" not in model_table.columns:
+                continue
+            if not inspector.has_table(model_table.name, schema=model_table.schema):
+                continue
+            version = column("key_version")
+            source = table(model_table.name, version, schema=model_table.schema)
+            rows = conn.execute(select(version).select_from(source).distinct()).all()
+            found.update(int(row[0]) for row in rows if row[0] is not None)
+    return found
+
+
 def _reads(ring: KeyRing, blob: bytes) -> bool:
     """True when one master of `ring` opens `blob` (AES-GCM's tag rejects a wrong key)."""
     from finhive.db.encryption import DecryptionError, decrypt_field
@@ -517,6 +540,13 @@ def _verify_reads(
     if engine is not None:
         blob = sample_ciphertext_in_engine(engine)
         if blob is not None and not _reads(ring, blob):
+            raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
+        # A server ledger in the middle of a key rotation holds rows under two versions: every
+        # version a row names must still be loaded, not just the one the sample happened to use.
+        # A SQLite file's key file keeps every old master, so it is left as it was.
+        if engine.dialect.name != "sqlite" and not key_versions_in_engine(engine) <= set(
+            ring.masters
+        ):
             raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
     return ring
 
