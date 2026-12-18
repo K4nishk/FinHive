@@ -240,3 +240,37 @@ def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
     """The raw `FINHIVE_DATABASE_URL`, or None when it is unset or blank."""
     env = os.environ if env is None else env
     return env.get(DATABASE_URL_ENV, "").strip() or None
+
+
+# --- Ask FinHive on the web (lane ASK-WEB, Q197) -----------------------------------------------
+#
+# FINHIVE_ASK_ENABLED   "1" turns the web's Ask FinHive on in HOSTED mode. Unset or anything else:
+#                       the hosted service answers `503 ask_not_set_up` and spends no model
+#                       credit. It is off by default there on purpose, and the throwaway demo
+#                       (`FINHIVE_DEMO_EPHEMERAL`) stays off until the owner sets it: a question
+#                       spends OpenRouter credit. Outside hosted mode (FinHive Web on this PC) it
+#                       is always on: the model key (`OPENROUTER_API_KEY`) is the only switch.
+# FINHIVE_ASK_DAILY_CALL_CAP  the most model calls a day (IST), Q21, for the web's Ask FinHive; it
+#                       replaces `llm.daily_call_cap` of `data/settings.json` (the hosted service
+#                       has no such file: the default is 50). Not a whole number from 1 to 1000:
+#                       ignored.
+ASK_ENABLED_ENV = "FINHIVE_ASK_ENABLED"
+ASK_DAILY_CALL_CAP_ENV = "FINHIVE_ASK_DAILY_CALL_CAP"
+ASK_DAILY_CALL_CAP_MAX = 1000
+
+
+def ask_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """True when the web's Ask FinHive may run: always outside hosted mode, and in hosted mode
+    only when `FINHIVE_ASK_ENABLED` is exactly "1"."""
+    return not hosted_mode(env) or _flag(ASK_ENABLED_ENV, env)
+
+
+def ask_daily_call_cap(env: Mapping[str, str] | None = None) -> int | None:
+    """The daily model-call cap from `FINHIVE_ASK_DAILY_CALL_CAP`, or None (use the default).
+    A value that is not a whole number from 1 to 1000 is ignored, never half-read."""
+    env = os.environ if env is None else env
+    raw = env.get(ASK_DAILY_CALL_CAP_ENV, "").strip()
+    if not raw.isascii() or not raw.isdigit():
+        return None
+    value = int(raw)
+    return value if 1 <= value <= ASK_DAILY_CALL_CAP_MAX else None

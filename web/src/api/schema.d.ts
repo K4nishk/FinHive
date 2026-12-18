@@ -809,6 +809,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask
+         * @description Ask one question. Every signed-in role may; a viewer is offered no change tool. A change
+         *     Ask FinHive drafts comes back as `proposal` and has NOT happened.
+         */
+        post: operations["ask_api_agent_turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/turns/{turn_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Proposal
+         * @description Confirm the change this question drafted: the loans change as the report says. The same
+         *     checks as `POST /api/approvals/{id}/approve` (the owner's role, the report's `If-Match`
+         *     version, still pending, no conflict with another pending report); it never forces.
+         */
+        post: operations["confirm_proposal_api_agent_turns__turn_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/turns/{turn_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Proposal
+         * @description Cancel the change this question drafted: the report is rejected and the loans do not
+         *     change (the same use case as `POST /api/approvals/{id}/reject`).
+         */
+        post: operations["cancel_proposal_api_agent_turns__turn_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -977,6 +1041,35 @@ export interface components {
             /** Row Version */
             row_version: number;
             overridden?: components["schemas"]["ApprovalConflicts"];
+        };
+        /** AskRequest */
+        AskRequest: {
+            /**
+             * Question
+             * @description The question or task, in the person's own words (at most 2,000 characters).
+             */
+            question: string;
+        };
+        /**
+         * AskResponse
+         * @description One answered question. `answer` is the model's answer when `outcome` is `answered`, and a
+         *     fixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive
+         *     drafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the
+         *     approval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it
+         *     (the owner), and `proposal.row_version` is the `If-Match` of the confirm.
+         */
+        AskResponse: {
+            /** Turn Id */
+            turn_id: string;
+            outcome: components["schemas"]["TurnOutcome"];
+            /** Answer */
+            answer: string;
+            proposal?: components["schemas"]["ApprovalResponse"] | null;
+            /**
+             * Can Confirm
+             * @default false
+             */
+            can_confirm: boolean;
         };
         /** BulkDeleteRequest */
         BulkDeleteRequest: {
@@ -2106,6 +2199,11 @@ export interface components {
              */
             token_type: string;
         };
+        /**
+         * TurnOutcome
+         * @enum {string}
+         */
+        TurnOutcome: "answered" | "budget_exhausted" | "validation_exhausted" | "incomplete_answer" | "blocked_plaintext" | "unknown_token" | "prompt_too_long" | "conversation_full" | "llm_error" | "internal_error" | "loop_detected" | "spend_cap_reached" | "daily_cap_reached";
     };
     responses: never;
     parameters: never;
@@ -5037,6 +5135,228 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_api_agent_turns_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited` (hosted: too many questions in a minute), `daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to IST midnight) or `monthly_limit_reached` (the monthly spending cap) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ask_not_set_up`: Ask FinHive is switched off here or has no model key. `ask_unavailable`: the model service did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_proposal_api_agent_turns__turn_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApproveResult"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can approve, reject or revert */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description None of your questions drafted a change with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The record changed since it was read; `current_version` says to what */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_proposal_api_agent_turns__turn_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalActionResult"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can approve, reject or revert */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description None of your questions drafted a change with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The record changed since it was read; `current_version` says to what */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };
