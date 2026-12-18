@@ -17,6 +17,8 @@ from loan_manager.infrastructure.alembic_migrations import (
 from loan_manager.infrastructure.database.session import DatabaseSession, create_sqlite_engine
 from sqlalchemy import create_engine
 
+pytestmark = pytest.mark.sqlite_only("the upgrade lock is a file beside the ledger file")
+
 
 @pytest.fixture
 def engine(tmp_path):

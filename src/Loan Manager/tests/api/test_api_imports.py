@@ -1198,6 +1198,7 @@ def test_an_unhandled_failure_inside_an_import_route_leaks_nothing(stack, monkey
         assert banned not in text
 
 
+@pytest.mark.sqlite_only("it scans the ledger file's bytes")
 def test_no_import_leaves_a_name_group_or_amount_in_clear_in_the_ledger_file(stack):
     run_every_import_route_with_secrets(stack)
     made = preview(stack, row(name=NAME, group=GROUP, amount=str(AMOUNT + 1)))
@@ -1751,6 +1752,7 @@ def _hold_the_lock(stack):
     return holder.rollback
 
 
+@pytest.mark.sqlite_only("it holds SQLite's write lock (PRAGMA busy_timeout)")
 def test_a_commit_that_cannot_get_the_lock_is_503_ledger_busy_and_its_preview_is_kept(stack):
     _short_busy_timeout(200)
     made = preview(stack, row(name="waiting one"))
@@ -1771,6 +1773,7 @@ def test_a_commit_that_cannot_get_the_lock_is_503_ledger_busy_and_its_preview_is
     assert commit(stack, made["import_id"], headers=headers).status_code == 404  # commits once
 
 
+@pytest.mark.sqlite_only("it holds SQLite's write lock (PRAGMA busy_timeout)")
 def test_a_busy_commit_keeps_the_previews_original_expiry(stack):
     _short_busy_timeout(200)
     made = preview(stack, row())
@@ -1786,6 +1789,7 @@ def test_a_busy_commit_keeps_the_previews_original_expiry(stack):
     assert store(stack)._items[kept_id].expires_at == expires
 
 
+@pytest.mark.sqlite_only("it holds SQLite's write lock (PRAGMA busy_timeout)")
 def test_a_create_that_meets_a_long_commit_is_503_not_500_and_the_commit_lands(stack, monkeypatch):
     """Real threads: a commit holds the write lock longer than the (shortened) time-out, and a
     create sent into it waits, gives up and gets 503 `ledger_busy` with `Retry-After`."""

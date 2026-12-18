@@ -166,3 +166,18 @@ def public_origin_is_wrong(env: Mapping[str, str] | None = None) -> bool:
         return False
     raw = env.get(PUBLIC_ORIGIN_ENV, "").strip()
     return bool(raw) and _BARE_HTTPS_ORIGIN.fullmatch(raw) is None
+
+
+# --- The database setting (lane PG) ---------------------------------------------------------
+#
+# FINHIVE_DATABASE_URL  a Postgres URL (`postgresql://user:password@host:port/name`) for the
+#                       hosted service. Unset or blank: the SQLite file above, exactly as today.
+#                       Read here and nowhere else; parsed and checked in
+#                       `infrastructure/database/database_url.py`. Never log it: it has a password.
+DATABASE_URL_ENV = "FINHIVE_DATABASE_URL"
+
+
+def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
+    """The raw `FINHIVE_DATABASE_URL`, or None when it is unset or blank."""
+    env = os.environ if env is None else env
+    return env.get(DATABASE_URL_ENV, "").strip() or None

@@ -17,6 +17,8 @@ from loan_manager.infrastructure.security.key_provider import set_active_key_rin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from tests import postgres_support as _pg
+
 # KCH-227 (ARB D-15): every test that writes a LoanModel/LoanHistoryModel/
 # ReportRecordModel row now goes through an encrypted-column TypeDecorator,
 # which raises KeyConfigurationError unless a key ring is active. In the
@@ -274,11 +276,68 @@ def _redirect_data_paths(tmp_path, monkeypatch):
     yield
 
 
+# Lane PG: with FINHIVE_TEST_POSTGRES_URL set, the shared engine fixture runs on one throwaway
+# Postgres database per session (tests/postgres_support.py), and `sqlite_only` tests are skipped
+# with their reason. Unset: SQLite in memory, exactly as before.
+def pytest_collection_modifyitems(config, items):
+    postgres_on = _pg.server_url_for_tests() is not None
+    for item in items:
+        reason = _pg.sqlite_only_reason(list(item.iter_markers()), postgres_on)
+        if reason is not None:
+            item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(scope="session")
+def postgres_test_url():
+    """The throwaway database's URL in a Postgres run, else None."""
+    server = _pg.server_url_for_tests()
+    if server is None:
+        yield None
+        return
+    with _pg.throwaway_database(server) as url:
+        yield url
+
+
+@pytest.fixture(autouse=True)
+def _app_ledger_on_postgres(postgres_test_url, monkeypatch):
+    """In a Postgres run, the app's own ledger is the throwaway database, emptied before each
+    test: `DatabaseSession.initialize()` and `initialize(config.DB_PATH)` both open it (with
+    FINHIVE_DATABASE_URL set, as the hosted service would). Any other path stays a SQLite file
+    (the demo seeder's, a test's own). Off: nothing changes."""
+    if postgres_test_url is None:
+        yield
+        return
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    _pg.reset_database(postgres_test_url)
+    monkeypatch.setenv(_config.DATABASE_URL_ENV, postgres_test_url.render_as_string(False))
+    real_initialize = DatabaseSession.initialize.__func__
+
+    def initialize(cls, db_path=None):
+        if db_path is not None and Path(db_path) == Path(_db_session_module.DB_PATH):
+            db_path = None
+        return real_initialize(cls, db_path)
+
+    monkeypatch.setattr(DatabaseSession, "initialize", classmethod(initialize))
+    yield
+    engine = DatabaseSession.get_engine()
+    if engine is not None and engine.dialect.name == "postgresql":
+        engine.dispose()
+
+
+def _shared_engine(postgres_url):
+    if postgres_url is None:
+        return configure_sqlite_transactions(
+            create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        )
+    from loan_manager.infrastructure.database.database_url import create_database_engine
+
+    return create_database_engine(postgres_url)
+
+
 @pytest.fixture(scope="function")
-def in_memory_engine():
-    engine = configure_sqlite_transactions(
-        create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    )
+def in_memory_engine(postgres_test_url):
+    engine = _shared_engine(postgres_test_url)
     Base.metadata.create_all(engine)
     yield engine
     Base.metadata.drop_all(engine)

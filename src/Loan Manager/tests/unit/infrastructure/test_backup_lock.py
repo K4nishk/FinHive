@@ -15,6 +15,8 @@ from loan_manager.infrastructure.recovery.backup_service import BackupBusyError,
 
 from tests.sqlite_support import committed_connection
 
+pytestmark = pytest.mark.sqlite_only("the backup copies the ledger file")
+
 
 @pytest.fixture
 def ledger(tmp_path):

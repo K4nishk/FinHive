@@ -48,15 +48,13 @@ def env(monkeypatch):
 def _mark_ledger() -> None:
     """Initialise the ledger the service will open, and put the demo mark on it."""
     DatabaseSession.initialize(config.DB_PATH)
-    engine = create_sqlite_engine(config.DB_PATH)
+    session = DatabaseSession.get_session()  # the ledger's own engine: SQLite or Postgres
     try:
-        session = sessionmaker(bind=engine, expire_on_commit=False)()
         uow = SqlAlchemyUnitOfWork(session)
         mark_demo_ledger(uow.loan_meta)
         uow.commit()
-        session.close()
     finally:
-        engine.dispose()
+        session.close()
 
 
 def _start() -> None:
