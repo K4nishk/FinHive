@@ -17,6 +17,8 @@ The encryption key (owner only; Q139 to Q149):
 
 - `GET  /api/account/key`: where the key lives (key file, or `.env`), its version, the last and
   next rotation dates and the banner (14 days before the due date, overdue, or "set in .env").
+  On a hosted server ledger (Q199) the due date is a year after the last rotation, `days_left`
+  counts down to it, and the banner is `due_30`, `due_7`, `due_2` or `overdue`.
 - `POST /api/account/key/rotate`: "Rotate now" (`key_rotation.rotate`): a backup first, then
   every encrypted value moves to a new key; the web sign-in key rotates with it, so every web
   session ends (the owner signs in again). A key from the environment is 409; another FinHive
@@ -353,12 +355,25 @@ class KeyStatusResponse(BaseModel):
     version: int = Field(ge=1, description="The version new data is encrypted with")
     rotated_on: date | None = Field(description="The last rotation; null when none yet")
     due_on: date | None = Field(description="The next automatic rotation; null for .env")
-    banner: Literal["due_soon", "overdue", "environment"] | None = Field(
-        description="due_soon from 14 days before due_on; overdue on and after it"
+    banner: (
+        Literal["due_soon", "due_30", "due_7", "due_2", "overdue", "environment"] | None
+    ) = Field(
+        description="Desktop: due_soon from 14 days before due_on, overdue on and after it, or "
+        "environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 "
+        "from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null"
     )
     backup_exported_on: date | None = Field(description="The last key backup download")
     backup_due: bool = Field(
         description="True after a rotation until the next key backup download (Q149)"
+    )
+    hosted: bool | None = Field(
+        default=None,
+        description="True on a hosted server ledger (Q199): due_on is a year after rotated_on, "
+        "kept in the ledger, and reminder emails apply. Absent on the desktop",
+    )
+    days_left: int | None = Field(
+        default=None,
+        description="Hosted only: whole days to due_on (0 on the day, negative once past)",
     )
 
 
@@ -400,10 +415,17 @@ def _key_refused(code: str) -> JSONResponse:
 
 
 @router.get(
-    "/key", response_model=KeyStatusResponse, responses=_AUTH, summary="The encryption key (owner)"
+    "/key",
+    response_model=KeyStatusResponse,
+    response_model_exclude_unset=True,
+    responses=_AUTH,
+    summary="The encryption key (owner)",
 )
 def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
     s = container.key_status()
+    # `hosted` and `days_left` are set only for a hosted server ledger (Q199), so the desktop's
+    # answer is the same bytes as before.
+    hosted = {"hosted": True, "days_left": s.days_left} if s.hosted else {}
     return KeyStatusResponse(
         source=s.source,
         version=s.version,
@@ -412,6 +434,7 @@ def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
         banner=s.banner,
         backup_exported_on=s.backup_exported_on,
         backup_due=s.backup_due,
+        **hosted,
     )
 
 

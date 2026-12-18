@@ -1418,9 +1418,9 @@ export interface components {
             due_on: string | null;
             /**
              * Banner
-             * @description due_soon from 14 days before due_on; overdue on and after it
+             * @description Desktop: due_soon from 14 days before due_on, overdue on and after it, or environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null
              */
-            banner: ("due_soon" | "overdue" | "environment") | null;
+            banner: ("due_soon" | "due_30" | "due_7" | "due_2" | "overdue" | "environment") | null;
             /**
              * Backup Exported On
              * @description The last key backup download
@@ -1431,6 +1431,16 @@ export interface components {
              * @description True after a rotation until the next key backup download (Q149)
              */
             backup_due: boolean;
+            /**
+             * Hosted
+             * @description True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop
+             */
+            hosted?: boolean | null;
+            /**
+             * Days Left
+             * @description Hosted only: whole days to due_on (0 on the day, negative once past)
+             */
+            days_left?: number | null;
         };
         /**
          * LoanCreateRequest

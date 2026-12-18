@@ -27,7 +27,15 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
-import { backupBanner, failureText, keyBanner, ROTATED_NOTICE, ROTATION_GUIDE_URL, type Banner } from "./accountText";
+import {
+  backupBanner,
+  countdownText,
+  failureText,
+  keyBanner,
+  ROTATED_NOTICE,
+  ROTATION_GUIDE_URL,
+  type Banner,
+} from "./accountText";
 import { PasswordCheckDialog } from "./PasswordCheckDialog";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
@@ -369,6 +377,8 @@ function EncryptionKey() {
 
   const s = status.data;
   const fromEnv = s?.source === "environment";
+  const hosted = s?.hosted === true;
+  const countdown = countdownText(s);
   const banner = keyBanner(s);
   const askBackup = backupBanner(s);
   return (
@@ -377,10 +387,15 @@ function EncryptionKey() {
       {banner ? <BannerLine banner={banner} /> : null}
       {askBackup ? <BannerLine banner={askBackup} /> : null}
       {status.isError ? <Failure text={failureText(status.error)} /> : null}
+      {countdown ? (
+        <p className="text-sm font-medium" data-testid="key-countdown">
+          {countdown}
+        </p>
+      ) : null}
       {s ? (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Kept in</dt>
-          <dd>{fromEnv ? ".env (set by hand)" : "the key file FinHive made"}</dd>
+          <dd>{hosted ? "the server's secret store" : fromEnv ? ".env (set by hand)" : "the key file FinHive made"}</dd>
           <dt className="text-muted-foreground">Version</dt>
           <dd>{s.version}</dd>
           <dt className="text-muted-foreground">Last rotated</dt>
@@ -392,8 +407,9 @@ function EncryptionKey() {
         </dl>
       ) : null}
       <p className="text-sm text-muted-foreground">
-        FinHive rotates the key every 90 days when it starts, after a backup. Download a new key backup after each
-        rotation, and keep it away from this computer.
+        {hosted
+          ? "The hosted key is rotated once a year, by you, with the rotation job. FinHive does not rotate it."
+          : "FinHive rotates the key every 90 days when it starts, after a backup. Download a new key backup after each rotation, and keep it away from this computer."}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => setConfirming(true)}>

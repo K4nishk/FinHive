@@ -29,9 +29,41 @@ export function backupBanner(status: Pick<KeyStatus, "backup_due"> | null | unde
   };
 }
 
-/** The encryption-key banner: 14 days before the due date, overdue, or a key from .env. */
-export function keyBanner(status: Pick<KeyStatus, "banner" | "due_on"> | null | undefined): Banner | null {
+/** "1 day", "7 days". */
+function days(n: number): string {
+  return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+/**
+ * Q199: the hosted key's countdown on Account settings, "Key rotation due in N days (date)". Null when the
+ * key is not a hosted one (the desktop shows its own two lines).
+ */
+export function countdownText(
+  status: Pick<KeyStatus, "hosted" | "due_on" | "days_left"> | null | undefined,
+): string | null {
+  if (!status?.hosted || !status.due_on || status.days_left == null) return null;
+  const on = formatDate(status.due_on);
+  if (status.days_left < 0) return `Key rotation is overdue by ${days(-status.days_left)} (${on})`;
+  if (status.days_left === 0) return `Key rotation is due today (${on})`;
+  return `Key rotation due in ${days(status.days_left)} (${on})`;
+}
+
+/** The encryption-key banner: 14 days before the due date, overdue, or a key from .env. For a hosted key (Q199):
+ * 30, 7 and 2 days before the due date, and overdue. */
+export function keyBanner(
+  status: Pick<KeyStatus, "banner" | "due_on" | "days_left"> | null | undefined,
+): Banner | null {
   switch (status?.banner) {
+    case "due_30":
+    case "due_7":
+    case "due_2": {
+      const left = status.days_left == null ? "" : status.days_left <= 0 ? " today" : ` in ${days(status.days_left)}`;
+      return {
+        tone: status.banner === "due_30" ? "info" : "warning",
+        text: `The hosted encryption key is due for rotation${left} (${formatDate(status.due_on)}).`,
+        guide: true,
+      };
+    }
     case "due_soon":
       return {
         tone: "info",
@@ -41,7 +73,10 @@ export function keyBanner(status: Pick<KeyStatus, "banner" | "due_on"> | null | 
     case "overdue":
       return {
         tone: "warning",
-        text: "The encryption key is overdue for rotation. Rotate it now under Account settings.",
+        text:
+          status.days_left == null
+            ? "The encryption key is overdue for rotation. Rotate it now under Account settings."
+            : `The hosted encryption key is overdue for rotation (due ${formatDate(status.due_on)}). Follow the rotation steps now.`,
         guide: true,
       };
     case "environment":

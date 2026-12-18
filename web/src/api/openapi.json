@@ -6343,6 +6343,9 @@
                 "type": "string",
                 "enum": [
                   "due_soon",
+                  "due_30",
+                  "due_7",
+                  "due_2",
                   "overdue",
                   "environment"
                 ]
@@ -6352,7 +6355,7 @@
               }
             ],
             "title": "Banner",
-            "description": "due_soon from 14 days before due_on; overdue on and after it"
+            "description": "Desktop: due_soon from 14 days before due_on, overdue on and after it, or environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null"
           },
           "backup_exported_on": {
             "anyOf": [
@@ -6371,6 +6374,30 @@
             "type": "boolean",
             "title": "Backup Due",
             "description": "True after a rotation until the next key backup download (Q149)"
+          },
+          "hosted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosted",
+            "description": "True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left",
+            "description": "Hosted only: whole days to due_on (0 on the day, negative once past)"
           }
         },
         "type": "object",
