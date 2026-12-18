@@ -30,6 +30,7 @@ from tests.sqlite_support import committed_connection
 
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
+    HEAD,
     R0010,
     R0011,
     R0012,
@@ -298,7 +299,7 @@ def test_there_is_exactly_one_alembic_head_and_0011_sits_under_0012():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0012]  # 0012 is the stack's (Q131), on top
+    assert script.get_heads() == [HEAD]  # 0012 is the stack's (Q131), on top
     assert script.get_revision(R0012).down_revision == R0011
     assert script.get_revision(R0011).down_revision == R0010  # the chain stays linear
 
@@ -319,7 +320,7 @@ def test_first_start_makes_one_backup_before_0010_to_0011_and_the_second_makes_n
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0010 -> 0012, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0010-to-0012-")  # to the head, 0012 (stack)
+    assert copy.name.startswith("pre-migration-0010-to-0013-")  # to the head, 0013 (hosting)
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -327,7 +328,7 @@ def test_first_start_makes_one_backup_before_0010_to_0011_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0012
+    assert _revision(ledger) == HEAD
 
     container.upgrade_ledger()  # second start: already at head
 
