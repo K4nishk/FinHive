@@ -1,4 +1,15 @@
-"""`/api/agent`: AF4, the thumbs under an Ask FinHive answer (wave 3, lane W-F; Q40, KCH-191).
+"""`/api/agent`: Ask FinHive on the web (lane ASK-WEB, Q197) and AF4, the thumbs under an answer
+(wave 3, lane W-F; Q40, KCH-191).
+
+`POST /api/agent/turns` asks one question and answers it (`ask_service.py`). Every signed-in role
+may ask. A change is only ever a PROPOSAL: the answer carries the PENDING report Ask FinHive
+drafted, and nothing in the ledger moves until it is confirmed. Only a role that may approve a
+report (the owner) can `POST /api/agent/turns/{turn_id}/confirm` it, with the report's version
+in `If-Match`, through the same use case as `POST /api/approvals/{id}/approve`; `.../cancel`
+rejects it. A viewer is offered no change tool at all. With no model key, or with the hosted
+switch off, the answer is a plain 503 `ask_not_set_up`; at the daily call cap (Q21) it is 429
+`daily_limit_reached`, at the monthly cap 429 `monthly_limit_reached`. No question, answer, name
+or amount is logged, counted or put in an error body.
 
 `POST /api/agent/turns/{turn_id}/feedback` rates one turn and answers 204. Every signed-in
 role may rate, because a person can rate only the turns they asked: another person's turn is
@@ -9,14 +20,36 @@ line, a metric or an error body.
 
 from __future__ import annotations
 
-from typing import Annotated
+import threading
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, Response
+from fastapi import APIRouter, HTTPException, Path, Request, Response
 
+from loan_manager import config
+from loan_manager.api.ask_service import (
+    CONFIRM_MIN_ROLE,
+    AskNotSetUp,
+    AskService,
+    report_id_of_turn,
+    seconds_until_the_daily_cap_resets,
+)
+from loan_manager.api.ask_throttle import AskThrottle
+from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep
 from loan_manager.api.deps import ContainerDep, PrincipalDep
 from loan_manager.api.errors import problem_response
-from loan_manager.api.models.agent import FeedbackRequest
+from loan_manager.api.models.agent import AskRequest, AskResponse, FeedbackRequest
+from loan_manager.api.models.approvals import (
+    APPROVAL_ACTION_ERRORS,
+    ApprovalActionResult,
+    ApproveResult,
+)
 from loan_manager.api.models.common import Problem
+from loan_manager.api.models.reports import approval_response
+from loan_manager.api.routers import approvals as approvals_routes
+from loan_manager.api.routers.auth import throttle_client
+from loan_manager.api.routers.reports import role_lookup
+from loan_manager.application.agent.trace import TurnOutcome
+from loan_manager.application.interfaces.identity import require
 from loan_manager.application.use_cases.agent.record_answer_feedback import (
     InvalidFeedbackError,
     TurnNotFoundError,
@@ -26,6 +59,21 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 # A turn id is a UUID (hex or dashed). Anything else cannot be one of ours.
 TurnIdPath = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,36}$", max_length=36)]
+
+_ASK_ERRORS: dict[int | str, dict] = {
+    401: {"model": Problem, "description": "Not signed in"},
+    429: {
+        "model": Problem,
+        "description": "`rate_limited` (hosted: too many questions in a minute), "
+        "`daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to "
+        "IST midnight) or `monthly_limit_reached` (the monthly spending cap)",
+    },
+    503: {
+        "model": Problem,
+        "description": "`ask_not_set_up`: Ask FinHive is switched off here or has no model key. "
+        "`ask_unavailable`: the model service did not answer",
+    },
+}
 
 _FEEDBACK_ERRORS: dict[int | str, dict] = {
     401: {"model": Problem, "description": "Not signed in"},
@@ -49,3 +97,135 @@ def rate_turn(
     except InvalidFeedbackError:
         return problem_response(422, "validation_failed", "The request is not valid")
     return Response(status_code=204)
+
+
+# ---- Ask FinHive -------------------------------------------------------------------------
+
+_service_lock = threading.Lock()
+
+
+def ask_service(request: Request, container: ContainerDep) -> AskService:
+    """The app's one `AskService`, built on first use and kept on `app.state` (a test may put
+    its own there first, with a fake router)."""
+    service = getattr(request.app.state, "ask_service", None)
+    if service is None:
+        with _service_lock:
+            service = getattr(request.app.state, "ask_service", None)
+            if service is None:
+                service = request.app.state.ask_service = AskService(container)
+    return service
+
+
+def _ask_throttle(request: Request) -> AskThrottle:
+    throttle = getattr(request.app.state, "ask_throttle", None)
+    if throttle is None:
+        with _service_lock:
+            throttle = getattr(request.app.state, "ask_throttle", None)
+            if throttle is None:
+                throttle = request.app.state.ask_throttle = AskThrottle()
+    return throttle
+
+
+@router.post("/turns", response_model=AskResponse, responses=_ASK_ERRORS)
+def ask(
+    request: Request, body: AskRequest, container: ContainerDep, principal: PrincipalDep
+) -> Any:
+    """Ask one question. Every signed-in role may; a viewer is offered no change tool. A change
+    Ask FinHive drafts comes back as `proposal` and has NOT happened."""
+    if not config.ask_enabled():  # hosted and not switched on: no credit is spent, nothing runs
+        return problem_response(503, "ask_not_set_up", "Ask FinHive is not set up")
+    if config.hosted_mode():
+        wait = _ask_throttle(request).begin(principal.user_id, throttle_client(request))
+        if wait is not None:
+            return problem_response(
+                429, "rate_limited", "Too many questions", headers={"Retry-After": str(wait)}
+            )
+    service = ask_service(request, container)
+    try:
+        result = service.ask(body.question, principal)
+    except AskNotSetUp:
+        return problem_response(503, "ask_not_set_up", "Ask FinHive is not set up")
+    outcome = result.turn.outcome
+    if outcome is TurnOutcome.DAILY_CAP_REACHED:
+        return problem_response(
+            429,
+            "daily_limit_reached",
+            "The daily limit for the AI service is reached",
+            headers={"Retry-After": str(seconds_until_the_daily_cap_resets())},
+        )
+    if outcome is TurnOutcome.SPEND_CAP_REACHED:
+        return problem_response(
+            429, "monthly_limit_reached", "The monthly limit for the AI service is reached"
+        )
+    if outcome is TurnOutcome.LLM_ERROR:
+        return problem_response(503, "ask_unavailable", "The assistant is unavailable")
+    proposal = (
+        approval_response(result.proposal, role_lookup(container)) if result.proposal else None
+    )
+    return AskResponse(
+        turn_id=result.turn.turn_id,
+        outcome=outcome,
+        answer=result.text,
+        proposal=proposal,
+        can_confirm=result.can_confirm,
+    )
+
+
+_DECISION_ERRORS: dict[int | str, dict] = {
+    **APPROVAL_ACTION_ERRORS,
+    **WRITE_ERRORS,
+    404: {"model": Problem, "description": "None of your questions drafted a change with that id"},
+}
+
+
+def _drafted_report(container: Any, turn_id: str, principal: Any) -> str:
+    """The report id of the change this person's question drafted. 404 for anything else."""
+    require(principal, CONFIRM_MIN_ROLE)  # 403 first: a role that cannot decide learns nothing
+    report_id = report_id_of_turn(container, turn_id, principal.user_id)
+    if report_id is None:
+        raise HTTPException(status_code=404)
+    return report_id
+
+
+@router.post("/turns/{turn_id}/confirm", response_model=ApproveResult, responses=_DECISION_ERRORS)
+def confirm_proposal(
+    turn_id: TurnIdPath,
+    principal: PrincipalDep,
+    version: IfMatchDep,
+    container: ContainerDep,
+    response: Response,
+) -> Any:
+    """Confirm the change this question drafted: the loans change as the report says. The same
+    checks as `POST /api/approvals/{id}/approve` (the owner's role, the report's `If-Match`
+    version, still pending, no conflict with another pending report); it never forces."""
+    report_id = _drafted_report(container, turn_id, principal)
+    return approvals_routes.approve(
+        principal=principal,
+        report_id=report_id,
+        version=version,
+        container=container,
+        response=response,
+        body=None,
+    )
+
+
+@router.post(
+    "/turns/{turn_id}/cancel", response_model=ApprovalActionResult, responses=_DECISION_ERRORS
+)
+def cancel_proposal(
+    turn_id: TurnIdPath,
+    principal: PrincipalDep,
+    version: IfMatchDep,
+    container: ContainerDep,
+    response: Response,
+) -> Any:
+    """Cancel the change this question drafted: the report is rejected and the loans do not
+    change (the same use case as `POST /api/approvals/{id}/reject`)."""
+    report_id = _drafted_report(container, turn_id, principal)
+    return approvals_routes.reject(
+        principal=principal,
+        report_id=report_id,
+        version=version,
+        container=container,
+        response=response,
+    )
