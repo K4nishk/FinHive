@@ -306,6 +306,13 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
         if not _server_ledger_is_empty(DatabaseSession.get_session):
             _log_cli_error(SERVER_LEDGER_NOT_EMPTY.format(env=config.DATABASE_URL_ENV))
             return 1
+        # C2 review S5: bring the (empty) ledger to head, with RLS on, before the service starts,
+        # so a seeded ledger never reads as "pending from base". Nothing to back up: it is empty.
+        try:
+            Container().upgrade_ledger()
+        except Exception:  # noqa: BLE001 - the text can name the host and the user
+            _log_cli_error("Cannot seed demo database: the ledger could not be upgraded.")
+            return 1
         count = seed(DatabaseSession.get_session, today=today)
         _log_cli(
             logging.INFO, f"Seeded {count} demo loans into the {config.DATABASE_URL_ENV} database"

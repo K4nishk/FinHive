@@ -158,3 +158,135 @@ def test_the_upgrade_command_runs_on_a_server_database_with_the_flag(
     assert "at head" in capsys.readouterr().out
     engine = DatabaseSession.get_engine()
     assert engine.dialect.name == "postgresql" and pending_upgrade(engine) is None
+
+
+# ---- Q198 + C2 review S5: migrations only through the command, RLS at every upgrade ----------
+
+BEFORE_HEAD = "0013_row_level_security"
+
+
+def _engine():
+    from loan_manager.infrastructure.database.session import DatabaseSession as Session
+
+    DatabaseSession_engine = Session.get_engine()
+    assert DatabaseSession_engine.dialect.name == "postgresql"
+    return DatabaseSession_engine
+
+
+def test_a_pending_migration_on_a_hosted_server_database_refuses_to_start(pg_ledger: URL) -> None:
+    from loan_manager.infrastructure.alembic_migrations import downgrade_to, pending_upgrade
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    downgrade_to(_engine(), BEFORE_HEAD)  # a deploy that carries 0014, with no upgrade yet
+    assert pending_upgrade(_engine()) is not None
+    with pytest.raises(StartupError) as refused:
+        _start()
+    text = str(refused.value)
+    assert text == lifecycle.UPGRADE_PENDING_STEP
+    assert "python -m loan_manager.tools.upgrade_ledger --backup-confirmed" in text
+    # the start changed nothing: it is still one revision behind
+    assert pending_upgrade(_engine()) == ("0013", "0014")
+
+
+def test_the_upgrade_command_clears_the_pending_refusal(pg_ledger: URL, capsys) -> None:
+    from loan_manager.infrastructure.alembic_migrations import downgrade_to
+    from loan_manager.tools import upgrade_ledger
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    downgrade_to(_engine(), BEFORE_HEAD)
+    DatabaseSession.get_engine().dispose()
+    assert upgrade_ledger.main(["--backup-confirmed"]) == 0
+    _start()
+
+
+def test_a_ledger_at_head_starts_hosted(pg_ledger: URL) -> None:
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    assert pending_upgrade(_engine()) is None
+    DatabaseSession.get_engine().dispose()
+    _start()
+
+
+def test_a_brand_new_empty_ledger_starts_hosted_and_is_upgraded(
+    pg_ledger: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade
+    from loan_manager.infrastructure.database.row_security import tables_without_rls
+
+    monkeypatch.setenv(config.GO_LIVE_ENV, "1")  # no demo mark on an empty ledger
+    _start()  # nothing to back up: not refused as pending
+    DatabaseSession.initialize()
+    assert pending_upgrade(_engine()) is None
+    assert tables_without_rls(_engine()) == []
+
+
+def test_an_old_ledger_with_loans_and_no_revision_is_pending_not_exempt(
+    pg_ledger: URL,
+) -> None:
+    """The review's pre-Alembic case: tables and loans, no `alembic_version`."""
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade_on_server
+    from sqlalchemy import text
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    with _engine().begin() as connection:
+        connection.execute(text("DROP TABLE alembic_version"))
+    assert pending_upgrade_on_server(_engine()) == ("base", "0014")
+    DatabaseSession.get_engine().dispose()
+    with pytest.raises(StartupError) as refused:
+        _start()
+    assert str(refused.value) == lifecycle.UPGRADE_PENDING_STEP
+
+
+def test_a_seeded_server_ledger_is_at_head_with_rls_on_every_table(pg_ledger: URL) -> None:
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade
+    from loan_manager.infrastructure.database.row_security import (
+        finhive_tables,
+        tables_without_rls,
+    )
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    assert pending_upgrade(_engine()) is None
+    assert "alembic_version" in finhive_tables(_engine())
+    assert tables_without_rls(_engine()) == []
+
+
+def test_a_table_made_by_create_all_gets_rls_at_the_next_upgrade(pg_ledger: URL) -> None:
+    from loan_manager.container import Container
+    from loan_manager.infrastructure.database.row_security import tables_without_rls
+    from loan_manager.infrastructure.database.schema import FINHIVE_SCHEMA
+    from sqlalchemy import Column, Integer, MetaData, Table
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    late = Table("late_model_table", MetaData(), Column("id", Integer, primary_key=True),
+                 schema=FINHIVE_SCHEMA)
+    late.create(_engine())  # what a release's new model table gets from `create_all`
+    assert tables_without_rls(_engine()) == ["late_model_table"]
+    Container().upgrade_ledger()
+    assert tables_without_rls(_engine()) == []
+
+
+def test_a_hosted_start_names_a_table_left_without_rls_in_a_warning(
+    pg_ledger: URL, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from loan_manager.infrastructure.database import row_security
+    from loan_manager.infrastructure.database.schema import FINHIVE_SCHEMA
+    from sqlalchemy import Column, Integer, MetaData, Table
+
+    assert _seed() == 0
+    DatabaseSession.initialize()
+    Table("late_model_table", MetaData(), Column("id", Integer, primary_key=True),
+          schema=FINHIVE_SCHEMA).create(_engine())
+    DatabaseSession.get_engine().dispose()
+    monkeypatch.setattr(row_security, "enable_row_level_security", lambda connection: [])
+    with caplog.at_level("WARNING"):
+        _start()
+    messages = [r.getMessage() for r in caplog.records]
+    warning = [m for m in messages if "without row-level security" in m]
+    assert warning == ["tables without row-level security: late_model_table"]

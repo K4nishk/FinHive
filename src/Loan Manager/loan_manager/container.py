@@ -314,6 +314,13 @@ class Container:
             if span is not None:
                 self._backup_before_upgrade(engine, span)
             upgrade_to_head(engine)
+            if engine.dialect.name != "sqlite":
+                # C2 review S5: a table `create_all` made after migration 0013 has RLS off until
+                # something turns it on. Idempotent, so it runs at every upgrade, under the lock.
+                from loan_manager.infrastructure.database import row_security
+
+                with engine.begin() as connection:
+                    row_security.enable_row_level_security(connection)
 
     def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
         """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
