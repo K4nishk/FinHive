@@ -20,6 +20,7 @@ from loan_manager.infrastructure.alembic_migrations import (
 )
 from loan_manager.infrastructure.database.database_url import create_database_engine
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.schema import ensure_schema
 from loan_manager.infrastructure.database.session import ALEMBIC_ONLY_TABLES
 from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
@@ -43,6 +44,7 @@ def pg_engine() -> Iterator[Engine]:
 
 
 def _build_like_the_app(engine: Engine) -> None:
+    ensure_schema(engine)  # T8: tables live in schema `finhive`
     Base.metadata.create_all(
         engine,
         tables=[t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES],

@@ -92,8 +92,8 @@ def sqlite_only_reason(marks: list, postgres_on: bool) -> str | None:
 
 
 def reset_database(url: URL) -> None:
-    """Empty the throwaway database for the next test: end its other sessions, then drop and
-    recreate the `public` schema. Refuses any database the harness did not create."""
+    """Empty the throwaway database for the next test: end its other sessions, then drop
+    schema `finhive` and recreate `public`. Refuses any database the harness did not create."""
     name = assert_throwaway(url.database)
     with psycopg.connect(_admin_dsn(url), autocommit=True) as conn:
         conn.execute(
@@ -101,6 +101,7 @@ def reset_database(url: URL) -> None:
             " WHERE datname = %s AND pid <> pg_backend_pid()",
             (name,),
         )
+        conn.execute("DROP SCHEMA IF EXISTS finhive CASCADE")
         conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
         conn.execute("CREATE SCHEMA public")
 

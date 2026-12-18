@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_DIR
 from loan_manager.infrastructure.database.models import Base
+from loan_manager.infrastructure.database.schema import ensure_schema
 
 # `spend_ledger` is not here since Alembic 0007 (Q38): it moved to `SpendBase`, so the ledger's
 # metadata no longer holds it and `create_all` cannot make it.
@@ -179,6 +180,7 @@ class DatabaseSession:
         from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
 
         with ledger_upgrade_lock(cls._engine):
+            ensure_schema(cls._engine)  # T8: schema `finhive` first (Postgres; SQLite: nothing)
             Base.metadata.create_all(
                 cls._engine,
                 tables=[
