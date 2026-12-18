@@ -89,3 +89,43 @@ def test_an_explicit_db_file_is_still_the_file_seeder(pg_ledger: URL, tmp_path) 
 
 def test_replace_is_refused_on_a_server_ledger(pg_ledger: URL) -> None:
     assert _seed("--replace") == 1
+
+
+# ---- item 2: the key check reads through the engine, and the hosted key is the environment's --
+
+
+def test_a_hosted_start_with_the_wrong_key_beside_encrypted_rows_refuses(
+    pg_ledger: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _seed() == 0  # encrypted under KEY
+    monkeypatch.setenv("FINHIVE_MASTER_KEY_V1", base64.b64encode(b"\x32" * 32).decode())
+    with pytest.raises(StartupError) as refused:
+        _start()
+    assert "encryption key is not usable" in str(refused.value)
+
+
+def test_a_hosted_start_with_no_key_in_the_environment_refuses_and_makes_no_key(
+    pg_ledger: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("FINHIVE_KEY_VERSION")
+    monkeypatch.delenv("FINHIVE_MASTER_KEY_V1")
+    with pytest.raises(StartupError) as refused:
+        _start()
+    assert "encryption key is not usable" in str(refused.value)
+    assert not config.KEY_FILE.exists()
+
+
+def test_the_right_key_starts_beside_the_encrypted_rows(pg_ledger: URL) -> None:
+    assert _seed() == 0
+    _start()
+
+
+def test_the_seeder_run_outside_hosted_mode_makes_no_key_for_a_server_ledger(
+    pg_ledger: URL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(config.HOSTED_ENV)
+    monkeypatch.delenv("FINHIVE_KEY_VERSION")
+    monkeypatch.delenv("FINHIVE_MASTER_KEY_V1")
+    assert _seed() == 1
+    assert not config.KEY_FILE.exists()
+

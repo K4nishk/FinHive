@@ -111,7 +111,12 @@ def test_the_pages_the_api_serves_keep_connect_src_self_so_the_function_needs_no
     from loan_manager.container import Container
     from loan_manager.infrastructure.database.session import DatabaseSession
 
-    env(FINHIVE_HOSTED="1", FINHIVE_ALLOWED_HOSTS=CLOUD_RUN_HOST)
+    env(
+        FINHIVE_HOSTED="1",
+        FINHIVE_ALLOWED_HOSTS=CLOUD_RUN_HOST,
+        FINHIVE_KEY_VERSION="1",
+        FINHIVE_MASTER_KEY_V1=KEY,  # hosted mode takes its key from the environment
+    )
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<!doctype html><title>x</title>", encoding="utf-8")

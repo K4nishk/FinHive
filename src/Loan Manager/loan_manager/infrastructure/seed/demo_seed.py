@@ -299,7 +299,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
         return 1
     try:
         try:
-            Container().get_key_ring()
+            Container().get_key_ring(env_key_only=True)  # never a key file beside a server ledger
         except KeyConfigurationError as exc:
             _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
             return 1
@@ -372,7 +372,9 @@ def main(argv: list | None = None) -> int:
     # a key that is now gone must not get a new key quietly minted beside it.
     container = Container()
     try:
-        container.get_key_ring(also_protect=() if args.replace else (db_path,))
+        container.get_key_ring(
+            also_protect=() if args.replace else (db_path,), server_ledger=False
+        )
     except KeyConfigurationError as exc:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1

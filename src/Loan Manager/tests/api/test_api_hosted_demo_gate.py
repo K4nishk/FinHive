@@ -8,6 +8,8 @@ encrypt them under the suite's own key, which a started service does not use.
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 from fastapi.testclient import TestClient
 from loan_manager import config
@@ -35,6 +37,9 @@ def env(monkeypatch):
 
     def set_up(*, hosted: bool, go_live: bool = False) -> None:
         if hosted:
+            # hosted mode takes its master key from the environment (STACK-FIX 2)
+            monkeypatch.setenv("FINHIVE_KEY_VERSION", "1")
+            monkeypatch.setenv("FINHIVE_MASTER_KEY_V1", base64.b64encode(b"\x42" * 32).decode())
             monkeypatch.setenv(config.HOSTED_ENV, "1")
             # a hosted start needs its hosts and its proxy key (review B1, S1)
             monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")

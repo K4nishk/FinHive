@@ -8,6 +8,8 @@ writes anything. With both set, an unlisted Host never reaches a route, the purg
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 from fastapi.testclient import TestClient
 from loan_manager import config
@@ -28,6 +30,10 @@ def env(monkeypatch):
         config.PUBLIC_ORIGIN_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
+
+    # hosted mode takes its master key from the environment and never makes one (STACK-FIX 2)
+    monkeypatch.setenv("FINHIVE_KEY_VERSION", "1")
+    monkeypatch.setenv("FINHIVE_MASTER_KEY_V1", base64.b64encode(b"\x42" * 32).decode())
 
     def set_up(**values: str) -> None:
         for name, value in values.items():
