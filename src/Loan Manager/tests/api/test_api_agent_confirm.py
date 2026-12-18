@@ -2,9 +2,11 @@
 
 `POST /api/agent/turns` drafts the change as a PENDING report (the desktop's own PROPOSE tools)
 and says so; nothing in the loan book moves. `POST /api/agent/turns/{id}/confirm` applies it
-through the same use case as `POST /api/approvals/{id}/approve` (owner only, `If-Match`, still
-pending, no conflict, an audit line), and `.../cancel` rejects it. Real app, real Container, real
-turn graph; only the model is faked.
+through the same use case as `POST /api/approvals/{id}/approve` (`If-Match`, still pending, no
+conflict, an audit line), and `.../cancel` rejects it. These tests use an EXTENSION, which by hand
+only the owner applies; a new loan or an edit a bookkeeper may confirm too
+(test_api_agent_confirm_by_hand.py). Real app, real Container, real turn graph; only the model is
+faked.
 """
 
 # ruff: noqa: F811 - `stack` is a fixture imported from test_api_agent_ask, then used as a parameter
