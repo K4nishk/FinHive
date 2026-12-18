@@ -19,7 +19,7 @@ from loan_manager.api.app import create_app, service_routers
 from loan_manager.api.lifecycle import StartupError
 from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
 
-pytestmark = pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+pytestmark = pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 
 
 PASSWORD = "Demo-Cloud-Pass-2026"  # noqa: S105 - a fake password in a test

@@ -81,7 +81,7 @@ def test_the_port_is_dollar_port_or_8080():
     assert hosted_service.port_from({"PORT": "8123"}) == 8123
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_it_serves_the_demo_app_behind_the_host_guard(env):
     _cloud_env(env, PORT="8123")
     seen: dict = {}
@@ -109,7 +109,7 @@ def test_a_refusal_during_start_up_is_a_plain_message_and_exit_1(env, capsys):
     assert PASSWORD not in err and KEY not in err
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_the_slot_and_the_container_are_released_when_it_stops(env):
     from loan_manager.infrastructure import single_instance
 
@@ -118,7 +118,7 @@ def test_the_slot_and_the_container_are_released_when_it_stops(env):
     assert single_instance.process_slot() is None
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_a_slot_file_left_by_a_killed_process_does_not_block_a_new_cloud_run_instance(env):
     """Lane HFIX-FU, item 10 (queue task 5). A new Cloud Run instance is a fresh container, so
     its data folder is empty. Even with a slot file and a gate file from a process that was

@@ -142,7 +142,7 @@ def test_the_pages_the_api_serves_keep_connect_src_self_so_the_function_needs_no
 # ---- T2: cookie mode behind the Function -----------------------------------------------------
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_without_a_public_origin_the_pages_origin_is_refused_as_cross_site(env):
     _demo_cloud(env)  # what the API did before this slice: it compares Origin with its own Host
     with _headless() as client:
@@ -151,7 +151,7 @@ def test_without_a_public_origin_the_pages_origin_is_refused_as_cross_site(env):
     assert refused.json()["code"] == "cross_site_refused"
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_with_the_public_origin_the_pages_origin_signs_in_and_the_cookie_is_secure(env):
     _demo_cloud(env, FINHIVE_PUBLIC_ORIGIN=PAGES)
     with _headless() as client:
@@ -162,7 +162,7 @@ def test_with_the_public_origin_the_pages_origin_signs_in_and_the_cookie_is_secu
     assert "httponly" in cookie and "samesite=strict" in cookie and "secure" in cookie
 
 
-@pytest.mark.sqlite_only("the ephemeral demo start seeds a ledger file on the container's disk; Postgres has none")
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_with_the_public_origin_another_origin_is_still_refused(env):
     _demo_cloud(env, FINHIVE_PUBLIC_ORIGIN=PAGES)
     with _headless() as client:
