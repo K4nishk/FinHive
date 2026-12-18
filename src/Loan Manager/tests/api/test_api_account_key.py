@@ -29,14 +29,15 @@ from tests.unit.infrastructure.test_key_rotation import _write_rows
 
 stack = _passwords.stack  # the same throwaway stack as the password routes
 
-# The key lives in a file here, and a server ledger never has one beside it (C2 review S1).
-pytestmark = pytest.mark.sqlite_only("the key is a file, which never sits beside a server ledger")
-
 
 @pytest.fixture(autouse=True)
 def _no_key_in_the_environment(monkeypatch):
     for name in ("FINHIVE_KEY_VERSION", "FINHIVE_MASTER_KEY_V1", "FINHIVE_MASTER_KEY_V2"):
         monkeypatch.delenv(name, raising=False)
+    # The key lives in a FILE here, and a server ledger never has one beside it (C2 review S1):
+    # in a Postgres run these tests use their own SQLite ledger, as the OWASP table names them
+    # (a skip there would fail it, rule 19).
+    monkeypatch.delenv(config.DATABASE_URL_ENV, raising=False)
 
 
 @pytest.fixture
