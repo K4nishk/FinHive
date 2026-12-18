@@ -242,6 +242,31 @@ def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
     return env.get(DATABASE_URL_ENV, "").strip() or None
 
 
+# --- Hosted sign-in from the environment (lane AUTHENV, H-Q5) ------------------------------------
+#
+# The hosted container has no `data/settings.json`, so the sign-in provider is chosen here. Read in
+# `infrastructure/auth/settings.py` and checked at start-up (`api/lifecycle.py`).
+#
+# FINHIVE_AUTH_PROVIDER "supabase" (the pilot) or "local". Hosted mode only, and not in the
+#                       throwaway demo (`FINHIVE_DEMO_EPHEMERAL`), which keeps its local accounts.
+#                       Unset or blank: `auth.provider` of settings.json, as on the desktop.
+# SUPABASE_URL          the project URL, https://<project>.supabase.co (not a secret).
+# SUPABASE_ANON_KEY     the project's anon (public) key. From the environment only.
+AUTH_PROVIDER_ENV = "FINHIVE_AUTH_PROVIDER"
+SUPABASE_URL_ENV = "SUPABASE_URL"
+SUPABASE_ANON_KEY_ENV = "SUPABASE_ANON_KEY"  # noqa: S105 - the NAME of a setting, not a secret
+DEMO_EPHEMERAL_ENV = "FINHIVE_DEMO_EPHEMERAL"  # also named in api/demo_ephemeral.py (test pins)
+
+
+def hosted_auth_provider(env: Mapping[str, str] | None = None) -> str | None:
+    """The provider name `FINHIVE_AUTH_PROVIDER` asks for (lower case), or None when the
+    environment does not choose: outside hosted mode, in the throwaway demo, or when unset."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env) or _flag(DEMO_EPHEMERAL_ENV, env):
+        return None
+    return env.get(AUTH_PROVIDER_ENV, "").strip().lower() or None
+
+
 # --- Ask FinHive on the web (lane ASK-WEB, Q197) -----------------------------------------------
 #
 # FINHIVE_ASK_ENABLED   "1" turns the web's Ask FinHive on in HOSTED mode. Unset or anything else:
