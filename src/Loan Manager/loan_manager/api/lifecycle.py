@@ -98,6 +98,11 @@ def _refuse_unsafe_hosted_settings() -> None:
         raise _refuse(NO_PROXY_KEY_STEP)
     if config.public_origin_is_wrong():
         raise _refuse(WRONG_PUBLIC_ORIGIN_STEP)
+    from loan_manager.infrastructure.auth.settings import hosted_auth_problem
+
+    sign_in_problem = hosted_auth_problem()  # AUTHENV: a Supabase choice with a setting missing
+    if sign_in_problem is not None:
+        raise _refuse(sign_in_problem)
 
 
 def start_runtime(app: FastAPI) -> Any:

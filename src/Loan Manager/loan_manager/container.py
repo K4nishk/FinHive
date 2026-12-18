@@ -203,16 +203,16 @@ class Container:
 
     def identity_provider(self):
         """The sign-in provider `auth.provider` in settings.json selects (default
-        "local"). Built once per Container."""
+        "local"); in hosted mode `FINHIVE_AUTH_PROVIDER` wins. Built once per Container."""
         provider = getattr(self, "_identity_provider_instance", None)
         if provider is None:
             from loan_manager import config
             from loan_manager.infrastructure.auth.settings import (
                 build_identity_provider,
-                load_auth_settings,
+                resolve_auth_settings,
             )
 
-            settings = load_auth_settings(config.SETTINGS_FILE)
+            settings = resolve_auth_settings(config.SETTINGS_FILE)
             sessions = None
             if settings.provider == "local":
                 # The local provider keeps refresh tokens in the ledger.
