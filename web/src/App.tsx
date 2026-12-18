@@ -44,7 +44,11 @@ const PresenterNotes = MOCK
   : null;
 const AdminTab = MOCK ? lazy(() => import("@/features/admin/AdminTab").then((m) => ({ default: m.AdminTab }))) : null;
 const ApprovalsTab = lazy(() => import("@/features/approvals/ApprovalsTab").then((m) => ({ default: m.ApprovalsTab })));
-const AskPanel = MOCK ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel }))) : null;
+// Ask FinHive: the stand-in server's canned panel in the mock build, the real one (the API's
+// `POST /api/agent/turns`) in every other build (lane ASK-WEB, Q197). The mock panel is not in `web/dist`.
+const AskPanel = MOCK
+  ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel })))
+  : lazy(() => import("@/features/ask/AskPanelLive").then((m) => ({ default: m.AskPanel })));
 const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
 const PreferencesTab = MOCK
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
@@ -200,20 +204,18 @@ export function App() {
               {collapsed ? null : label}
             </button>
           ))}
-          {MOCK ? (
-            <button
-              onClick={() => setAskOpen((o) => !o)}
-              title="Ask FinHive"
-              aria-pressed={askOpen}
-              className={cn(
-                "flex h-9 items-center gap-3 rounded-md px-2 text-sm hover:bg-background",
-                askOpen && "bg-background font-medium",
-              )}
-            >
-              <MessageSquare className="size-4 shrink-0" />
-              {collapsed ? null : "Ask FinHive"}
-            </button>
-          ) : null}
+          <button
+            onClick={() => setAskOpen((o) => !o)}
+            title="Ask FinHive"
+            aria-pressed={askOpen}
+            className={cn(
+              "flex h-9 items-center gap-3 rounded-md px-2 text-sm hover:bg-background",
+              askOpen && "bg-background font-medium",
+            )}
+          >
+            <MessageSquare className="size-4 shrink-0" />
+            {collapsed ? null : "Ask FinHive"}
+          </button>
         </nav>
       </aside>
 
@@ -322,7 +324,7 @@ export function App() {
             ) : null}
           </main>
           <Suspense fallback={null}>
-            {MOCK && AskPanel && askOpen ? <AskPanel key={resetKey} onClose={() => setAskOpen(false)} /> : null}
+            {askOpen ? <AskPanel key={resetKey} onClose={() => setAskOpen(false)} /> : null}
             {MOCK && DemoPanel && demoOpen ? (
               <DemoPanel ctx={demoContext!} onReset={() => void resetDemo()} onClose={() => setDemoOpen(false)} />
             ) : null}
