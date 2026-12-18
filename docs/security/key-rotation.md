@@ -244,6 +244,69 @@ service account `finhive-api@finhive-staging.iam.gserviceaccount.com`. Change `<
 - It does not run by itself. Nothing rotates the hosted key on a timer: the date is yours.
 - It does not move a value that no mapped key can read. It stops and changes nothing.
 
+### Reminders before the date (lane KEYDUE, Q199)
+
+**Direct answer:** the hosted ledger keeps the date the key is due (one year after the last
+rotation). Account settings shows the days left, the owner sees a banner at 30, 7 and 2 days and
+when it is overdue, and an email goes to up to 5 addresses at the same points. Each reminder
+goes once per point per due date. The date is stored in the ledger table `hosted_key_state`; the
+addresses are stored encrypted, so key rotation re-encrypts them with the rest.
+
+Every command below is marked **check before running**: read each one against your own project,
+region and secret names. FinHive does not run `gcloud` for you.
+
+- **Before the first deploy with this version.** Migration 0015 adds the table. A hosted start
+  refuses a pending migration, so run the upgrade first, after the A6 backup job is green:
+  `python -m loan_manager.tools.upgrade_ledger --backup-confirmed`. The first start after that
+  writes the date, counting from that day. Rotate once with the steps above to set a real date:
+  the job prints `next rotation due YYYY-MM-DD`.
+- **Make the Gmail app password.** Use a Google account that sends the mail (2-step verification
+  must be on), open the account's security page, then "App passwords", and make one named
+  "FinHive reminders". It shows 16 letters once. Put it in Secret Manager and nowhere else. Check
+  before running:
+
+  ```bash
+  printf '%s' '<the 16 letters>' | gcloud secrets create FINHIVE_SMTP_PASSWORD \
+    --data-file=- --replication-policy=user-managed --locations=asia-south1
+  gcloud secrets add-iam-policy-binding FINHIVE_SMTP_PASSWORD \
+    --member="serviceAccount:finhive-api@finhive-staging.iam.gserviceaccount.com" \
+    --role="roles/secretmanager.secretAccessor"
+  ```
+
+- **Give the service the sender and the password.** `FINHIVE_SMTP_FROM` is the Gmail address; the
+  password is a secret, not a plain setting. Check before running:
+
+  ```bash
+  gcloud run services update <service> --region=asia-south1 \
+    --update-env-vars=FINHIVE_SMTP_FROM=<the gmail address> \
+    --update-secrets=FINHIVE_SMTP_PASSWORD=FINHIVE_SMTP_PASSWORD:latest
+  ```
+
+  With no password the service sends nothing and takes no reminder; the banner still shows.
+- **The daily call.** The reminder check runs inside the call the Cloud Scheduler job already
+  makes to `POST /api/internal/purge` (same OIDC caller and audience). It must run every day, or
+  every hour: a reminder is sent on the first call that sees the point, then never again.
+- **Add the addresses.** The owner signs in, opens Account settings, then Encryption key, then
+  "Reminder emails", and adds up to 5 addresses.
+- **Send one test.** Run the test in the same environment as the service (a Cloud Run job with
+  the service's env and secrets, command `python -m loan_manager.tools.send_key_reminder_test`).
+  It sends one message marked TEST to every address, takes no reminder and changes nothing. If
+  it prints a sentence, read it: the three it can say are "refused the login" (check the sender
+  and the app password), "could not be reached" (smtp.gmail.com port 587) and "could not be
+  delivered". Check before running:
+
+  ```bash
+  gcloud run jobs create finhive-reminder-test --region=asia-south1 \
+    --image=<image> --command=python --args=-m,loan_manager.tools.send_key_reminder_test \
+    --service-account=finhive-api@finhive-staging.iam.gserviceaccount.com \
+    --set-secrets=FINHIVE_MASTER_KEY_V<n>=FINHIVE_MASTER_KEY_V<n>:latest,FINHIVE_SMTP_PASSWORD=FINHIVE_SMTP_PASSWORD:latest,...
+  gcloud run jobs execute finhive-reminder-test --region=asia-south1 --wait
+  gcloud run jobs delete finhive-reminder-test --region=asia-south1
+  ```
+
+  Copy the service's other `--set-env-vars` and `--set-secrets` entries (the database URL, the
+  key version, `FINHIVE_HOSTED`, `FINHIVE_SMTP_FROM`) as in step 4 above.
+
 ## Back up the key
 
 Account settings, Encryption key, **Download key backup**:
