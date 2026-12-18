@@ -30,6 +30,7 @@ import {
   TOTAL_LABEL,
   TotalRow,
   cellClass,
+  dateOrDash,
 } from "./reportColumns";
 import { groupBorrowers, periodWords, rateTotalsOf, totalsOfRows } from "./sections";
 
@@ -63,11 +64,11 @@ function printCell(r: ReportRow, key: (typeof REPORT_COLUMNS)[number]["key"]): s
     case "depositor":
       return r.depositor_name;
     case "date":
-      return formatDate(r.post_extension_giving_date);
+      return dateOrDash(formatDate(r.post_extension_giving_date));
     case "period":
       return periodWords(r.extension_period, r.extension_period_unit);
     case "newDue":
-      return formatDate(r.post_extension_due_date);
+      return dateOrDash(formatDate(r.post_extension_due_date));
     case "interest":
       return showMoney(r.interest_amount);
     case "tds":

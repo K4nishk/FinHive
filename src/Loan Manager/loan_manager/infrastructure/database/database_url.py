@@ -44,7 +44,52 @@ def resolve_database_url(
         raise DatabaseUrlError("is not a database URL") from None
     if url.drivername not in _ACCEPTED_POSTGRES:
         raise DatabaseUrlError("must be a postgresql:// URL (driver psycopg)")
-    return url.set(drivername=POSTGRES_DRIVER)
+    url = url.set(drivername=POSTGRES_DRIVER)
+    _refuse_unsafe_remote(url)
+    return url
+
+
+# libpq's `sslmode` values that encrypt AND refuse a server that cannot prove itself. `prefer`
+# (the default) and `allow` fall back to plain text, and `require` alone does not check the
+# certificate, but it is what Supabase documents for its pooler, so it is the floor here.
+_STRONG_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
+# Supabase's Transaction pooler. The Session pooler (and a direct connection) use 5432.
+_TRANSACTION_POOLER_PORT = 6543
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _host_of(url: URL) -> str:
+    """The host the connection goes to: the URL's, else the query's `host` (a socket folder or a
+    name), else empty (libpq's default, a local socket)."""
+    host = url.host
+    if not host:
+        queried = url.query.get("host", "")
+        host = queried[0] if isinstance(queried, tuple) else queried
+    return host or ""
+
+
+def _is_local(host: str) -> bool:
+    return not host or host.startswith("/") or host.lower() in _LOCAL_HOSTS
+
+
+def _refuse_unsafe_remote(url: URL) -> None:
+    """A server database on another machine needs TLS and the Session pooler (STACK-FIX 5).
+    A loopback address or a socket folder is the owner's own test server and is left alone."""
+    if _is_local(_host_of(url)):
+        return
+    sslmode = url.query.get("sslmode", "")
+    sslmode = sslmode[0] if isinstance(sslmode, tuple) else sslmode
+    if sslmode not in _STRONG_SSLMODES:
+        raise DatabaseUrlError(
+            "must carry sslmode=require (or verify-ca, verify-full) for a database on another "
+            "machine: without it the connection can fall back to plain text"
+        )
+    if url.port == _TRANSACTION_POOLER_PORT:
+        raise DatabaseUrlError(
+            "points at Supabase's Transaction pooler (port 6543), which breaks the ledger's "
+            "upgrade lock and prepared statements: use the Session pooler (port 5432) or the "
+            "direct connection"
+        )
 
 
 def is_sqlite(url: URL) -> bool:

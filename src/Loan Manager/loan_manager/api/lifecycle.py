@@ -26,6 +26,10 @@ class StartupError(RuntimeError):
 
 
 _BUSY_STEP = "another Loan Manager is still upgrading the ledger: start again soon"
+LEDGER_NOT_OPENED_STEP = (
+    "the ledger database could not be opened: check the database address, user and password, "
+    "and that the database server is running"
+)
 
 
 def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
@@ -120,6 +124,10 @@ def start_runtime(app: FastAPI) -> Any:
         DatabaseSession.initialize()
     except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
         raise _refuse(_BUSY_STEP) from None
+    except Exception:  # noqa: BLE001 - psycopg's text names the host and the user (rule 9)
+        # STACK-FIX 3 (PG review S3): a wrong address, user or password, or a server that is down,
+        # is one fixed sentence. No exception type, no driver text, nothing chained.
+        raise _refuse(LEDGER_NOT_OPENED_STEP) from None
     container = Container()
     # From here the ledger is open, and the metrics writer may start. A step that refuses
     # must not leave either behind: shut down in the right order (writer first), then raise.

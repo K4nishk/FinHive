@@ -839,7 +839,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
       "Period",
       "Annual Interest Rate (%)",
       "Annual Commission Rate (%)",
-      "TDS",
+      "Apply TDS",
       "New_Due",
       "Interest",
       "TDS",

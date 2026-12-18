@@ -62,6 +62,21 @@ class LedgerBackupError(RuntimeError):
         super().__init__("the ledger could not be backed up before its upgrade")
 
 
+def _is_the_configured_ledger(engine) -> bool:
+    """True when `engine` is open on the server database `FINHIVE_DATABASE_URL` names."""
+    from loan_manager.infrastructure.database.database_url import (
+        DatabaseUrlError,
+        is_sqlite,
+        resolve_database_url,
+    )
+
+    try:
+        url = resolve_database_url()
+    except DatabaseUrlError:
+        return False
+    return not is_sqlite(url) and engine.url == url
+
+
 class Container:
     def __init__(self) -> None:
         self.recovery_service = RecoveryService()
@@ -81,7 +96,13 @@ class Container:
         session = DatabaseSession.get_session()
         return SqlAlchemyUnitOfWork(session)
 
-    def get_key_ring(self, also_protect: Sequence[Path] = ()) -> KeyRing:
+    def get_key_ring(
+        self,
+        also_protect: Sequence[Path] = (),
+        *,
+        server_ledger: bool = True,
+        env_key_only: bool = False,
+    ) -> KeyRing:
         """The master key ring, loaded once per process.
 
         Lazy rather than loaded in `__init__` so constructing a Container in a
@@ -92,12 +113,25 @@ class Container:
         With no key configured, a key file is created on first use (F-006)
         unless `DB_PATH` -- or a database in `also_protect`, e.g. the demo
         seeder's target -- already holds encrypted data.
+
+        `server_ledger=False` says this call is about database FILES only, whatever the
+        environment names (the demo seeder's `--db`): the open engine is not consulted.
+        `env_key_only=True` (the seeder run against a server ledger) never makes or reads a key
+        file. Hosted mode implies it.
         """
         if self._key_ring is None:
             from loan_manager import config
 
+            # A server ledger (FINHIVE_DATABASE_URL, Postgres) has no file: its key is checked
+            # against the rows through the open engine (hosted mode and `env_key_only` take the
+            # key from the environment alone).
+            engine = DatabaseSession.get_engine() if server_ledger else None
+            if engine is not None and not _is_the_configured_ledger(engine):
+                engine = None  # one left over from another database: not the one to check
             self._key_ring = load_or_create_keys(
-                db_paths=[config.DB_PATH, *also_protect]
+                db_paths=[config.DB_PATH, *also_protect],
+                engine=engine,
+                server=env_key_only,
             )
             # Wires up the encrypted-column TypeDecorators (KCH-227) -- they
             # cannot reach this Container, so this is the one call site that

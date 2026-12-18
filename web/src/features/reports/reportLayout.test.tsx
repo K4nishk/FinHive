@@ -55,7 +55,41 @@ const headsOf = (root: ParentNode) => [...root.querySelectorAll("thead th")].map
 describe("one layout for screen and paper (Q191)", () => {
   it("the shared definition holds the client's nine labels in order, New_Due and Commission spelt as asked", () => {
     expect(REPORT_LABELS).toEqual(LABELS);
-    expect(REPORT_COLUMNS.reduce((n, c) => n + parseInt(c.width), 0)).toBe(100);
+  });
+
+  // STACK-FIX 7 (client-feedback review S1): the client's complaint was numbers that did not fit. A
+  // lakh or crore total must sit inside its money column on one line, at 1280 px and on A4. A browser is
+  // not run here (the owner checks the print preview by eye), so the widths are checked by character
+  // count: a money column's width is `calc(<n>ch + <padding>)`, and n must cover the widest total.
+  const CRORE_TOTAL = "12,34,56,789.00";
+  /** Width of a figure in `ch` (one digit): a digit is 1, a comma or a point about half. */
+  const chOf = (text: string) => [...text].reduce((n, c) => n + (/\d/.test(c) ? 1 : 0.5), 0);
+  const minChars = (width: string) => Number(/^calc\(([\d.]+)ch\b/.exec(width)?.[1] ?? 0);
+
+  it("every money column is at least as wide as a crore-sized total (12,34,56,789.00) needs", () => {
+    const money = REPORT_COLUMNS.filter((c) => c.numeric);
+    expect(money.map((c) => c.key)).toEqual(["amount", "interest", "tds", "cheque", "commission"]);
+    for (const c of money) expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
+  });
+
+  it("the text columns take what is left and wrap, so no percentage can push the money columns off the page", () => {
+    for (const c of REPORT_COLUMNS.filter((x) => !x.numeric)) expect(c.width).toBe("auto");
+  });
+
+  it("a crore-sized Grand Total is one unbroken, right-aligned cell, on screen and on paper", () => {
+    const big = (id: number, name: string): ReportRow =>
+      ({ ...row(id, name), amount: 123456789, interest_amount: "1234567.89", chq_amount: "1234567.89" }) as ReportRow;
+    const rows = [big(1, "asha traders")];
+    const bigReport = { ...report, records: rows } as unknown as ReportDetail;
+    for (const ui of [<ReportTable key="s" records={rows} />, <ReportSheet key="p" report={bigReport} />]) {
+      const { unmount } = render(ui);
+      const grand = screen.getByTestId("totals-row");
+      const amount = grand.querySelector("td")!;
+      expect(amount.textContent).toBe(CRORE_TOTAL);
+      expect(amount.className).toContain("whitespace-nowrap");
+      expect(amount.className).toContain("text-right");
+      unmount();
+    }
   });
 
   it("the screen and the print sheet show the same labels in the same order", () => {
@@ -136,7 +170,7 @@ describe("one layout for screen and paper (Q191)", () => {
       "Period",
       "Annual Interest Rate (%)",
       "Annual Commission Rate (%)",
-      "TDS",
+      "Apply TDS",
       "New_Due",
       "Interest",
       "TDS",
@@ -144,6 +178,44 @@ describe("one layout for screen and paper (Q191)", () => {
       "Commission",
     ]);
     expect(screen.getAllByLabelText(/^Period for /)).toHaveLength(2);
+  });
+
+  it("Modify has one TDS column header: the tick box is headed Apply TDS (review N3)", () => {
+    render(<ReportTable records={records} draft={startDraft(records)} onRow={() => {}} previews={{}} />);
+    const heads = headsOf(document.body);
+    expect(heads.filter((h) => h === "TDS")).toHaveLength(1);
+    expect(heads).toContain("Apply TDS");
+    expect(screen.getAllByRole("columnheader", { name: "TDS" })).toHaveLength(1);
+  });
+
+  // A Paid-off row has no new dates (the loan is closed), and a loan paid before its due date stores a
+  // negative period (review N2). Both views show a dash for the dates and the size of the period.
+  const paidOff = {
+    ...row(1, "asha traders"),
+    post_extension_giving_date: null,
+    post_extension_due_date: null,
+    extension_period: -5,
+    extension_period_unit: "days",
+    paidoff_date: "2026-03-27",
+  } as unknown as ReportRow;
+  const paidOffReport = { ...report, mode: "Paidoff", records: [paidOff] } as unknown as ReportDetail;
+
+  it("a Paid-off row shows a dash for Date and New_Due and no negative period, on screen and on paper", () => {
+    for (const ui of [<ReportTable key="s" records={[paidOff]} />, <ReportSheet key="p" report={paidOffReport} />]) {
+      const { unmount } = render(ui);
+      const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
+      expect(cells[2]).toBe("-"); // Date
+      expect(cells[3]).toBe("5 days"); // Period: its size, no minus sign
+      expect(cells[4]).toBe("-"); // New_Due
+      unmount();
+    }
+  });
+
+  it("a row with dates still shows them (the dash is only for no date)", () => {
+    render(<ReportTable records={records} />);
+    const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
+    expect(cells[2]).not.toBe("-");
+    expect(cells[4]).not.toBe("-");
   });
 
   it("the paper is A4 portrait and prints the heading's background (print-color-adjust: exact)", () => {
