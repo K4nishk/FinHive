@@ -57,6 +57,21 @@ describe("one layout for screen and paper (Q191)", () => {
     expect(REPORT_LABELS).toEqual(LABELS);
   });
 
+  // Q196 item 1: the report's total rate shows once, at the top of the page, not under each borrower.
+  it("one rate line per page, above the first borrower, none under a borrower heading (screen and paper)", () => {
+    for (const ui of [<ReportTable key="s" records={records} />, <ReportSheet key="p" report={report} />]) {
+      const { unmount } = render(ui);
+      const lines = screen.getAllByTestId("report-rate");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.textContent).toBe("Total Annual Interest rate = 15%");
+      const headings = [...document.querySelectorAll("[data-testid=borrower-heading], [data-testid=print-borrower]")];
+      expect(headings).toHaveLength(2);
+      for (const h of headings) expect(h.textContent!.toLowerCase()).not.toContain("rate");
+      expect(lines[0]!.compareDocumentPosition(headings[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      unmount();
+    }
+  });
+
   // STACK-FIX 7 (client-feedback review S1): the client's complaint was numbers that did not fit. A
   // lakh or crore total must sit inside its money column on one line, at 1280 px and on A4. A browser is
   // not run here (the owner checks the print preview by eye), so the widths are checked by character
@@ -72,8 +87,42 @@ describe("one layout for screen and paper (Q191)", () => {
     for (const c of money) expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(CRORE_TOTAL));
   });
 
-  it("the text columns take what is left and wrap, so no percentage can push the money columns off the page", () => {
-    for (const c of REPORT_COLUMNS.filter((x) => !x.numeric)) expect(c.width).toBe("auto");
+  // Q196 item 3: the nine columns fit the A4 printable width, by arithmetic. A column is `calc(<n>ch + <p>px)`,
+  // or `auto` (the Depositor, which takes what is left and wraps). One `ch` is a digit's width: 0.6 em is
+  // wider than any common sans-serif digit (about 0.55 em), so the sum below is on the safe side.
+  const cssText = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
+  const MM_PX = 96 / 25.4;
+  const pageMargin = Number(/@page\s*{[^}]*?margin:\s*([\d.]+)mm/s.exec(cssText)?.[1]);
+  const printableMm = 210 - 2 * pageMargin;
+  const printFontPt = Number(/\.print-sheet\s*{[^}]*?font-size:\s*([\d.]+)pt/s.exec(cssText)?.[1]);
+  const chPx = 0.6 * printFontPt * (96 / 72);
+  const MIN_DEPOSITOR_PX = 60;
+  const fixedPx = (width: string) => {
+    const m = /^calc\(([\d.]+)ch \+ ([\d.]+)px\)$/.exec(width);
+    return m ? Number(m[1]) * chPx + Number(m[2]) : 0;
+  };
+
+  it("the A4 margins and the print font are read from the stylesheet (A4 portrait, 8pt)", () => {
+    expect(printableMm).toBe(190);
+    expect(printFontPt).toBe(8);
+  });
+
+  it("the date columns hold the widest date (31/12/2026) and Period holds 999M or Same day on two lines", () => {
+    const widthOf = (key: string) => REPORT_COLUMNS.find((c) => c.key === key)!.width;
+    expect(minChars(widthOf("date")), widthOf("date")).toBeGreaterThanOrEqual(chOf("31/12/2026"));
+    expect(minChars(widthOf("newDue")), widthOf("newDue")).toBeGreaterThanOrEqual(chOf("31/12/2026"));
+    expect(minChars(widthOf("period")), widthOf("period")).toBeGreaterThanOrEqual(chOf("999M"));
+    expect(widthOf("depositor")).toBe("auto");
+  });
+
+  it("the nine columns, Commission included, fit the A4 printable width and leave the Depositor room to wrap", () => {
+    const printablePx = printableMm * MM_PX;
+    const fixed = REPORT_COLUMNS.reduce((sum, c) => sum + fixedPx(c.width), 0);
+    expect(REPORT_COLUMNS.filter((c) => c.width === "auto").map((c) => c.key)).toEqual(["depositor"]);
+    expect(
+      fixed + MIN_DEPOSITOR_PX,
+      `fixed ${fixed.toFixed(1)} px of ${printablePx.toFixed(1)} px`,
+    ).toBeLessThanOrEqual(printablePx);
   });
 
   it("a crore-sized Grand Total is one unbroken, right-aligned cell, on screen and on paper", () => {
@@ -200,12 +249,12 @@ describe("one layout for screen and paper (Q191)", () => {
   } as unknown as ReportRow;
   const paidOffReport = { ...report, mode: "Paidoff", records: [paidOff] } as unknown as ReportDetail;
 
-  it("a Paid-off row shows a dash for Date and New_Due and no negative period, on screen and on paper", () => {
+  it("a Paid-off row shows a dash for Date and New_Due and a dash for Period, on screen and on paper", () => {
     for (const ui of [<ReportTable key="s" records={[paidOff]} />, <ReportSheet key="p" report={paidOffReport} />]) {
       const { unmount } = render(ui);
       const cells = [...document.querySelector("tr[data-record]")!.querySelectorAll("td")].map((c) => c.textContent);
       expect(cells[2]).toBe("-"); // Date
-      expect(cells[3]).toBe("5 days"); // Period: its size, no minus sign
+      expect(cells[3]).toBe("-"); // Period: a Paid-off row has none (Q196)
       expect(cells[4]).toBe("-"); // New_Due
       unmount();
     }

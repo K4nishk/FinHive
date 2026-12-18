@@ -33,15 +33,15 @@ const tidy = (name: string): string => name.trim().replace(/\s+/g, " ");
 export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 
 /**
- * `3 months`, `1 month`, `45 days`, `1 day`; a 0-day row keeps "Same day". The printed report's Period (Q190).
- * A Paid-off row paid before its due date stores a negative period (days early): it reads as its size,
- * `5 days`, never `-5 days`, as the Paid-off amounts are worked out on the size too.
+ * The Period as the client reads it (Q196): `3M` for months, `10D` for days; a 0-day row keeps "Same day"; a
+ * Paid-off row has no period, so it shows a dash. A negative stored period (a loan paid before its due
+ * date) reads as its size, never with a minus sign. Screen and print both call this one function.
  */
-export const periodWords = (period: number, unit: ReportUnit): string => {
+export const periodShort = (period: number, unit: ReportUnit, paidOff = false): string => {
+  if (paidOff) return "-";
   const size = Math.abs(period);
   if (size === 0) return "Same day";
-  const word = unit === "months" ? "month" : "day";
-  return `${size} ${word}${size === 1 ? "" : "s"}`;
+  return `${size}${unit === "months" ? "M" : "D"}`;
 };
 
 /** The row's saved figures, as a subtotal counts them. */
@@ -114,13 +114,10 @@ export function rateTotalsOf(rows: ReportRow[]): string[] {
   return [...totals].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
 }
 
-/** "Total Interest Rate 15% p.a." The word total is the interest rate plus the commission rate. Several totals are all shown. */
-export function rateTotalLabel(section: Pick<Section, "rateTotals">): string {
-  const { rateTotals } = section;
-  if (rateTotals.length === 0) return "Total Interest Rate not available";
-  const shown = rateTotals.map((t) => `${t}%`);
-  const list = shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-  return `Total Interest Rate ${list} p.a.`;
+/** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), shown once at the top (Q196). */
+export function reportRateLine(rows: ReportRow[]): string {
+  const totals = rateTotalsOf(rows).map((t) => `${t}%`);
+  return `Total Annual Interest rate = ${totals.length > 0 ? totals.join(" and ") : "not available"}`;
 }
 
 /** Subtotal of a section or the grand total of a report: the same exact sum over whichever rows are given. */

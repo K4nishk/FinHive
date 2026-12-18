@@ -137,14 +137,14 @@ describe("the interest report on paper (Q190)", () => {
       "1,00,000.00",
       "meera",
       "1/4/2026", // post_extension_giving_date (the dates read as they do today)
-      "3 months",
+      "3M",
       "1/7/2026",
       "3,000.00",
       "300.00", // TDS_amount
       "2,700.00", // CHQ_amount: the cheque amount (interest less TDS)
       "750.00", // Commision_amount
     ]);
-    expect(cells("2026_05_002")[3]).toBe("45 days");
+    expect(cells("2026_05_002")[3]).toBe("45D");
     expect(cells("2026_05_003")[3]).toBe("Same day");
   });
 

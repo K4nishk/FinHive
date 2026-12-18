@@ -8,6 +8,7 @@ Cloud Run gives them.
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from collections.abc import Iterator
 
 import pytest
@@ -17,6 +18,7 @@ from loan_manager.api import lifecycle
 from loan_manager.api.app import create_app
 from loan_manager.api.lifecycle import StartupError
 from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.seed import demo_seed
 from sqlalchemy.engine import URL
 
@@ -67,6 +69,21 @@ def _seed(*args: str) -> int:
 def test_a_seeded_postgres_ledger_starts_hosted_without_go_live(pg_ledger: URL) -> None:
     assert _seed() == 0
     _start()  # the T12 gate passes: the demo mark is in Postgres. Does not raise.
+
+
+def test_the_server_seeder_leaves_a_pending_report_with_3_to_5_rows_of_one_borrower(
+    pg_ledger: URL,
+) -> None:
+    """Q196 item 4: the demo report, written through the server ledger like the file seeder's."""
+    assert _seed() == 0
+    session = DatabaseSession.get_session()
+    try:
+        reports = SqlAlchemyUnitOfWork(session).reports.get_all_pending()
+    finally:
+        session.close()
+    assert len(reports) == 1
+    rows_per_borrower = Counter(rec.borrower_name for rec in reports[0].records)
+    assert any(3 <= n <= 5 for n in rows_per_borrower.values()), rows_per_borrower
 
 
 def test_an_unseeded_postgres_ledger_still_refuses_in_hosted_mode(pg_ledger: URL) -> None:

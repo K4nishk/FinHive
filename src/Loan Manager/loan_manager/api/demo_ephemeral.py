@@ -134,7 +134,7 @@ def _seed(passwords: dict[str, str]) -> None:
     from loan_manager.infrastructure.database.models import Base
     from loan_manager.infrastructure.database.session import create_sqlite_engine
     from loan_manager.infrastructure.seed.demo_fixture import FIXTURE_TODAY
-    from loan_manager.infrastructure.seed.demo_seed import seed as seed_loans
+    from loan_manager.infrastructure.seed.demo_seed import seed_demo_book
 
     # The key ring from the environment, made active: the encrypted columns need it to write.
     Container().get_key_ring()
@@ -145,7 +145,8 @@ def _seed(passwords: dict[str, str]) -> None:
     try:
         Base.metadata.create_all(engine)
         sessions = sessionmaker(bind=engine, expire_on_commit=False)
-        seed_loans(sessions, today=FIXTURE_TODAY)  # 27 loans + the demo marker (T12)
+        # 31 loans, one Pending report, the demo marker (T12)
+        seed_demo_book(sessions, today=FIXTURE_TODAY)
         upgrade_to_head(engine)
         accounts.seed(
             LocalIdentityProvider(Path(config.DATA_DIR) / "auth", sessions),

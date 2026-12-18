@@ -128,8 +128,8 @@ describe("Modify, as a draft", () => {
     );
     expect(screen.getByTestId("modified-by").textContent).not.toMatch(/@|user/i); // a role, never an email or an id
     expect(screen.getByLabelText("Report mode").textContent).toBe("Both"); // the label the server sent (Q103)
-    expect(rowOf(a!.reference_id!).textContent).toContain("3 months → 10 days");
-    expect(rowOf(b!.reference_id!).textContent).toContain("3 months → Same day");
+    expect(rowOf(a!.reference_id!).textContent).toContain("3M → 10D");
+    expect(rowOf(b!.reference_id!).textContent).toContain("3M → Same day");
     expect(button(/Approve/).disabled).toBe(false);
     const saved = await getApproval(report.report_id);
     expect(saved.mode).toBe("Both");
@@ -692,7 +692,7 @@ describe("the Reports tab", () => {
     const second = mine[1]!.reference_id;
     await screen.findByLabelText(`Unit for ${second}`);
     fireEvent.change(screen.getByLabelText(`Unit for ${second}`), { target: { value: "days" } });
-    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3 days"));
+    await waitFor(() => expect(rowOf(second)?.textContent).toContain("3D"));
     fireEvent.click(button(/Send for approval/));
     await screen.findByRole("status");
     const sent = (await listApprovals("pending")).find((r) => r.record_count === mine.length && r.mode === "Both")!;
@@ -789,7 +789,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     const row = rowOf(report.records[0]!.reference_id!);
     expect(row.querySelectorAll("td")).toHaveLength(9);
     expect(row.textContent).not.toContain(report.records[0]!.reference_id!); // the Ref ID stays in labels and attributes
-    expect(row.textContent).toContain("3 months"); // Period reads in words, as on paper (Q191)
+    expect(row.textContent).toContain("3M"); // Period reads as 3M, as on paper (Q196)
   });
 
   it("groups by borrower A to Z: a header with the name and the total rate, the rows, a subtotal, then one grand total that is the sum", async () => {
@@ -801,7 +801,8 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     expect(headers.map((h) => h.querySelector("span")!.textContent)).toEqual(
       [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
     );
-    for (const h of headers) expect(h.textContent).toContain("Total Interest Rate 15% p.a."); // 12 + 3
+    for (const h of headers) expect(h.textContent).not.toContain("Rate"); // the rate shows once, at the top (Q196)
+    expect(screen.getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%"); // 12 + 3
     const subtotals = screen.getAllByTestId("subtotal-row");
     expect(subtotals).toHaveLength(names.length);
     const bodies = [...document.querySelectorAll("tbody[data-section]")];
@@ -858,7 +859,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     await openScreen("Approvals");
     await openReport(saved.report_id);
     const text = rowOf(saved.records[0]!.reference_id!).textContent!;
-    expect(text).toContain("3 months → 10 days");
+    expect(text).toContain("3M → 10D");
     expect(text).toContain(
       `${formatDate(addToDate(saved.records[0]!.due_date!, 3, "months"))} → ${formatDate(saved.records[0]!.post_extension_due_date)}`,
     );

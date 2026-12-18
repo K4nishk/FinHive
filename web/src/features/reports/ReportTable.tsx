@@ -1,5 +1,5 @@
 // A report's table on screen (Q105 to Q107, Q191): grouped by borrower. Each borrower is a section
-// with a heading (the name and its Total Interest Rate), its rows and a Total; a Grand Total ends the
+// with a heading (the name), its rows and a Total; a Grand Total ends the
 // table. The nine columns and their labels come from `reportColumns.tsx`, one definition shared with the
 // print sheet: Amount, Depositor, Date (the new giving date), Period, New_Due, Interest, TDS, CHQ and
 // Commission. The Ref ID stays in the labels and the `data-record` attribute. It sits in its own box that
@@ -29,7 +29,7 @@ import {
   TOTAL_LABEL,
   TotalRow,
 } from "./reportColumns";
-import { groupBorrowers, periodWords, rateTotalLabel, totalsOfRows, type Figures, type Section } from "./sections";
+import { groupBorrowers, periodShort, reportRateLine, totalsOfRows, type Figures, type Section } from "./sections";
 import type { Preview } from "./useRowPreviews";
 
 /** What a row said before its first Modify (Q70), or null when it was never changed. */
@@ -158,6 +158,9 @@ export function ReportTable(props: {
       tabIndex={0}
       data-testid="report-scroll"
     >
+      <p className="px-1 py-1 text-sm font-medium" data-testid="report-rate">
+        {reportRateLine(records)}
+      </p>
       <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[980px]")}>
         {modify ? null : <ReportColGroup />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
@@ -227,7 +230,6 @@ function SectionBody(props: {
       <tr className="border-t-2 border-border" data-testid="section-header">
         <th colSpan={width} scope="colgroup" className={BORROWER_HEADING_BOX} data-testid="borrower-heading">
           <span className={BORROWER_NAME_STYLE}>{section.name}</span>
-          <span className="ml-3 text-xs font-normal">{rateTotalLabel(section)}</span>
         </th>
       </tr>
       {section.rows.map((r) => {
@@ -308,10 +310,10 @@ function SectionBody(props: {
               <td className={cell}>
                 {was && (was.period !== v.period || was.unit !== v.unit) ? (
                   <span>
-                    {periodWords(was.period, was.unit)} → {periodWords(v.period, v.unit)}
+                    {periodShort(was.period, was.unit)} → {periodShort(v.period, v.unit)}
                   </span>
                 ) : (
-                  periodWords(v.period, v.unit)
+                  periodShort(v.period, v.unit, r.paidoff_date != null)
                 )}
                 {v.period === 0 ? (
                   <p className="mt-1 text-xs text-muted-foreground">no new interest or commission</p>

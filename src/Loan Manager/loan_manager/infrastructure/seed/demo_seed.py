@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,7 +35,9 @@ from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWo
 from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
 from loan_manager.infrastructure.seed.demo_fixture import (
+    DEMO_BOOK,
     DEMO_LOANS,
+    DEMO_REPORT_REFS,
     FIXTURE_TODAY,
     FixtureLoan,
 )
@@ -244,6 +247,41 @@ def seed(
     return count
 
 
+def make_demo_report(session_factory: Callable[[], Session]) -> str:
+    """Write the demo's one Pending report, through the same use case the Reports screen uses
+    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` loans, 3 months at 12% interest and 3%
+    commission, so one borrower shows a Total over several rows (Q196). Returns its report id."""
+    from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
+    from loan_manager.application.dtos.loan_dto import LoanFilterDTO
+    from loan_manager.application.event_bus import EventBus
+    from loan_manager.application.use_cases.reports.generate_calculated_report import (
+        GenerateCalculatedReport,
+    )
+    from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+
+    request = CalculationRequestDTO(
+        mode=CalculationMode.MONTHLY,
+        filters=LoanFilterDTO(),
+        interest_rate=Decimal("12"),
+        commission_rate=Decimal("3"),
+        extension_period=3,
+        extension_period_unit=ExtensionPeriodUnit.MONTHS,
+        reference_ids=list(DEMO_REPORT_REFS),
+    )
+    use_case = GenerateCalculatedReport(
+        lambda: SqlAlchemyUnitOfWork(session_factory()), EventBus()
+    )
+    return use_case.execute(request).report_id
+
+
+def seed_demo_book(session_factory: Callable[[], Session], *, today: date) -> int:
+    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo loans and the demo report's four)
+    and the Pending report made of those four. Returns the number of loans."""
+    count = seed(session_factory, today=today, loans=DEMO_BOOK)
+    make_demo_report(session_factory)
+    return count
+
+
 SERVER_LEDGER_NOT_EMPTY = (
     "Refusing to seed: the database in {env} already holds loans or a demo mark. "
     "Seeding writes the same references again, so it only runs on an empty ledger."
@@ -306,7 +344,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
         if not _server_ledger_is_empty(DatabaseSession.get_session):
             _log_cli_error(SERVER_LEDGER_NOT_EMPTY.format(env=config.DATABASE_URL_ENV))
             return 1
-        count = seed(DatabaseSession.get_session, today=today)
+        count = seed_demo_book(DatabaseSession.get_session, today=today)
         _log_cli(
             logging.INFO, f"Seeded {count} demo loans into the {config.DATABASE_URL_ENV} database"
         )
@@ -389,7 +427,7 @@ def main(argv: list | None = None) -> int:
     try:
         Base.metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-        count = seed(session_factory, today=today)
+        count = seed_demo_book(session_factory, today=today)
         _log_cli(logging.INFO, f"Seeded {count} demo loans into {db_path}")
     finally:
         engine.dispose()
