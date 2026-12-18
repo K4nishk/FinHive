@@ -105,6 +105,7 @@ def start_runtime(app: FastAPI) -> Any:
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
     from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
@@ -131,6 +132,8 @@ def start_runtime(app: FastAPI) -> Any:
         DatabaseSession.initialize()
     except LedgerUpgradeBusyError:  # review N1: create_all waits for another start-up's lock
         raise _refuse(_BUSY_STEP) from None
+    except LedgerInPublicSchemaError as exc:  # C2 review S4: fixed sentence and table names only
+        raise _refuse(str(exc)) from None
     except Exception:  # noqa: BLE001 - psycopg's text names the host and the user (rule 9)
         # STACK-FIX 3 (PG review S3): a wrong address, user or password, or a server that is down,
         # is one fixed sentence. No exception type, no driver text, nothing chained.

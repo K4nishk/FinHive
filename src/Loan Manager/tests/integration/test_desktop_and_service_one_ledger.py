@@ -39,7 +39,8 @@ def _env(tmp_path: Path, db: Path) -> dict[str, str]:
         "FINHIVE_DB_PATH": str(db),
         "FINHIVE_SPEND_DIR": str(tmp_path / "spend"),
     }
-    env.pop("FINHIVE_KEY_VERSION", None)
+    if "FINHIVE_DATABASE_URL" not in env:  # a Postgres run keeps the key conftest set for it
+        env.pop("FINHIVE_KEY_VERSION", None)
     return env
 
 

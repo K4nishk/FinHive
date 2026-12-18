@@ -46,3 +46,29 @@ def ensure_schema(bind: Engine | Connection) -> None:
             connection.execute(CreateSchema(FINHIVE_SCHEMA, if_not_exists=True))
     else:
         bind.execute(CreateSchema(FINHIVE_SCHEMA, if_not_exists=True))
+
+
+class LedgerInPublicSchemaError(RuntimeError):
+    """The database holds FinHive tables in schema `public` (C2 review S4). The message is fixed
+    apart from table names: no URL, no row."""
+
+
+def refuse_ledger_in_public(bind: Engine) -> None:
+    """Postgres only: raise `LedgerInPublicSchemaError` when `public` holds a FinHive table.
+    Lane PG's first layout kept the ledger there; starting beside it would make a new, empty
+    ledger in `finhive` and serve no loans while the old rows stay in the Data API's schema."""
+    if bind.dialect.name == "sqlite":
+        return
+    from sqlalchemy import inspect
+
+    import loan_manager.infrastructure.auth.models  # noqa: F401 - registers its tables
+    from loan_manager.infrastructure.database.models import Base
+
+    ours = {table.name for table in Base.metadata.sorted_tables} | {"alembic_version"}
+    found = sorted(ours & set(inspect(bind).get_table_names(schema="public")))
+    if found:
+        raise LedgerInPublicSchemaError(
+            f"the database holds FinHive tables in schema public ({', '.join(found)}): move each "
+            f"with ALTER TABLE public.<table> SET SCHEMA {FINHIVE_SCHEMA}, or drop them if they "
+            "are not wanted, then start again"
+        )

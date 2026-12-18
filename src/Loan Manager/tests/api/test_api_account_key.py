@@ -29,6 +29,9 @@ from tests.unit.infrastructure.test_key_rotation import _write_rows
 
 stack = _passwords.stack  # the same throwaway stack as the password routes
 
+# The key lives in a file here, and a server ledger never has one beside it (C2 review S1).
+pytestmark = pytest.mark.sqlite_only("the key is a file, which never sits beside a server ledger")
+
 
 @pytest.fixture(autouse=True)
 def _no_key_in_the_environment(monkeypatch):

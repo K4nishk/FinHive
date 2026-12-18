@@ -54,10 +54,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from loan_manager.api.lifecycle import LEDGER_NOT_OPENED_STEP
     from loan_manager.container import Container
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     try:
         DatabaseSession.initialize()
+    except LedgerInPublicSchemaError as exc:  # C2 review S4: fixed sentence, table names only
+        print(f"Cannot upgrade: {exc}.", file=sys.stderr)
+        return 1
     except Exception:  # noqa: BLE001 - the driver's text names the host and the user
         print(f"Cannot upgrade: {LEDGER_NOT_OPENED_STEP}.", file=sys.stderr)
         return 1

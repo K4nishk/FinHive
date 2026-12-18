@@ -280,6 +280,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
     comes from the environment only (`get_key_ring`), and no message names the host, the user or
     the password."""
     from loan_manager.infrastructure.database.database_url import DatabaseUrlError
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     if args.replace:
@@ -291,7 +292,7 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
     today = date.fromisoformat(args.today)
     try:
         DatabaseSession.initialize()
-    except DatabaseUrlError as exc:
+    except (DatabaseUrlError, LedgerInPublicSchemaError) as exc:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1
     except Exception:  # noqa: BLE001 - the driver's text names the host and the user

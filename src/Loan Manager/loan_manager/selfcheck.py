@@ -19,6 +19,7 @@ _REAL_STATE_VARS = (
     "FINHIVE_DB_PATH",
     "FINHIVE_KEY_VERSION",
     "FINHIVE_DEMO_DB",
+    "FINHIVE_DATABASE_URL",  # a server ledger is a real ledger too
 )
 
 
