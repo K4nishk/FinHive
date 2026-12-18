@@ -801,7 +801,8 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     expect(headers.map((h) => h.querySelector("span")!.textContent)).toEqual(
       [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
     );
-    for (const h of headers) expect(h.textContent).toContain("Total Interest Rate 15% p.a."); // 12 + 3
+    for (const h of headers) expect(h.textContent).not.toContain("Rate"); // the rate shows once, at the top (Q196)
+    expect(screen.getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%"); // 12 + 3
     const subtotals = screen.getAllByTestId("subtotal-row");
     expect(subtotals).toHaveLength(names.length);
     const bodies = [...document.querySelectorAll("tbody[data-section]")];

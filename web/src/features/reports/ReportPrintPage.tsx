@@ -32,7 +32,7 @@ import {
   cellClass,
   dateOrDash,
 } from "./reportColumns";
-import { groupBorrowers, periodWords, rateTotalsOf, totalsOfRows } from "./sections";
+import { groupBorrowers, periodWords, reportRateLine, totalsOfRows } from "./sections";
 
 const STATUS_TEXT = { pending: "Pending", approved: "Approved", rejected: "Rejected", reverted: "Reverted" } as const;
 
@@ -43,8 +43,7 @@ const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(
 
 /** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), as the rows hold it. */
 export function totalRateLine(report: ReportDetail): string {
-  const totals = rateTotalsOf(report.records).map((t) => `${t}%`);
-  return `Total Annual Interest rate = ${totals.length > 0 ? totals.join(" and ") : "not available"}`;
+  return reportRateLine(report.records);
 }
 
 /** The report's mode label on paper: Monthly, Daily, Both or Paid-off. */

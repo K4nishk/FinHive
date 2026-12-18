@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReportRow } from "@/api/types";
 import { formatRate, parseInterestInput } from "@/lib/money";
-import { borrowerKey, compareRows, groupBorrowers, periodWords, rateTotalLabel, totalsOfRows } from "./sections";
+import { borrowerKey, compareRows, groupBorrowers, periodWords, reportRateLine, totalsOfRows } from "./sections";
 
 let next = 1;
 function row(extra: Partial<ReportRow> = {}): ReportRow {
@@ -112,7 +112,7 @@ describe("grouping on the borrower name (Q107)", () => {
     const hostile = "<img src=x onerror=alert(1)>";
     const [section] = groupBorrowers([row({ borrower_name: hostile })]);
     expect(section!.name).toBe(hostile);
-    expect(rateTotalLabel(section!)).not.toContain("<");
+    expect(reportRateLine(section!.rows)).not.toContain("<");
   });
 });
 
@@ -123,12 +123,12 @@ describe("the total rate of a section (Q107, Q113)", () => {
       row({ interest_rate: "13.50", commission_rate: "1.50" }), // 13.5 + 1.5 = 15 too
     ]);
     expect(section!.rateTotals).toEqual(["15"]);
-    expect(rateTotalLabel(section!)).toBe("Total Interest Rate 15% p.a.");
+    expect(reportRateLine(section!.rows)).toBe("Total Annual Interest rate = 15%");
   });
 
   it("keeps a fractional total exact", () => {
     const [section] = groupBorrowers([row({ interest_rate: "7.25", commission_rate: "8.30" })]);
-    expect(rateTotalLabel(section!)).toBe("Total Interest Rate 15.55% p.a.");
+    expect(reportRateLine(section!.rows)).toBe("Total Annual Interest rate = 15.55%");
   });
 
   it("when the rows disagree, every distinct total is shown, never hidden", () => {
@@ -138,8 +138,7 @@ describe("the total rate of a section (Q107, Q113)", () => {
       row({ interest_rate: "10", commission_rate: "5" }),
     ]);
     expect(section!.rateTotals).toEqual(["15", "16"]); // 15 appears twice but is listed once
-    expect(rateTotalLabel(section!)).toBe("Total Interest Rate 15% and 16% p.a.");
-    expect(rateTotalLabel({ rateTotals: ["14", "15", "16"] })).toBe("Total Interest Rate 14%, 15% and 16% p.a.");
+    expect(reportRateLine(section!.rows)).toBe("Total Annual Interest rate = 15% and 16%");
   });
 
   it("formats rates in ten-thousandths without floats", () => {

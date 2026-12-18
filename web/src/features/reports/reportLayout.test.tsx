@@ -57,6 +57,21 @@ describe("one layout for screen and paper (Q191)", () => {
     expect(REPORT_LABELS).toEqual(LABELS);
   });
 
+  // Q196 item 1: the report's total rate shows once, at the top of the page, not under each borrower.
+  it("one rate line per page, above the first borrower, none under a borrower heading (screen and paper)", () => {
+    for (const ui of [<ReportTable key="s" records={records} />, <ReportSheet key="p" report={report} />]) {
+      const { unmount } = render(ui);
+      const lines = screen.getAllByTestId("report-rate");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.textContent).toBe("Total Annual Interest rate = 15%");
+      const headings = [...document.querySelectorAll("[data-testid=borrower-heading], [data-testid=print-borrower]")];
+      expect(headings).toHaveLength(2);
+      for (const h of headings) expect(h.textContent!.toLowerCase()).not.toContain("rate");
+      expect(lines[0]!.compareDocumentPosition(headings[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      unmount();
+    }
+  });
+
   // STACK-FIX 7 (client-feedback review S1): the client's complaint was numbers that did not fit. A
   // lakh or crore total must sit inside its money column on one line, at 1280 px and on A4. A browser is
   // not run here (the owner checks the print preview by eye), so the widths are checked by character

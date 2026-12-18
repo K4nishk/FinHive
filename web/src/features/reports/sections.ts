@@ -114,13 +114,10 @@ export function rateTotalsOf(rows: ReportRow[]): string[] {
   return [...totals].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
 }
 
-/** "Total Interest Rate 15% p.a." The word total is the interest rate plus the commission rate. Several totals are all shown. */
-export function rateTotalLabel(section: Pick<Section, "rateTotals">): string {
-  const { rateTotals } = section;
-  if (rateTotals.length === 0) return "Total Interest Rate not available";
-  const shown = rateTotals.map((t) => `${t}%`);
-  const list = shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-  return `Total Interest Rate ${list} p.a.`;
+/** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), shown once at the top (Q196). */
+export function reportRateLine(rows: ReportRow[]): string {
+  const totals = rateTotalsOf(rows).map((t) => `${t}%`);
+  return `Total Annual Interest rate = ${totals.length > 0 ? totals.join(" and ") : "not available"}`;
 }
 
 /** Subtotal of a section or the grand total of a report: the same exact sum over whichever rows are given. */
