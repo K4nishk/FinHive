@@ -77,7 +77,9 @@ class UnreadableValueError(RuntimeError):
 
 class RotationRefused(RuntimeError):
     """A rotation that did not start, or did not finish. `code` is one of
-    `key_from_environment`, `another_finhive_open`, `backup_failed` (nothing changed), or
+    `key_from_environment`, `another_finhive_open`, `server_ledger` (a hosted ledger is rotated
+    with `tools.rotate_server_key`, never here; raised by `Container.rotate_key`),
+    `backup_failed` (nothing changed), or
     `reencrypt_pending` (the new key is in place but the rows did not move; the next start
     finishes it). The message is the code, nothing else."""
 

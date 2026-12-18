@@ -424,9 +424,15 @@ class Container:
         )
 
     def rotate_key(self) -> int:
-        """"Rotate now": the new version, or `key_rotation.RotationRefused`."""
+        """"Rotate now": the new version, or `key_rotation.RotationRefused`. A hosted service
+        takes its key from the environment and keeps its ledger in a server database: it is
+        rotated with `tools.rotate_server_key` (lane KEYROT), so this refuses before it
+        touches a key, a backup or a row."""
+        from loan_manager import config
         from loan_manager.infrastructure.security import key_rotation
 
+        if config.hosted_mode():
+            raise key_rotation.RotationRefused("server_ledger")
         self.get_key_ring()
         return key_rotation.rotate(**self._key_rotation_calls())
 
