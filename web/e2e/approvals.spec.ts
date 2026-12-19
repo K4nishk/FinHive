@@ -112,13 +112,15 @@ test("the print view: A4 portrait page, the header and the rows, and no CSP viol
   // Q190: the title, the one total rate, a centred borrower heading, the client's nine columns, a footer.
   await expect(sheet.getByRole("heading", { level: 1 })).toHaveText(`Interest Report ${id}`);
   await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
-  await expect(sheet.getByTestId("print-borrower")).toHaveCount(1); // this report has one borrower
-  await expect(sheet.getByTestId("print-borrower")).toHaveCSS("text-align", "center");
+  // LOANS.print is two loans of two borrowers (b7, b8) in the e2e ledger: one heading each.
+  const borrowers = sheet.getByTestId("print-borrower");
+  await expect(borrowers).toHaveText(["b7", "b8"]);
+  for (const heading of await borrowers.all()) await expect(heading).toHaveCSS("text-align", "center");
   // No banner and no expiry date on paper.
   await expect(sheet.getByText("Pending approval")).toHaveCount(0);
   await expect(sheet).not.toContainText(/expire/i);
-  // Q190a: one subtotal for the one borrower, then the grand total.
-  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(1);
+  // Q190a: one subtotal for each borrower, then one grand total.
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(2);
   await expect(sheet.getByTestId("totals-row")).toHaveCount(1);
   // The footer is Mode, Modified and Status, once, and carries no rate.
   const reference = sheet.getByTestId("report-reference");
