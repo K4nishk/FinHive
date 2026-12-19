@@ -49,6 +49,7 @@ changes are out of scope).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, date, datetime
 from typing import Literal
@@ -142,6 +143,19 @@ _LOCAL_ONLY = {"model": Problem, "description": "Only the app's own sign-in can 
 def _local(container) -> LocalIdentityProvider | None:
     provider = container.identity_provider()
     return provider if isinstance(provider, LocalIdentityProvider) else None
+
+
+def _who(container, principal) -> str:
+    """Who, for an audit line: `user 3` for the local provider (its own number), else `user u-`
+    and 8 hex characters of a hash of the sign-in id (Supabase: a UUID that is not a number). The
+    same person always gets the same label; it is never an email or the id itself (rule 9). C3
+    N3: the line used to say `user 0` for everyone signed in through Supabase."""
+    provider = _local(container)
+    number = provider.user_number(principal.user_id) if provider is not None else None
+    if number is not None:
+        return f"user {number}"
+    digest = hashlib.sha256(principal.user_id.encode("utf-8")).hexdigest()
+    return f"user u-{digest[:8]}"
 
 
 def _unsupported() -> JSONResponse:
@@ -559,12 +573,10 @@ def write_key_reminders(
         return problem_response(400, "invalid_address", "An address is not valid")
     except RotationRefused as refused:
         return _key_refused(refused.code)
-    provider = _local(container)
-    number = provider.user_number(principal.user_id) if provider is not None else None
     # The audit line: who changed the list and how long it is now, never an address.
     logger.warning(
-        "key reminder addresses changed by user %d (%d addresses)",
-        number or 0,
+        "key reminder addresses changed by %s (%d addresses)",
+        _who(container, principal),
         len(stored),
     )
     return _reminders(container)
