@@ -373,3 +373,57 @@ def test_an_overdue_notice_says_how_many_days_late() -> None:
     assert "overdue" in subject and "3 days overdue" in body
     due_today = key_reminders.subject_and_body("due_2", DUE, 0)
     assert "today" in due_today[0]
+
+
+# ---- Q203: a new address is waiting until its code is entered --------------------------------
+
+NOW = __import__("datetime").datetime(2026, 12, 18, 9, 0, 0)
+
+
+def test_a_new_address_waits_and_only_a_confirmed_one_gets_a_reminder(started) -> None:
+    stored, codes = hks.replace_addresses(started, [A1, A2], today=ROTATED, now=NOW)
+    assert stored == [A1, A2] and set(codes) == {A1, A2}
+    assert hks.waiting_addresses(started) == (A1, A2) and hks.confirmed_addresses(started) == ()
+    assert _check(started, _on(-7), FakeSender()) == "no_addresses"
+    assert hks.confirm(started, A1, codes[A1], now=NOW + timedelta(minutes=5))
+    sender = FakeSender()
+    assert _check(started, _on(-7), sender) == "sent"
+    assert sender.sent[0][0] == (A1,)  # the confirmed one only
+
+
+def test_a_code_is_single_use_expires_and_is_stored_as_a_hash(started) -> None:
+    _, codes = hks.replace_addresses(started, [A1], today=ROTATED, now=NOW)
+    code = codes[A1]
+    stored = hks._entries(started)[0]
+    assert len(stored["h"]) == 64 and code not in repr(stored)
+    late = NOW + timedelta(hours=hks.CONFIRM_VALID_HOURS, seconds=1)
+    assert not hks.confirm(started, A1, code, now=late)  # expired
+    assert hks.confirm(started, A1, code.lower(), now=NOW + timedelta(hours=23))  # case-blind
+    assert not hks.confirm(started, A1, code, now=NOW)  # used: single use
+    assert "h" not in hks._entries(started)[0]
+
+
+def test_five_wrong_tries_void_the_code_and_a_resend_makes_a_fresh_one(started) -> None:
+    _, codes = hks.replace_addresses(started, [A1], today=ROTATED, now=NOW)
+    for _ in range(hks.CONFIRM_MAX_TRIES):
+        assert not hks.confirm(started, A1, "WRONGWRO", now=NOW)
+    assert not hks.confirm(started, A1, codes[A1], now=NOW)
+    assert hks.reissue(started, A1, now=NOW + timedelta(seconds=30)) == ("too_soon", None)
+    outcome, fresh = hks.reissue(started, A1, now=NOW + timedelta(seconds=61))
+    assert outcome == "ok" and fresh and fresh != codes[A1]
+    assert hks.confirm(started, A1, fresh, now=NOW + timedelta(seconds=62))
+    assert hks.reissue(started, A1, now=NOW)[0] == "confirmed"
+    assert hks.reissue(started, "nobody@example.org", now=NOW)[0] == "unknown"
+
+
+def test_a_plain_string_from_before_q203_counts_as_confirmed(started) -> None:
+    with started.begin() as conn:
+        conn.execute(text("UPDATE hosted_key_state SET reminder_addresses_ct = NULL"))
+    hks.set_addresses(started, [A1], today=ROTATED)  # the tools' way: stored as confirmed
+    assert hks.confirmed_addresses(started) == (A1,) and hks.waiting_addresses(started) == ()
+
+
+def test_the_confirmation_email_names_the_code_and_when_it_stops_and_carries_no_link() -> None:
+    subject, body = key_reminders.confirmation_subject_and_body("ABCD2345")
+    assert "confirm" in subject and "    ABCD2345" in body
+    assert "24 hours" in body and "http" not in body

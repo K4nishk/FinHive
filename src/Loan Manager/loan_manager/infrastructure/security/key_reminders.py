@@ -106,6 +106,41 @@ def subject_and_body(stage: str, due_on: date, left: int) -> tuple[str, str]:
     return subject, body
 
 
+def confirmation_subject_and_body(code: str) -> tuple[str, str]:
+    """The one email a new address gets (Q203): a code, who it is for, how long it works. Plain
+    text; no ledger data, no link (a link in a mail is what a phishing mail looks like)."""
+    hours = hosted_key_state.CONFIRM_VALID_HOURS
+    subject = "FinHive: confirm this address for key rotation reminders"
+    body = (
+        "Someone set up FinHive to send the yearly encryption key rotation reminders to this "
+        "address.\n\n"
+        f"If that is right, give this code to the FinHive owner, who types it under Account "
+        f"settings, Reminder emails:\n\n    {code}\n\n"
+        f"It works once and stops working {hours} hours after this email was sent. Until it is "
+        "typed in, no reminder goes to this address.\n\n"
+        "If you did not expect this, do nothing: you will not get any reminder.\n"
+    )
+    return subject, body
+
+
+def send_confirmation(sender: MailSender | None, address: str, code: str) -> str:
+    """Email one code. Returns `sent`, `not_configured` (no sender) or `failed`. Never raises,
+    and logs a fixed word only: never the address, the code or an exception's text (rule 9)."""
+    if sender is None:
+        return "not_configured"
+    subject, body = confirmation_subject_and_body(code)
+    try:
+        accepted = sender.send([address], subject, body)
+    except Exception as exc:  # noqa: BLE001 - a fixed code; never the text
+        logger.error("key reminder confirmation not sent (%s)", _failure_code(exc))
+        return "failed"
+    if accepted < 1:
+        logger.error("key reminder confirmation not sent (send)")
+        return "failed"
+    logger.warning("key reminder confirmation sent")
+    return "sent"
+
+
 def _failure_code(exc: BaseException) -> str:
     if isinstance(exc, smtplib.SMTPAuthenticationError):
         return "auth"
@@ -118,7 +153,8 @@ def send_due(engine: Engine, *, today: date, sender: MailSender | None) -> str:
     """Send the reminder due today, if there is one. Returns one fixed word:
 
     `sent`, `not_due` (more than 30 days out), `already_sent`, `no_state` (no ledger row or not a
-    server ledger), `no_addresses`, `no_password` (no sender), or `failed`. Never raises."""
+    server ledger), `no_addresses` (none, or none confirmed yet), `no_password` (no sender), or
+    `failed`. Never raises."""
     try:
         state = hosted_key_state.read(engine)
         if state is None:
@@ -128,9 +164,9 @@ def send_due(engine: Engine, *, today: date, sender: MailSender | None) -> str:
             return "not_due"
         if stage in state.sent_for_current_due_date():
             return "already_sent"
-        recipients = hosted_key_state.addresses(engine)
+        recipients = hosted_key_state.confirmed_addresses(engine)  # Q203: confirmed ones only
         if not recipients:
-            logger.warning("key reminder skipped: no addresses (%s)", stage)
+            logger.warning("key reminder skipped: no confirmed addresses (%s)", stage)
             return "no_addresses"
         if sender is None:
             logger.warning("key reminder skipped: no mail password set (%s)", stage)

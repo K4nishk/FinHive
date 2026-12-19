@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from collections.abc import Iterator
 from datetime import date, timedelta
 
@@ -242,6 +243,18 @@ def test_the_stored_addresses_move_to_the_new_key_with_every_other_encrypted_val
 # ---- the daily reminder on Postgres -----------------------------------------------------------
 
 
+class _Mailbox:
+    """Takes the confirmation emails (Q203) and keeps the code of each."""
+
+    def __init__(self) -> None:
+        self.codes: list[tuple[str, str]] = []
+
+    def send(self, recipients, subject, body) -> int:
+        code = re.search(r"^ {4}(\S{8})$", body, re.M).group(1)
+        self.codes.extend((address, code) for address in recipients)
+        return len(recipients)
+
+
 class _Fake:
     def __init__(self) -> None:
         self.sent: list[tuple[tuple[str, ...], str]] = []
@@ -279,7 +292,10 @@ def test_the_container_sends_through_the_sender_it_is_given_and_logs_no_address(
 ) -> None:
     _seed_and_start()
     container = Container()
-    container.set_key_reminder_addresses([A1, A2])
+    mailbox = _Mailbox()
+    container.set_key_reminder_addresses([A1, A2], mail_sender=mailbox)
+    for address, code in mailbox.codes:
+        assert container.confirm_key_reminder(address, code)  # Q203: confirmed first
     with _engine().begin() as conn:
         conn.execute(update(hks._T).values(rotated_on=TODAY - timedelta(days=363)))  # 2 left
     fake = _Fake()

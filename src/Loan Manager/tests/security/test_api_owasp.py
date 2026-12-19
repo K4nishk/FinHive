@@ -768,6 +768,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # Fix cycle: "I wrote down the 6 words" (no body; review N4).
         "POST /api/account/key/backup",
         "POST /api/account/key/backup/saved",
+        "POST /api/account/key/reminders/confirm",
+        "POST /api/account/key/reminders/resend",
         "POST /api/account/key/rotate",
         "POST /api/account/password",
         "POST /api/account/password/saved",
@@ -793,6 +795,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/loans/{reference_id}/paid-off",
         "POST /api/reports",
         # Lane KEYDUE (Q199): the owner's reminder address list (a body of at most 5 addresses).
+        # Lane ASKFIX (Q203): confirm (the code) and resend (one address) sit beside it, above.
         "PUT /api/account/key/reminders",
         "PUT /api/me/preferences",
         "PUT /api/reports/{report_id}/records",

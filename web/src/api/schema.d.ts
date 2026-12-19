@@ -244,9 +244,46 @@ export interface paths {
         };
         /** The addresses that get the key rotation reminders (owner) */
         get: operations["read_key_reminders_api_account_key_reminders_get"];
-        /** Replace the addresses that get the key rotation reminders (owner) */
+        /**
+         * Replace the addresses that get the key rotation reminders (owner)
+         * @description Each NEW address is saved as waiting and gets one email with a confirmation code; it gets no reminder until the code is entered (`POST .../confirm`). An address already on the list keeps its state.
+         */
         put: operations["write_key_reminders_api_account_key_reminders_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/reminders/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a reminder address with the code it was emailed (owner) */
+        post: operations["confirm_key_reminder_api_account_key_reminders_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/reminders/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a waiting address a new confirmation code (owner) */
+        post: operations["resend_key_reminder_confirmation_api_account_key_reminders_resend_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2022,8 +2059,29 @@ export interface components {
         };
         /** ReminderAddressesResponse */
         ReminderAddressesResponse: {
-            /** Addresses */
+            /**
+             * Addresses
+             * @description Every address on the list, confirmed or waiting for its code
+             */
             addresses: string[];
+            /**
+             * Waiting
+             * @description The addresses that have not confirmed yet. A reminder goes to a confirmed address only
+             */
+            waiting?: string[];
+            /**
+             * Confirmation Mail
+             * @description What happened to the confirmation email(s) this call made: `none` (no new address), `sent`, `failed` or `not_configured` (no mail set up on the server). A waiting address can always be sent a new code
+             * @default none
+             * @enum {string}
+             */
+            confirmation_mail: "none" | "sent" | "failed" | "not_configured";
+            /**
+             * Code Valid Hours
+             * @description How long a confirmation code works after it was emailed
+             * @default 24
+             */
+            code_valid_hours: number;
             /**
              * Max Addresses
              * @description How many addresses the list may hold
@@ -2039,6 +2097,27 @@ export interface components {
              * @description False until the mail address and its app password are set on the server; no email goes before that, the banner still shows
              */
             email_configured: boolean;
+        };
+        /**
+         * ReminderConfirmRequest
+         * @description The code that one address was emailed (Q203). Both travel in the body, never in a URL.
+         */
+        ReminderConfirmRequest: {
+            /**
+             * Recipient
+             * @description The reminder address that was emailed the code
+             */
+            recipient: string;
+            /** Code */
+            code: string;
+        };
+        /** ReminderResendRequest */
+        ReminderResendRequest: {
+            /**
+             * Recipient
+             * @description A reminder address that is waiting
+             */
+            recipient: string;
         };
         /**
          * ReportActor
@@ -3137,6 +3216,166 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_key_reminder_api_account_key_reminders_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description The code is wrong, expired (24 hours), used up (5 wrong tries) or the address is not waiting (`confirmation_failed`); ask for a new code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resend_key_reminder_confirmation_api_account_key_reminders_resend_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderResendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The address is not on the list (`not_on_list`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`), the address is already confirmed (`already_confirmed`) or no mail is set up on the server (`email_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description One new code a minute per address (`too_soon`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The mail server refused it (`mail_failed`) */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

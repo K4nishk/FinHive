@@ -1171,6 +1171,7 @@
           "account"
         ],
         "summary": "Replace the addresses that get the key rotation reminders (owner)",
+        "description": "Each NEW address is saved as waiting and gets one email with a confirmation code; it gets no reminder until the code is entered (`POST .../confirm`). An address already on the list keeps its state.",
         "operationId": "write_key_reminders_api_account_key_reminders_put",
         "parameters": [
           {
@@ -1253,6 +1254,224 @@
           },
           "409": {
             "description": "Not a hosted ledger (`not_hosted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/reminders/confirm": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Confirm a reminder address with the code it was emailed (owner)",
+        "operationId": "confirm_key_reminder_api_account_key_reminders_confirm_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The code is wrong, expired (24 hours), used up (5 wrong tries) or the address is not waiting (`confirmation_failed`); ask for a new code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a hosted ledger (`not_hosted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/key/reminders/resend": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Email a waiting address a new confirmation code (owner)",
+        "operationId": "resend_key_reminder_confirmation_api_account_key_reminders_resend_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderResendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The address is not on the list (`not_on_list`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a hosted ledger (`not_hosted`), the address is already confirmed (`already_confirmed`) or no mail is set up on the server (`email_not_configured`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "One new code a minute per address (`too_soon`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The mail server refused it (`mail_failed`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8326,7 +8545,34 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Addresses"
+            "title": "Addresses",
+            "description": "Every address on the list, confirmed or waiting for its code"
+          },
+          "waiting": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Waiting",
+            "description": "The addresses that have not confirmed yet. A reminder goes to a confirmed address only"
+          },
+          "confirmation_mail": {
+            "type": "string",
+            "enum": [
+              "none",
+              "sent",
+              "failed",
+              "not_configured"
+            ],
+            "title": "Confirmation Mail",
+            "description": "What happened to the confirmation email(s) this call made: `none` (no new address), `sent`, `failed` or `not_configured` (no mail set up on the server). A waiting address can always be sent a new code",
+            "default": "none"
+          },
+          "code_valid_hours": {
+            "type": "integer",
+            "title": "Code Valid Hours",
+            "description": "How long a confirmation code works after it was emailed",
+            "default": 24
           },
           "max_addresses": {
             "type": "integer",
@@ -8352,6 +8598,45 @@
           "email_configured"
         ],
         "title": "ReminderAddressesResponse"
+      },
+      "ReminderConfirmRequest": {
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Recipient",
+            "description": "The reminder address that was emailed the code"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recipient",
+          "code"
+        ],
+        "title": "ReminderConfirmRequest",
+        "description": "The code that one address was emailed (Q203). Both travel in the body, never in a URL."
+      },
+      "ReminderResendRequest": {
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Recipient",
+            "description": "A reminder address that is waiting"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recipient"
+        ],
+        "title": "ReminderResendRequest"
       },
       "ReportActor": {
         "type": "string",

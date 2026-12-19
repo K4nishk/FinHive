@@ -78,7 +78,23 @@ export function getKeyReminders(): Promise<KeyReminders> {
   return requestJson<KeyReminders>("/api/account/key/reminders");
 }
 
-/** Owner only: replaces the whole list. 400 `invalid_address` or `too_many_addresses` leaves it as it was. */
+/** Owner only (Q203): the code that a waiting address was emailed. 400 `confirmation_failed` for every reason. */
+export function confirmKeyReminder(address: string, code: string): Promise<KeyReminders> {
+  return requestJson<KeyReminders>("/api/account/key/reminders/confirm", {
+    method: "POST",
+    body: { recipient: address, code },
+  });
+}
+
+/** Owner only (Q203): a new code for a waiting address (409 `email_not_configured`, 429 `too_soon`). */
+export function resendKeyReminderCode(address: string): Promise<KeyReminders> {
+  return requestJson<KeyReminders>("/api/account/key/reminders/resend", {
+    method: "POST",
+    body: { recipient: address },
+  });
+}
+
+/** Owner only: replaces the whole list. A new address is saved as waiting and gets one email with a code. 400 `invalid_address` or `too_many_addresses` leaves it as it was. */
 export function putKeyReminders(addresses: string[]): Promise<KeyReminders> {
   return requestJson<KeyReminders>("/api/account/key/reminders", { method: "PUT", body: { addresses } });
 }

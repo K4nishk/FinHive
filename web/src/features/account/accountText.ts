@@ -106,6 +106,12 @@ const MESSAGES: Record<string, string> = {
   invalid_address: "That is not a valid email address. Nothing was saved.",
   too_many_addresses: "At most 5 addresses can get the reminders. Remove one first.",
   not_hosted: "Reminder emails are for the hosted service only.",
+  confirmation_failed: "That code is wrong or has expired. Send a new code.",
+  email_not_configured: "Email is not set up on the server yet, so no code can be sent.",
+  too_soon: "A code was sent a moment ago. Wait a minute before asking for another.",
+  mail_failed: "The email could not be sent. Try again in a minute.",
+  not_on_list: "That address is no longer on the list.",
+  already_confirmed: "That address is already confirmed.",
 };
 
 /** One plain sentence for a failed request. Never the server's detail text or the input. */

@@ -493,15 +493,67 @@ class Container:
 
         return list(hosted_key_state.addresses(DatabaseSession.get_engine()))
 
-    def set_key_reminder_addresses(self, addresses: list[str]) -> list[str]:
-        """Replace the list. Raises `InvalidAddressesError` or `RotationRefused("not_hosted")`."""
+    def key_reminder_waiting(self) -> list[str]:
+        """The addresses that have not confirmed yet (owner routes only)."""
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        return list(hosted_key_state.waiting_addresses(DatabaseSession.get_engine()))
+
+    def set_key_reminder_addresses(
+        self, addresses: list[str], mail_sender=None
+    ) -> tuple[list[str], str]:
+        """Replace the list; each NEW address gets one confirmation email (Q203). Returns the
+        stored list and the mail outcome: `none` (nothing new), `sent`, `not_configured` or
+        `failed` (the addresses are saved either way; the owner can resend). `mail_sender` is for
+        tests; None builds the Gmail sender from the environment. Raises `InvalidAddressesError`
+        or `RotationRefused("not_hosted")`."""
+        from loan_manager.infrastructure.security import (
+            hosted_key_state,
+            key_reminders,
+            key_rotation,
+        )
+
+        if not self.key_reminders_available():
+            raise key_rotation.RotationRefused("not_hosted")
+        stored, codes = hosted_key_state.replace_addresses(
+            DatabaseSession.get_engine(), addresses, today=self.clock.today()
+        )
+        if not codes:
+            return stored, "none"
+        sender = mail_sender if mail_sender is not None else key_reminders.sender_from_environment()
+        results = {key_reminders.send_confirmation(sender, a, c) for a, c in codes.items()}
+        for outcome in ("failed", "not_configured"):
+            if outcome in results:
+                return stored, outcome
+        return stored, "sent"
+
+    def confirm_key_reminder(self, address: str, code: str) -> bool:
+        """The owner typed the code that the address was sent. True once; False for anything else
+        (wrong, expired, void, not waiting)."""
         from loan_manager.infrastructure.security import hosted_key_state, key_rotation
 
         if not self.key_reminders_available():
             raise key_rotation.RotationRefused("not_hosted")
-        return hosted_key_state.set_addresses(
-            DatabaseSession.get_engine(), addresses, today=self.clock.today()
+        return hosted_key_state.confirm(DatabaseSession.get_engine(), address, code)
+
+    def resend_key_reminder_confirmation(self, address: str, mail_sender=None) -> str:
+        """A new code to a waiting address. Returns `sent`, `failed`, `not_configured`,
+        `too_soon`, `unknown` (not on the list) or `confirmed` (nothing to do)."""
+        from loan_manager.infrastructure.security import (
+            hosted_key_state,
+            key_reminders,
+            key_rotation,
         )
+
+        if not self.key_reminders_available():
+            raise key_rotation.RotationRefused("not_hosted")
+        sender = mail_sender if mail_sender is not None else key_reminders.sender_from_environment()
+        if sender is None:  # no code is made when it could not be sent
+            return "not_configured"
+        outcome, code = hosted_key_state.reissue(DatabaseSession.get_engine(), address)
+        if code is None:
+            return outcome
+        return key_reminders.send_confirmation(sender, address.strip().lower(), code)
 
     def send_key_reminder(self, sender=None) -> str:
         """The daily check: send the reminder due today, if any (`key_reminders.send_due`).

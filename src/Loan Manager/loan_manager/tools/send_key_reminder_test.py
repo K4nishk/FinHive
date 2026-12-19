@@ -104,7 +104,7 @@ def main(
             if not hosted_key_state.is_available(engine):
                 print(NO_TABLE, file=sys.stderr)
                 return 1
-            recipients = hosted_key_state.addresses(engine)
+            recipients = hosted_key_state.confirmed_addresses(engine)
             state = hosted_key_state.read(engine)
         except Exception as exc:  # noqa: BLE001 - the type only: the text can carry the host
             failed = f"Cannot send: the ledger could not be read ({type(exc).__name__})."
