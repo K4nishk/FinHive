@@ -32,7 +32,7 @@ from sqlalchemy.orm import sessionmaker
 
 @pytest.fixture
 def env(monkeypatch):
-    for name in (config.HOSTED_ENV, config.GO_LIVE_ENV):
+    for name in (config.HOSTED_ENV, config.GO_LIVE_ENV, config.AUTH_PROVIDER_ENV):
         monkeypatch.delenv(name, raising=False)
 
     def set_up(*, hosted: bool, go_live: bool = False) -> None:
@@ -46,6 +46,7 @@ def env(monkeypatch):
             monkeypatch.setenv(config.PROXY_KEY_ENV, "k" * 20)
         if go_live:
             monkeypatch.setenv(config.GO_LIVE_ENV, "1")
+            monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "local")  # go-live names its sign-in
 
     return set_up
 

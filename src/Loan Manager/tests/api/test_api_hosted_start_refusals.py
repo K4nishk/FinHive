@@ -28,6 +28,7 @@ def env(monkeypatch):
         config.PROXY_KEY_ENV,
         config.GO_LIVE_ENV,
         config.PUBLIC_ORIGIN_ENV,
+        config.AUTH_PROVIDER_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -85,6 +86,7 @@ def test_with_hosts_and_a_proxy_key_it_starts(env):
         FINHIVE_ALLOWED_HOSTS=HOST,
         FINHIVE_PROXY_KEY="k" * 20,
         FINHIVE_GO_LIVE="1",  # a fresh ledger: T12 is not what is tested here
+        FINHIVE_AUTH_PROVIDER="local",  # go-live names its sign-in (fail closed)
     )
     _start()  # does not raise
 
@@ -126,6 +128,7 @@ def _hosted(env, **extra: str) -> None:
         FINHIVE_ALLOWED_HOSTS=HOST,
         FINHIVE_PROXY_KEY="k" * 20,
         FINHIVE_GO_LIVE="1",  # a fresh ledger: T12 is not what is tested here
+        FINHIVE_AUTH_PROVIDER="local",  # go-live names its sign-in (fail closed)
         **extra,
     )
 

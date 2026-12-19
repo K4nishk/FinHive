@@ -142,19 +142,25 @@ def test_a_sync_route_runs_on_after_the_504_so_the_work_is_bounded_at_its_source
     import threading
     import time
 
+    began = threading.Event()
     finished = threading.Event()
     router = APIRouter()
 
     @router.get("/api/test-sync-slow")
     def sync_slow() -> dict[str, str]:  # a sync def: AnyIO's worker thread
-        time.sleep(0.8)
+        began.set()
+        time.sleep(1.5)
         finished.set()  # the "commit" after the deadline
         return {"done": "yes"}
 
-    client = client_for(hosted=True, timeout="0.2", extra=(router,))
+    # Margins (AUTHENV PG run, one failure in a loaded full run, not reproduced in 23 reruns): a
+    # route that has not reached its worker thread when the limit fires never runs at all, so the
+    # limit leaves room for a busy machine, and `began` says which part failed.
+    client = client_for(hosted=True, timeout="0.5", extra=(router,))
     started = time.monotonic()
     got = client.get("/api/test-sync-slow")
     answered_after = time.monotonic() - started
-    assert got.status_code == 504 and answered_after < 0.7  # the answer came at the limit
+    assert got.status_code == 504 and answered_after < 1.3  # the answer came at the limit
+    assert began.is_set(), "the route never reached its worker thread before the limit"
     assert not finished.is_set()  # the work had not ended when the client was answered
-    assert finished.wait(5)  # ... and it still ran to its end: the 504 did not cancel it
+    assert finished.wait(5), "the route began but did not finish within 5 s of the 504"

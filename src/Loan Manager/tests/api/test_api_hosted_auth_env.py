@@ -13,6 +13,7 @@ import base64
 import pytest
 from fastapi.testclient import TestClient
 from loan_manager import config
+from loan_manager.api import lifecycle
 from loan_manager.api.app import create_app, service_routers
 from loan_manager.api.lifecycle import StartupError
 
@@ -86,9 +87,37 @@ def test_a_hosted_start_with_all_three_signs_in_with_supabase(env):
     assert _provider_name() == "supabase"
 
 
-def test_a_hosted_start_with_no_choice_keeps_the_settings_file_default(env):
+def test_a_go_live_start_with_no_provider_chosen_refuses_before_the_ledger(env):
+    # Fail closed (handoff 2026-12-19 step 2): a forgotten FINHIVE_AUTH_PROVIDER on the pilot
+    # would run local sign-in with no accounts, so nobody could sign in and the log said nothing.
     _hosted(env)
+    with pytest.raises(StartupError) as refused:
+        _provider_name()
+    text = str(refused.value)
+    assert text == lifecycle.GO_LIVE_NEEDS_PROVIDER_STEP
+    assert "FINHIVE_AUTH_PROVIDER" in text and "\n" not in text
+    assert not config.DB_PATH.exists()  # refused before the ledger was opened
+
+
+def test_a_go_live_start_with_a_blank_provider_refuses_too(env):
+    _hosted(env, FINHIVE_AUTH_PROVIDER="   ")
+    with pytest.raises(StartupError) as refused:
+        _provider_name()
+    assert str(refused.value) == lifecycle.GO_LIVE_NEEDS_PROVIDER_STEP
+
+
+def test_a_go_live_start_that_chooses_local_on_purpose_still_starts(env):
+    _hosted(env, FINHIVE_AUTH_PROVIDER="local")  # a staging test, chosen in so many words
     assert _provider_name() == "local"
+
+
+def test_a_hosted_start_before_go_live_keeps_the_settings_file_default(env):
+    # Before go-live the service starts only on demo data (T12); a fresh ledger is not demo data,
+    # so the refusal here is T12's, never the provider one.
+    env(FINHIVE_HOSTED="1", FINHIVE_ALLOWED_HOSTS=HOST, FINHIVE_PROXY_KEY="k" * 20)
+    with pytest.raises(StartupError) as refused:
+        _provider_name()
+    assert str(refused.value) == lifecycle.NOT_DEMO_STEP
 
 
 def test_the_throwaway_demo_keeps_local_sign_in_with_supabase_variables_set(env, monkeypatch):

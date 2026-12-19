@@ -76,6 +76,15 @@ NO_PROXY_KEY_STEP = (
 )
 
 
+# Fail closed (handoff 2026-12-19 step 2): the pilot's sign-in is chosen in so many words. A
+# forgotten variable used to run local sign-in with no accounts: nobody could sign in, and the log
+# showed nothing wrong. The throwaway demo never goes live, so it is not affected.
+GO_LIVE_NEEDS_PROVIDER_STEP = (
+    "a hosted go-live start needs FINHIVE_AUTH_PROVIDER: supabase for the pilot "
+    "(local only for a staging test)"
+)
+
+
 WRONG_PUBLIC_ORIGIN_STEP = (
     "FINHIVE_PUBLIC_ORIGIN must be the site's origin and nothing more: https://, the host name, "
     "no port, no path, no trailing slash (or leave it unset)"
@@ -103,6 +112,11 @@ def _refuse_unsafe_hosted_settings() -> None:
     sign_in_problem = hosted_auth_problem()  # AUTHENV: a Supabase choice with a setting missing
     if sign_in_problem is not None:
         raise _refuse(sign_in_problem)
+    from loan_manager.api.demo_ephemeral import demo_ephemeral
+
+    # The demo keeps its own go-live refusal (demo_ephemeral.prepare), with its own sentence.
+    if config.go_live() and not demo_ephemeral() and config.hosted_auth_provider() is None:
+        raise _refuse(GO_LIVE_NEEDS_PROVIDER_STEP)
 
 
 def start_runtime(app: FastAPI) -> Any:
