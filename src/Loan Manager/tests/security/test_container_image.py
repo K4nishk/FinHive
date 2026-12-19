@@ -110,7 +110,7 @@ def test_the_database_ca_file_is_mounted_at_run_time_and_never_copied_into_the_i
     paths = re.findall(r"FINHIVE_DATABASE_CA_FILE=(\S+)", env)
     assert len(paths) == 1, "the Dockerfile must set FINHIVE_DATABASE_CA_FILE once"
     (path,) = paths
-    assert path.startswith("/secrets/") and not path.startswith(("/app", "/tmp")), path
+    assert path.startswith("/secrets/"), path  # a mount outside /app and the data folder
     copies = " ".join(_all("COPY"))
     assert not re.search(r"\.(crt|pem|cer|key)\b", copies), copies
     assert "ca.crt" not in copies and "/secrets" not in copies
