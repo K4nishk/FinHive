@@ -37,6 +37,7 @@ def pg_ledger(monkeypatch: pytest.MonkeyPatch) -> Iterator[URL]:
     with pg.throwaway_database(server) as url:
         monkeypatch.setenv(config.DATABASE_URL_ENV, url.render_as_string(hide_password=False))
         monkeypatch.delenv(config.GO_LIVE_ENV, raising=False)
+        monkeypatch.delenv(config.AUTH_PROVIDER_ENV, raising=False)
         monkeypatch.setenv(config.HOSTED_ENV, "1")
         monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")
         monkeypatch.setenv(config.PROXY_KEY_ENV, "k" * 20)
@@ -235,6 +236,7 @@ def test_a_brand_new_empty_ledger_starts_hosted_and_is_upgraded(
     from loan_manager.infrastructure.database.row_security import tables_without_rls
 
     monkeypatch.setenv(config.GO_LIVE_ENV, "1")  # no demo mark on an empty ledger
+    monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "local")  # go-live names its sign-in
     _start()  # nothing to back up: not refused as pending
     DatabaseSession.initialize()
     assert pending_upgrade(_engine()) is None
