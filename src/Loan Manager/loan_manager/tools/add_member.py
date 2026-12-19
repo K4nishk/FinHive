@@ -16,8 +16,10 @@ one: no service-role key is ever read here, or by the service. `--email` is only
 command prints back for the owner to check; the ledger does not store it (the table has no such
 column), so it prints no address that it was not given.
 
-The first member makes the organisation (a new random id; `--org-name`, default "FinHive"); later
-members join it. Adding someone who is already a member changes their role. `--remove` deletes the
+The first member makes the organisation (a new random id; `--org-name`, default "FinHive") and
+must be an owner; later members join it. It is a command to run by hand or as a one-off in the
+owner's own shell, never as a Cloud Run job (a job could run twice, and its output, which names
+the ids it was given, goes to the project's logs). Adding someone who is already a member changes their role. `--remove` deletes the
 membership: the person's next call is 403 `no_membership` (their Supabase account stays; disable
 it in the dashboard). The last owner cannot be removed or demoted. Every refusal is one fixed
 sentence on stderr that names no id, address, URL or driver text (rule 9).
@@ -58,6 +60,10 @@ INACTIVE = (
     "Nothing was changed."
 )
 NO_ORG = "There are no members yet."
+FIRST_MUST_OWN = (
+    "The first member must be an owner: add this person with --role owner, then add the others. "
+    "Nothing was changed."
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -205,6 +211,8 @@ def _add(repo, user_id: str, role: Role, org_name: str, email: str | None) -> in
     who = email.strip() if email and email.strip() else "the user"
     org = repo.org_of_any()
     if org is None:
+        if role is not Role.OWNER:  # C3 N7: an organisation with no owner could not be managed
+            return _refuse(FIRST_MUST_OWN)
         org = (str(uuid.uuid4()), org_name)
         _say(f"Made the organisation {org[1]}.")
     members = repo.members_of(org[0])
