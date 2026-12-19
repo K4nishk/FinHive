@@ -19,8 +19,10 @@ from loan_manager.domain.value_objects.status import CalculationMode
 from loan_manager.infrastructure.database.models import LoanModel
 
 from .test_api_agent_ask import (  # noqa: F401 - `stack` is a fixture
+    AMOUNT,
     DEPOSITOR,
     GROUP,
+    NAME,
     REF,
     fake,
     rec,
@@ -290,7 +292,8 @@ def test_a_hand_edit_after_the_proposal_makes_the_confirm_409_and_the_hand_edit_
     assert got.status_code == 409
     problem = got.json()
     assert problem["code"] == "edit_conflict"
-    assert problem["current_version"] == moved_to  # the same body as the PATCH route's 409
+    assert problem["current_version"] == version_of(body)  # the report's (If-Match), C3 N8
+    assert problem["loan_version"] == moved_to  # the loan's own
     assert amount_of() == 4242  # the hand edit survives
     assert borrower_of() != NEW_BORROWER_STORED  # the proposed edit did not apply
     assert report_row(body["proposal"]["report_id"]) == ("Pending", None)  # claim rolled back
@@ -363,3 +366,73 @@ def test_a_new_loan_or_an_extension_has_no_loan_version_to_check(stack):
     hand_edit(stack)  # a hand edit does not stop an extension: its approval never read the version
     got = decide(stack, "confirm", extended["turn_id"], version_of(extended), Role.OWNER)
     assert got.status_code == 200
+
+
+# ---- C3 S1: a hand edit DURING the turn counts too (the version is read before the turn) -------
+
+
+class EditsTheLoanOnCall:
+    """A model port that, on its `call_number`-th call, makes a hand edit of the loan with the
+    PATCH route's own use case (`UpdateLoan(strict=True)`), then answers from the script. So the
+    edit lands in the middle of the turn, after the proposal tool has already read the loan."""
+
+    def __init__(self, stack, inner, call_number: int, amount: int = 4242) -> None:
+        self._stack, self._inner, self._at, self._amount = stack, inner, call_number, amount
+        self.calls = 0
+
+    def complete(self, messages, tools=None):
+        self.calls += 1
+        if self.calls == self._at:
+            from loan_manager.application.dtos.loan_dto import LoanUpdateDTO
+            from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
+
+            UpdateLoan(self._stack.container.get_uow, self._stack.container.clock).execute(
+                REF, LoanUpdateDTO(amount=self._amount), loan_version(), strict=True
+            )
+        return self._inner.complete(messages, tools)
+
+
+def rename_script():
+    return fake(
+        rec(calls=[("c1", "update_loan", {"ref_id": REF, "borrower_name": "N001"})]),
+        rec("I drafted that edit. It waits for your confirmation."),
+    )
+
+
+@pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.OWNER])
+def test_a_hand_edit_in_the_middle_of_the_turn_makes_the_confirm_409_and_the_hand_edit_survives(
+    stack, role
+):
+    """C3 S1: the proposal tool read the loan at step 1; a hand edit landed while the model wrote
+    its reply (step 2); the version used to be read only AFTER the turn, so it was taken as the
+    base and the confirm overwrote the hand edit."""
+    stack.use(EditsTheLoanOnCall(stack, rename_script(), call_number=2, amount=4242))
+    asked = stack.ask(f"Rename the borrower on loan {REF} to Rohan Kapadia", role)
+    assert asked.status_code == 200
+    body = asked.json()
+    assert body["proposal"]["mode"] == "Update"
+    assert amount_of() == 4242  # the hand edit is in, before any confirm
+
+    got = decide(stack, "confirm", body["turn_id"], version_of(body), role)
+
+    assert got.status_code == 409
+    assert got.json()["code"] == "edit_conflict"
+    assert amount_of() == 4242  # not put back to the proposal's snapshot
+    assert borrower_of() != NEW_BORROWER_STORED
+    assert report_row(body["proposal"]["report_id"]) == ("Pending", None)
+
+
+def test_the_conflict_body_says_which_version_is_the_loans_and_which_is_the_reports(stack):
+    """C3 N8: `current_version` is the one `If-Match` names (the REPORT's); the loan's own version
+    has its own member, so a client that retries with `current_version` never sends a loan's."""
+    stack.use(EditsTheLoanOnCall(stack, rename_script(), call_number=2))
+    body = stack.ask(f"Rename the borrower on loan {REF} to Rohan Kapadia").json()
+    moved_to = loan_version()
+
+    got = decide(stack, "confirm", body["turn_id"], version_of(body))
+
+    problem = got.json()
+    assert got.status_code == 409 and problem["code"] == "edit_conflict"
+    assert problem["current_version"] == version_of(body)  # the report's, unchanged
+    assert problem["loan_version"] == moved_to  # the loan's
+    assert NAME not in got.text and str(AMOUNT) not in got.text

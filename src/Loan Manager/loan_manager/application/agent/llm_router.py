@@ -53,6 +53,7 @@ import json
 import logging
 import math
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -449,6 +450,10 @@ class RoutingLLM:
             else InProcessLedger(meter, now=now)
         )
         self._turn_id = uuid.uuid4().hex
+        # The latest moment (on `_clock`) a model call may START, set per turn by `with_gate`.
+        # None: no limit (the desktop, and a bare router).
+        self._start_by: float | None = None
+        self._clock: Callable[[], float] = time.monotonic
         if allow_cloud:
             for route in self._all_routes:
                 if route.tier is not RouteTier.LOCAL and self._price(route, 0, 0) is None:
@@ -484,10 +489,23 @@ class RoutingLLM:
             except Exception as exc:  # noqa: BLE001 - metrics must never stop a refusal
                 logger.warning("cap-hit metric not recorded: %s", type(exc).__name__)
 
-    def with_gate(self, gate: MaskingGate) -> RoutingLLM:
+    def with_gate(
+        self,
+        gate: MaskingGate,
+        *,
+        start_calls_before: float | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> RoutingLLM:
+        """A per-turn view. `start_calls_before` (hosted mode, C3 S2) is the moment on `clock`
+        after which this view starts no model call at all, a fallback route included: a call that
+        starts before it ends within one call's cap after it, so the whole turn stays inside the
+        request's limit, whatever the number of routes."""
         view = copy.copy(self)
         view._gate = gate
         view._turn_id = uuid.uuid4().hex
+        view._start_by = start_calls_before
+        if clock is not None:
+            view._clock = clock
         return view
 
     def bind_turn(self, turn_id: str) -> RoutingLLM:
@@ -557,6 +575,12 @@ class RoutingLLM:
         daily_hit: DailyCapReachedError | None = None
         monthly_hit: SpendCapReachedError | None = None
         for route in routes:
+            if self._start_by is not None and self._clock() >= self._start_by:
+                # The turn's time for model calls is used up (C3 S2): no fallback route is
+                # tried and nothing more is reserved or sent. The earlier route's failure, if
+                # there was one, is the answer; else it is a timeout, which ends the turn.
+                failure = failure or LLMTimeoutError("the turn's time for model calls is used up")
+                break
             # Before every route, the local one included. A violation leaves
             # the process with nothing sent and is never a reason to fall back.
             self._gate.check(messages)

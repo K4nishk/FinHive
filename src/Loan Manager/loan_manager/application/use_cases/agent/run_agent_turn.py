@@ -135,6 +135,7 @@ class RunAgentTurn:
         self._recorder: TurnRecorder = recorder or NullTurnRecorder()
         self._new_id = new_id
         self._monotonic = monotonic
+        self._time_budget_s = time_budget_s
         self._graph = AgentTurnGraph(
             read_registry,
             propose_registry_for,
@@ -157,14 +158,23 @@ class RunAgentTurn:
             raise TypeError("execute() needs the caller's Principal")
         turn_id = self._new_id()
         # The gate sees this conversation's token map and nothing else.
-        router = self._router.with_gate(TokenMapGate(conversation.token_map))
+        t0 = self._monotonic()
+        gate = TokenMapGate(conversation.token_map)
+        if self._time_budget_s is None:
+            router = self._router.with_gate(gate)
+        else:
+            # Hosted (C3 S2): the SAME cut-off the graph uses between steps also stops a router's
+            # fallback route, so one step cannot make two slow calls past the turn's bound.
+            router = self._router.with_gate(
+                gate, start_calls_before=t0 + self._time_budget_s, clock=self._monotonic
+            )
         ctx = TurnContext(
             conversation=conversation,
             user_text=user_text,
             router=router,
             turn_id=turn_id,
             emit=emit,
-            t0=self._monotonic(),
+            t0=t0,
         )
         state: AgentState = {
             "turn_id": turn_id,

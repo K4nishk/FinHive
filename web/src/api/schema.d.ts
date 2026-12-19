@@ -965,6 +965,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
+            /** Loan Version */
+            loan_version?: number | null;
             conflicts?: components["schemas"]["ApprovalConflicts"] | null;
         };
         /**
@@ -1943,6 +1945,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
+            /** Loan Version */
+            loan_version?: number | null;
         };
         /**
          * Rating
@@ -5368,7 +5372,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited` (hosted: too many questions in a minute), `daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to IST midnight) or `monthly_limit_reached` (the monthly spending cap) */
+            /** @description `rate_limited` (hosted: too many questions in a minute), `daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to IST midnight) or `monthly_limit_reached` (the monthly spending cap). A question that had already drafted a change before it hit a cap answers 200 with the draft instead */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -5377,7 +5381,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ask_not_set_up`: Ask FinHive is switched off here or has no model key. `ask_unavailable`: the model service did not answer */
+            /** @description `ask_not_set_up`: Ask FinHive is switched off here or has no model key. `ask_unavailable`: the model service did not answer (unless the question had already drafted a change: then 200, with the draft) */
             503: {
                 headers: {
                     [name: string]: unknown;
