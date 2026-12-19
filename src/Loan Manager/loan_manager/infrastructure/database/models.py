@@ -367,6 +367,24 @@ class SpendLedgerModel(SpendBase):
     settled_usd: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 
+class AskUsageModel(HostedBase):
+    """One model call, for one person, on a server ledger (lane ASKFIX, Q204, Alembic 0016).
+
+    Written in the SAME transaction as the call's `spend_ledger` reservation (`id` is the
+    reservation's id), under the same lock, so the person's daily count and the deployment's total
+    cannot disagree. `asked_by` is a user id, never a name or an email. A separate table, not a
+    column of `spend_ledger`, because `SpendLedgerModel` is also the DESKTOP's per-key spend file,
+    whose existing files have no such column.
+    """
+
+    __tablename__ = "ask_usage"
+    __table_args__ = (Index("ix_ask_usage_asked_by_created_at", "asked_by", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    asked_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # UTC, naive
+
+
 class HostedKeyStateModel(HostedBase):
     """The hosted key's rotation date, one row (`id` 1) per server ledger (lane KEYDUE, Q199).
 

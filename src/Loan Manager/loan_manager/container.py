@@ -139,14 +139,17 @@ class Container:
             set_active_key_ring(self._key_ring)
         return self._key_ring
 
-    def get_run_agent_turn(self, llm: LLMPort | None = None) -> RunAgentTurn:
+    def get_run_agent_turn(
+        self, llm: LLMPort | None = None, *, person_daily_call_cap: int | None = None
+    ) -> RunAgentTurn:
         """The Ask FinHive turn graph. `llm` is injectable (tests pass a
         `RecordedFakeLLM`, or a router); by default it is the model router
         built from `data/settings.json`: GPT-6 Luna first, GPT-6.1 Sol as the
         step-up, a disabled home-box route, the masking gate before every
         route and the monthly spending cap (ARB D-18). Construction opens no
         connection -- the first `complete()` call does -- but a missing API
-        key raises `LLMConfigError` here, at construction."""
+        key raises `LLMConfigError` here, at construction. `person_daily_call_cap` (hosted Ask
+        FinHive only, Q204) also counts every call for the person who asked."""
         from loan_manager import config
 
         if llm is None:
@@ -181,6 +184,7 @@ class Container:
             recorder=self.turn_recorder,
             # hosted mode: a turn ends by itself before the request's time limit (C2 S2)
             time_budget_s=config.agent_turn_budget_seconds(),
+            person_daily_call_cap=person_daily_call_cap,
         )
 
     def turn_feedback_store(self) -> TurnFeedbackStore:

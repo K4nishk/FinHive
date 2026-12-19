@@ -13,6 +13,7 @@ import time
 from decimal import Decimal
 
 from loan_manager import config
+from loan_manager.api.ask_throttle import AskThrottle
 from loan_manager.application.agent.llm_port import LLMTimeoutError, LLMUnavailableError
 from loan_manager.application.agent.llm_router import (
     FlatRateEstimator,
@@ -23,7 +24,7 @@ from loan_manager.application.agent.llm_router import (
 )
 from loan_manager.application.interfaces.identity import Role
 
-from .test_api_agent_ask import NAME, REF, URL, fake, rec, routed, stack  # noqa: F401
+from .test_api_agent_ask import NAME, REF, fake, rec, routed, stack  # noqa: F401
 from .test_api_agent_confirm import decide
 
 DRAFT = rec(calls=[("c1", "update_loan", {"ref_id": REF, "borrower_name": "N001"})])
@@ -178,3 +179,70 @@ def test_a_hosted_turn_with_a_stalling_first_route_ends_before_the_request_limit
     assert pending_reports(stack) == ["Pending"]  # the draft is on the card, not hidden
     cancelled = decide(stack, "cancel", body["turn_id"], body["proposal"]["row_version"])
     assert cancelled.status_code == 200
+
+
+# ---- Q204 / N5: each person has their own daily share --------------------------------------------
+
+
+def hosted(monkeypatch, *, person_cap: str | None = None) -> None:
+    monkeypatch.setenv(config.HOSTED_ENV, "1")
+    monkeypatch.setenv(config.ASK_ENABLED_ENV, "1")
+    if person_cap is not None:
+        monkeypatch.setenv(config.ASK_PERSON_DAILY_CALL_CAP_ENV, person_cap)
+
+
+def test_one_person_at_their_share_is_refused_while_another_person_still_asks(stack, monkeypatch):
+    hosted(monkeypatch, person_cap="2")
+    port = fake(*[rec("ok") for _ in range(10)])
+    stack.use(routed(port, daily=50))
+
+    owner = [stack.ask("How many loans?", Role.OWNER) for _ in range(3)]
+    other = stack.ask("How many loans?", Role.BOOKKEEPER)
+
+    assert [r.status_code for r in owner] == [200, 200, 429]
+    assert owner[2].json()["code"] == "personal_limit_reached"
+    assert int(owner[2].headers["retry-after"]) >= 1
+    assert other.status_code == 200  # the bookkeeper's share is untouched
+    assert len(port.requests) == 3  # the refused call was never made
+
+
+def test_the_deployments_total_still_caps_everyone_and_says_so(stack, monkeypatch):
+    hosted(monkeypatch, person_cap="5")
+    stack.use(routed(fake(*[rec("ok") for _ in range(10)]), daily=2))
+
+    first = stack.ask("How many loans?", Role.OWNER)
+    second = stack.ask("How many loans?", Role.BOOKKEEPER)
+    third = stack.ask("How many loans?", Role.VIEWER)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert third.status_code == 429 and third.json()["code"] == "daily_limit_reached"
+
+
+def test_the_default_share_is_20_calls_and_the_setting_is_named(stack, monkeypatch):
+    hosted(monkeypatch)  # no FINHIVE_ASK_PERSON_DAILY_CALL_CAP
+    assert config.ASK_PERSON_DAILY_CALL_CAP_ENV == "FINHIVE_ASK_PERSON_DAILY_CALL_CAP"
+    stack.use(routed(fake(*[rec("ok") for _ in range(30)]), daily=50))
+    stack.app.state.ask_throttle = AskThrottle(per_user=100, per_client=100)  # not what is tested
+
+    codes = [stack.ask("How many loans?", Role.OWNER).status_code for _ in range(21)]
+
+    assert codes == [200] * 20 + [429]
+
+
+def test_a_person_whose_share_ends_mid_turn_still_sees_the_draft_with_their_own_sentence(
+    stack, monkeypatch
+):
+    hosted(monkeypatch, person_cap="1")
+    stack.use(routed(fake(DRAFT, rec("Never sent.")), daily=50))
+
+    got = stack.ask(QUESTION, Role.OWNER)
+
+    assert got.status_code == 200
+    body = got.json()
+    assert body["outcome"] == "daily_cap_reached" and body["proposal"] is not None
+    assert "You have used your calls for today" in body["answer"]
+
+
+def test_outside_hosted_mode_there_is_no_personal_share(stack):
+    stack.use(routed(fake(*[rec("ok") for _ in range(30)]), daily=50))
+    assert [stack.ask("How many loans?").status_code for _ in range(25)] == [200] * 25

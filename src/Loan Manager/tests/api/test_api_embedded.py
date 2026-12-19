@@ -77,7 +77,7 @@ def test_the_embedded_api_answers_health_with_the_ledgers_head_revision(api):
     assert health.status_code == 200
     body = health.json()
     assert body["status"] == "ok"
-    assert body["ledger_revision"] == "0015_hosted_key_state"
+    assert body["ledger_revision"] == "0016_ask_usage"
 
 
 def test_the_embedded_app_uses_the_desktops_container_and_metrics_writer(desktop_container):

@@ -62,6 +62,9 @@ class AskResult:
 
 # Added to the fixed sentence of a turn that stopped after it had drafted a change (C3 N1): the
 # card is shown with it, so the draft is never left waiting where the person cannot see it.
+PERSON_LIMIT_TEXT = (
+    "You have used your calls for today. They come back at midnight IST. Nothing was sent."
+)
 DRAFT_KEPT_TEXT = (
     "A change drafted from this question is shown below. Nothing has changed until you confirm it."
 )
@@ -73,6 +76,8 @@ def text_for(turn: TurnResult, has_proposal: bool = False) -> str:
     if turn.outcome is TurnOutcome.ANSWERED:
         return turn.text
     fixed = OUTCOME_TEXT.get(turn.outcome, GENERIC_FAILURE_TEXT)
+    if turn.outcome is TurnOutcome.DAILY_CAP_REACHED and turn.daily_cap_scope == "person":
+        fixed = PERSON_LIMIT_TEXT
     return f"{fixed} {DRAFT_KEPT_TEXT}" if has_proposal else fixed
 
 
@@ -147,7 +152,15 @@ class AskService:
                     llm = self._llm if self._llm is not None else self._build_router()
                 except LLMConfigError:
                     raise AskNotSetUp from None  # no key: a fixed answer, never the message
-                self._run_turn = self._container.get_run_agent_turn(llm=llm)
+                # hosted: each person has their own daily share of the calls (Q204)
+                person_cap = config.ask_person_daily_call_cap()
+                self._run_turn = (
+                    self._container.get_run_agent_turn(llm=llm)
+                    if person_cap is None
+                    else self._container.get_run_agent_turn(
+                        llm=llm, person_daily_call_cap=person_cap
+                    )
+                )
             return self._run_turn
 
     def ask(self, question: str, principal: Principal) -> AskResult:

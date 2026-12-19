@@ -231,3 +231,106 @@ def test_the_spend_table_is_in_finhive_and_has_rls_on(pg_engine: Engine) -> None
             )
         ).all()
     assert [(schema, bool(on)) for schema, on in row] == [("finhive", True)]
+
+
+# ---- Q204 / C3 N5: each person's own share, counted in the same lock as the total -------------
+
+
+def test_a_person_at_their_share_is_refused_on_the_server_ledger_and_another_still_asks(
+    pg_engine: Engine,
+) -> None:
+    from loan_manager.application.agent.llm_router import PersonDailyCapReachedError, PersonLimit
+
+    meter = meter_on(pg_engine)
+    ann, ben = PersonLimit("ann", 2), PersonLimit("ben", 2)
+    for n in range(2):
+        meter.reserve(f"turn{n}", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+
+    with pytest.raises(PersonDailyCapReachedError):
+        meter.reserve("turn2", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+    meter.reserve("turn3", ESTIMATE, MONTH_CAP, daily_cap=50, person=ben)
+
+    assert meter.calls_today(strict=True) == 3  # the refused call left no row
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT asked_by, count(*) FROM finhive.ask_usage GROUP BY asked_by")
+        ).all()
+        usage_ids = set(conn.execute(text("SELECT id FROM finhive.ask_usage")).scalars())
+        ledger_ids = set(conn.execute(text("SELECT id FROM finhive.spend_ledger")).scalars())
+    assert sorted(rows) == [("ann", 2), ("ben", 1)]
+    assert usage_ids == ledger_ids  # one usage row per reservation: written together
+
+
+def test_the_total_still_caps_everyone_on_the_server_ledger(pg_engine: Engine) -> None:
+    from loan_manager.application.agent.llm_router import PersonDailyCapReachedError, PersonLimit
+
+    meter = meter_on(pg_engine)
+    meter.reserve("a", ESTIMATE, MONTH_CAP, daily_cap=2, person=PersonLimit("ann", 20))
+    meter.reserve("b", ESTIMATE, MONTH_CAP, daily_cap=2, person=PersonLimit("ben", 20))
+
+    with pytest.raises(DailyCapReachedError) as refused:
+        meter.reserve("c", ESTIMATE, MONTH_CAP, daily_cap=2, person=PersonLimit("cy", 20))
+    assert not isinstance(refused.value, PersonDailyCapReachedError)
+
+
+def test_a_persons_count_survives_a_restart_and_starts_again_at_midnight_ist(
+    pg_engine: Engine,
+) -> None:
+    from loan_manager.application.agent.llm_router import PersonDailyCapReachedError, PersonLimit
+
+    ann = PersonLimit("ann", 1)
+    meter_on(pg_engine).reserve("a", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+
+    fresh = meter_on(pg_engine)  # a new process: no memory of its own
+    with pytest.raises(PersonDailyCapReachedError):
+        fresh.reserve("b", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+
+    tomorrow = DatabaseSpendMeter(
+        lambda: KEY, pg_engine, now=lambda: datetime(2026, 12, 16, 6, 30, tzinfo=timezone.utc)
+    )
+    tomorrow.reserve("c", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+
+
+def test_two_people_asking_at_once_each_get_exactly_their_share(pg_engine: Engine) -> None:
+    from loan_manager.application.agent.llm_router import PersonDailyCapReachedError, PersonLimit
+
+    meter = meter_on(pg_engine)
+    granted: dict[str, int] = {"ann": 0, "ben": 0}
+    lock = threading.Lock()
+    start = threading.Barrier(4)
+
+    def one(who: str) -> None:
+        start.wait(10)
+        for n in range(5):
+            try:
+                meter.reserve(f"{who}{n}", ESTIMATE, MONTH_CAP, daily_cap=50,
+                              person=PersonLimit(who, 3))
+            except PersonDailyCapReachedError:
+                continue
+            with lock:
+                granted[who] += 1
+
+    threads = [threading.Thread(target=one, args=(who,)) for who in ("ann", "ann", "ben", "ben")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+
+    assert granted == {"ann": 3, "ben": 3}  # two threads per person, never one over
+
+
+def test_the_spend_file_meter_ignores_a_person_and_is_unchanged(tmp_path: Path) -> None:
+    from loan_manager.application.agent.llm_router import PersonLimit
+
+    meter = spend_meter_for(
+        RouterSettings(routes=default_routes()),
+        create_engine(f"sqlite:///{tmp_path / 'ledger.db'}"),
+        environ={"OPENROUTER_API_KEY": KEY},
+        directory=lambda: tmp_path / "spend",
+        now=lambda: NOON_IST,
+    )
+    ann = PersonLimit("ann", 1)
+    for n in range(3):  # the file counts the total only: no per-person column, no refusal
+        meter.reserve(f"t{n}", ESTIMATE, MONTH_CAP, daily_cap=50, person=ann)
+    assert meter.calls_today(strict=True) == 3
+    meter.close()

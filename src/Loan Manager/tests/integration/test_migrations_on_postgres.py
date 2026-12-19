@@ -152,3 +152,43 @@ def test_a_postgres_ledger_writes_no_upgrade_lock_file(
     with ledger_upgrade_lock(pg_engine):
         pass
     assert list(tmp_path.iterdir()) == []
+
+
+def _finhive_rls(engine: Engine, table: str) -> bool:
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        return bool(
+            conn.execute(
+                text(
+                    "SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n"
+                    " ON n.oid = c.relnamespace WHERE c.relname = :t AND n.nspname = 'finhive'"
+                ),
+                {"t": table},
+            ).scalar_one()
+        )
+
+
+def test_0016_makes_the_per_person_table_with_rls_on_and_the_downgrade_drops_it(
+    pg_engine: Engine,
+) -> None:
+    """Q204: the table that counts each person's calls a day. It has row-level security on, an
+    index for the one query, and the spend table the desktop shares is not touched."""
+    _build_like_the_app(pg_engine)
+    assert "ask_usage" in inspect(pg_engine).get_table_names()
+    assert _finhive_rls(pg_engine, "ask_usage") is True
+    assert {c["name"] for c in inspect(pg_engine).get_columns("ask_usage")} == {
+        "id", "asked_by", "created_at"
+    }
+    assert [i["column_names"] for i in inspect(pg_engine).get_indexes("ask_usage")] == [
+        ["asked_by", "created_at"]
+    ]
+    assert {c["name"] for c in inspect(pg_engine).get_columns("spend_ledger")} == {
+        "id", "turn_id", "created_at", "reserved_usd", "settled_usd"
+    }
+
+    downgrade_to(pg_engine, "0015_hosted_key_state")
+    assert "ask_usage" not in inspect(pg_engine).get_table_names()
+    assert "spend_ledger" in inspect(pg_engine).get_table_names()  # 0014 is kept
+    upgrade_to_head(pg_engine)
+    assert _finhive_rls(pg_engine, "ask_usage") is True

@@ -4,6 +4,7 @@ import { ApiError } from "@/api/client";
 
 export const NOT_SET_UP = "Ask FinHive is not set up yet. Ask the person who runs this service to switch it on.";
 export const DAILY_LIMIT = "The daily limit for the AI service is reached. It resets at midnight IST.";
+export const PERSONAL_LIMIT = "You have used your calls for today. They come back at midnight IST.";
 export const MONTHLY_LIMIT = "The monthly limit for the AI service is reached. It resets next month.";
 export const TOO_FAST = "You are asking too quickly. Wait a minute and try again.";
 export const UNAVAILABLE = "The assistant is unavailable right now. Please try again.";
@@ -23,6 +24,8 @@ export function failureOf(error: unknown): AskFailure {
         return { text: NOT_SET_UP, blocked: true };
       case "daily_limit_reached":
         return { text: DAILY_LIMIT, blocked: true };
+      case "personal_limit_reached":
+        return { text: PERSONAL_LIMIT, blocked: true };
       case "monthly_limit_reached":
         return { text: MONTHLY_LIMIT, blocked: true };
       case "rate_limited":
