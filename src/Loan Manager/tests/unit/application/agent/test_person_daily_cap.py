@@ -98,7 +98,7 @@ def routed_for(person: PersonLimit | None, ledger_: InProcessLedger) -> RoutingL
     return router.with_gate(Gate(), person=person)
 
 
-def test_the_router_counts_each_call_for_the_person_of_its_view_and_names_whose_limit_it_hit() -> None:
+def test_the_router_counts_each_call_for_its_person_and_names_whose_limit_it_hit() -> None:
     books = ledger()
     ann = routed_for(PersonLimit("ann", 2), books)
     ann.complete(MSGS)

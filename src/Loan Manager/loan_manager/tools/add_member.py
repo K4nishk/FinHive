@@ -19,9 +19,10 @@ column), so it prints no address that it was not given.
 The first member makes the organisation (a new random id; `--org-name`, default "FinHive") and
 must be an owner; later members join it. It is a command to run by hand or as a one-off in the
 owner's own shell, never as a Cloud Run job (a job could run twice, and its output, which names
-the ids it was given, goes to the project's logs). Adding someone who is already a member changes their role. `--remove` deletes the
-membership: the person's next call is 403 `no_membership` (their Supabase account stays; disable
-it in the dashboard). The last owner cannot be removed or demoted. Every refusal is one fixed
+the ids it was given, goes to the project's logs). Adding someone who is already a member changes
+their role. `--remove` deletes the membership: the person's next call is 403 `no_membership`
+(their Supabase account stays; disable it in the dashboard). The last owner cannot be removed or
+demoted. Every refusal is one fixed
 sentence on stderr that names no id, address, URL or driver text (rule 9).
 """
 
