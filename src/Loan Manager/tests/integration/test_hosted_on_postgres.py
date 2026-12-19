@@ -236,7 +236,10 @@ def test_a_brand_new_empty_ledger_starts_hosted_and_is_upgraded(
     from loan_manager.infrastructure.database.row_security import tables_without_rls
 
     monkeypatch.setenv(config.GO_LIVE_ENV, "1")  # no demo mark on an empty ledger
-    monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "local")  # go-live names its sign-in
+    # go-live signs in with Supabase only (Q201); built, never called, here
+    monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "supabase")
+    monkeypatch.setenv(config.SUPABASE_URL_ENV, "https://project.supabase.test")
+    monkeypatch.setenv(config.SUPABASE_ANON_KEY_ENV, "anon-fake-key-value")
     _start()  # nothing to back up: not refused as pending
     DatabaseSession.initialize()
     assert pending_upgrade(_engine()) is None

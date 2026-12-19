@@ -106,8 +106,26 @@ def test_a_go_live_start_with_a_blank_provider_refuses_too(env):
     assert str(refused.value) == lifecycle.GO_LIVE_NEEDS_PROVIDER_STEP
 
 
-def test_a_go_live_start_that_chooses_local_on_purpose_still_starts(env):
-    _hosted(env, FINHIVE_AUTH_PROVIDER="local")  # a staging test, chosen in so many words
+def test_a_go_live_start_that_chooses_local_refuses_too(env):
+    # Q201 (owner, 2026-12-19): go-live is Supabase sign-in only. Local accounts on Cloud Run
+    # would live on a disk that is lost at each start.
+    _hosted(env, FINHIVE_AUTH_PROVIDER="local")
+    with pytest.raises(StartupError) as refused:
+        _provider_name()
+    assert str(refused.value) == lifecycle.GO_LIVE_NEEDS_PROVIDER_STEP
+    assert not config.DB_PATH.exists()
+
+
+def test_local_sign_in_still_starts_before_go_live_on_demo_data(env, monkeypatch):
+    from loan_manager.infrastructure.seed import demo_marker
+
+    monkeypatch.setattr(demo_marker, "is_demo_ledger", lambda meta: True)  # staging, demo book
+    env(
+        FINHIVE_HOSTED="1",
+        FINHIVE_ALLOWED_HOSTS=HOST,
+        FINHIVE_PROXY_KEY="k" * 20,
+        FINHIVE_AUTH_PROVIDER="local",
+    )
     assert _provider_name() == "local"
 
 

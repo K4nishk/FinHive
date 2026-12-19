@@ -29,6 +29,8 @@ def env(monkeypatch):
         config.GO_LIVE_ENV,
         config.PUBLIC_ORIGIN_ENV,
         config.AUTH_PROVIDER_ENV,
+        config.SUPABASE_URL_ENV,
+        config.SUPABASE_ANON_KEY_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -86,7 +88,10 @@ def test_with_hosts_and_a_proxy_key_it_starts(env):
         FINHIVE_ALLOWED_HOSTS=HOST,
         FINHIVE_PROXY_KEY="k" * 20,
         FINHIVE_GO_LIVE="1",  # a fresh ledger: T12 is not what is tested here
-        FINHIVE_AUTH_PROVIDER="local",  # go-live names its sign-in (fail closed)
+        # go-live signs in with Supabase only (Q201); built, never called, in these tests
+        FINHIVE_AUTH_PROVIDER="supabase",
+        SUPABASE_URL="https://project.supabase.test",
+        SUPABASE_ANON_KEY="anon-fake-key-value",
     )
     _start()  # does not raise
 
@@ -128,7 +133,10 @@ def _hosted(env, **extra: str) -> None:
         FINHIVE_ALLOWED_HOSTS=HOST,
         FINHIVE_PROXY_KEY="k" * 20,
         FINHIVE_GO_LIVE="1",  # a fresh ledger: T12 is not what is tested here
-        FINHIVE_AUTH_PROVIDER="local",  # go-live names its sign-in (fail closed)
+        # go-live signs in with Supabase only (Q201); built, never called, in these tests
+        FINHIVE_AUTH_PROVIDER="supabase",
+        SUPABASE_URL="https://project.supabase.test",
+        SUPABASE_ANON_KEY="anon-fake-key-value",
         **extra,
     )
 

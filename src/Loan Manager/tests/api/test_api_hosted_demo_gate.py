@@ -46,7 +46,10 @@ def env(monkeypatch):
             monkeypatch.setenv(config.PROXY_KEY_ENV, "k" * 20)
         if go_live:
             monkeypatch.setenv(config.GO_LIVE_ENV, "1")
-            monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "local")  # go-live names its sign-in
+            # go-live signs in with Supabase only (Q201); built, never called, here
+            monkeypatch.setenv(config.AUTH_PROVIDER_ENV, "supabase")
+            monkeypatch.setenv(config.SUPABASE_URL_ENV, "https://project.supabase.test")
+            monkeypatch.setenv(config.SUPABASE_ANON_KEY_ENV, "anon-fake-key-value")
 
     return set_up
 
