@@ -242,6 +242,22 @@ def database_url_setting(env: Mapping[str, str] | None = None) -> str | None:
     return env.get(DATABASE_URL_ENV, "").strip() or None
 
 
+# FINHIVE_DATABASE_CA_FILE  the absolute path of the PEM file holding the CA certificate that signed
+#                       the database server's certificate (Supabase: Project Settings, Database,
+#                       SSL Configuration). A database on another machine is reached with
+#                       `sslmode=verify-full`, which checks the server against this file. It is a
+#                       public certificate, so the path is plain configuration, not a secret; on
+#                       Cloud Run it is a Secret Manager secret mounted as a file. Unused for a
+#                       loopback or socket database and for SQLite. Checked in `database_url.py`.
+DATABASE_CA_FILE_ENV = "FINHIVE_DATABASE_CA_FILE"
+
+
+def database_ca_file_setting(env: Mapping[str, str] | None = None) -> str | None:
+    """The raw `FINHIVE_DATABASE_CA_FILE`, or None when it is unset or blank."""
+    env = os.environ if env is None else env
+    return env.get(DATABASE_CA_FILE_ENV, "").strip() or None
+
+
 # --- Hosted sign-in from the environment (lane AUTHENV, H-Q5) ------------------------------------
 #
 # The hosted container has no `data/settings.json`, so the sign-in provider is chosen here. Read in
