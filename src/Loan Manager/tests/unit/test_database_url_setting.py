@@ -21,7 +21,15 @@ from loan_manager.infrastructure.database.database_url import (
 )
 
 SECRET = "s3cret-Pa55word-xyz"  # noqa: S105 - made up; the tests look for it in error text
-PG_URL = f"postgresql://finhive:{SECRET}@db.example.invalid:5432/finhive?sslmode=require"
+PG_URL = f"postgresql://finhive:{SECRET}@db.example.invalid:5432/finhive?sslmode=verify-full"
+FAKE_CA = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n"
+
+
+def _pg_env(tmp_path: Path) -> dict[str, str]:
+    """The URL and the CA file a database on another machine needs (lane TLS)."""
+    ca = tmp_path / "ca.crt"
+    ca.write_text(FAKE_CA, encoding="utf-8")
+    return {config.DATABASE_URL_ENV: PG_URL, config.DATABASE_CA_FILE_ENV: str(ca)}
 
 
 def _all_text(exc: BaseException) -> str:
@@ -42,8 +50,8 @@ def test_blank_setting_gives_todays_sqlite_url() -> None:
     assert url.database == str(config.DEFAULT_DB_PATH)
 
 
-def test_a_postgres_url_is_used_with_the_pinned_driver() -> None:
-    url = resolve_database_url({config.DATABASE_URL_ENV: PG_URL})
+def test_a_postgres_url_is_used_with_the_pinned_driver(tmp_path: Path) -> None:
+    url = resolve_database_url(_pg_env(tmp_path))
     assert url.drivername == "postgresql+psycopg"
     assert url.host == "db.example.invalid"
     assert url.database == "finhive"
@@ -55,8 +63,8 @@ def test_a_postgres_url_is_used_with_the_pinned_driver() -> None:
         engine.dispose()
 
 
-def test_a_postgres_engine_hides_bound_values_in_errors() -> None:
-    engine = create_database_engine(resolve_database_url({config.DATABASE_URL_ENV: PG_URL}))
+def test_a_postgres_engine_hides_bound_values_in_errors(tmp_path: Path) -> None:
+    engine = create_database_engine(resolve_database_url(_pg_env(tmp_path)))
     try:
         assert engine.hide_parameters is True
     finally:
@@ -90,9 +98,11 @@ def test_the_password_never_appears_in_an_exception_text(raw: str) -> None:
     assert SECRET not in _all_text(info.value)
 
 
-def test_the_password_never_appears_in_a_log_line(caplog: pytest.LogCaptureFixture) -> None:
+def test_the_password_never_appears_in_a_log_line(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
     caplog.set_level(logging.DEBUG)
-    url = resolve_database_url({config.DATABASE_URL_ENV: PG_URL})
+    url = resolve_database_url(_pg_env(tmp_path))
     engine = create_database_engine(url)
     try:
         logging.getLogger("lane-pg-probe").info("engine %s url %s", engine, engine.url)
