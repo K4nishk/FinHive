@@ -146,21 +146,26 @@ def test_a_sync_route_runs_on_after_the_504_so_the_work_is_bounded_at_its_source
     finished = threading.Event()
     router = APIRouter()
 
+    @router.get("/api/test-sync-warm")
+    def sync_warm() -> dict[str, str]:  # the same kind of route, answered at once
+        return {"warm": "yes"}
+
     @router.get("/api/test-sync-slow")
     def sync_slow() -> dict[str, str]:  # a sync def: AnyIO's worker thread
         began.set()
-        time.sleep(1.5)
+        time.sleep(2.5)
         finished.set()  # the "commit" after the deadline
         return {"done": "yes"}
 
-    # Margins (AUTHENV PG run, one failure in a loaded full run, not reproduced in 23 reruns): a
-    # route that has not reached its worker thread when the limit fires never runs at all, so the
-    # limit leaves room for a busy machine, and `began` says which part failed.
-    client = client_for(hosted=True, timeout="0.5", extra=(router,))
+    # A route that has not reached its worker thread when the limit fires never runs at all
+    # (PR #160 CI, 3.12: "never reached its worker thread", on a cold start). So one quick sync
+    # call first starts the app and a worker thread, and the limit leaves room for a busy runner.
+    client = client_for(hosted=True, timeout="1.0", extra=(router,))
+    assert client.get("/api/test-sync-warm").status_code == 200
     started = time.monotonic()
     got = client.get("/api/test-sync-slow")
     answered_after = time.monotonic() - started
-    assert got.status_code == 504 and answered_after < 1.3  # the answer came at the limit
+    assert got.status_code == 504 and answered_after < 2.2  # the answer came at the limit
     assert began.is_set(), "the route never reached its worker thread before the limit"
     assert not finished.is_set()  # the work had not ended when the client was answered
     assert finished.wait(5), "the route began but did not finish within 5 s of the 504"

@@ -197,19 +197,20 @@ def _gcloud_ignored(tmp_path: Path, paths: list[str]) -> list[str]:
         else:
             patterns.append(line)
     excludes = tmp_path / "excludes"
-    excludes.write_text("\n".join(patterns) + "\n", encoding="utf-8")
+    excludes.write_text("\n".join(patterns) + "\n", encoding="utf-8", newline="\n")
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run([git, "init", "-q", str(repo)], check=True)  # noqa: S603 - git, fixed args
     command = [git, "-C", str(repo), "-c", f"core.excludesFile={excludes}"]
+    # Bytes, not text: Windows text mode would turn each "\n" into "\r\n", and git would read
+    # `data/loans.db\r`, a path no pattern matches (PR #160 Windows run).
     result = subprocess.run(  # noqa: S603 - git, fixed args, paths on stdin
         [*command, "check-ignore", "--no-index", "--stdin"],
-        input="\n".join(paths) + "\n",
+        input=("\n".join(paths) + "\n").encode("utf-8"),
         capture_output=True,
-        text=True,
         check=False,
     )
-    return [line for line in result.stdout.splitlines() if line]
+    return [line for line in result.stdout.decode("utf-8").splitlines() if line]
 
 
 def test_cloud_build_uploads_every_file_the_dockerfile_copies(tmp_path):
@@ -242,6 +243,24 @@ def test_cloud_build_upload_still_leaves_out_secrets_and_ledgers(tmp_path):
         "tests/unit/test_x.py",
     ]
     assert sorted(_gcloud_ignored(tmp_path, secret_paths)) == sorted(secret_paths)
+
+
+def test_the_upload_check_gives_git_the_same_paths_on_windows(tmp_path, monkeypatch):
+    """PR #160 Windows run: text-mode stdin there writes each "\n" as "\r\n", so git read
+    `data/loans.db\r`, matched no pattern, and the check reported secrets as uploaded. The fake
+    below does what Windows does to a text-mode `input`, on every platform (lane rule 19)."""
+    import subprocess
+
+    real_run = subprocess.run
+
+    def windows_text_mode(args, *rest, **kwargs):
+        if kwargs.get("text") and isinstance(kwargs.get("input"), str):
+            kwargs["input"] = kwargs["input"].replace("\n", "\r\n")
+        return real_run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", windows_text_mode)
+    paths = [".env", "data/loans.db", "output/notes.md"]
+    assert sorted(_gcloud_ignored(tmp_path, paths)) == sorted(paths)
 
 
 @pytest.mark.parametrize("name", ["Dockerfile", ".dockerignore", ".gcloudignore"])
