@@ -3,6 +3,7 @@ ApplicationServiceLocator -- wires dependencies together.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from typing import TYPE_CHECKING
 
@@ -521,7 +522,15 @@ class Container:
         if not codes:
             return stored, "none"
         sender = mail_sender if mail_sender is not None else key_reminders.sender_from_environment()
-        results = {key_reminders.send_confirmation(sender, a, c) for a, c in codes.items()}
+        # One send is bounded (`SEND_BUDGET_SECONDS`); so is the whole call: an address not reached
+        # in time counts as `failed` and the owner sends it a new code.
+        deadline = time.monotonic() + key_reminders.SEND_BUDGET_SECONDS
+        results = {
+            key_reminders.send_confirmation(sender, a, c)
+            if time.monotonic() < deadline
+            else "failed"
+            for a, c in codes.items()
+        }
         for outcome in ("failed", "not_configured"):
             if outcome in results:
                 return stored, outcome

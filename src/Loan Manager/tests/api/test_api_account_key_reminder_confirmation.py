@@ -329,3 +329,29 @@ def test_no_log_line_carries_an_address_a_code_or_the_password(started, mail, ca
         assert secret not in everything
     assert "key reminder confirmation sent" in everything
     assert "key reminder address confirmed by user 1" in everything
+
+
+@needs_postgres
+def test_five_new_addresses_cannot_hold_the_request_past_the_send_budget(
+    started, monkeypatch
+) -> None:
+    """C3 N9, the owner's side: each confirmation email is its own conversation, so the whole call
+    has the same budget. An address not reached in time is `failed` and can be sent a new code."""
+    from types import SimpleNamespace
+
+    from loan_manager import container as container_module
+    now = [0.0]
+    monkeypatch.setattr(container_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    sent: list[str] = []
+
+    class Slow:
+        def send(self, recipients, subject, body) -> int:
+            now[0] += 15.0  # each conversation takes 15 s
+            sent.extend(recipients)
+            return len(recipients)
+
+    five = [f"person{n}@example.org" for n in range(5)]
+    stored, outcome = started.container.set_key_reminder_addresses(five, mail_sender=Slow())
+    assert stored == five and outcome == "failed"
+    assert len(sent) == 2  # t=0 and t=15 start; t=30 is past the 20 s budget
+    assert hks.waiting_addresses(DatabaseSession.get_engine()) == tuple(five)  # all saved

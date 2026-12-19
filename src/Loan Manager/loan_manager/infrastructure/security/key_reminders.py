@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import ssl
+import time
 from collections.abc import Mapping, Sequence
 from datetime import date
 from email.message import EmailMessage
@@ -35,7 +36,15 @@ from loan_manager.infrastructure.security import hosted_key_state
 logger = logging.getLogger(__name__)
 
 RUNBOOK = 'docs/security/key-rotation.md, section "A hosted ledger"'
-SMTP_TIMEOUT_SECONDS = 15
+# C3 N9: the reminder goes out inside the daily purge call, whose caller (Cloud Scheduler) gives up
+# after a while. One send is bounded twice: no single network step waits longer than
+# `SMTP_TIMEOUT_SECONDS`, and the whole conversation (connect, TLS, login, every message) has
+# `SEND_BUDGET_SECONDS` in total. Once the budget is used up no new step starts, so a slow Gmail
+# costs the purge at most about the budget (20 s), whatever the number of addresses. A send that
+# ran out before it began makes `send_due` give the stage back, and the next daily call tries again;
+# addresses not reached when the budget ran out are the ones that get no mail for that stage.
+SMTP_TIMEOUT_SECONDS = 5
+SEND_BUDGET_SECONDS = 20
 
 
 class MailSender(Protocol):
@@ -55,10 +64,26 @@ class SmtpSender:
     def send(self, recipients: Sequence[str], subject: str, body: str) -> int:
         accepted = 0
         host, port = config.SMTP_HOST, config.SMTP_PORT
+        deadline = time.monotonic() + SEND_BUDGET_SECONDS
         with smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_SECONDS) as server:
+
+            def arm() -> None:
+                """Start no step after the budget; cap the step to what is left of it."""
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("the send's time is used up")
+                sock = getattr(server, "sock", None)
+                if sock is not None:
+                    sock.settimeout(min(SMTP_TIMEOUT_SECONDS, left))
+
+            arm()
             server.starttls(context=ssl.create_default_context())
+            arm()
             server.login(self._sender, self._password)
             for address in recipients:
+                if deadline - time.monotonic() <= 0:
+                    break  # the rest are not reached: `accepted` says how many were
+                arm()
                 message = EmailMessage()
                 message["From"] = self._sender
                 message["To"] = address
@@ -68,6 +93,10 @@ class SmtpSender:
                     server.send_message(message)
                 except smtplib.SMTPException:
                     continue  # this address only; the others still go
+                except OSError:  # a step timed out or the line dropped
+                    if accepted:
+                        break  # those already sent stay sent: raising would send them again
+                    raise
                 accepted += 1
         return accepted
 
