@@ -103,6 +103,24 @@ def test_x_forwarded_for_cannot_pick_the_rate_limit_bucket(monkeypatch):
     assert (config.host, config.port, config.workers) == ("0.0.0.0", 8123, 1)  # noqa: S104
 
 
+def test_the_database_ca_file_is_mounted_at_run_time_and_never_copied_into_the_image():
+    """Lane TLS: `sslmode=verify-full` needs the CA file. The image names where it is mounted
+    (a Cloud Run secret volume) and holds no certificate, key or other `.crt`/`.pem` file."""
+    env = " ".join(_all("ENV"))
+    paths = re.findall(r"FINHIVE_DATABASE_CA_FILE=(\S+)", env)
+    assert len(paths) == 1, "the Dockerfile must set FINHIVE_DATABASE_CA_FILE once"
+    (path,) = paths
+    assert path.startswith("/secrets/") and not path.startswith(("/app", "/tmp")), path
+    copies = " ".join(_all("COPY"))
+    assert not re.search(r"\.(crt|pem|cer|key)\b", copies), copies
+    assert "ca.crt" not in copies and "/secrets" not in copies
+    for pattern in ("**/*.pem", "**/*.key"):
+        assert pattern in _ignore_patterns(), f"{pattern} must stay out of the build context"
+    import loan_manager.config as app_config
+
+    assert app_config.DATABASE_CA_FILE_ENV == "FINHIVE_DATABASE_CA_FILE"
+
+
 def test_the_health_check_is_a_route_that_exists_today():
     (health,) = _all("HEALTHCHECK")
     assert "/api/admin/health" in health

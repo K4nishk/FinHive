@@ -40,6 +40,15 @@ USER 10001
 ENV FINHIVE_HOSTED=1 \
     FINHIVE_DATA_DIR=/tmp/finhive-data \
     PORT=8080
+
+# The CA certificate a hosted database connection is checked against (lane TLS: the app connects to a
+# database on another machine only with sslmode=verify-full, and refuses to start without this
+# file). The file is not in the image: it is public, but the image holds no certificate or key
+# file (.dockerignore drops *.pem and *.key), and a CA that changes should not need a new image.
+# Cloud Run mounts a Secret Manager secret at this exact path:
+#   gcloud run deploy ... --set-secrets=/secrets/db-ca/ca.crt=finhive-db-ca:latest
+# The demo container (SQLite, no FINHIVE_DATABASE_URL) never reads it.
+ENV FINHIVE_DATABASE_CA_FILE=/secrets/db-ca/ca.crt
 EXPOSE 8080
 
 # The health route that exists today: GET /api/admin/health, no sign-in. It is sent with the first
