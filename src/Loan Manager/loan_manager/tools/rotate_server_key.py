@@ -60,6 +60,10 @@ DATE_NOT_RECORDED = (
     "ledger upgrade (python -m loan_manager.tools.upgrade_ledger --backup-confirmed), then run "
     "this command again."
 )
+DATE_RECORD_FAILED = (
+    "The rows were re-encrypted, but the rotation date could not be recorded (failed: {kind}). "
+    "Run this command again: it changes no row and records the date."
+)
 UNREADABLE = (
     "Cannot rotate: a stored value could not be read with the keys in the environment. Check "
     "that the old key is the one the ledger was last encrypted with. Nothing was changed."
@@ -132,18 +136,25 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         print(NOT_OPENED, file=sys.stderr)
         return 1
     due_line: str | None = None
+    rows: int | None = None  # set once the re-encryption has COMMITTED (C3 N4)
     try:
         try:
             with ledger_upgrade_lock(engine):
                 rows = reencrypt(engine, ring)
-                # Lane KEYDUE (Q199): the due date of the next rotation is one year from today.
-                today = SystemClock().today()
-                if hosted_key_state.record_rotation(
-                    engine, today=today, key_version=ring.current_version, rows_changed=rows
-                ):
-                    due_line = f"next rotation due {hosted_key_state.due_on_for(today):%Y-%m-%d}"
-                elif not hosted_key_state.is_available(engine):
-                    print(DATE_NOT_RECORDED, file=sys.stderr)
+                print(f"{rows} rows re-encrypted under key version {ring.current_version}")
+                try:
+                    # Lane KEYDUE (Q199): the next rotation is due one year from today.
+                    today = SystemClock().today()
+                    if hosted_key_state.record_rotation(
+                        engine, today=today, key_version=ring.current_version, rows_changed=rows
+                    ):
+                        due = hosted_key_state.due_on_for(today)
+                        due_line = f"next rotation due {due:%Y-%m-%d}"
+                    elif not hosted_key_state.is_available(engine):
+                        print(DATE_NOT_RECORDED, file=sys.stderr)
+                except Exception as exc:  # noqa: BLE001 - the type only; the rows have moved
+                    print(DATE_RECORD_FAILED.format(kind=type(exc).__name__), file=sys.stderr)
+                    return 1
         except LedgerUpgradeBusyError:
             print(BUSY, file=sys.stderr)
             return 1
@@ -151,12 +162,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             print(UNREADABLE, file=sys.stderr)
             return 1
         except Exception as exc:  # noqa: BLE001 - the type only: the text can carry the host
-            failed = f"Cannot rotate: failed ({type(exc).__name__}). Nothing was changed."
-            print(failed, file=sys.stderr)
+            if rows is not None:  # the lock's own release failed after the rows moved
+                print(DATE_RECORD_FAILED.format(kind=type(exc).__name__), file=sys.stderr)
+            else:
+                failed = f"Cannot rotate: failed ({type(exc).__name__}). Nothing was changed."
+                print(failed, file=sys.stderr)
             return 1
     finally:
         engine.dispose()
-    print(f"{rows} rows re-encrypted under key version {ring.current_version}")
     if due_line is not None:
         print(due_line)
     return 0

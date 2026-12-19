@@ -62,6 +62,53 @@ def test_the_first_member_makes_the_organisation(ledger, capsys) -> None:
     assert ledger.memberships().for_user(OWNER).org_name == "Pilot Co"
 
 
+@pytest.mark.parametrize("role", ["bookkeeper", "viewer"])
+def test_the_first_member_must_be_an_owner(ledger, capsys, role) -> None:
+    code, out, err = _add(capsys, BOOK, role)
+    assert (code, out) == (1, "") and err == add_member.FIRST_MUST_OWN + "\n"
+    assert _rows() == []  # no organisation was made either
+    assert _add(capsys, OWNER, "owner")[0] == 0
+    assert _add(capsys, BOOK, role)[0] == 0  # after an owner exists, anyone may join
+
+
+def test_two_first_members_at_once_make_one_organisation(ledger, monkeypatch, capsys) -> None:
+    """C3 N6: the upgrade lock around the command is what stops two organisations. Each thread is
+    held, once it has seen "no members yet", until the other has seen the same, so that without
+    the lock both make an organisation. With it the second cannot get in until the first is done
+    (the held thread gives up the wait after a second and goes on)."""
+    import contextlib
+    import threading
+
+    from loan_manager.infrastructure.auth.membership_repo import SqlAlchemyMembershipRepository
+
+    meet = threading.Barrier(2)
+    real = SqlAlchemyMembershipRepository.org_of_any
+
+    def org_of_any(self):
+        found = real(self)
+        if found is None:
+            with contextlib.suppress(threading.BrokenBarrierError):
+                meet.wait(timeout=1.0)
+        return found
+
+    monkeypatch.setattr(SqlAlchemyMembershipRepository, "org_of_any", org_of_any)
+    codes: list[int] = []
+
+    def run(user_id: str) -> None:
+        codes.append(add_member.main(["--user-id", user_id, "--role", "owner"]))
+
+    threads = [threading.Thread(target=run, args=(u,)) for u in (OWNER, BOOK)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    capsys.readouterr()
+    assert codes == [0, 0]
+    rows = _rows()
+    assert len(rows) == 2
+    assert len({r[1] for r in rows}) == 1, "two first members made two organisations"
+
+
 def test_a_second_member_joins_the_same_organisation(ledger, capsys) -> None:
     _add(capsys, OWNER, "owner")
     code, out, _ = _add(capsys, BOOK, "bookkeeper", "--org-name", "Ignored Name")

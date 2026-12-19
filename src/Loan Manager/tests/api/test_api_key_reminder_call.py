@@ -104,7 +104,10 @@ def _on_the_day(stack, days_left: int) -> None:
 
 
 def _addresses(stack, *addresses: str) -> None:
-    stack.container.set_key_reminder_addresses(list(addresses))
+    """The owner's list, every address already confirmed (Q203: the confirmation step is tested
+    in test_api_account_key_reminder_confirmation.py; here the call is what is under test)."""
+    engine, today = DatabaseSession.get_engine(), stack.container.clock.today()
+    hks.set_addresses(engine, list(addresses), today=today)
 
 
 def _sent_stages() -> tuple[str, ...]:

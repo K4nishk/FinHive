@@ -70,12 +70,16 @@ _ASK_ERRORS: dict[int | str, dict] = {
         "model": Problem,
         "description": "`rate_limited` (hosted: too many questions in a minute), "
         "`daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to "
-        "IST midnight) or `monthly_limit_reached` (the monthly spending cap)",
+        "IST midnight), `personal_limit_reached` (this person's own share of the day's calls, "
+        "Q204; same `Retry-After`) or `monthly_limit_reached` (the monthly spending cap). A "
+        "question that had already drafted a change before it hit a cap answers 200 with the "
+        "draft instead",
     },
     503: {
         "model": Problem,
         "description": "`ask_not_set_up`: Ask FinHive is switched off here or has no model key. "
-        "`ask_unavailable`: the model service did not answer",
+        "`ask_unavailable`: the model service did not answer (unless the question had already "
+        "drafted a change: then 200, with the draft)",
     },
 }
 
@@ -158,19 +162,26 @@ def ask(
     except AskNotSetUp:
         return problem_response(503, "ask_not_set_up", "Ask FinHive is not set up")
     outcome = result.turn.outcome
-    if outcome is TurnOutcome.DAILY_CAP_REACHED:
-        return problem_response(
-            429,
-            "daily_limit_reached",
-            "The daily limit for the AI service is reached",
-            headers={"Retry-After": str(seconds_until_the_daily_cap_resets())},
-        )
-    if outcome is TurnOutcome.SPEND_CAP_REACHED:
-        return problem_response(
-            429, "monthly_limit_reached", "The monthly limit for the AI service is reached"
-        )
-    if outcome is TurnOutcome.LLM_ERROR:
-        return problem_response(503, "ask_unavailable", "The assistant is unavailable")
+    # A turn that drafted a change and THEN hit a cap or an outage still answers 200 with the
+    # draft (C3 N1): a 429 or 503 would hide a pending proposal the person cannot see or cancel.
+    # The fixed sentence says why it stopped; the next question meets the cap's own 429.
+    if result.proposal is None:
+        if outcome is TurnOutcome.DAILY_CAP_REACHED:
+            personal = result.turn.daily_cap_scope == "person"
+            return problem_response(
+                429,
+                "personal_limit_reached" if personal else "daily_limit_reached",
+                "You have used your calls for today"
+                if personal
+                else "The daily limit for the AI service is reached",
+                headers={"Retry-After": str(seconds_until_the_daily_cap_resets())},
+            )
+        if outcome is TurnOutcome.SPEND_CAP_REACHED:
+            return problem_response(
+                429, "monthly_limit_reached", "The monthly limit for the AI service is reached"
+            )
+        if outcome is TurnOutcome.LLM_ERROR:
+            return problem_response(503, "ask_unavailable", "The assistant is unavailable")
     proposal = (
         approval_response(result.proposal, role_lookup(container)) if result.proposal else None
     )
@@ -235,7 +246,9 @@ def confirm_proposal(
         # an edit is refused (409 edit_conflict, nothing changes) if its loan moved since the
         # proposal was made
         also_check=(
-            loan_version_check(turn_id, report_id) if mode is CalculationMode.UPDATE else None
+            loan_version_check(turn_id, report_id, version)
+            if mode is CalculationMode.UPDATE
+            else None
         ),
     )
 

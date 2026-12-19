@@ -55,6 +55,7 @@ from loan_manager.application.agent.graph.turn_graph import (  # noqa: F401 - re
 from loan_manager.application.agent.llm_port import LLMPort
 from loan_manager.application.agent.llm_router import (
     LLMRouter,
+    PersonLimit,
     RoutingLLM,
     TokenMapGate,
 )
@@ -103,6 +104,8 @@ class TurnResult:
     spend_fraction: Decimal | None = None
     # set when the outcome is DAILY_CAP_REACHED: the tab names the cap
     daily_call_cap: int | None = None
+    # set with it by the hosted web: whose limit it was, "person" (Q204) or "deployment"
+    daily_cap_scope: str | None = None
 
 
 def _noop(event: TraceEvent) -> None:
@@ -125,6 +128,7 @@ class RunAgentTurn:
         new_id: Callable[[], str] = _default_new_id,
         monotonic: Callable[[], float] = time.monotonic,
         time_budget_s: float | None = None,
+        person_daily_call_cap: int | None = None,
     ) -> None:
         # A bare LLMPort (the recorded fakes) becomes a one-route router, so
         # there is exactly one path to a model and it always passes a gate.
@@ -135,6 +139,8 @@ class RunAgentTurn:
         self._recorder: TurnRecorder = recorder or NullTurnRecorder()
         self._new_id = new_id
         self._monotonic = monotonic
+        self._time_budget_s = time_budget_s
+        self._person_daily_call_cap = person_daily_call_cap
         self._graph = AgentTurnGraph(
             read_registry,
             propose_registry_for,
@@ -157,14 +163,26 @@ class RunAgentTurn:
             raise TypeError("execute() needs the caller's Principal")
         turn_id = self._new_id()
         # The gate sees this conversation's token map and nothing else.
-        router = self._router.with_gate(TokenMapGate(conversation.token_map))
+        t0 = self._monotonic()
+        gate = TokenMapGate(conversation.token_map)
+        view_options: dict[str, Any] = {}
+        if self._time_budget_s is not None:
+            # Hosted (C3 S2): the SAME cut-off the graph uses between steps also stops a router's
+            # fallback route, so one step cannot make two slow calls past the turn's bound.
+            view_options.update(
+                start_calls_before=t0 + self._time_budget_s, clock=self._monotonic
+            )
+        if self._person_daily_call_cap is not None:
+            # Hosted web (Q204): every call of this turn counts for the person who asked.
+            view_options["person"] = PersonLimit(principal.user_id, self._person_daily_call_cap)
+        router = self._router.with_gate(gate, **view_options)
         ctx = TurnContext(
             conversation=conversation,
             user_text=user_text,
             router=router,
             turn_id=turn_id,
             emit=emit,
-            t0=self._monotonic(),
+            t0=t0,
         )
         state: AgentState = {
             "turn_id": turn_id,
@@ -196,6 +214,11 @@ class RunAgentTurn:
             spend_fraction=self._spend_fraction(router),
             daily_call_cap=(
                 getattr(router, "daily_call_cap", None)
+                if outcome is TurnOutcome.DAILY_CAP_REACHED
+                else None
+            ),
+            daily_cap_scope=(
+                getattr(router, "daily_cap_scope", None)
                 if outcome is TurnOutcome.DAILY_CAP_REACHED
                 else None
             ),

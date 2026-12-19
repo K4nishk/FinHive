@@ -11,8 +11,15 @@ that table, which is a server database; a desktop SQLite ledger has none and eve
 - The due date is one year after the rotation (H-Q31). `stage_for` names the banner:
   `due_30` from 30 days before, `due_7`, `due_2`, and `overdue` once the due date has passed.
 - The owner's reminder addresses (at most 5) are one encrypted value in that row. They are read
-  (`addresses`) and changed (`set_addresses`) here only, and never reach a log line, a metric or
-  an error body (rule 9).
+  (`addresses`) and changed (`replace_addresses`) here only, and never reach a log line, a metric
+  or an error body (rule 9).
+- Q203: a NEW address is "waiting for confirmation" until its owner proves they can read the
+  mailbox. `replace_addresses` makes an 8-character code for each new address (the caller emails
+  it); `confirm` accepts the code once, within 24 hours and 5 tries; `reissue` makes a new code
+  (at most one a minute). The code is stored as a SHA-256 hash, inside the same encrypted value as
+  the address, so nothing needs a new column. Only confirmed addresses get a reminder
+  (`confirmed_addresses`). An address saved before Q203 (a plain string in the value) counts as
+  confirmed: the owner typed it and reminders to it already went.
 - A reminder goes once per stage per due date: `claim_stage` takes the stage under a row lock
   before anything is sent, `release_stage` gives it back when the send failed.
 
@@ -21,8 +28,11 @@ Log lines carry fixed words, counts and stage names: never an address or a passw
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
+import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -40,6 +50,11 @@ ROTATE_EVERY_DAYS = 365  # H-Q31: once a year
 STAGES = ("due_30", "due_7", "due_2", "overdue")  # in the order they come
 STAGE_DAYS = {"due_30": 30, "due_7": 7, "due_2": 2}
 MAX_ADDRESSES = 5
+CONFIRM_VALID_HOURS = 24  # a confirmation code works for this long after it was made
+CONFIRM_MAX_TRIES = 5  # wrong guesses before the code is void (the owner asks for a new one)
+RESEND_MIN_SECONDS = 60  # one new code per address a minute
+CODE_LENGTH = 8
+_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0, O, 1, I or L: read out loud or typed
 MAX_ADDRESS_CHARS = 254
 _ROW_ID = 1
 _T = HostedKeyStateModel.__table__
@@ -169,14 +184,9 @@ def read(engine: Engine) -> HostedKeyState | None:
 
 
 def addresses(engine: Engine) -> tuple[str, ...]:
-    """The owner's reminder addresses (decrypted: the process needs its key ring). Empty when
-    there are none, no row or no table."""
-    if not is_available(engine):
-        return ()
-    with engine.connect() as conn:
-        # a Row is read by column NAME (`reminder_addresses_ct`)
-        value = conn.execute(select(_T.c.reminder_addresses_ct).where(_T.c.id == _ROW_ID)).scalar()
-    return tuple(value or ())
+    """Every address on the owner's list, confirmed or waiting (decrypted: the process needs its
+    key ring). Empty when there are none, no row or no table."""
+    return tuple(e["a"] for e in _entries(engine))
 
 
 def ensure(engine: Engine, *, today: date, key_version: int) -> bool:
@@ -250,12 +260,13 @@ def record_rotation(engine: Engine, *, today: date, key_version: int, rows_chang
 
 
 def set_addresses(engine: Engine, addresses: Sequence[str], *, today: date) -> list[str]:
-    """Replace the owner's list (already checked by `clean_addresses` here too). Returns what was
-    stored. Starts the row when there is none. Raises `InvalidAddressesError`."""
+    """Store the list with every address CONFIRMED (no code, no email). The API never calls this
+    (it uses `replace_addresses`); it is for the tools and the tests that need a ready list.
+    Returns what was stored. Starts the row when there is none. Raises `InvalidAddressesError`."""
     cleaned = clean_addresses(addresses)
     version = active_key_version()
     values = {
-        "reminder_addresses_ct": cleaned or None,
+        "reminder_addresses_ct": [{"a": a, "ok": True} for a in cleaned] or None,
         "key_version": version,
         "updated_at": _now(),
     }
@@ -272,6 +283,171 @@ def set_addresses(engine: Engine, addresses: Sequence[str], *, today: date) -> l
                 )
             )
     return cleaned
+
+
+# ---- confirming an address (Q203) ----------------------------------------------------------------
+# One entry of the stored value is a dict: `a` the address, `ok` confirmed, `h` the code's hash,
+# `x` when the code stops working (ISO, UTC), `n` wrong tries, `s` when it was made (ISO, UTC).
+# A plain string is an address from before Q203 and counts as confirmed.
+
+
+def _iso(moment: datetime) -> str:
+    return moment.replace(microsecond=0).isoformat()
+
+
+def _code_hash(address: str, code: str) -> str:
+    return hashlib.sha256(f"{address}\n{code.strip().upper()}".encode()).hexdigest()
+
+
+def _new_code() -> str:
+    return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(CODE_LENGTH))
+
+
+def _entry(raw) -> dict:
+    return {"a": raw, "ok": True} if isinstance(raw, str) else dict(raw)
+
+
+def _with_code(entry: dict, now: datetime) -> tuple[dict, str]:
+    code = _new_code()
+    entry = {
+        "a": entry["a"],
+        "ok": False,
+        "h": _code_hash(entry["a"], code),
+        "x": _iso(now + timedelta(hours=CONFIRM_VALID_HOURS)),
+        "n": 0,
+        "s": _iso(now),
+    }
+    return entry, code
+
+
+def _entries(engine: Engine) -> list[dict]:
+    if not is_available(engine):
+        return []
+    with engine.connect() as conn:
+        value = conn.execute(select(_T.c.reminder_addresses_ct).where(_T.c.id == _ROW_ID)).scalar()
+    return [_entry(raw) for raw in (value or ())]
+
+
+def confirmed_addresses(engine: Engine) -> tuple[str, ...]:
+    """The addresses that get a reminder: confirmed ones only."""
+    return tuple(e["a"] for e in _entries(engine) if e.get("ok"))
+
+
+def waiting_addresses(engine: Engine) -> tuple[str, ...]:
+    """The addresses still waiting for their code."""
+    return tuple(e["a"] for e in _entries(engine) if not e.get("ok"))
+
+
+def _store(conn, entries: list[dict]) -> None:
+    conn.execute(
+        update(_T)
+        .where(_T.c.id == _ROW_ID)
+        .values(
+            reminder_addresses_ct=entries or None,
+            key_version=active_key_version(),
+            updated_at=_now(),
+        )
+    )
+
+
+def _locked(conn) -> list[dict] | None:
+    """The stored entries under the row's lock, or None when there is no row."""
+    row = conn.execute(
+        select(_T.c.id, _T.c.reminder_addresses_ct).where(_T.c.id == _ROW_ID).with_for_update()
+    ).first()
+    return None if row is None else [_entry(raw) for raw in (row.reminder_addresses_ct or ())]
+
+
+def replace_addresses(
+    engine: Engine, addresses: Sequence[str], *, today: date, now: datetime | None = None
+) -> tuple[list[str], dict[str, str]]:
+    """The owner's new list (checked by `clean_addresses`). An address already on the list keeps
+    its state; a NEW one is stored as waiting, with a code that is returned here and never stored
+    in the clear. Returns (the cleaned list, {new address: code}). Raises
+    `InvalidAddressesError`."""
+    cleaned = clean_addresses(addresses)
+    now = now or _now()
+    codes: dict[str, str] = {}
+    with engine.begin() as conn:
+        current = _locked(conn)
+        by_address = {e["a"]: e for e in current or []}
+        entries = []
+        for address in cleaned:
+            if address in by_address:
+                entries.append(by_address[address])
+                continue
+            entry, codes[address] = _with_code({"a": address}, now)
+            entries.append(entry)
+        if current is None:
+            version = active_key_version()
+            conn.execute(
+                insert(_T).values(
+                    id=_ROW_ID,
+                    rotated_on=today,
+                    rotated_key_version=version,
+                    reminders_sent="",
+                    reminder_addresses_ct=entries or None,
+                    key_version=version,
+                    updated_at=_now(),
+                )
+            )
+        else:
+            _store(conn, entries)
+    return cleaned, codes
+
+
+def confirm(engine: Engine, address: str, code: str, *, now: datetime | None = None) -> bool:
+    """Accept `code` for `address`: True once, and the code is gone. False for a wrong code, an
+    expired one, a void one (5 wrong tries) or an address that is not waiting; a wrong code counts
+    as a try. The reason is not said (the owner asks for a new code in every case)."""
+    now = now or _now()
+    address = address.strip().lower()
+    with engine.begin() as conn:
+        entries = _locked(conn)
+        if entries is None:
+            return False
+        for index, entry in enumerate(entries):
+            if entry["a"] != address or entry.get("ok"):
+                continue
+            stored, expires = entry.get("h"), entry.get("x")
+            if not stored or not expires or now > datetime.fromisoformat(expires):
+                return False
+            if hmac.compare_digest(stored, _code_hash(address, code)):
+                entries[index] = {"a": address, "ok": True}
+                _store(conn, entries)
+                return True
+            tries = int(entry.get("n", 0)) + 1
+            entries[index] = {**entry, "n": tries}
+            if tries >= CONFIRM_MAX_TRIES:
+                # void: needs a new code, and `s` stays so a new one is still one a minute
+                entries[index] = {"a": address, "ok": False, "s": entry.get("s")}
+            _store(conn, entries)
+            return False
+    return False
+
+
+def reissue(
+    engine: Engine, address: str, *, now: datetime | None = None
+) -> tuple[str, str | None]:
+    """A new code for a waiting address (the old one stops working). Returns (outcome, code):
+    `ok` with the code, `unknown` (not on the list), `confirmed` (nothing to do) or `too_soon`
+    (one a minute)."""
+    now = now or _now()
+    address = address.strip().lower()
+    with engine.begin() as conn:
+        entries = _locked(conn)
+        for index, entry in enumerate(entries or []):
+            if entry["a"] != address:
+                continue
+            if entry.get("ok"):
+                return "confirmed", None
+            made = entry.get("s")
+            if made and (now - datetime.fromisoformat(made)).total_seconds() < RESEND_MIN_SECONDS:
+                return "too_soon", None
+            entries[index], code = _with_code(entry, now)
+            _store(conn, entries)
+            return "ok", code
+    return "unknown", None
 
 
 # ---- once per stage per due date --------------------------------------------------------------

@@ -154,3 +154,105 @@ def test_the_password_and_the_address_never_reach_a_log_line(fake_smtp, tmp_path
         assert "(due_7, auth)" in caplog.text  # the stage and the code, nothing else
     finally:
         engine.dispose()
+
+
+# ---- C3 N9: a slow Gmail cannot make the daily purge call run long ------------------------------
+
+
+class Clock:
+    """A clock the test moves: `time.monotonic` of `key_reminders`, and nothing else."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    """SMTP steps that each take 8 s of fake time, a socket that records its time-outs."""
+    from types import SimpleNamespace
+
+    clock = Clock()
+    monkeypatch.setattr(key_reminders, "time", SimpleNamespace(monotonic=clock.monotonic))
+    timeouts: list[float] = []
+
+    class Sock:
+        def settimeout(self, value):
+            timeouts.append(value)
+
+    class SlowSMTP(FakeSMTP):
+        step_seconds = 8.0
+        fail_on_send: int | None = None
+
+        def __init__(self, host, port, timeout=None):
+            super().__init__(host, port, timeout)
+            self.sock = Sock()
+
+        def starttls(self, context=None):
+            clock.now += self.step_seconds
+            super().starttls(context)
+
+        def login(self, user, password):
+            clock.now += self.step_seconds
+            super().login(user, password)
+
+        def send_message(self, message):
+            clock.now += self.step_seconds
+            if self.fail_on_send is not None and len(self.messages) + 1 == self.fail_on_send:
+                raise TimeoutError("timed out")
+            super().send_message(message)
+
+    monkeypatch.setattr(key_reminders.smtplib, "SMTP", SlowSMTP)
+    return SimpleNamespace(clock=clock, timeouts=timeouts, smtp=SlowSMTP)
+
+
+def test_the_budget_and_the_step_limit_are_small_enough_for_a_scheduler_call() -> None:
+    assert key_reminders.SMTP_TIMEOUT_SECONDS <= 5
+    assert key_reminders.SEND_BUDGET_SECONDS <= 30
+
+
+def test_no_message_starts_after_the_budget_and_the_rest_are_not_reached(slow, fake_smtp) -> None:
+    sender = key_reminders.sender_from_environment(HOSTED)
+    started = slow.clock.now
+    five = tuple(f"p{n}@example.org" for n in range(5))
+    accepted = sender.send(five, "S", "B")
+    # 8 s TLS, 8 s login (16), the first message ends at 24: the budget (20 s) is gone
+    assert accepted == 1
+    assert slow.clock.now - started <= key_reminders.SEND_BUDGET_SECONDS + slow.smtp.step_seconds
+    assert len(fake_smtp.instances[0].messages) == 1
+
+
+def test_every_step_is_capped_by_what_is_left_of_the_budget(slow, fake_smtp) -> None:
+    sender = key_reminders.sender_from_environment(HOSTED)
+    sender.send(("a@example.org",), "S", "B")
+    assert slow.timeouts and all(t <= key_reminders.SMTP_TIMEOUT_SECONDS for t in slow.timeouts)
+    assert slow.timeouts[-1] < slow.timeouts[0]  # the last step had less than the first
+
+
+def test_a_login_that_eats_the_budget_sends_nothing_and_counts_as_failed(slow, fake_smtp) -> None:
+    slow.smtp.step_seconds = 12.0  # TLS 12, login 24: past the budget before the first message
+    sender = key_reminders.sender_from_environment(HOSTED)
+    assert sender.send(("a@example.org",), "S", "B") == 0  # `send_due` gives the stage back on 0
+    assert fake_smtp.instances[0].messages == []
+    slow.smtp.step_seconds = 21.0  # TLS alone is past it: the login never starts
+    with pytest.raises(TimeoutError):
+        sender.send(("a@example.org",), "S", "B")
+
+
+def test_a_timeout_after_some_were_sent_returns_those_and_does_not_raise(slow, fake_smtp) -> None:
+    slow.smtp.step_seconds = 1.0
+    slow.smtp.fail_on_send = 2
+    sender = key_reminders.sender_from_environment(HOSTED)
+    three = ("a@example.org", "b@example.org", "c@example.org")
+    assert sender.send(three, "S", "B") == 1  # raising would make the next call send "a" again
+    assert [m["To"] for m in fake_smtp.instances[0].messages] == ["a@example.org"]
+
+
+def test_a_timeout_before_any_was_sent_raises_so_the_stage_is_given_back(slow, fake_smtp) -> None:
+    slow.smtp.step_seconds = 1.0
+    slow.smtp.fail_on_send = 1
+    sender = key_reminders.sender_from_environment(HOSTED)
+    with pytest.raises(TimeoutError):
+        sender.send(("a@example.org",), "S", "B")

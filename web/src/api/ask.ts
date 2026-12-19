@@ -1,6 +1,6 @@
 // Ask FinHive on the real API (lane ASK-WEB, Q197). A question gets an answer and, when it asked for
 // a change, a PROPOSAL: the change waits as a pending approval and nothing in the ledger has moved.
-// Only the owner can confirm it (the same rule as the Approvals tab); cancelling rejects it.
+// A role that could make the same change by hand can confirm it (Q197a); cancelling rejects it.
 import { etagOf, request, requestJson } from "./client";
 import type { AskProposal, AskResponse } from "./types";
 

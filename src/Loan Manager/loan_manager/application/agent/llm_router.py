@@ -53,6 +53,7 @@ import json
 import logging
 import math
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -213,6 +214,21 @@ class DailyCapReachedError(SpendCapReachedError):
         self.cap = cap
 
 
+class PersonDailyCapReachedError(DailyCapReachedError):
+    """The person who asked has used their share of today's calls (Q204). A kind of daily-cap
+    refusal, so every caller that knows the deployment's daily cap stops too; the web tells them
+    apart (`daily_cap_scope`) to say whose limit it was."""
+
+
+@dataclass(frozen=True)
+class PersonLimit:
+    """Who a turn's calls are counted for, and how many a day they may use (hosted Ask FinHive).
+    `user_id` is an id, never a name or an email."""
+
+    user_id: str
+    daily_calls: int
+
+
 class SpendLedgerUnavailableError(NoRouteError):
     """The spend ledger could not be read or written, so the cap cannot be
     proved. No cloud call is made (fail towards spending less)."""
@@ -272,10 +288,18 @@ class SpendLedger(SpendMeter, Protocol):
     def recorded_usd(self) -> Decimal: ...
 
     def reserve(
-        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+        self,
+        turn_id: str,
+        estimate: Decimal,
+        cap: Decimal,
+        daily_cap: int | None = None,
+        person: PersonLimit | None = None,
     ) -> str:
         """Also counts this request against `daily_cap` calls for the IST day, in the
-        same step (None: no daily limit). Raises `DailyCapReachedError` at the limit."""
+        same step (None: no daily limit). Raises `DailyCapReachedError` at the limit.
+        `person` (hosted Ask FinHive only, Q204) also counts it for that person and raises
+        `PersonDailyCapReachedError` when they are at their own limit. A ledger not built to count
+        per person (the desktop's spend file) ignores `person` and behaves as before."""
         ...
 
     def settle(self, reservation_id: str, actual: Decimal) -> None: ...
@@ -302,6 +326,7 @@ class InProcessLedger:
         self._lock = threading.Lock()
         self._open: dict[str, tuple[str, Decimal]] = {}  # reservation -> (turn, amount)
         self._calls: dict[object, int] = {}  # IST day -> requests sent that day
+        self._person_calls: dict[tuple[object, str], int] = {}  # (IST day, user id) -> requests
 
     def _in_flight(self) -> Decimal:
         return sum((amount for _turn, amount in self._open.values()), Decimal(0))
@@ -314,15 +339,31 @@ class InProcessLedger:
         return self._meter.month_to_date_usd()
 
     def reserve(
-        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+        self,
+        turn_id: str,
+        estimate: Decimal,
+        cap: Decimal,
+        daily_cap: int | None = None,
+        person: PersonLimit | None = None,
     ) -> str:
         with self._lock:
             day = ist_day_window_utc(self._now())[0]  # the IST day, named by its start
+            if person is not None and (
+                self._person_calls.get((day, person.user_id), 0) >= person.daily_calls
+            ):
+                raise PersonDailyCapReachedError(
+                    "this person's daily call cap would be passed", person.daily_calls
+                )
             if daily_cap is not None and self._calls.get(day, 0) >= daily_cap:
                 raise DailyCapReachedError("the daily call cap would be passed", daily_cap)
             if self._meter.month_to_date_usd() + self._in_flight() + estimate > cap:
                 raise SpendCapReachedError("the monthly cloud spending cap would be passed")
             self._calls = {day: self._calls.get(day, 0) + 1}  # older days are never read again
+            if person is not None:
+                key = (day, person.user_id)
+                self._person_calls = {
+                    k: n for k, n in self._person_calls.items() if k[0] == day
+                } | {key: self._person_calls.get(key, 0) + 1}
             reservation = uuid.uuid4().hex
             self._open[reservation] = (turn_id, estimate)
             return reservation
@@ -449,6 +490,14 @@ class RoutingLLM:
             else InProcessLedger(meter, now=now)
         )
         self._turn_id = uuid.uuid4().hex
+        # The latest moment (on `_clock`) a model call may START, set per turn by `with_gate`.
+        # None: no limit (the desktop, and a bare router).
+        self._start_by: float | None = None
+        self._clock: Callable[[], float] = time.monotonic
+        # Whose calls this turn's view counts (hosted Ask FinHive, Q204); None: nobody's.
+        self._person: PersonLimit | None = None
+        # Whose limit the last daily-cap refusal of this view was: "person" or "deployment".
+        self.daily_cap_scope: str | None = None
         if allow_cloud:
             for route in self._all_routes:
                 if route.tier is not RouteTier.LOCAL and self._price(route, 0, 0) is None:
@@ -484,10 +533,27 @@ class RoutingLLM:
             except Exception as exc:  # noqa: BLE001 - metrics must never stop a refusal
                 logger.warning("cap-hit metric not recorded: %s", type(exc).__name__)
 
-    def with_gate(self, gate: MaskingGate) -> RoutingLLM:
+    def with_gate(
+        self,
+        gate: MaskingGate,
+        *,
+        start_calls_before: float | None = None,
+        clock: Callable[[], float] | None = None,
+        person: PersonLimit | None = None,
+    ) -> RoutingLLM:
+        """A per-turn view. `start_calls_before` (hosted mode, C3 S2) is the moment on `clock`
+        after which this view starts no model call at all, a fallback route included: a call that
+        starts before it ends within one call's cap after it, so the whole turn stays inside the
+        request's limit, whatever the number of routes. `person` (hosted Ask FinHive, Q204) also
+        counts every call of the view for that person, against their own daily limit."""
         view = copy.copy(self)
         view._gate = gate
         view._turn_id = uuid.uuid4().hex
+        view._start_by = start_calls_before
+        view._person = person
+        view.daily_cap_scope = None
+        if clock is not None:
+            view._clock = clock
         return view
 
     def bind_turn(self, turn_id: str) -> RoutingLLM:
@@ -540,9 +606,14 @@ class RoutingLLM:
         estimate = self._price(route, prompt, self._reply_tokens)
         if estimate is None:
             raise UnpricedModelError(f"model {route.model!r} has no configured price")
-        reservation = self._ledger.reserve(
-            self._turn_id, estimate, self._cap, daily_cap=self._daily_cap
-        )
+        if self._person is None:  # the desktop and any other ledger: the call as it always was
+            reservation = self._ledger.reserve(
+                self._turn_id, estimate, self._cap, daily_cap=self._daily_cap
+            )
+        else:
+            reservation = self._ledger.reserve(
+                self._turn_id, estimate, self._cap, daily_cap=self._daily_cap, person=self._person
+            )
         return reservation, estimate, prompt
 
     def complete(
@@ -557,6 +628,12 @@ class RoutingLLM:
         daily_hit: DailyCapReachedError | None = None
         monthly_hit: SpendCapReachedError | None = None
         for route in routes:
+            if self._start_by is not None and self._clock() >= self._start_by:
+                # The turn's time for model calls is used up (C3 S2): no fallback route is
+                # tried and nothing more is reserved or sent. The earlier route's failure, if
+                # there was one, is the answer; else it is a timeout, which ends the turn.
+                failure = failure or LLMTimeoutError("the turn's time for model calls is used up")
+                break
             # Before every route, the local one included. A violation leaves
             # the process with nothing sent and is never a reason to fall back.
             self._gate.check(messages)
@@ -570,7 +647,9 @@ class RoutingLLM:
                     reservation, estimate, prompt_estimate = self._reserve(route, messages, tools)
                 except DailyCapReachedError as exc:
                     daily_hit = exc
-                    self._cap_hit("daily_call_cap")
+                    personal = isinstance(exc, PersonDailyCapReachedError)
+                    self.daily_cap_scope = "person" if personal else "deployment"
+                    self._cap_hit("person_daily_call_cap" if personal else "daily_call_cap")
                     continue  # nothing was sent; a later local route may still answer
                 except SpendCapReachedError as exc:
                     monthly_hit = exc  # reached by an earlier attempt, or by another turn

@@ -439,6 +439,15 @@ def _restrict_existing(target: Path, *, directory: bool) -> None:
         ) from None
 
 
+def _ledger_tables() -> list:
+    """Every table the ledger's ORM metadata knows that can hold ciphertext: the ledger's own
+    (`Base`) and the server-only ones (`HostedBase`: `hosted_key_state`, lane KEYDUE). C3 N2: the
+    start-up check used to walk `Base` alone and never saw the second kind."""
+    from loan_manager.infrastructure.database.models import Base, HostedBase
+
+    return [*Base.metadata.sorted_tables, *HostedBase.metadata.sorted_tables]
+
+
 def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
     """One stored `_ct` blob from the ledger behind `engine` (SQLite or Postgres), or None when
     it holds none. The tables and columns come from the ORM's own metadata, so a table that moved
@@ -446,11 +455,9 @@ def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
     the start-up key check used to open database FILES only, so on Postgres it saw nothing."""
     from sqlalchemy import LargeBinary, column, inspect, select, table
 
-    from loan_manager.infrastructure.database.models import Base
-
     with engine.connect() as conn:
         inspector = inspect(conn)
-        for model_table in Base.metadata.sorted_tables:
+        for model_table in _ledger_tables():
             sealed = [c.name for c in model_table.columns if c.name.endswith("_ct")]
             if not sealed or not inspector.has_table(model_table.name, schema=model_table.schema):
                 continue
@@ -477,12 +484,10 @@ def key_versions_in_engine(engine: Engine) -> set[int]:
     and the one stored value `sample_ciphertext_in_engine` returns may be under the new one."""
     from sqlalchemy import column, inspect, select, table
 
-    from loan_manager.infrastructure.database.models import Base
-
     found: set[int] = set()
     with engine.connect() as conn:
         inspector = inspect(conn)
-        for model_table in Base.metadata.sorted_tables:
+        for model_table in _ledger_tables():
             if "key_version" not in model_table.columns:
                 continue
             if not inspector.has_table(model_table.name, schema=model_table.schema):
@@ -491,6 +496,34 @@ def key_versions_in_engine(engine: Engine) -> set[int]:
             source = table(model_table.name, version, schema=model_table.schema)
             rows = conn.execute(select(version).select_from(source).distinct()).all()
             found.update(int(row[0]) for row in rows if row[0] is not None)
+    return found
+
+
+def unversioned_ciphertext_in_engine(engine: Engine) -> list[bytes]:
+    """One stored `_ct` value per encrypted column of every table that has NO `key_version`
+    column (`reports.user_request_ct`, C3 N2). Such a value names no key, so the check tries each
+    loaded master on it; one value per column is enough to tell a missing key."""
+    from sqlalchemy import LargeBinary, column, inspect, select, table
+
+    found: list[bytes] = []
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        for model_table in _ledger_tables():
+            if "key_version" in model_table.columns:
+                continue
+            if not inspector.has_table(model_table.name, schema=model_table.schema):
+                continue
+            have = {c["name"] for c in inspector.get_columns(model_table.name, model_table.schema)}
+            for name in (c.name for c in model_table.columns if c.name.endswith("_ct")):
+                if name not in have:
+                    continue
+                raw = column(name, LargeBinary)
+                source = table(model_table.name, raw, schema=model_table.schema)
+                row = conn.execute(
+                    select(raw).select_from(source).where(raw.is_not(None)).limit(1)
+                ).first()
+                if row is not None and isinstance(row[0], bytes | memoryview):
+                    found.append(bytes(row[0]))
     return found
 
 
@@ -551,6 +584,11 @@ def _verify_reads(
         # A SQLite file's key file keeps every old master, so it is left as it was.
         if engine.dialect.name != "sqlite" and not key_versions_in_engine(engine) <= set(
             ring.masters
+        ):
+            raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
+        # A table with no `key_version` column names no key: try the masters on its own values.
+        if engine.dialect.name != "sqlite" and not all(
+            _reads(ring, blob) for blob in unversioned_ciphertext_in_engine(engine)
         ):
             raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
     return ring

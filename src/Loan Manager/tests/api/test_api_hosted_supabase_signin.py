@@ -205,3 +205,33 @@ def test_a_token_signed_by_another_key_or_expired_is_401(hosted_supabase) -> Non
         answer = hosted_supabase.get("/api/me", headers={"Authorization": f"Bearer {forged}"})
         assert answer.status_code == 401
         assert owner_id not in answer.text
+
+
+def test_the_reminder_audit_line_names_the_supabase_user_and_never_an_address(
+    hosted_supabase, caplog
+) -> None:
+    """C3 N3: the line said `user 0` for everyone signed in through Supabase. It now carries a
+    stable label of the person (a hash of the sign-in id: not the id, not an email)."""
+    from tests import postgres_support as pg
+
+    if pg.server_url_for_tests() is None:
+        pytest.skip("needs FINHIVE_TEST_POSTGRES_URL: the reminder list lives in a server ledger")
+    client = hosted_supabase
+    owner = _auth(client, "owner@pilot.test")
+    with caplog.at_level("DEBUG"):
+        put = client.put(
+            "/api/account/key/reminders", headers=owner, json={"addresses": ["boss@pilot.test"]}
+        )
+    assert put.status_code == 200, put.text
+    messages = [r.getMessage() for r in caplog.records]
+    lines = [m for m in messages if "reminder addresses changed" in m]
+    assert len(lines) == 1
+    label = lines[0].split(" by ")[1].split(" (")[0]
+    assert label.startswith("user u-") and label != "user 0"
+    assert PEOPLE["owner@pilot.test"][0] not in caplog.text  # not the id itself
+    assert "pilot.test" not in caplog.text  # no email, no address
+    again = [lines[0]]
+    with caplog.at_level("DEBUG"):
+        caplog.clear()
+        client.put("/api/account/key/reminders", headers=owner, json={"addresses": []})
+    assert again[0].split(" by ")[1].split(" (")[0] in caplog.text  # the same label next time

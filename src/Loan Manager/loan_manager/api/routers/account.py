@@ -49,6 +49,7 @@ changes are out of scope).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, date, datetime
 from typing import Literal
@@ -142,6 +143,19 @@ _LOCAL_ONLY = {"model": Problem, "description": "Only the app's own sign-in can 
 def _local(container) -> LocalIdentityProvider | None:
     provider = container.identity_provider()
     return provider if isinstance(provider, LocalIdentityProvider) else None
+
+
+def _who(container, principal) -> str:
+    """Who, for an audit line: `user 3` for the local provider (its own number), else `user u-`
+    and 8 hex characters of a hash of the sign-in id (Supabase: a UUID that is not a number). The
+    same person always gets the same label; it is never an email or the id itself (rule 9). C3
+    N3: the line used to say `user 0` for everyone signed in through Supabase."""
+    provider = _local(container)
+    number = provider.user_number(principal.user_id) if provider is not None else None
+    if number is not None:
+        return f"user {number}"
+    digest = hashlib.sha256(principal.user_id.encode("utf-8")).hexdigest()
+    return f"user u-{digest[:8]}"
 
 
 def _unsupported() -> JSONResponse:
@@ -401,8 +415,41 @@ class ReminderAddressesRequest(BaseModel):
     )
 
 
+class ReminderConfirmRequest(BaseModel):
+    """The code that one address was emailed (Q203). Both travel in the body, never in a URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipient: str = Field(
+        max_length=254, description="The reminder address that was emailed the code"
+    )
+    code: str = Field(max_length=16)
+
+
+class ReminderResendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipient: str = Field(max_length=254, description="A reminder address that is waiting")
+
+
 class ReminderAddressesResponse(BaseModel):
-    addresses: list[str]
+    addresses: list[str] = Field(
+        description="Every address on the list, confirmed or waiting for its code"
+    )
+    waiting: list[str] = Field(
+        default_factory=list,
+        description="The addresses that have not confirmed yet. A reminder goes to a confirmed "
+        "address only",
+    )
+    confirmation_mail: Literal["none", "sent", "failed", "not_configured"] = Field(
+        default="none",
+        description="What happened to the confirmation email(s) this call made: `none` (no new "
+        "address), `sent`, `failed` or `not_configured` (no mail set up on the server). A waiting "
+        "address can always be sent a new code",
+    )
+    code_valid_hours: int = Field(
+        default=24, description="How long a confirmation code works after it was emailed"
+    )
     max_addresses: int = Field(description="How many addresses the list may hold")
     available: bool = Field(
         description="False when this ledger is not a hosted server ledger: there is no list"
@@ -504,12 +551,18 @@ def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedRespon
     return KeyRotatedResponse(version=version, rotated_on=container.clock.today())
 
 
-def _reminders(container) -> ReminderAddressesResponse:
-    from loan_manager.infrastructure.security.hosted_key_state import MAX_ADDRESSES
+def _reminders(container, mail: str = "none") -> ReminderAddressesResponse:
+    from loan_manager.infrastructure.security.hosted_key_state import (
+        CONFIRM_VALID_HOURS,
+        MAX_ADDRESSES,
+    )
 
     available = container.key_reminders_available()
     return ReminderAddressesResponse(
         addresses=container.key_reminder_addresses() if available else [],
+        waiting=container.key_reminder_waiting() if available else [],
+        confirmation_mail=mail,
+        code_valid_hours=CONFIRM_VALID_HOURS,
         max_addresses=MAX_ADDRESSES,
         available=available,
         email_configured=container.key_reminder_email_configured(),
@@ -539,6 +592,9 @@ def read_key_reminders(principal: OwnerDep, container: ContainerDep) -> Reminder
         409: {"model": Problem, "description": "Not a hosted ledger (`not_hosted`)"},
     },
     summary="Replace the addresses that get the key rotation reminders (owner)",
+    description="Each NEW address is saved as waiting and gets one email with a confirmation "
+    "code; it gets no reminder until the code is entered (`POST .../confirm`). An address "
+    "already on the list keeps its state.",
 )
 def write_key_reminders(
     body: ReminderAddressesRequest,
@@ -549,7 +605,7 @@ def write_key_reminders(
     from loan_manager.infrastructure.security.key_rotation import RotationRefused
 
     try:
-        stored = container.set_key_reminder_addresses(body.addresses)
+        stored, mail = container.set_key_reminder_addresses(body.addresses)
     except InvalidAddressesError as refused:
         # Fixed words; never the address (rule 9). The list stays as it was.
         if refused.code == "too_many":
@@ -559,15 +615,86 @@ def write_key_reminders(
         return problem_response(400, "invalid_address", "An address is not valid")
     except RotationRefused as refused:
         return _key_refused(refused.code)
-    provider = _local(container)
-    number = provider.user_number(principal.user_id) if provider is not None else None
     # The audit line: who changed the list and how long it is now, never an address.
     logger.warning(
-        "key reminder addresses changed by user %d (%d addresses)",
-        number or 0,
+        "key reminder addresses changed by %s (%d addresses)",
+        _who(container, principal),
         len(stored),
     )
+    return _reminders(container, mail)
+
+
+@router.post(
+    "/key/reminders/confirm",
+    response_model=ReminderAddressesResponse,
+    responses={
+        **_AUTH,
+        400: {
+            "model": Problem,
+            "description": "The code is wrong, expired (24 hours), used up (5 wrong tries) or "
+            "the address is not waiting (`confirmation_failed`); ask for a new code",
+        },
+        409: {"model": Problem, "description": "Not a hosted ledger (`not_hosted`)"},
+    },
+    summary="Confirm a reminder address with the code it was emailed (owner)",
+)
+def confirm_key_reminder(
+    body: ReminderConfirmRequest, principal: OwnerDep, container: ContainerDep
+) -> ReminderAddressesResponse | JSONResponse:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        done = container.confirm_key_reminder(body.recipient, body.code)
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    if not done:  # one fixed answer for every reason (and never the address or the code)
+        return problem_response(
+            400, "confirmation_failed", "That code is wrong or has expired. Send a new one"
+        )
+    logger.warning("key reminder address confirmed by %s", _who(container, principal))
     return _reminders(container)
+
+
+@router.post(
+    "/key/reminders/resend",
+    response_model=ReminderAddressesResponse,
+    responses={
+        **_AUTH,
+        404: {"model": Problem, "description": "The address is not on the list (`not_on_list`)"},
+        409: {
+            "model": Problem,
+            "description": "Not a hosted ledger (`not_hosted`), the address is already "
+            "confirmed (`already_confirmed`) or no mail is set up on the server "
+            "(`email_not_configured`)",
+        },
+        429: {"model": Problem, "description": "One new code a minute per address (`too_soon`)"},
+        502: {"model": Problem, "description": "The mail server refused it (`mail_failed`)"},
+    },
+    summary="Email a waiting address a new confirmation code (owner)",
+)
+def resend_key_reminder_confirmation(
+    body: ReminderResendRequest, principal: OwnerDep, container: ContainerDep
+) -> ReminderAddressesResponse | JSONResponse:
+    from loan_manager.infrastructure.security.key_rotation import RotationRefused
+
+    try:
+        outcome = container.resend_key_reminder_confirmation(body.recipient)
+    except RotationRefused as refused:
+        return _key_refused(refused.code)
+    if outcome == "unknown":
+        return problem_response(404, "not_on_list", "That address is not on the list")
+    if outcome == "confirmed":
+        return problem_response(409, "already_confirmed", "That address is already confirmed")
+    if outcome == "not_configured":
+        return problem_response(
+            409, "email_not_configured", "Email is not set up on the server yet"
+        )
+    if outcome == "too_soon":
+        return problem_response(429, "too_soon", "Wait a minute before asking for another code")
+    if outcome != "sent":
+        return problem_response(502, "mail_failed", "The email could not be sent. Try again")
+    logger.warning("key reminder confirmation resent by %s", _who(container, principal))
+    return _reminders(container, "sent")
 
 
 @router.post(

@@ -16,6 +16,7 @@ import {
   FAILED,
   MONTHLY_LIMIT,
   NOT_SET_UP,
+  PERSONAL_LIMIT,
   PROPOSAL_CANCELLED,
   PROPOSAL_CONFIRMED,
   PROPOSAL_NOTHING_CHANGED,
@@ -194,6 +195,26 @@ describe("a proposal", () => {
     expect(posted("/api/agent/turns/turn-1/confirm")).toHaveLength(0); // a proposal does nothing alone
   });
 
+  it("shows the card of a draft made before the turn stopped (a cap or an outage), with its fixed sentence", async () => {
+    answers["POST /api/agent/turns"] = () =>
+      json(
+        answered({
+          outcome: "llm_error",
+          answer:
+            "The assistant is unavailable right now. Please try again. A change drafted from this question is shown below.",
+          proposal: PROPOSAL,
+          can_confirm: true,
+        }),
+      );
+    show();
+    await ask("extend loan 2026_05_001 by 3 months at 12 percent");
+
+    const card = await screen.findByRole("region", { name: "Proposed change" });
+    expect(within(card).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.getByText(/A change drafted from this question is shown below/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull(); // not a failure: the person can see and cancel it
+  });
+
   it("confirms with the proposal's version in If-Match, then refreshes the loans and the approvals", async () => {
     withProposal(true);
     answers["POST /api/agent/turns/turn-1/confirm"] = () =>
@@ -309,6 +330,7 @@ describe("when asking does not work", () => {
   it.each([
     ["ask_not_set_up", 503, NOT_SET_UP],
     ["daily_limit_reached", 429, DAILY_LIMIT],
+    ["personal_limit_reached", 429, PERSONAL_LIMIT],
     ["monthly_limit_reached", 429, MONTHLY_LIMIT],
   ])("%s: says so and stops the box until the page is reloaded", async (code, status, words) => {
     answers["POST /api/agent/turns"] = () => problem(status as number, code as string);

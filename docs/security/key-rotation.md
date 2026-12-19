@@ -262,12 +262,16 @@ region and secret names. FinHive does not run `gcloud` for you.
   the job prints `next rotation due YYYY-MM-DD`.
 - **Make the Gmail app password.** Use a Google account that sends the mail (2-step verification
   must be on), open the account's security page, then "App passwords", and make one named
-  "FinHive reminders". It shows 16 letters once. Put it in Secret Manager and nowhere else. Check
-  before running:
+  "FinHive reminders". It shows 16 letters once. Put it in Secret Manager and nowhere else. Do
+  not type it into the command: a command line is kept in the shell's history and shows in the
+  process list. The `read` below takes it from the keyboard without showing it, and `unset`
+  forgets it. Check before running:
 
   ```bash
-  printf '%s' '<the 16 letters>' | gcloud secrets create FINHIVE_SMTP_PASSWORD \
+  read -rs P    # type or paste the 16 letters, then Enter: nothing is shown
+  printf '%s' "$P" | gcloud secrets create FINHIVE_SMTP_PASSWORD \
     --data-file=- --replication-policy=user-managed --locations=asia-south1
+  unset P
   gcloud secrets add-iam-policy-binding FINHIVE_SMTP_PASSWORD \
     --member="serviceAccount:finhive-api@finhive-staging.iam.gserviceaccount.com" \
     --role="roles/secretmanager.secretAccessor"
@@ -287,10 +291,15 @@ region and secret names. FinHive does not run `gcloud` for you.
   makes to `POST /api/internal/purge` (same OIDC caller and audience). It must run every day, or
   every hour: a reminder is sent on the first call that sees the point, then never again.
 - **Add the addresses.** The owner signs in, opens Account settings, then Encryption key, then
-  "Reminder emails", and adds up to 5 addresses.
+  "Reminder emails", and adds up to 5 addresses. Each new address is emailed one code and shows
+  "waiting for confirmation" until the owner types that code in the same place; it gets no
+  reminder before that. The code works once and for 24 hours. If it was lost or expired, "Send a
+  new code" sends another (one a minute); "Remove" drops the address. Addresses saved before this
+  step count as confirmed.
 - **Send one test.** Run the test in the same environment as the service (a Cloud Run job with
   the service's env and secrets, command `python -m loan_manager.tools.send_key_reminder_test`).
-  It sends one message marked TEST to every address, takes no reminder and changes nothing. If
+  It sends one message marked TEST to every confirmed address, takes no reminder and changes
+  nothing. If
   it prints a sentence, read it: the three it can say are "refused the login" (check the sender
   and the app password), "could not be reached" (smtp.gmail.com port 587) and "could not be
   delivered". Check before running:

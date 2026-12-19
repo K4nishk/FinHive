@@ -36,6 +36,9 @@ const list = (addresses: string[], over: Partial<KeyReminders> = {}): KeyReminde
   max_addresses: 5,
   available: true,
   email_configured: true,
+  waiting: [],
+  confirmation_mail: "none",
+  code_valid_hours: 24,
   ...over,
 });
 
@@ -43,6 +46,7 @@ let calls: { method: string; url: string; body: unknown }[];
 let status: KeyStatus;
 let stored: KeyReminders;
 let putAnswer: (() => Response) | null;
+let resendAnswer: (() => Response) | null;
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -56,6 +60,7 @@ beforeEach(() => {
   status = HOSTED;
   stored = list(["owner@example.org"]);
   putAnswer = null;
+  resendAnswer = null;
   setTransportForTests(async (url, init = {}) => {
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -66,6 +71,15 @@ beforeEach(() => {
       if (putAnswer) return putAnswer();
       stored = list(body.addresses, { email_configured: stored.email_configured });
       return json(stored);
+    }
+    if (url === "/api/account/key/reminders/confirm" && method === "POST") {
+      if (body.code !== "GOODCODE") return problem(400, "confirmation_failed");
+      stored = list(stored.addresses, { waiting: (stored.waiting ?? []).filter((a) => a !== body.recipient) });
+      return json(stored);
+    }
+    if (url === "/api/account/key/reminders/resend" && method === "POST") {
+      if (resendAnswer) return resendAnswer();
+      return json({ ...stored, confirmation_mail: "sent" });
     }
     if (url === "/api/account") return json({ user_number: 1, role: "owner", pending_expires_at: null });
     if (url === "/api/account/team") return json({ members: [] });
@@ -207,5 +221,92 @@ describe("where the list does not show", () => {
     await screen.findByText(/You are user/);
     expect(screen.queryByTestId("key-reminders")).toBeNull();
     expect(calls.some((c) => c.url.startsWith("/api/account/key"))).toBe(false);
+  });
+});
+
+describe("an address that waits for its confirmation code (Q203)", () => {
+  const WAITING = ["owner@example.org", "new@example.org"];
+
+  it("says waiting for confirmation next to the new address only", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    const items = within(await screen.findByRole("list", { name: "Reminder addresses" })).getAllByRole("listitem");
+    expect(items[0]?.textContent).not.toContain("waiting for confirmation");
+    expect(items[1]?.textContent).toContain("waiting for confirmation");
+    expect(screen.getAllByText("waiting for confirmation")).toHaveLength(1);
+    expect(screen.queryByLabelText("Confirm owner@example.org")).toBeNull();
+  });
+
+  it("says a code was emailed, and for how long, after a new address is added", async () => {
+    putAnswer = () => json(list(WAITING, { waiting: ["new@example.org"], confirmation_mail: "sent" }));
+    show();
+    await screen.findByRole("list", { name: "Reminder addresses" });
+    fireEvent.change(screen.getByLabelText("Add an address"), { target: { value: "new@example.org" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("We emailed a code. It works for 24 hours.")).toBeTruthy();
+    expect(screen.getByText("waiting for confirmation")).toBeTruthy();
+  });
+
+  it("says plainly when the server has no mail, so no code went", async () => {
+    putAnswer = () => json(list(WAITING, { waiting: ["new@example.org"], confirmation_mail: "not_configured" }));
+    show();
+    await screen.findByRole("list", { name: "Reminder addresses" });
+    fireEvent.change(screen.getByLabelText("Add an address"), { target: { value: "new@example.org" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Email is not set up on the server yet, so no code was sent.")).toBeTruthy();
+  });
+
+  it("confirms with the code in a POST body, and the waiting label goes", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    fireEvent.change(await screen.findByLabelText("Code from the email to new@example.org"), {
+      target: { value: " GOODCODE " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new@example.org" }));
+    await waitFor(() => expect(screen.queryByText("waiting for confirmation")).toBeNull());
+    const post = calls.find((c) => c.url.endsWith("/confirm"));
+    expect(post).toEqual({
+      method: "POST",
+      url: "/api/account/key/reminders/confirm",
+      body: { recipient: "new@example.org", code: "GOODCODE" },
+    });
+    for (const call of calls) expect(call.url).not.toContain("example.org");
+  });
+
+  it("a wrong code says one sentence and the address keeps waiting", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    fireEvent.change(await screen.findByLabelText("Code from the email to new@example.org"), {
+      target: { value: "NOPE" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new@example.org" }));
+    expect(await screen.findByText("That code is wrong or has expired. Send a new code.")).toBeTruthy();
+    expect(screen.queryByText(/server detail text/)).toBeNull();
+    expect(screen.getByText("waiting for confirmation")).toBeTruthy();
+  });
+
+  it("Confirm is off until a code is typed", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    const button = (await screen.findByRole("button", { name: "Confirm new@example.org" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  it("sends a new code on request, and says when it is too soon", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Send a new code to new@example.org" }));
+    expect(await screen.findByText("We emailed a code. It works for 24 hours.")).toBeTruthy();
+    expect(calls.find((c) => c.url.endsWith("/resend"))?.body).toEqual({ recipient: "new@example.org" });
+    resendAnswer = () => problem(429, "too_soon");
+    fireEvent.click(screen.getByRole("button", { name: "Send a new code to new@example.org" }));
+    await screen.findByRole("alert");
+  });
+
+  it("removes a waiting address like any other", async () => {
+    stored = list(WAITING, { waiting: ["new@example.org"] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove new@example.org" }));
+    await waitFor(() => expect(puts()[0]?.body).toEqual({ addresses: ["owner@example.org"] }));
   });
 });

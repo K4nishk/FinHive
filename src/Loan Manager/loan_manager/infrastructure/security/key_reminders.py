@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import ssl
+import time
 from collections.abc import Mapping, Sequence
 from datetime import date
 from email.message import EmailMessage
@@ -35,7 +36,15 @@ from loan_manager.infrastructure.security import hosted_key_state
 logger = logging.getLogger(__name__)
 
 RUNBOOK = 'docs/security/key-rotation.md, section "A hosted ledger"'
-SMTP_TIMEOUT_SECONDS = 15
+# C3 N9: the reminder goes out inside the daily purge call, whose caller (Cloud Scheduler) gives up
+# after a while. One send is bounded twice: no single network step waits longer than
+# `SMTP_TIMEOUT_SECONDS`, and the whole conversation (connect, TLS, login, every message) has
+# `SEND_BUDGET_SECONDS` in total. Once the budget is used up no new step starts, so a slow Gmail
+# costs the purge at most about the budget (20 s), whatever the number of addresses. A send that
+# ran out before it began makes `send_due` give the stage back, and the next daily call tries again;
+# addresses not reached when the budget ran out are the ones that get no mail for that stage.
+SMTP_TIMEOUT_SECONDS = 5
+SEND_BUDGET_SECONDS = 20
 
 
 class MailSender(Protocol):
@@ -55,10 +64,26 @@ class SmtpSender:
     def send(self, recipients: Sequence[str], subject: str, body: str) -> int:
         accepted = 0
         host, port = config.SMTP_HOST, config.SMTP_PORT
+        deadline = time.monotonic() + SEND_BUDGET_SECONDS
         with smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_SECONDS) as server:
+
+            def arm() -> None:
+                """Start no step after the budget; cap the step to what is left of it."""
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("the send's time is used up")
+                sock = getattr(server, "sock", None)
+                if sock is not None:
+                    sock.settimeout(min(SMTP_TIMEOUT_SECONDS, left))
+
+            arm()
             server.starttls(context=ssl.create_default_context())
+            arm()
             server.login(self._sender, self._password)
             for address in recipients:
+                if deadline - time.monotonic() <= 0:
+                    break  # the rest are not reached: `accepted` says how many were
+                arm()
                 message = EmailMessage()
                 message["From"] = self._sender
                 message["To"] = address
@@ -68,6 +93,10 @@ class SmtpSender:
                     server.send_message(message)
                 except smtplib.SMTPException:
                     continue  # this address only; the others still go
+                except OSError:  # a step timed out or the line dropped
+                    if accepted:
+                        break  # those already sent stay sent: raising would send them again
+                    raise
                 accepted += 1
         return accepted
 
@@ -106,6 +135,41 @@ def subject_and_body(stage: str, due_on: date, left: int) -> tuple[str, str]:
     return subject, body
 
 
+def confirmation_subject_and_body(code: str) -> tuple[str, str]:
+    """The one email a new address gets (Q203): a code, who it is for, how long it works. Plain
+    text; no ledger data, no link (a link in a mail is what a phishing mail looks like)."""
+    hours = hosted_key_state.CONFIRM_VALID_HOURS
+    subject = "FinHive: confirm this address for key rotation reminders"
+    body = (
+        "Someone set up FinHive to send the yearly encryption key rotation reminders to this "
+        "address.\n\n"
+        f"If that is right, give this code to the FinHive owner, who types it under Account "
+        f"settings, Reminder emails:\n\n    {code}\n\n"
+        f"It works once and stops working {hours} hours after this email was sent. Until it is "
+        "typed in, no reminder goes to this address.\n\n"
+        "If you did not expect this, do nothing: you will not get any reminder.\n"
+    )
+    return subject, body
+
+
+def send_confirmation(sender: MailSender | None, address: str, code: str) -> str:
+    """Email one code. Returns `sent`, `not_configured` (no sender) or `failed`. Never raises,
+    and logs a fixed word only: never the address, the code or an exception's text (rule 9)."""
+    if sender is None:
+        return "not_configured"
+    subject, body = confirmation_subject_and_body(code)
+    try:
+        accepted = sender.send([address], subject, body)
+    except Exception as exc:  # noqa: BLE001 - a fixed code; never the text
+        logger.error("key reminder confirmation not sent (%s)", _failure_code(exc))
+        return "failed"
+    if accepted < 1:
+        logger.error("key reminder confirmation not sent (send)")
+        return "failed"
+    logger.warning("key reminder confirmation sent")
+    return "sent"
+
+
 def _failure_code(exc: BaseException) -> str:
     if isinstance(exc, smtplib.SMTPAuthenticationError):
         return "auth"
@@ -118,7 +182,8 @@ def send_due(engine: Engine, *, today: date, sender: MailSender | None) -> str:
     """Send the reminder due today, if there is one. Returns one fixed word:
 
     `sent`, `not_due` (more than 30 days out), `already_sent`, `no_state` (no ledger row or not a
-    server ledger), `no_addresses`, `no_password` (no sender), or `failed`. Never raises."""
+    server ledger), `no_addresses` (none, or none confirmed yet), `no_password` (no sender), or
+    `failed`. Never raises."""
     try:
         state = hosted_key_state.read(engine)
         if state is None:
@@ -128,9 +193,9 @@ def send_due(engine: Engine, *, today: date, sender: MailSender | None) -> str:
             return "not_due"
         if stage in state.sent_for_current_due_date():
             return "already_sent"
-        recipients = hosted_key_state.addresses(engine)
+        recipients = hosted_key_state.confirmed_addresses(engine)  # Q203: confirmed ones only
         if not recipients:
-            logger.warning("key reminder skipped: no addresses (%s)", stage)
+            logger.warning("key reminder skipped: no confirmed addresses (%s)", stage)
             return "no_addresses"
         if sender is None:
             logger.warning("key reminder skipped: no mail password set (%s)", stage)

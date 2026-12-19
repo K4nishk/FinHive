@@ -38,11 +38,13 @@ from sqlalchemy.orm import Session
 
 from loan_manager.application.agent.llm_router import (
     DailyCapReachedError,
+    PersonDailyCapReachedError,
+    PersonLimit,
     SpendCapReachedError,
     SpendLedgerUnavailableError,
     ist_day_window_utc,
 )
-from loan_manager.infrastructure.database.models import SpendLedgerModel
+from loan_manager.infrastructure.database.models import AskUsageModel, SpendLedgerModel
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
 
 logger = logging.getLogger(__name__)
@@ -72,9 +74,13 @@ class SqlAlchemySpendMeter:
         session_factory: Callable[[], Session],
         *,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        per_person: bool = False,
     ) -> None:
         self._session_factory = session_factory
         self._now = now
+        # True only for the SERVER ledger (table `ask_usage`, Alembic 0016, Q204): the desktop's
+        # spend file has no such table and never counts per person.
+        self._per_person = per_person
 
     def _month_start(self) -> datetime:
         return self._now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -153,13 +159,49 @@ class SqlAlchemySpendMeter:
             ).scalar_one()
         )
 
+    def _person_calls_today(self, session: Session, user_id: str) -> int:
+        start, _end = ist_day_window_utc(self._now())
+        return int(
+            session.execute(
+                select(func.count())
+                .select_from(AskUsageModel)
+                .where(AskUsageModel.asked_by == user_id, AskUsageModel.created_at >= start)
+            ).scalar_one()
+        )
+
+    def person_calls_today(self, user_id: str) -> int:
+        """Requests sent for one person so far today (IST). 0 where the ledger does not count
+        per person."""
+        if not self._per_person:
+            return 0
+        session = self._session_factory()
+        try:
+            return self._person_calls_today(session, user_id)
+        finally:
+            with contextlib.suppress(Exception):
+                session.close()
+
     def reserve(
-        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+        self,
+        turn_id: str,
+        estimate: Decimal,
+        cap: Decimal,
+        daily_cap: int | None = None,
+        person: PersonLimit | None = None,
     ) -> str:
         session: Session | None = None
         try:
             session = self._session_factory()
             self._take_write_lock(session)
+            counted = person if self._per_person else None  # the file meter ignores a person
+            if (
+                counted is not None
+                and self._person_calls_today(session, counted.user_id) >= counted.daily_calls
+            ):
+                session.rollback()
+                raise PersonDailyCapReachedError(
+                    "this person's daily call cap would be passed", counted.daily_calls
+                )
             if daily_cap is not None and self._calls_today(session) >= daily_cap:
                 session.rollback()
                 raise DailyCapReachedError("the daily call cap would be passed", daily_cap)
@@ -175,9 +217,15 @@ class SqlAlchemySpendMeter:
                     reserved_usd=_amount_text(estimate),
                 )
             )
+            if counted is not None:  # the same transaction, the same lock
+                session.add(
+                    AskUsageModel(
+                        id=reservation, asked_by=counted.user_id, created_at=self._now_utc()
+                    )
+                )
             session.commit()
             return reservation
-        except SpendCapReachedError:
+        except SpendCapReachedError:  # also the daily and the personal refusals (subclasses)
             raise
         except Exception as exc:  # noqa: BLE001 - fail closed; the type name only
             if session is not None:

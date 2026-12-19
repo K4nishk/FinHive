@@ -38,7 +38,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from loan_manager.application.agent.llm_port import LLMConfigError
-from loan_manager.application.agent.llm_router import SpendLedgerUnavailableError
+from loan_manager.application.agent.llm_router import PersonLimit, SpendLedgerUnavailableError
 from loan_manager.infrastructure.database.models import SpendLedgerModel
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.llm.settings import cloud_key_env
@@ -209,10 +209,15 @@ class KeyedSpendMeter:
     # -- SpendLedger ---------------------------------------------------------
 
     def reserve(
-        self, turn_id: str, estimate: Decimal, cap: Decimal, daily_cap: int | None = None
+        self,
+        turn_id: str,
+        estimate: Decimal,
+        cap: Decimal,
+        daily_cap: int | None = None,
+        person: PersonLimit | None = None,
     ) -> str:
         try:
-            return self._required().reserve(turn_id, estimate, cap, daily_cap)
+            return self._required().reserve(turn_id, estimate, cap, daily_cap, person)
         except SpendLedgerUnavailableError:
             self._unavailable += 1
             raise
@@ -290,7 +295,7 @@ class DatabaseSpendMeter(KeyedSpendMeter):
     ) -> None:
         super().__init__(key_supplier, now=now)
         self._shared = SqlAlchemySpendMeter(
-            sessionmaker(bind=engine, expire_on_commit=False), now=now
+            sessionmaker(bind=engine, expire_on_commit=False), now=now, per_person=True
         )
 
     def _meter(self) -> SqlAlchemySpendMeter | None:

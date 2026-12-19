@@ -295,9 +295,17 @@ def hosted_auth_provider(env: Mapping[str, str] | None = None) -> str | None:
 #                       replaces `llm.daily_call_cap` of `data/settings.json` (the hosted service
 #                       has no such file: the default is 50). Not a whole number from 1 to 1000:
 #                       ignored.
+# FINHIVE_ASK_PERSON_DAILY_CALL_CAP  the most model calls ONE signed-in person may use a day (IST)
+#                       in the hosted service (Q204, C3 N5): one person cannot use up the day's
+#                       total for the others. Default 20, inside the deployment's total above
+#                       (default 50), which still caps everyone together. Counted in the server
+#                       ledger (`spend_ledger.asked_by`), so a restart does not reset it. Not a
+#                       whole number from 1 to 1000: the default. Ignored outside hosted mode.
 ASK_ENABLED_ENV = "FINHIVE_ASK_ENABLED"
 ASK_DAILY_CALL_CAP_ENV = "FINHIVE_ASK_DAILY_CALL_CAP"
 ASK_DAILY_CALL_CAP_MAX = 1000
+ASK_PERSON_DAILY_CALL_CAP_ENV = "FINHIVE_ASK_PERSON_DAILY_CALL_CAP"
+ASK_PERSON_DAILY_CALL_CAP_DEFAULT = 20
 
 
 def ask_enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -315,6 +323,19 @@ def ask_daily_call_cap(env: Mapping[str, str] | None = None) -> int | None:
         return None
     value = int(raw)
     return value if 1 <= value <= ASK_DAILY_CALL_CAP_MAX else None
+
+
+def ask_person_daily_call_cap(env: Mapping[str, str] | None = None) -> int | None:
+    """The most model calls one person may use a day (IST) in hosted mode (Q204): the setting, or
+    20 when it is unset or not a whole number from 1 to 1000. None outside hosted mode (the
+    desktop and FinHive Web on a PC have one person and keep only the total)."""
+    env = os.environ if env is None else env
+    if not hosted_mode(env):
+        return None
+    raw = env.get(ASK_PERSON_DAILY_CALL_CAP_ENV, "").strip()
+    if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= ASK_DAILY_CALL_CAP_MAX:
+        return int(raw)
+    return ASK_PERSON_DAILY_CALL_CAP_DEFAULT
 
 
 # --- Key rotation reminders by email (lane KEYDUE, Q199) --------------------------------------

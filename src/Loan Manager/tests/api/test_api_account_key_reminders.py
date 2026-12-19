@@ -74,6 +74,9 @@ def test_the_owner_starts_with_an_empty_list_that_holds_five(started):
         "max_addresses": 5,
         "available": True,
         "email_configured": False,
+        "waiting": [],
+        "confirmation_mail": "none",
+        "code_valid_hours": 24,
     }
 
 
@@ -192,6 +195,9 @@ def test_a_ledger_that_is_not_hosted_has_no_list_and_refuses_one(stack):
         "max_addresses": 5,
         "available": False,
         "email_configured": False,
+        "waiting": [],
+        "confirmation_mail": "none",
+        "code_valid_hours": 24,
     }
     put = _put(stack, token, [A1])
     assert put.status_code == 409 and put.json()["code"] == "not_hosted"
