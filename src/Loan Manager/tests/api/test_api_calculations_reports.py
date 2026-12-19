@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import sqlite3
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -28,6 +27,8 @@ from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession
+
+from tests.postgres_support import ledger_rows
 
 NAME = "zorbaxquill"  # fake NPI: must never appear in an error body
 OTHER = "perwinkle"
@@ -108,12 +109,8 @@ def generate(stack, body=None, role=Role.OWNER):
     return stack.client.post("/api/reports", json=body or report_body(), headers=stack.auth(role))
 
 
-def dump(stack) -> list[str]:
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return list(conn.iterdump())
-    finally:
-        conn.close()
+def dump(stack) -> list[tuple]:
+    return ledger_rows(DatabaseSession.get_engine())
 
 
 def records_of(stack, rid):
@@ -148,7 +145,7 @@ def test_daily_calculation_uses_days_whatever_unit_is_sent(stack):
     ).json()
     one = next(x for x in body["lines"] if x["reference_id"] == REF1)
     assert one["extension_period_unit"] == "days"
-    assert Decimal(one["interest_amount"]) == Decimal("9863.01")  # 1,000,000 x 12% x 30 / 36500
+    assert Decimal(one["interest_amount"]) == Decimal("10000.00")  # 30 days / 36000 (Q187)
     assert one["post_extension_due_date"] == "2026-08-31"
 
 
@@ -429,7 +426,7 @@ def test_a_record_edit_in_days_recomputes_the_due_date(stack):
     rid, (one, _two) = _report_with_records(stack)
     body = patch(stack, rid, one, {"extension_period_unit": "days", "extension_period": 10}).json()
     assert body["post_extension_due_date"] == "2026-08-11"
-    assert Decimal(body["interest_amount"]) == Decimal("3287.67")  # 1,000,000 x 12% x 10 / 36500
+    assert Decimal(body["interest_amount"]) == Decimal("3333.33")  # x 10 days / 36000 (Q187)
 
 
 def test_a_record_edit_changes_the_reports_update_date(stack):

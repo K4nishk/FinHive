@@ -77,7 +77,7 @@ Work the matrix below. Mark each ✅ / ❌ / ⚠️ (works but degraded). Anythi
 | # | Expected behaviour |
 |---|---|
 | A5.1 | Monthly: `(amount × rate × months) / 1200` |
-| A5.2 | Daily: `(amount × rate × days) / 36500` |
+| A5.2 | Daily: `(amount × rate × days) / 36000` (Q187: 30 days = one month) |
 | A5.3 | **`giving_date` is never a calculation input.** ₹10,000 @ 12%, 3-month term + 1-month extension → **₹100**, not ₹400 |
 | A5.4 | Commission uses the same formula with `commission_rate` |
 | A5.5 | `TDS = 0.1 × interest` when the flag is on; zero when off |

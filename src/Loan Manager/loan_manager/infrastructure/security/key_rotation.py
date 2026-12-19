@@ -51,6 +51,8 @@ from finhive.db.encryption import DecryptionError, decrypt_field, encrypt_field
 from finhive.db.keys import KeyRing
 from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
+from loan_manager.infrastructure.security import hosted_key_state
+from loan_manager.infrastructure.security.hosted_key_state import HostedKeyState
 from loan_manager.infrastructure.security.key_provider import (
     key_source,
     load_keys,
@@ -68,9 +70,18 @@ _VERSION_NAME = "FINHIVE_KEY_VERSION"
 _MASTER_PREFIX = "FINHIVE_MASTER_KEY_V"
 
 
+class UnreadableValueError(RuntimeError):
+    """No loaded key opens an encrypted value. A fixed sentence: it names no value."""
+
+    def __init__(self) -> None:
+        super().__init__("an encrypted value could not be read with any loaded key")
+
+
 class RotationRefused(RuntimeError):
     """A rotation that did not start, or did not finish. `code` is one of
-    `key_from_environment`, `another_finhive_open`, `backup_failed` (nothing changed), or
+    `key_from_environment`, `another_finhive_open`, `server_ledger` (a hosted ledger is rotated
+    with `tools.rotate_server_key`, never here; raised by `Container.rotate_key`),
+    `backup_failed` (nothing changed), or
     `reencrypt_pending` (the new key is in place but the rows did not move; the next start
     finishes it). The message is the code, nothing else."""
 
@@ -85,9 +96,13 @@ class KeyStatus:
     version: int
     rotated_on: date | None
     due_on: date | None
-    banner: str | None  # None, "due_soon", "overdue" or "environment"
+    # None, "due_soon", "overdue" or "environment"; on a hosted server ledger (Q199) None,
+    # "due_30", "due_7", "due_2" or "overdue"
+    banner: str | None
     backup_exported_on: date | None
     backup_due: bool = False  # a rotation happened and no key backup was downloaded since (Q149)
+    hosted: bool = False  # True: a hosted server ledger counts a year from its ledger row (Q199)
+    days_left: int | None = None  # hosted only: days to `due_on`, negative once it has passed
 
 
 # ---- rotation.json ----------------------------------------------------------------------------
@@ -144,11 +159,41 @@ def record_backup_saved(key_file: Path) -> None:
     _save_state(path, state)
 
 
-def status(*, key_file: Path, env: Mapping[str, str], today: date, version: int) -> KeyStatus:
-    """What the Account page shows. Reads only; a missing state file means "counted from today"."""
+def hosted_status(
+    state: HostedKeyState, *, today: date, version: int, exported: date | None = None
+) -> KeyStatus:
+    """The hosted key (Q199): due a year after the last rotation, with the countdown and the
+    banner stage (`due_30`, `due_7`, `due_2`, `overdue`; None before that). Reads only."""
+    left = hosted_key_state.days_left(state.due_on, today)
+    return KeyStatus(
+        "environment",
+        version,
+        state.rotated_on,
+        state.due_on,
+        hosted_key_state.stage_for(left),
+        exported,
+        False,
+        True,
+        left,
+    )
+
+
+def status(
+    *,
+    key_file: Path,
+    env: Mapping[str, str],
+    today: date,
+    version: int,
+    hosted: HostedKeyState | None = None,
+) -> KeyStatus:
+    """What the Account page shows. Reads only; a missing state file means "counted from today".
+    `hosted` is the ledger row of a hosted server ledger (Q199); without it a key from the
+    environment shows the `.env` banner, as the desktop always did."""
     state = _load_state(_state_path(key_file)) or {}
     exported = _day(state.get("backup_exported_on"))
     if key_source(env) == "environment":
+        if hosted is not None:
+            return hosted_status(hosted, today=today, version=version, exported=exported)
         return KeyStatus("environment", version, None, None, "environment", exported)
     rotated = _day(state.get("rotated_on"))
     since = rotated or _day(state.get("started_on")) or today
@@ -189,7 +234,7 @@ def _open(blob: bytes, keys: list[tuple[int, bytes]]) -> tuple[str, int]:
             return decrypt_field(bytes(blob), key), version
         except DecryptionError:
             continue
-    raise RuntimeError("an encrypted value could not be read with any loaded key")
+    raise UnreadableValueError
 
 
 def reencrypt(engine: Engine, ring: KeyRing) -> int:
@@ -214,7 +259,10 @@ def reencrypt(engine: Engine, ring: KeyRing) -> int:
                     *(column(f"{b}_bidx", LargeBinary) for b in bases),
                     *((column("key_version"),) if versioned else ()),
                 )
-                for row in conn.execute(select(*(t.c[c] for c in (*pk, *cts)))).all():
+                # FOR UPDATE (Postgres; SQLite writes under its own write lock): a writer that
+                # still holds the old key cannot change a row between this read and its update.
+                rows_of_table = select(*(t.c[c] for c in (*pk, *cts))).with_for_update()
+                for row in conn.execute(rows_of_table).all():
                     cells = row._mapping
                     values: dict[str, Any] = {}
                     stale = False

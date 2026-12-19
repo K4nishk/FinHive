@@ -401,12 +401,16 @@ class AgentTurnGraph:
         judge: StepJudge | None = None,
         recorder: TurnRecorder,
         monotonic: Callable[[], float] = time.monotonic,
+        time_budget_s: float | None = None,
     ) -> None:
         self._read_registry = read_registry
         self._propose_registry_for = propose_registry_for
         self._judge: StepJudge = judge or NoOpStepJudge()
         self._recorder = recorder
         self._monotonic = monotonic
+        # Hosted mode (C2 review S2): no new model call starts once the turn has run this long,
+        # so a turn ends by itself before the request's time limit. None: no limit.
+        self._time_budget_s = time_budget_s
         # Schemas per offered-mode set. Which set a turn gets is decided in
         # guard_input from the typed text AND the caller's role.
         self._read_only_tools = tool_schemas(frozenset({ToolMode.READ}))
@@ -486,6 +490,11 @@ class AgentTurnGraph:
     @_safe
     def choose(self, state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         ctx = _ctx(config)
+        if (
+            self._time_budget_s is not None
+            and self._monotonic() - ctx.t0 >= self._time_budget_s
+        ):
+            return _fail(TurnOutcome.BUDGET_EXHAUSTED)
         conversation = ctx.conversation
         step = state["step"] + 1
         history = [m for past in conversation.turns[-HISTORY_TURNS:] for m in past]

@@ -100,7 +100,7 @@ test("the viewer sees the report and no control", async ({ page, request }) => {
   expect(await csp()).toEqual([]);
 });
 
-test("the print view: A4 landscape page, the header and the rows, and no CSP violation", async ({ page, request }) => {
+test("the print view: A4 portrait page, the header and the rows, and no CSP violation", async ({ page, request }) => {
   const csp = await watchCsp(page);
   const { id, refs } = await createReport(request, LOANS.print.refs);
   await signInAs(page, "owner");
@@ -109,30 +109,37 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
-  // One element in each section's header group (lane DEL adds the expiry date to it); this report has one borrower.
-  await expect(sheet.getByText("Pending approval: not final")).toHaveCount(
-    await sheet.getByTestId("section-header").count(),
-  );
-  // The reference block is small text AFTER the grand total, once, and carries no rate (Q109).
+  // Q190: the title, the one total rate, a centred borrower heading, the client's nine columns, a footer.
+  await expect(sheet.getByRole("heading", { level: 1 })).toHaveText(`Interest Report ${id}`);
+  await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
+  // LOANS.print is two loans of two borrowers (b7, b8) in the e2e ledger: one heading each.
+  const borrowers = sheet.getByTestId("print-borrower");
+  await expect(borrowers).toHaveText(["b7", "b8"]);
+  for (const heading of await borrowers.all()) await expect(heading).toHaveCSS("text-align", "center");
+  // No banner and no expiry date on paper.
+  await expect(sheet.getByText("Pending approval")).toHaveCount(0);
+  await expect(sheet).not.toContainText(/expire/i);
+  // Q190a: one subtotal for each borrower, then one grand total.
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(2);
+  await expect(sheet.getByTestId("totals-row")).toHaveCount(1);
+  // The footer is Mode, Modified and Status, once, and carries no rate.
   const reference = sheet.getByTestId("report-reference");
   await expect(reference).toHaveCount(1);
-  for (const label of ["Report", "Mode", "Status", "Created", "Last modified", "Approved"]) {
+  for (const label of ["Mode", "Modified", "Status"]) {
     await expect(reference.locator("dt", { hasText: new RegExp(`^${label}$`) })).toBeVisible();
   }
-  await expect(reference.getByText(id, { exact: true })).toBeVisible();
   await expect(reference).not.toContainText(/%|rate/i);
   for (const ref of refs) await expect(sheet.locator(`tr[data-record="${ref}"]`)).toBeVisible();
-  await expect(sheet.getByText("Grand total")).toBeVisible();
   await expect(sheet.locator("section.print-section").first().locator("thead tr:last-child th")).toHaveText([
-    "Depositor",
     "Amount",
-    "New Giving Date",
-    "New Due Date",
+    "Depositor",
+    "Date",
     "Period",
-    "Interest Amount",
-    "Commission Amount",
-    "CHQ Amount",
-    "TDS Amount",
+    "New_Due",
+    "Interest",
+    "TDS",
+    "CHQ",
+    "Commission",
   ]);
   for (const ref of refs) await expect(sheet).not.toContainText(ref); // no Ref ID on paper
   // On paper the toolbar is gone.
@@ -147,7 +154,7 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   expect(await csp()).toEqual([]);
 });
 
-test("the print view's page size is A4 landscape, in the PDF Chromium makes from it", async ({
+test("the print view's page size is A4 portrait, in the PDF Chromium makes from it", async ({
   page,
   request,
   browserName,
@@ -161,9 +168,9 @@ test("the print view's page size is A4 landscape, in the PDF Chromium makes from
   const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf.toString("latin1"));
   expect(box).not.toBeNull();
   const [width, height] = [Number(box![1]), Number(box![2])];
-  expect(width).toBeGreaterThan(height); // landscape
-  expect(Math.round(width)).toBeGreaterThanOrEqual(841); // A4: 841.9 x 595.3 points
-  expect(Math.round(width)).toBeLessThanOrEqual(842);
+  expect(height).toBeGreaterThan(width); // portrait
+  expect(Math.round(height)).toBeGreaterThanOrEqual(841); // A4: 595.3 x 841.9 points
+  expect(Math.round(height)).toBeLessThanOrEqual(842);
 });
 
 test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commission follows, the row is worked out again, and one PUT saves it", async ({
@@ -229,7 +236,7 @@ test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commiss
   expect(await csp()).toEqual([]);
 });
 
-test("the print view of a three-borrower report: sections A to Z with their subtotals, the grand total, the reference block after it, and each borrower after the first on a new page", async ({
+test("the print view of a three-borrower report: a Borrower heading and subtotal per section A to Z, the grand total, the footer after it, and each borrower after the first on a new page", async ({
   page,
   request,
   browserName,
@@ -245,21 +252,28 @@ test("the print view of a three-borrower report: sections A to Z with their subt
   const sheet = page.getByRole("article", { name: "Loan interest report" });
   await expect(sheet).toBeVisible();
 
-  // One section per borrower, A to Z, each with the total rate (2 + 1) and a subtotal that ends it.
-  const headers = sheet.getByTestId("section-header");
-  await expect(headers).toHaveCount(3);
-  await expect(headers.locator("span:first-child")).toHaveText(names);
-  for (const text of await headers.allTextContents()) expect(text).toContain("Total Interest Rate 3% p.a.");
-  const subtotals = sheet.getByTestId("subtotal-row");
-  await expect(subtotals).toHaveCount(3);
+  // One section per borrower, A to Z, each under a centred heading of the name alone (Q190, Q191). The one
+  // total rate (2 + 1) is said once, under the title. Each section ends with a subtotal (Q190a).
+  const headings = sheet.getByTestId("print-borrower");
+  await expect(headings).toHaveCount(3);
+  await expect(headings).toHaveText(names); // the name alone, in capitals by CSS (Q191)
+  await expect(sheet.getByTestId("report-rate")).toHaveText("Total Annual Interest rate = 3%");
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(3);
   for (const record of detail.records) {
     const section = sheet.locator("section.print-section", {
       has: page.locator(`tr[data-record="${record.reference_id}"]`),
     });
+    await expect(section.getByTestId("print-borrower")).toHaveText(record.borrower_name);
+    await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
+      inr(toPaise(record.interest_amount)),
+    );
+    await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
+      inr(BigInt(record.amount) * 100n),
+    );
     await expect(section.getByTestId("subtotal-row")).toContainText(inr(toPaise(record.interest_amount)));
     await expect(section.getByTestId("subtotal-row")).toContainText(inr(BigInt(record.amount) * 100n));
   }
-  // The grand total is the sum, and the reference block comes once, after it.
+  // The grand total is the sum and ends the last table; the footer comes once, after it.
   const sum = (pick: (r: (typeof detail.records)[number]) => string) =>
     detail.records.reduce((total, r) => total + toPaise(pick(r)), 0n);
   const grand = sheet.getByTestId("totals-row");
@@ -270,16 +284,21 @@ test("the print view of a three-borrower report: sections A to Z with their subt
     const at = (selector: string) => root.querySelector(selector)!;
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const sections = [...root.querySelectorAll("section.print-section")];
+    const tables = [...root.querySelectorAll("table")];
+    const headings = [...root.querySelectorAll("[data-testid=print-borrower]")];
     return {
-      grandAfterSections:
-        follows([...root.querySelectorAll("[data-testid=subtotal-row]")].pop()!, at("[data-testid=totals-row]")) &&
-        sections[sections.length - 1]!.contains(at("[data-testid=totals-row]")),
+      headingAboveItsTable: headings.every((h, i) => follows(h, tables[i]!)),
+      grandEndsLastTable: tables[tables.length - 1]!.contains(at("[data-testid=totals-row]")),
       referenceAfterGrand: follows(at("[data-testid=totals-row]"), at("[data-testid=report-reference]")),
       referenceBeforeTitle: follows(at("[data-testid=report-reference]"), at("h1")),
     };
   });
-  expect(order).toEqual({ grandAfterSections: true, referenceAfterGrand: true, referenceBeforeTitle: false });
+  expect(order).toEqual({
+    headingAboveItsTable: true,
+    grandEndsLastTable: true,
+    referenceAfterGrand: true,
+    referenceBeforeTitle: false,
+  });
   for (const ref of refs) await expect(sheet).not.toContainText(ref);
 
   // The print rules, as the browser computes them (Chromium and WebKit): a break before each section

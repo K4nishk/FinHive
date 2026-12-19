@@ -221,6 +221,38 @@ def extend_fixture(extra_raw: tuple[dict, ...]) -> tuple[FixtureLoan, ...]:
     return extended
 
 
+# The demo REPORT (Q196 item 4): four loans of one borrower, so a Pending report shows that
+# borrower's Total over several rows. Plainly demo (made-up names and amounts). They are NOT in
+# DEMO_LOANS (its 27 rows are pinned by many tests); the demo seeders seed DEMO_BOOK = DEMO_LOANS +
+# these four, whose refs continue each year-month's sequence after the demo rows (`extend_fixture`).
+_DEMO_REPORT_RAW: tuple[dict, ...] = (
+    dict(
+        borrower_name="demo traders", borrower_group="demo trading group",
+        depositor_name="demo depositor one", depositor_group=None, amount=100000,
+        giving_date=date(2026, 6, 5), due_period=None, due_date=date(2026, 12, 5),
+    ),
+    dict(
+        borrower_name="demo traders", borrower_group="demo trading group",
+        depositor_name="demo depositor two", depositor_group=None, amount=250000,
+        giving_date=date(2026, 6, 12), due_period=None, due_date=date(2026, 12, 12),
+    ),
+    dict(
+        borrower_name="demo traders", borrower_group="demo trading group",
+        depositor_name="demo depositor one", depositor_group=None, amount=75000,
+        giving_date=date(2026, 7, 3), due_period=None, due_date=date(2027, 1, 3),
+    ),
+    dict(
+        borrower_name="demo traders", borrower_group="demo trading group",
+        depositor_name="demo depositor three", depositor_group=None, amount=180000,
+        giving_date=date(2026, 8, 10), due_period=None, due_date=date(2027, 2, 10),
+    ),
+)
+
+DEMO_BOOK: tuple[FixtureLoan, ...] = extend_fixture(_DEMO_REPORT_RAW)
+# The refs of the four loans the demo's Pending report is made of.
+DEMO_REPORT_REFS: tuple[str, ...] = tuple(loan.ref for loan in DEMO_BOOK[len(DEMO_LOANS):])
+
+
 # Active-loan counts (post-seed, via `ILoanRepository.get_all_active`) that
 # `test_demo_seed.py::checkpoints_reproduce` verifies against the seeded
 # database -- (field, filter_value, expected_count). Values were counted

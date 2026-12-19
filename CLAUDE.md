@@ -75,7 +75,7 @@ These override any conflicting implementation. If code disagrees with these, the
 
 - `giving_date` is **never** used in interest or time-period calculations. Only `extension_period` counts.
 - Monthly interest: `(amount * rate * months) / 1200`
-- Daily interest: `(amount * rate * days) / 36500`
+- Daily interest: `(amount * rate * days) / 36000` (Q187: `amount x (rate / (100 x 12)) x (days / 30)`; 30 days = one month)
 - Commission uses the same formula as interest but with `commission_rate`.
 - TDS: `0.1 * interest_amount` (when `tds_flag` is true).
 - CHQ: `interest_amount - tds_amount`.

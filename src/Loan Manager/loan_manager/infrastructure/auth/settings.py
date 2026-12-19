@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from loan_manager import config
 from loan_manager.application.interfaces.identity import IdentityProvider
 
 
@@ -38,6 +39,44 @@ def load_auth_settings(path: Path) -> AuthSettings:
     except FileNotFoundError:
         return AuthSettings()
     return AuthSettings(**data.get("auth", {}))
+
+
+def hosted_auth_problem(env: Mapping[str, str] | None = None) -> str | None:
+    """One fixed sentence when the environment's sign-in choice cannot be used, else None.
+    Only hosted mode (and not the throwaway demo) reads it. It names a setting, never a value."""
+    env = os.environ if env is None else env
+    chosen = config.hosted_auth_provider(env)
+    if chosen is None or chosen == "local":
+        return None
+    if chosen != "supabase":
+        return f"{config.AUTH_PROVIDER_ENV} must be supabase or local"
+    url = env.get(config.SUPABASE_URL_ENV, "").strip()
+    if not url:
+        return f"{config.AUTH_PROVIDER_ENV}=supabase needs {config.SUPABASE_URL_ENV}"
+    if not env.get(config.SUPABASE_ANON_KEY_ENV, "").strip():
+        return f"{config.AUTH_PROVIDER_ENV}=supabase needs {config.SUPABASE_ANON_KEY_ENV}"
+    if not url.lower().startswith("https://") or not url[len("https://") :].strip("/"):
+        return f"{config.SUPABASE_URL_ENV} must be an https:// address"
+    return None
+
+
+def resolve_auth_settings(path: Path, env: Mapping[str, str] | None = None) -> AuthSettings:
+    """The auth settings the service runs with: in hosted mode the environment's choice
+    (`FINHIVE_AUTH_PROVIDER`) wins over settings.json; otherwise settings.json, as always."""
+    env = os.environ if env is None else env
+    chosen = config.hosted_auth_provider(env)
+    if chosen is None:
+        return load_auth_settings(path)
+    problem = hosted_auth_problem(env)
+    if problem is not None:
+        raise AuthConfigError(problem)
+    if chosen == "local":
+        return AuthSettings(provider="local")
+    url = env[config.SUPABASE_URL_ENV].strip().rstrip("/")
+    return AuthSettings(
+        provider="supabase",
+        supabase=SupabaseSettings(url=url, anon_key_env=config.SUPABASE_ANON_KEY_ENV),
+    )
 
 
 def build_identity_provider(

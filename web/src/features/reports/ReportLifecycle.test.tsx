@@ -92,7 +92,7 @@ describe("India's calendar (N3), as the server counts", () => {
     expect(countdown("approved", "2027-08-31T20:30:00Z", decided)?.text).toBe("Deletes in 6 mo");
   });
 
-  it("the print banner dates the expiry on India's calendar", () => {
+  it("the printed report carries no banner and no expiry date (Q190)", () => {
     const report = {
       report_id: "RPT_20270228_001",
       status: "pending",
@@ -102,17 +102,9 @@ describe("India's calendar (N3), as the server counts", () => {
       expires_at: "2027-05-31T20:30:00Z", // 1 Jun 02:00 IST
       records: [],
     } as unknown as ReportDetail;
-    const hostZone = process.env.TZ;
-    process.env.TZ = "UTC"; // a computer outside India still prints India's date
-    try {
-      render(<ReportSheet report={report} />);
-      expect(screen.getByText(/Pending approval: not final/).textContent).toBe(
-        "Pending approval: not final, expires 1/6/2027",
-      );
-    } finally {
-      if (hostZone === undefined) delete process.env.TZ;
-      else process.env.TZ = hostZone;
-    }
+    render(<ReportSheet report={report} />);
+    expect(screen.queryByText(/Pending approval/)).toBeNull();
+    expect(screen.getByRole("article").textContent).not.toMatch(/expire|1\/6\/2027|2027-05/i);
   });
 });
 

@@ -41,9 +41,10 @@ def _env(tmp_path: Path) -> dict[str, str]:
         "QT_QPA_PLATFORM": "offscreen",
         "PYTHONUNBUFFERED": "1",  # the service's "running" line reaches the pipe at once
     }
-    for name in [n for n in env if n.startswith("FINHIVE_MASTER_KEY_V")]:
-        env.pop(name)
-    env.pop("FINHIVE_KEY_VERSION", None)
+    if "FINHIVE_DATABASE_URL" not in env:  # a Postgres run keeps the key conftest set for it
+        for name in [n for n in env if n.startswith("FINHIVE_MASTER_KEY_V")]:
+            env.pop(name)
+        env.pop("FINHIVE_KEY_VERSION", None)
     env.pop("FINHIVE_DB_PATH", None)
     return env
 
@@ -157,6 +158,7 @@ def _service_once(tmp_path: Path) -> subprocess.CompletedProcess:
     return _run(tmp_path, "-m", "loan_manager.web_service")
 
 
+@pytest.mark.sqlite_only("it fingerprints the ledger file to prove nothing was written")
 def test_service_first_then_the_desktop_says_already_open_and_quits_untouched(tmp_path):
     service = _Service(tmp_path)
     try:

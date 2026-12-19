@@ -1,0 +1,8 @@
+# Security headers for the Cloudflare Pages site (lane HFIX-FU; democloud N6).
+# The Content-Security-Policy is the one the API sends for the pages it serves
+# (`static_web.CONTENT_SECURITY_POLICY`); a test keeps the two equal. /api goes through the
+# Pages Function on the same origin, so connect-src stays 'self'.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

@@ -18,7 +18,7 @@ export const PRESENTER_NOTES: Record<string, PresenterNote> = {
       "The starting queue (two reports sharing one loan) is seeded. The list shows the report version and loan ids, which the real list may not carry yet. Modify is planned (Q63 to Q71): today only W-C's single-row PATCH /api/reports/{id}/records/{record_id} exists (If-Match, period 1 to 999), so Save changes, a batch route with If-Match on the report, period 0, \"Modified by\" and the Both relabel are all stand-in. Print (Q76) is the desktop's Print/PDF today; the web print view is planned, and page numbers need a browser that supports page margin boxes.",
   },
   reports: {
-    real: "Real today: the formulas (interest = amount x rate x period / 1200 for months or / 36500 for days; TDS 10% of interest; cheque = interest less TDS; rounded half up to paise), POST /api/calculations and POST /api/reports (W-L), and the desktop's Print/PDF of a report. Today's real API extends one loan at once (200); Q74 makes it a report (202) after wave 3b.",
+    real: "Real today: the formulas (interest = amount x rate x period / 1200 for months or / 36000 for days (a day is 1/30 of a month); TDS 10% of interest; cheque = interest less TDS; rounded half up to paise), POST /api/calculations and POST /api/reports (W-L), and the desktop's Print/PDF of a report. Today's real API extends one loan at once (200); Q74 makes it a report (202) after wave 3b.",
     mocked:
       'Planned, not built: period 0 (Same day, Q67), the batch save of a report\'s rows, "Modified by" on the report, one-loan extend as a report (Q74), and printing from the web (Q76). Picking loans by id in the calculator is a guess: the real routes filter by name and group.',
   },

@@ -1098,6 +1098,172 @@
         }
       }
     },
+    "/api/account/key/reminders": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The addresses that get the key rotation reminders (owner)",
+        "operationId": "read_key_reminders_api_account_key_reminders_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Replace the addresses that get the key rotation reminders (owner)",
+        "operationId": "write_key_reminders_api_account_key_reminders_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderAddressesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderAddressesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role cannot do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An address is not valid (`invalid_address`) or there are more than 5 (`too_many_addresses`); the list is unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a hosted ledger (`not_hosted`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/account/key/backup": {
       "post": {
         "tags": [
@@ -4800,6 +4966,354 @@
           }
         }
       }
+    },
+    "/api/agent/turns": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Ask",
+        "description": "Ask one question. Every signed-in role may; a viewer is offered no change tool. A change\nAsk FinHive drafts comes back as `proposal` and has NOT happened.",
+        "operationId": "ask_api_agent_turns_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited` (hosted: too many questions in a minute), `daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to IST midnight) or `monthly_limit_reached` (the monthly spending cap)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`ask_not_set_up`: Ask FinHive is switched off here or has no model key. `ask_unavailable`: the model service did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/turns/{turn_id}/confirm": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Confirm Proposal",
+        "description": "Confirm the change this question drafted: the loans change as the report says. The same\nchecks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no\nconflict with another pending report; it never forces), and the role a person would need to\nmake the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything\nelse.",
+        "operationId": "confirm_proposal_api_agent_turns__turn_id__confirm_post",
+        "parameters": [
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "pattern": "^[A-Za-z0-9_-]{1,36}$",
+              "title": "Turn Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can approve, reject or revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "None of your questions drafted a change with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record changed since it was read; `current_version` says to what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/turns/{turn_id}/cancel": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Cancel Proposal",
+        "description": "Cancel the change this question drafted: the report is rejected and the loans do not\nchange (the same use case as `POST /api/approvals/{id}/reject`).",
+        "operationId": "cancel_proposal_api_agent_turns__turn_id__cancel_post",
+        "parameters": [
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 36,
+              "pattern": "^[A-Za-z0-9_-]{1,36}$",
+              "title": "Turn Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The row version, as `\"v<n>\"`",
+              "title": "If-Match"
+            },
+            "description": "The row version, as `\"v<n>\"`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can approve, reject or revert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "None of your questions drafted a change with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record changed since it was read; `current_version` says to what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing or not a version tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5217,6 +5731,61 @@
         ],
         "title": "ApproveResult",
         "description": "The outcome of an approve. `overridden` is what `force` went past (empty otherwise)."
+      },
+      "AskRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "description": "The question or task, in the person's own words (at most 2,000 characters)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AskRequest"
+      },
+      "AskResponse": {
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "title": "Turn Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TurnOutcome"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_confirm": {
+            "type": "boolean",
+            "title": "Can Confirm",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn_id",
+          "outcome",
+          "answer"
+        ],
+        "title": "AskResponse",
+        "description": "One answered question. `answer` is the model's answer when `outcome` is `answered`, and a\nfixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive\ndrafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the\napproval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it\n(as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm."
       },
       "BulkDeleteRequest": {
         "properties": {
@@ -6343,6 +6912,9 @@
                 "type": "string",
                 "enum": [
                   "due_soon",
+                  "due_30",
+                  "due_7",
+                  "due_2",
                   "overdue",
                   "environment"
                 ]
@@ -6352,7 +6924,7 @@
               }
             ],
             "title": "Banner",
-            "description": "due_soon from 14 days before due_on; overdue on and after it"
+            "description": "Desktop: due_soon from 14 days before due_on, overdue on and after it, or environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null"
           },
           "backup_exported_on": {
             "anyOf": [
@@ -6371,6 +6943,30 @@
             "type": "boolean",
             "title": "Backup Due",
             "description": "True after a rotation until the next key backup download (Q149)"
+          },
+          "hosted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosted",
+            "description": "True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left",
+            "description": "Hosted only: whole days to due_on (0 on the day, negative once past)"
           }
         },
         "type": "object",
@@ -7681,6 +8277,60 @@
         ],
         "title": "RefreshRequest"
       },
+      "ReminderAddressesRequest": {
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Addresses",
+            "description": "At most 5 addresses once cleaned (lower case, no duplicates). An empty list turns the email reminders off"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "addresses"
+        ],
+        "title": "ReminderAddressesRequest",
+        "description": "The whole list, replacing the stored one (Q199). Addresses travel in the body only: a URL\ncan reach a log line, a body does not."
+      },
+      "ReminderAddressesResponse": {
+        "properties": {
+          "addresses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Addresses"
+          },
+          "max_addresses": {
+            "type": "integer",
+            "title": "Max Addresses",
+            "description": "How many addresses the list may hold"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False when this ledger is not a hosted server ledger: there is no list"
+          },
+          "email_configured": {
+            "type": "boolean",
+            "title": "Email Configured",
+            "description": "False until the mail address and its app password are set on the server; no email goes before that, the banner still shows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "addresses",
+          "max_addresses",
+          "available",
+          "email_configured"
+        ],
+        "title": "ReminderAddressesResponse"
+      },
       "ReportActor": {
         "type": "string",
         "enum": [
@@ -8388,6 +9038,25 @@
           "expires_in"
         ],
         "title": "TokenResponse"
+      },
+      "TurnOutcome": {
+        "type": "string",
+        "enum": [
+          "answered",
+          "budget_exhausted",
+          "validation_exhausted",
+          "incomplete_answer",
+          "blocked_plaintext",
+          "unknown_token",
+          "prompt_too_long",
+          "conversation_full",
+          "llm_error",
+          "internal_error",
+          "loop_detected",
+          "spend_cap_reached",
+          "daily_cap_reached"
+        ],
+        "title": "TurnOutcome"
       }
     }
   }

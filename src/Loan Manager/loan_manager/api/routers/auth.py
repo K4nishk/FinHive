@@ -50,6 +50,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from loan_manager import config
 from loan_manager.api.deps import ContainerDep
 from loan_manager.api.errors import problem_response
 from loan_manager.api.models.common import Problem
@@ -190,10 +191,15 @@ def _cross_site(request: Request) -> JSONResponse | None:
     origin = request.headers.get("origin")
     if origin is None:
         return None
-    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    # Hosted mode behind the Pages Function: the browser's origin is the public one, not this host.
+    own = config.public_origin() or f"{request.url.scheme}://{request.headers.get('host', '')}"
     if origin.strip().lower() != own.lower():
         return problem_response(403, "cross_site_refused", "Cross-site request refused")
     return None
+
+
+def _secure_cookie(request: Request) -> bool:
+    return request.url.scheme == "https" or config.public_origin() is not None
 
 
 def _set_refresh_cookie(response: Response, request: Request, token: str) -> None:
@@ -204,7 +210,9 @@ def _set_refresh_cookie(response: Response, request: Request, token: str) -> Non
         path=COOKIE_PATH,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",  # http://127.0.0.1 cannot carry a Secure cookie
+        # http://127.0.0.1 cannot carry a Secure cookie; behind the Function the API sees http
+        # while the browser is on https, so the public origin decides there.
+        secure=_secure_cookie(request),
     )
 
 
@@ -214,7 +222,7 @@ def _clear_refresh_cookie(response: Response, request: Request) -> None:
         path=COOKIE_PATH,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=_secure_cookie(request),
     )
 
 
@@ -237,12 +245,24 @@ def sign_in_throttle(request: Request) -> SignInThrottle:
         with _throttle_lock:
             throttle = getattr(request.app.state, "sign_in_throttle", None)
             if throttle is None:
-                throttle = request.app.state.sign_in_throttle = SignInThrottle()
+                # Hosted mode counts a lock-out per account AND client address (democloud S2).
+                throttle = request.app.state.sign_in_throttle = SignInThrottle(
+                    per_client_accounts=config.hosted_mode()
+                )
     return throttle
 
 
 def _client_of(request: Request) -> str:
     return request.client.host if request.client else ""
+
+
+def throttle_client(request: Request) -> str:
+    """The client the sign-in throttle counts: the peer address, and in hosted mode an IPv6
+    client's /64 (one host owns a whole /64, so a /128 key would let it rotate addresses and
+    never be locked out). The same key the rate limiter uses (C2 review S6)."""
+    from loan_manager.api.middleware import bucket_key
+
+    return bucket_key(_client_of(request), hosted=config.hosted_mode())
 
 
 # At most this many password checks at once. Each argon2 verify holds 64 MiB, and an
@@ -278,11 +298,15 @@ def sign_in(
     cookie = wants_cookie(session_mode)
     if cookie and (refusal := _cross_site(request)) is not None:
         return refusal
+    throttle = sign_in_throttle(request)
+    if (wait := throttle.pace(body.email)) is not None:
+        # Hosted, past the account's ceiling: one attempt a second gets in, across all clients.
+        # A 429 and no sleep: a sleeping route holds one of AnyIO's worker threads (C2 S6).
+        return _too_many(wait)
     if not _VERIFY_SLOTS.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
-        throttle = sign_in_throttle(request)
-        client = _client_of(request)
+        client = throttle_client(request)
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:
             logger.warning("sign_in_locked_out")

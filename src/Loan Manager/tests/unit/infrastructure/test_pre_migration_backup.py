@@ -21,6 +21,8 @@ from sqlalchemy.orm import sessionmaker
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import R0004, SimpleLedger
 
+pytestmark = pytest.mark.sqlite_only("the pre-upgrade backup copies the ledger file")
+
 ledger = wave3.ledger  # the seeded pre-wave-3 ledger fixture, under its own name here
 
 
@@ -47,7 +49,7 @@ def test_a_pending_upgrade_makes_exactly_one_backup_named_for_its_revisions(ledg
     container.upgrade_ledger()
 
     (copy,) = _backups()
-    assert copy.name.startswith("pre-migration-0004-to-0012-") and copy.suffix == ".db"
+    assert copy.name.startswith("pre-migration-0004-to-0015-") and copy.suffix == ".db"
     engine = create_sqlite_engine(copy)
     try:
         backup = SimpleLedger(engine, sessionmaker(bind=engine, expire_on_commit=False), copy)

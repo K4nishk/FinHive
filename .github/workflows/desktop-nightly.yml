@@ -8,8 +8,9 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
   # GitHub starts a scheduled run on the default branch (main), but the nightly
-  # tests `development`, where the work lands first: a scheduled run checks out
-  # `development` (the `ref` on each checkout below). A manual run and a PR run
+  # tests `release`, the code that goes to the client after `development` lands
+  # (Q200): a scheduled run checks out `release` (the `ref` on each checkout
+  # below). GitHub reads this file from main, so main needs this copy too. A manual run and a PR run
   # keep their own ref. The Windows job also runs on any PR that touches the
   # launcher: the only way to prove a launcher change before it merges. The
   # macOS job stays on demand only.
@@ -49,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Empty means the event's own ref (manual and PR runs).
-          ref: ${{ github.event_name == 'schedule' && 'development' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'release' || '' }}
 
       # No setup-python on purpose: the launcher must find Python the way it
       # does on a new machine (py -3.13, py -3.12, py -3, python).
@@ -89,7 +90,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Empty means the event's own ref (manual and PR runs).
-          ref: ${{ github.event_name == 'schedule' && 'development' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'release' || '' }}
 
       - uses: actions/setup-python@v5
         with:

@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,10 +35,13 @@ from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWo
 from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
 from loan_manager.infrastructure.seed.demo_fixture import (
+    DEMO_BOOK,
     DEMO_LOANS,
+    DEMO_REPORT_REFS,
     FIXTURE_TODAY,
     FixtureLoan,
 )
+from loan_manager.infrastructure.seed.demo_marker import mark_demo_ledger
 
 logger = get_logger(__name__)
 
@@ -231,6 +235,7 @@ def seed(
 
         for year_month, last_order in last_order_by_year_month.items():
             uow.loan_meta.set_last_order(year_month, last_order)
+        mark_demo_ledger(uow.loan_meta)  # the hosted service starts only on a marked ledger (T12)
 
         uow.commit()
     except Exception:
@@ -242,6 +247,122 @@ def seed(
     return count
 
 
+def make_demo_report(session_factory: Callable[[], Session]) -> str:
+    """Write the demo's one Pending report, through the same use case the Reports screen uses
+    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` loans, 3 months at 12% interest and 3%
+    commission, so one borrower shows a Total over several rows (Q196). Returns its report id."""
+    from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
+    from loan_manager.application.dtos.loan_dto import LoanFilterDTO
+    from loan_manager.application.event_bus import EventBus
+    from loan_manager.application.use_cases.reports.generate_calculated_report import (
+        GenerateCalculatedReport,
+    )
+    from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+
+    request = CalculationRequestDTO(
+        mode=CalculationMode.MONTHLY,
+        filters=LoanFilterDTO(),
+        interest_rate=Decimal("12"),
+        commission_rate=Decimal("3"),
+        extension_period=3,
+        extension_period_unit=ExtensionPeriodUnit.MONTHS,
+        reference_ids=list(DEMO_REPORT_REFS),
+    )
+    use_case = GenerateCalculatedReport(
+        lambda: SqlAlchemyUnitOfWork(session_factory()), EventBus()
+    )
+    return use_case.execute(request).report_id
+
+
+def seed_demo_book(session_factory: Callable[[], Session], *, today: date) -> int:
+    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo loans and the demo report's four)
+    and the Pending report made of those four. Returns the number of loans."""
+    count = seed(session_factory, today=today, loans=DEMO_BOOK)
+    make_demo_report(session_factory)
+    return count
+
+
+SERVER_LEDGER_NOT_EMPTY = (
+    "Refusing to seed: the database in {env} already holds loans or a demo mark. "
+    "Seeding writes the same references again, so it only runs on an empty ledger."
+)
+
+
+def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
+    """True when the server ledger holds no loan, no archived loan and no demo mark: an
+    unseeded ledger is the only one this may write to."""
+    from sqlalchemy import func, select
+
+    from loan_manager.infrastructure.database.models import (
+        LoanHistoryModel,
+        LoanMetaModel,
+        LoanModel,
+    )
+
+    session = session_factory()
+    try:
+        return all(
+            session.scalar(select(func.count()).select_from(model)) == 0
+            for model in (LoanModel, LoanHistoryModel, LoanMetaModel)
+        )
+    finally:
+        session.close()
+
+
+def _seed_server_ledger(args: argparse.Namespace) -> int:
+    """`FINHIVE_DATABASE_URL` is set: write the demo ledger and its demo mark into that database
+    (STACK-FIX, PG review S1), so the hosted service passes the T12 gate on a Postgres ledger.
+
+    There is no file to protect, so the guards differ: `--db` and `--replace` are refused (a
+    server ledger is never wiped from here), and a ledger that holds anything is refused. The key
+    comes from the environment only (`get_key_ring`), and no message names the host, the user or
+    the password."""
+    from loan_manager.infrastructure.database.database_url import DatabaseUrlError
+    from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    if args.replace:
+        _log_cli_error(
+            f"Refusing to seed: {config.DATABASE_URL_ENV} is set, so the demo data goes into "
+            "that database, and a server ledger is never replaced. Do not pass --replace."
+        )
+        return 1
+    today = date.fromisoformat(args.today)
+    try:
+        DatabaseSession.initialize()
+    except (DatabaseUrlError, LedgerInPublicSchemaError) as exc:
+        _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
+        return 1
+    except Exception:  # noqa: BLE001 - the driver's text names the host and the user
+        _log_cli_error("Cannot seed demo database: the ledger could not be opened.")
+        return 1
+    try:
+        try:
+            Container().get_key_ring(env_key_only=True)  # never a key file beside a server ledger
+        except KeyConfigurationError as exc:
+            _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
+            return 1
+        if not _server_ledger_is_empty(DatabaseSession.get_session):
+            _log_cli_error(SERVER_LEDGER_NOT_EMPTY.format(env=config.DATABASE_URL_ENV))
+            return 1
+        # C2 review S5: bring the (empty) ledger to head, with RLS on, before the service starts,
+        # so a seeded ledger never reads as "pending from base". Nothing to back up: it is empty.
+        try:
+            Container().upgrade_ledger()
+        except Exception:  # noqa: BLE001 - the text can name the host and the user
+            _log_cli_error("Cannot seed demo database: the ledger could not be upgraded.")
+            return 1
+        count = seed_demo_book(DatabaseSession.get_session, today=today)
+        _log_cli(
+            logging.INFO, f"Seeded {count} demo loans into the {config.DATABASE_URL_ENV} database"
+        )
+        return 0
+    finally:
+        engine = DatabaseSession.get_engine()
+        if engine is not None:
+            engine.dispose()
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m loan_manager.infrastructure.seed",
@@ -251,7 +372,12 @@ def main(argv: list | None = None) -> int:
         ),
     )
     parser.add_argument(
-        "--db", required=True, help="Path to the demo database file to create (or replace)."
+        "--db",
+        default=None,
+        help=(
+            "Path to the demo database file to create (or replace). Leave it out when "
+            f"{config.DATABASE_URL_ENV} is set: the demo data then goes into that server database."
+        ),
     )
     parser.add_argument(
         "--today",
@@ -267,6 +393,13 @@ def main(argv: list | None = None) -> int:
         help="Overwrite --db (and its -wal/-shm sidecars) if it already exists and is non-empty.",
     )
     args = parser.parse_args(argv)
+
+    # An explicit --db is the file seeder of old, whatever the environment says. No --db: the
+    # server ledger when FINHIVE_DATABASE_URL is set, else an error.
+    if args.db is None:
+        if config.database_url_setting() is None:
+            parser.error(f"--db is required (or set {config.DATABASE_URL_ENV})")
+        return _seed_server_ledger(args)
 
     db_path = Path(args.db).expanduser().resolve()
     today = date.fromisoformat(args.today)
@@ -285,7 +418,9 @@ def main(argv: list | None = None) -> int:
     # a key that is now gone must not get a new key quietly minted beside it.
     container = Container()
     try:
-        container.get_key_ring(also_protect=() if args.replace else (db_path,))
+        container.get_key_ring(
+            also_protect=() if args.replace else (db_path,), server_ledger=False
+        )
     except KeyConfigurationError as exc:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1
@@ -300,7 +435,7 @@ def main(argv: list | None = None) -> int:
     try:
         Base.metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-        count = seed(session_factory, today=today)
+        count = seed_demo_book(session_factory, today=today)
         _log_cli(logging.INFO, f"Seeded {count} demo loans into {db_path}")
     finally:
         engine.dispose()

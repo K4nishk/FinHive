@@ -75,10 +75,16 @@ def test_prepare_environment_clears_real_key_and_ledger_variables(tmp_path, monk
     monkeypatch.setenv("FINHIVE_DB_PATH", "/real/loans.db")
     monkeypatch.setenv("FINHIVE_KEY_VERSION", "2")
     monkeypatch.setenv("FINHIVE_MASTER_KEY_V2", "secret")
+    monkeypatch.setenv("FINHIVE_DATABASE_URL", "postgresql://real@example.invalid/ledger")
 
     selfcheck.prepare_environment(tmp_path)
     try:
-        for name in ("FINHIVE_DB_PATH", "FINHIVE_KEY_VERSION", "FINHIVE_MASTER_KEY_V2"):
+        for name in (
+            "FINHIVE_DB_PATH",
+            "FINHIVE_KEY_VERSION",
+            "FINHIVE_MASTER_KEY_V2",
+            "FINHIVE_DATABASE_URL",  # a server ledger is a real ledger too (C2 review S1)
+        ):
             assert name not in os.environ
         assert os.environ["FINHIVE_DATA_DIR"] == str(tmp_path)
         assert os.environ["FINHIVE_SELFCHECK"] == "1"

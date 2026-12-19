@@ -142,6 +142,7 @@ class TestSqlAlchemyLoanRepository:
         assert repo.get_by_reference_id("2026_03_007") is None
         assert repo.get_by_reference_id("2026_03_001").borrower_name == "first"
 
+    @pytest.mark.sqlite_only("SQLite reuses a deleted row's id; a Postgres sequence never does")
     def test_update_never_writes_onto_a_loan_that_reused_the_database_id(self, db_session):
         """SQLite hands a deleted loan's id to the next insert. A writer that
         read X must not write X's fields onto Z, which now holds X's id."""

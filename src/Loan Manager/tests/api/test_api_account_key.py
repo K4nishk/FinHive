@@ -34,6 +34,10 @@ stack = _passwords.stack  # the same throwaway stack as the password routes
 def _no_key_in_the_environment(monkeypatch):
     for name in ("FINHIVE_KEY_VERSION", "FINHIVE_MASTER_KEY_V1", "FINHIVE_MASTER_KEY_V2"):
         monkeypatch.delenv(name, raising=False)
+    # The key lives in a FILE here, and a server ledger never has one beside it (C2 review S1):
+    # in a Postgres run these tests use their own SQLite ledger, as the OWASP table names them
+    # (a skip there would fail it, rule 19).
+    monkeypatch.delenv(config.DATABASE_URL_ENV, raising=False)
 
 
 @pytest.fixture
@@ -69,6 +73,7 @@ def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
     }
 
 
+@pytest.mark.sqlite_only("a key rotation first copies the ledger file")
 def test_after_rotate_now_only_the_saved_confirmation_clears_the_fresh_backup_ask(stack, owner):
     """Q149, Q183 (review N4): the banner flag is up after a rotation. The download alone leaves
     it up (the owner may never have seen the words); "I wrote down the 6 words" clears it."""
@@ -96,6 +101,7 @@ def test_only_the_owner_sees_or_changes_the_key(stack, owner, email, method, pat
     assert config.KEY_FILE.read_bytes() == before
 
 
+@pytest.mark.sqlite_only("a key rotation first copies the ledger file")
 def test_rotate_now_backs_up_re_encrypts_and_ends_every_web_session(stack, owner):
     keeper = _auth(_token(stack, BOOKKEEPER))
     got = stack.client().post("/api/account/key/rotate", headers=owner)
@@ -119,6 +125,7 @@ def test_rotate_now_backs_up_re_encrypts_and_ends_every_web_session(stack, owner
         session.close()
 
 
+@pytest.mark.sqlite_only("a key rotation first copies the ledger file")
 def test_a_failed_re_encryption_after_the_key_moved_says_restart_not_not_rotated(
     stack, owner, monkeypatch
 ):

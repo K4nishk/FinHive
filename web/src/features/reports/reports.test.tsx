@@ -20,7 +20,7 @@ import { printIdOf } from "@/lib/route";
 import { addToDate } from "@/lib/dates";
 import { calcRow, formatRate, parseRate, showMoney, totalsOf } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
-import { ReportPrintPage } from "./ReportPrintPage";
+import { PRINT_COLUMNS, ReportPrintPage } from "./ReportPrintPage";
 import { rateWasOf } from "./ReportTable";
 import { totalsOfRows } from "./sections";
 
@@ -184,8 +184,8 @@ describe("Modify, as a draft", () => {
     fireEvent.click(screen.getByLabelText(`TDS for ${ref}`));
     await waitFor(() => {
       const now = cells();
-      // Depositor, Amount, New Giving, New Due, Period, Interest %, Commission %, TDS (a tick: no text), Interest, Commission, CHQ, TDS Amount
-      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([10, 11]); // CHQ Amount and TDS Amount only
+      // Amount, Depositor, Date, Period, Interest %, Commission %, TDS (a tick: no text), New_Due, Interest, TDS, CHQ, Commission
+      expect(now.map((c, i) => (c !== before[i] ? i : -1)).filter((i) => i >= 0)).toEqual([9, 10]); // TDS and CHQ amounts only
     });
     expect(button(/Save changes/).disabled).toBe(false); // nothing about commission blocks the save
   });
@@ -775,17 +775,7 @@ async function twoBorrowerReport() {
   return report;
 }
 
-const TEXT_COLUMNS = [
-  "Depositor",
-  "Amount",
-  "New Giving Date",
-  "New Due Date",
-  "Period",
-  "Interest Amount",
-  "Commission Amount",
-  "CHQ Amount",
-  "TDS Amount",
-];
+const TEXT_COLUMNS = PRINT_COLUMNS; // one definition for screen and paper (Q191)
 
 describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
   it("shows the nine columns in that order and no Ref ID, Borrower, old date, Unit or rate column", async () => {
@@ -799,7 +789,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     const row = rowOf(report.records[0]!.reference_id!);
     expect(row.querySelectorAll("td")).toHaveLength(9);
     expect(row.textContent).not.toContain(report.records[0]!.reference_id!); // the Ref ID stays in labels and attributes
-    expect(row.textContent).toContain("3M"); // Period reads 3M, not "3 months"
+    expect(row.textContent).toContain("3M"); // Period reads as 3M, as on paper (Q196)
   });
 
   it("groups by borrower A to Z: a header with the name and the total rate, the rows, a subtotal, then one grand total that is the sum", async () => {
@@ -811,7 +801,8 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     expect(headers.map((h) => h.querySelector("span")!.textContent)).toEqual(
       [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
     );
-    for (const h of headers) expect(h.textContent).toContain("Total Interest Rate 15% p.a."); // 12 + 3
+    for (const h of headers) expect(h.textContent).not.toContain("Rate"); // the rate shows once, at the top (Q196)
+    expect(screen.getByTestId("report-rate").textContent).toBe("Total Annual Interest rate = 15%"); // 12 + 3
     const subtotals = screen.getAllByTestId("subtotal-row");
     expect(subtotals).toHaveLength(names.length);
     const bodies = [...document.querySelectorAll("tbody[data-section]")];
@@ -825,7 +816,7 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
     }
     const grand = totalsOfRows(report.records);
     const grandRow = screen.getByTestId("totals-row");
-    expect(grandRow.textContent).toContain("Grand total");
+    expect(grandRow.textContent).toContain("Grand Total");
     expect(grandRow.textContent).toContain(showMoney(grand.interest));
     expect(grandRow.textContent).toContain(showMoney(grand.cheque));
     // the grand total is the last thing in the table
@@ -843,18 +834,18 @@ describe("the report in borrower sections, on screen (Q105 to Q107)", () => {
       ...screen.getByRole("region", { name: `Rows of ${report.report_id}` }).querySelectorAll("thead th"),
     ].map((th) => th.textContent);
     expect(heads).toEqual([
-      "Depositor",
       "Amount",
-      "New Giving Date",
-      "New Due Date",
+      "Depositor",
+      "Date",
       "Period",
       "Annual Interest Rate (%)",
       "Annual Commission Rate (%)",
+      "Apply TDS",
+      "New_Due",
+      "Interest",
       "TDS",
-      "Interest Amount",
-      "Commission Amount",
-      "CHQ Amount",
-      "TDS Amount",
+      "CHQ",
+      "Commission",
     ]);
     const periodCell = screen.getByLabelText(`Period for ${ref}`).closest("td")!;
     expect(periodCell.contains(screen.getByLabelText(`Unit for ${ref}`))).toBe(true);
@@ -928,109 +919,98 @@ describe("the print view (rules 15 and 16)", () => {
       expect(printIdOf(path)).toBeNull();
   });
 
-  it("a pending report prints 'Pending approval: not final', a Same day row with no new interest or commission, and an asterisk with its footnote", async () => {
+  it("a Same day row prints with no new interest or commission and its dates unchanged; a pending report has no banner, expiry or notes", async () => {
     const report = await modifiedPending();
     renderPrint(report.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
-    expect(sheet.getAllByText(PENDING_BANNER).length).toBeGreaterThan(0); // one per section
-    expect(sheet.getByText(report.report_id)).toBeTruthy();
-    expect(sheet.getByText("Created", { selector: "dt" })).toBeTruthy();
-    expect(sheet.getByText("Last modified", { selector: "dt" }).nextElementSibling!.textContent).toMatch(
-      /^owner, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}$/,
-    );
-    expect(sheet.getByText("Approved", { selector: "dt" }).nextElementSibling!.textContent).toBe("Not approved");
+    expect(sheet.queryByText(PENDING_BANNER)).toBeNull();
+    expect(sheet.queryByText(/expires/)).toBeNull();
+    expect(sheet.queryByText(/Same day: no new interest or commission/)).toBeNull();
+    expect(sheet.queryByText("* changed after the report was made")).toBeNull();
+    expect(sheet.getByRole("heading", { level: 1 }).textContent).toBe(`Interest Report ${report.report_id}`);
     const zero = report.records[0]!;
     const zeroRow = document.querySelector(`.print-sheet tr[data-record="${zero.reference_id}"]`)!;
     expect(zeroRow.textContent).toContain("Same day");
     expect(zeroRow.textContent).toContain("0.00");
-    expect(sheet.getByText(/Same day: no new interest or commission/)).toBeTruthy();
     expect(zeroRow.textContent).toContain(formatDate(zero.due_date)); // dates unchanged
-    expect(zeroRow.textContent).toContain("*");
-    expect(sheet.getByText("* changed after the report was made")).toBeTruthy();
-    const untouched = document.querySelector(`.print-sheet tr[data-record="${report.records[2]!.reference_id}"]`)!;
-    expect(untouched.textContent).not.toContain("*");
-    expect(sheet.getByText("Grand total")).toBeTruthy();
+    expect(zeroRow.textContent).not.toContain("*");
+    const modified = sheet.getByText("Modified", { selector: "dt" }).nextElementSibling!.textContent;
+    expect(modified).toMatch(/^\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} · Owner$/);
+    expect(sheet.getByText("Status", { selector: "dt" }).nextElementSibling!.textContent).toBe("Pending");
   });
 
-  it("a row changed only in its rate carries the asterisk and the footnote (Q131)", async () => {
+  it("a row changed only in its rate prints with no asterisk or footnote (Q190: the sheet carries only the client's items)", async () => {
     const report = await seedExtension();
     const saved = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
-    expect(saved.records[0]!.original_period ?? null).toBeNull(); // no period original: the rate alone moved
     renderPrint(saved.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
     const changed = document.querySelector(`.print-sheet tr[data-record="${saved.records[0]!.reference_id}"]`)!;
-    expect(changed.textContent).toContain("*");
-    expect(sheet.getByText("* changed after the report was made")).toBeTruthy();
-    const untouched = document.querySelector(`.print-sheet tr[data-record="${saved.records[1]!.reference_id}"]`)!;
-    expect(untouched.textContent).not.toContain("*");
+    expect(changed.textContent).not.toContain("*");
+    expect(sheet.queryByText("* changed after the report was made")).toBeNull();
   });
 
-  it("prints the nine columns, one section per borrower, then the grand total, then the reference block ONCE, with no rates in it (Q105 to Q109)", async () => {
+  it("prints a title, the rate line, one block per borrower (a centred heading, the client's nine columns, a subtotal), the grand total, then one footer (Q190, Q190a)", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
     const names = [...new Set(report.records.map((r) => r.borrower_name))];
     const heads = [...sheet.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent);
-    expect(heads).toEqual(names.flatMap(() => TEXT_COLUMNS)); // every section's table has the same header group
+    expect(heads).toEqual(names.flatMap(() => PRINT_COLUMNS)); // every borrower's table has the same header group
     const sections = [...sheet.querySelectorAll("section.print-section")];
     expect(sections).toHaveLength(names.length); // each after the first starts a page (index.css)
-    expect(sections.map((s) => s.querySelector("[data-testid=section-header] span")!.textContent)).toEqual(
-      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+    expect(sections.map((s) => s.querySelector("h2")!.textContent)).toEqual(
+      [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })).map((n) => n),
     );
     for (const section of sections) {
-      expect(section.querySelector("[data-testid=section-header]")!.textContent).toContain(
-        "Total Interest Rate 15% p.a.",
-      );
-      expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(1);
+      expect(section.querySelector("h2")!.className).toContain("text-center");
       expect(section.querySelectorAll("table")).toHaveLength(1); // its own table, so its own header group
       expect(section.querySelectorAll("thead")).toHaveLength(1);
-      expect(section.querySelector("tbody")!.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row"); // the section ends with its subtotal
+      expect(section.querySelectorAll("[data-testid=subtotal-row]")).toHaveLength(1); // Q190a
+      expect(section.querySelector("tbody")!.lastElementChild!.getAttribute("data-testid")).toBe("subtotal-row");
     }
     const grand = sheet.querySelector("[data-testid=totals-row]")!;
+    expect(sections[sections.length - 1]!.contains(grand)).toBe(true); // the grand total ends the last table
+    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
+    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).cheque));
+    expect(within(sheet as HTMLElement).getByTestId("report-rate").textContent).toBe(
+      "Total Annual Interest rate = 15%",
+    ); // 12 + 3
+    expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
     const reference = screen.getAllByTestId("report-reference");
     expect(reference).toHaveLength(1); // once
-    expect(sheet.querySelectorAll("tfoot")).toHaveLength(0); // a table footer would repeat on every page
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const subtotals = sheet.querySelectorAll("[data-testid=subtotal-row]");
-    expect(follows(subtotals[subtotals.length - 1]!, grand)).toBe(true); // the grand total ends the last table
-    expect(sections[sections.length - 1]!.contains(grand)).toBe(true);
-    expect(follows(grand, reference[0]!)).toBe(true); // the reference block comes after the grand total
-    expect(follows(reference[0]!, sheet.querySelector("h1")!)).toBe(false); // and no longer heads the page
-    const text = reference[0]!.textContent!;
-    for (const label of ["Report", "Mode", "Status", "Created", "Last modified", "Approved"])
-      expect(text).toContain(label);
-    expect(text).not.toMatch(/%|rate/i); // no rates in the footer
+    expect(follows(sections[sections.length - 1]!, reference[0]!)).toBe(true); // the footer ends the sheet
+    expect([...reference[0]!.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual([
+      "Mode",
+      "Modified",
+      "Status",
+    ]);
     expect(sheet.textContent).not.toContain(report.records[0]!.reference_id!); // no Ref ID on paper
-    expect(grand.textContent).toContain(showMoney(totalsOfRows(report.records).interest));
   });
 
-  it("the pending banner is in the table header of every section, so it repeats on every printed page; an approved report has none", async () => {
+  it("the sheet has no pending banner, pending or approved", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
     const sheet = await screen.findByRole("article", { name: "Loan interest report" });
-    const banners = within(sheet).getAllByText(PENDING_BANNER);
-    const sections = within(sheet).getAllByTestId("section-header");
-    expect(banners).toHaveLength(sections.length); // one per section: each starts a page
-    for (const banner of banners) expect(banner.closest("thead")).not.toBeNull();
-    // The notes and the reference block are a row of the last table, under its header group.
-    expect(within(sheet).getByTestId("report-reference").closest("table")!.querySelector("thead")).not.toBeNull();
+    expect(within(sheet).queryByText(PENDING_BANNER)).toBeNull();
+    expect(sheet.querySelector("thead")!.textContent).not.toMatch(/pending|expire/i);
   });
 
   it("the print rules put each borrower after the first on a new page and repeat the table header (index.css)", () => {
     const css = readFileSync(join(process.cwd(), "src/index.css"), "utf8");
     expect(css).toMatch(/\.print-sheet section\.print-section \+ section\.print-section\s*\{[^}]*break-before:\s*page/);
     expect(css).toMatch(/\.print-sheet thead\s*\{[^}]*display:\s*table-header-group/);
-    expect(css).toMatch(/size:\s*A4 landscape/);
+    expect(css).toMatch(/size:\s*A4 portrait/);
   });
 
-  it("an approved report has no pending banner and names the role that approved it", async () => {
+  it("an approved report prints the same layout with its status in the footer", async () => {
     const report = await modifiedPending();
     await actOnApproval(report, "approve", { force: true });
     renderPrint(report.report_id);
     const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
     expect(sheet.queryByText(PENDING_BANNER)).toBeNull();
-    expect(sheet.getByText("Approved", { selector: "dt" }).nextElementSibling!.textContent).toMatch(/^owner, /);
+    expect(sheet.getByText("Status", { selector: "dt" }).nextElementSibling!.textContent).toBe("Approved");
   });
 
   it("Print calls window.print inside try/catch; a blocked frame gets a plain line", async () => {

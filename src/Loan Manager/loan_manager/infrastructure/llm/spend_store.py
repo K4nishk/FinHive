@@ -243,17 +243,73 @@ def keyed_spend_meter(
 ) -> KeyedSpendMeter:
     """The meter for `router_settings`' cloud key, read from `environ` (default the process
     environment) at each call."""
+    # The folder is a property of the process (the user, `FINHIVE_SPEND_DIR`), never of the
+    # `environ` a caller passes for the key: a stub environment must not send it to the real folder.
+    return KeyedSpendMeter(
+        _key_reader(router_settings, environ), directory=directory or spend_dir, now=now
+    )
+
+
+def _key_reader(router_settings, environ: Mapping[str, str] | None) -> Callable[[], str | None]:
+    """The function that reads the cloud key in force now (`environ`, default the process
+    environment). Routes on different keys: it raises the configuration error, so no count is
+    right and none is used."""
     try:
         env_name, mixed = cloud_key_env(router_settings), None
     except LLMConfigError as exc:
         env_name, mixed = None, exc
 
     def key() -> str | None:
-        if mixed is not None:  # routes on different keys: no file is right, so none is used
+        if mixed is not None:
             raise mixed
         source = os.environ if environ is None else environ
         return source.get(env_name) if env_name else None
 
-    # The folder is a property of the process (the user, `FINHIVE_SPEND_DIR`), never of the
-    # `environ` a caller passes for the key: a stub environment must not send it to the real folder.
-    return KeyedSpendMeter(key, directory=directory or spend_dir, now=now)
+    return key
+
+
+class DatabaseSpendMeter(KeyedSpendMeter):
+    """The same meter with its rows in the server database (T5, T10): a hosted container's disk
+    is lost at each restart, so a count in a file would reset the daily cap with it.
+
+    The rows are the ledger database's own `spend_ledger` table (Alembic 0014, schema `finhive`).
+    The count is shared by every process that uses the database, whatever the key: unlike the
+    per-key file, a new key does not start a new day, which fails towards fewer calls. Each
+    reservation takes the meter's transaction-scoped advisory lock (`SqlAlchemySpendMeter`),
+    counts the day and writes its row in one transaction, so two instances cannot both take the
+    last call. With no key nothing is reserved, as with the file. The engine belongs to
+    `DatabaseSession`: `close()` does not dispose it.
+    """
+
+    def __init__(
+        self,
+        key_supplier: Callable[[], str | None],
+        engine,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        super().__init__(key_supplier, now=now)
+        self._shared = SqlAlchemySpendMeter(
+            sessionmaker(bind=engine, expire_on_commit=False), now=now
+        )
+
+    def _meter(self) -> SqlAlchemySpendMeter | None:
+        return self._shared if (self._key_supplier() or "").strip() else None
+
+    def close(self) -> None:
+        return None
+
+
+def spend_meter_for(
+    router_settings,
+    engine,
+    *,
+    environ: Mapping[str, str] | None = None,
+    directory: Callable[[], Path] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> KeyedSpendMeter:
+    """The meter for the ledger on `engine`: a server database (Postgres) counts in the database;
+    SQLite (the desktop, and any engine that is not a server) keeps the file meter, unchanged."""
+    if engine is not None and engine.dialect.name != "sqlite":
+        return DatabaseSpendMeter(_key_reader(router_settings, environ), engine, now=now)
+    return keyed_spend_meter(router_settings, environ=environ, directory=directory, now=now)

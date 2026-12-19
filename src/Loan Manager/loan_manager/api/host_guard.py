@@ -29,11 +29,19 @@ def allowed_hosts(port: int) -> frozenset[str]:
 
 
 class LoopbackHostGuard:
-    """ASGI middleware: 400 for a request whose Host is not one of `allowed_hosts(port)`."""
+    """ASGI middleware: 400 for a request whose Host is not one of `allowed_hosts(port)` (or the
+    hosted list given as `hosts`)."""
 
-    def __init__(self, app: Callable[[Scope, Receive, Send], Awaitable[None]], port: int) -> None:
+    def __init__(
+        self,
+        app: Callable[[Scope, Receive, Send], Awaitable[None]],
+        port: int,
+        hosts: frozenset[str] | None = None,
+    ) -> None:
+        """`hosts` is the hosted service's own list (`FINHIVE_ALLOWED_HOSTS`, H1 threat T1); with
+        None the loopback names for `port` apply, as on the desktop."""
         self.app = app
-        self._allowed = allowed_hosts(port)
+        self._allowed = allowed_hosts(port) if hosts is None else frozenset(hosts)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):

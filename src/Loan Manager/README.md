@@ -70,7 +70,7 @@ Example: `2026_03_001` — first loan entered in March 2026.
 Calculations use the **extension period only** — the original loan term is not included.
 
 - **Monthly**: `Interest = (Amount × Rate × Months) / 1200`
-- **Daily**: `Interest = (Amount × Rate × Days) / 36500`
+- **Daily**: `Interest = (Amount × Rate × Days) / 36000` (the client's rule: a day is 1/30 of a month, so 30 days earn what one month earns)
 - **TDS**: `0.1 × Interest` (when enabled)
 - **CHQ Amount**: `Interest − TDS`
 

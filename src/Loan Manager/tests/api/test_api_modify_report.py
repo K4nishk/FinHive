@@ -9,7 +9,6 @@ who decided. Through the real Container and the real use cases on a throwaway le
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -37,6 +36,8 @@ from loan_manager.domain.value_objects.status import (
 from loan_manager.infrastructure.auth.models import MembershipModel
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession
+
+from tests.postgres_support import ledger_rows
 
 from . import test_api_approval_actions as base
 from .test_api_approval_actions import (
@@ -115,14 +116,9 @@ def me(stack, role=Role.OWNER) -> str:
 def dump() -> list[tuple]:
     """Every stored byte of the loan book and the report tables (not the sign-in and metrics
     tables, which every request writes to). Equal before and after means nothing was written."""
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return [
-            tuple(conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall())  # noqa: S608
-            for table in ("loans", "loan_history", "reports", "report_records")
-        ]
-    finally:
-        conn.close()
+    return ledger_rows(
+        DatabaseSession.get_engine(), ("loans", "loan_history", "reports", "report_records")
+    )
 
 
 def stored_report(stack, rid) -> ReportModel:
@@ -145,11 +141,11 @@ def test_a_save_works_each_changed_row_out_again_and_answers_with_the_report(sta
     body = r.json()
     one, two = sorted(body["records"], key=lambda x: x["id"])
     # 3 months -> 10 days: interest and commission use the days formula, whatever TDS says (Q77)
-    assert Decimal(one["interest_amount"]) == interest("12", 10, 36500)
-    assert Decimal(one["commission_amount"]) == interest("6", 10, 36500)
+    assert Decimal(one["interest_amount"]) == interest("12", 10, 36000)
+    assert Decimal(one["commission_amount"]) == interest("6", 10, 36000)
     assert (one["tds_amount"], one["chq_amount"]) == (
         "0.00",
-        str(interest("12", 10, 36500)),
+        str(interest("12", 10, 36000)),
     )
     assert one["post_extension_giving_date"] == "2026-04-01"  # the old due date
     assert one["post_extension_due_date"] == "2026-04-11"
@@ -564,8 +560,8 @@ def test_a_rate_and_a_period_change_together_are_worked_out_together(stack):
     r = put(stack, rid, [row(first, period=10, unit="days", interest_rate="15")])
 
     one = r.json()["records"][0]
-    assert Decimal(one["interest_amount"]) == interest("15", 10, 36500)
-    assert Decimal(one["commission_amount"]) == interest("3", 10, 36500)
+    assert Decimal(one["interest_amount"]) == interest("15", 10, 36000)
+    assert Decimal(one["commission_amount"]) == interest("3", 10, 36000)
     assert (one["original_period"], one["original_unit"]) == (3, "months")  # Q70, unchanged
 
 
@@ -938,6 +934,75 @@ def test_the_claim_alone_refuses_a_rival_that_commits_after_the_read(stack, monk
     ] == before_rows
 
 
+# ---- the day formula changed: finished reports keep what they stored (Q187, Q189) -----------
+
+
+def _make_legacy_daily(stack, rid, amounts) -> None:
+    """Make the report look as if it was worked out before Q187: 1,000,000-style rows in days
+    with the interest the old `/ 36500` formula stored (the stored amounts, written straight
+    through the ORM like the loader of an old ledger)."""
+    interest_old, commission_old = amounts
+    with stack.container.get_uow() as uow:
+        for rec in uow.session.query(ReportRecordModel).filter_by(report_id=rid).all():
+            rec.extension_period = 30
+            rec.extension_period_unit = ExtensionPeriodUnit.DAYS.value
+            rec.interest_amount = interest_old
+            rec.commission_amount = commission_old
+            rec.tds_amount = Decimal("0.00")
+            rec.chq_amount = interest_old
+        uow.commit()
+
+
+def _amounts(stack, rid) -> list[tuple[str, str, str, str]]:
+    body = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
+    return [
+        (r["interest_amount"], r["commission_amount"], r["tds_amount"], r["chq_amount"])
+        for r in sorted(body["records"], key=lambda r: r["id"])
+    ]
+
+
+def test_an_approved_report_made_before_the_formula_change_keeps_its_stored_amounts(stack):
+    add_loans(stack, REF_A)
+    rid = add_report(stack, refs=(REF_A,), mode=CalculationMode.DAILY)
+    old_interest, old_commission = Decimal("75494.67"), Decimal("37747.34")  # x 30 / 36500
+    _make_legacy_daily(stack, rid, (old_interest, old_commission))
+    assert act(stack, rid, "approve").status_code == 200
+
+    stored = _amounts(stack, rid)
+
+    assert stored == [("75494.67", "37747.34", "0.00", "75494.67")]
+    new_interest = money(Decimal(AMOUNT) * 12 * 30 / 36000)
+    assert new_interest == Decimal("76543.21") != old_interest  # the new formula would differ
+
+
+def test_a_paid_off_report_made_before_the_formula_change_keeps_its_stored_amounts(stack):
+    add_loans(stack, REF_A)
+    rid = add_report(
+        stack, refs=(REF_A,), mode=CalculationMode.PAIDOFF, status=ReportStatus.APPROVED
+    )
+    _make_legacy_daily(stack, rid, (Decimal("75494.67"), Decimal("37747.34")))
+
+    assert _amounts(stack, rid) == [("75494.67", "37747.34", "0.00", "75494.67")]
+
+
+def test_editing_a_pending_daily_report_uses_the_new_formula_and_leaves_an_approved_one(stack):
+    add_loans(stack, REF_A, REF_B)
+    approved = add_report(stack, refs=(REF_A,), mode=CalculationMode.DAILY)
+    _make_legacy_daily(stack, approved, (Decimal("75494.67"), Decimal("37747.34")))
+    assert act(stack, approved, "approve").status_code == 200
+    pending = add_report(stack, refs=(REF_B,), mode=CalculationMode.DAILY)
+    (rec,) = report(stack, pending).records
+
+    r = put(stack, pending, [row(rec, period=30, unit="days")])
+
+    assert r.status_code == 200, r.text
+    one = r.json()["records"][0]
+    assert Decimal(one["interest_amount"]) == money(Decimal(AMOUNT) * 12 * 30 / 36000)
+    assert Decimal(one["interest_amount"]) == Decimal("76543.21")
+    assert Decimal(one["commission_amount"]) == Decimal("38271.61")
+    assert _amounts(stack, approved) == [("75494.67", "37747.34", "0.00", "75494.67")]  # Q189
+
+
 # ---- approval of a same-day row (Q68, Q79) ---------------------------------------------
 
 
@@ -1148,7 +1213,7 @@ def test_recalculate_record_months_days_and_same_day():
 
     days = _fake_record(extension_period=10, extension_period_unit="days", tds_flag=False)
     recalculate_record(days)
-    assert days.interest_amount == Decimal("3287.67")
+    assert days.interest_amount == Decimal("3333.33")  # 1,000,000 x 12 x 10 / 36000 (Q187)
     assert days.post_extension_due_date == date(2026, 8, 11)
 
     same_day = _fake_record(extension_period=0, extension_period_unit="days")
@@ -1327,18 +1392,10 @@ def test_the_new_columns_hold_no_name_or_amount_in_clear(stack):
     rid, first, _second = two_loan_report(stack)
     put(stack, rid, [row(first, period=10, unit="days", tds=True)])
 
-    raw = repr(dump()) + "\n".join(sqlite3_dump())
+    raw = repr(dump()) + repr(ledger_rows(DatabaseSession.get_engine()))
 
     for secret in (NAME, DEPOSITOR, GROUP, str(AMOUNT)):
         assert secret not in raw
-
-
-def sqlite3_dump() -> list[str]:
-    conn = sqlite3.connect(config.DB_PATH)
-    try:
-        return list(conn.iterdump())
-    finally:
-        conn.close()
 
 
 # ---- fix cycle (Opus review of 9247526; Q100 to Q103) ----------------------------------
