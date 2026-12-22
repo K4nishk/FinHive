@@ -52,6 +52,15 @@ class SpendBase(DeclarativeBase):
     """
 
 
+class HostedBase(DeclarativeBase):
+    """The metadata of tables only a server (Postgres) ledger has (lane KEYDUE, Alembic 0015).
+
+    Like `SpendBase`, apart from the ledger's own `Base`: `Base.metadata.create_all` on a desktop
+    SQLite ledger never makes them, so the desktop ledger gains no table. Alembic 0015 makes them
+    on Postgres, with row-level security on.
+    """
+
+
 class LoanModel(Base):
     __tablename__ = "loans"
 
@@ -172,8 +181,13 @@ class ReportModel(Base):
 
     __mapper_args__ = {"version_id_col": row_version}
 
+    # Always in the order the records were made (STACK-FIX 4, PG review S4): Postgres moves an
+    # edited row in its heap, so a read with no ORDER BY would list it last after an edit.
     records: Mapped[list[ReportRecordModel]] = relationship(
-        "ReportRecordModel", back_populates="report", cascade="all, delete-orphan"
+        "ReportRecordModel",
+        back_populates="report",
+        cascade="all, delete-orphan",
+        order_by="ReportRecordModel.id",
     )
 
 
@@ -351,6 +365,36 @@ class SpendLedgerModel(SpendBase):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # UTC, naive
     reserved_usd: Mapped[str] = mapped_column(String(24), nullable=False)
     settled_usd: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+
+class HostedKeyStateModel(HostedBase):
+    """The hosted key's rotation date, one row (`id` 1) per server ledger (lane KEYDUE, Q199).
+
+    `rotated_on` is the day the key was last rotated (`tools.rotate_server_key`), or the first
+    hosted start when it never was; the due date is one year later (H-Q31). `rotated_key_version`
+    is the key version that rotation moved the ledger to. `reminders_due_on` and `reminders_sent`
+    record which email reminders went for that due date (each once). `reminder_addresses` holds
+    the owner's list of addresses (at most 5) as one encrypted JSON value: personal data, so
+    `_ct`, which key rotation re-encrypts with every other encrypted column. `key_version` is the
+    key that value is under.
+
+    NPI rule: dates, version numbers and stage names in clear; the addresses encrypted. No name,
+    group or amount.
+    """
+
+    __tablename__ = "hosted_key_state"
+    __table_args__ = (CheckConstraint("id = 1", name="hosted_key_state_one_row_ck"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    rotated_on: Mapped[date] = mapped_column(Date, nullable=False)
+    rotated_key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    reminders_due_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    reminders_sent: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    reminder_addresses: Mapped[Optional[list]] = mapped_column(
+        "reminder_addresses_ct", EncryptedJSON(), nullable=True
+    )
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class UserPreferencesModel(Base):

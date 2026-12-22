@@ -33,9 +33,9 @@ from tests.sqlite_support import committed_connection
 
 from . import test_wave3_migrations as wave3
 from .test_wave3_migrations import (
+    HEAD,
     R0008,
     R0009,
-    R0012,
     SimpleLedger,
     _check_untouched,
     _same_shape,
@@ -233,7 +233,7 @@ def test_there_is_still_exactly_one_alembic_head():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
 
     # 0010 is W-M's, 0011 DEL's, 0012 the stack's (Q131)
-    assert ScriptDirectory.from_config(cfg).get_heads() == [R0012]
+    assert ScriptDirectory.from_config(cfg).get_heads() == [HEAD]
 
 
 # --- the turn recorder ------------------------------------------------------------------
@@ -311,7 +311,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0012-")  # to the head, 0012 (stack)
+    assert copy.name.startswith("pre-migration-0008-to-0015-")  # head: 0015
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -319,7 +319,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
         assert "asked_by" not in names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == R0012
+    assert _revision(ledger) == HEAD
 
     container.upgrade_ledger()  # second start: already at head
 

@@ -15,7 +15,9 @@ const MARKERS = [
   "Simulate someone else",
   "Sample CSV",
   "X-Prototype-Role",
-  "Ask FinHive",
+  // The real Ask FinHive panel ships (lane ASK-WEB); the canned one and its stand-in answers must not.
+  "Questions the mock ledger can answer",
+  "I can only answer from the loans in this ledger",
   "Recompute statuses",
   "Awaiting approval queue",
   // Review N9, N10: demo wording and wiring that the first build still carried.

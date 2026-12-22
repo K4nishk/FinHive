@@ -16,6 +16,9 @@ from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import Sql
 
 # One advisory-lock key for the loan and report counters (the spend ledger has its own).
 _LEDGER_WRITE_LOCK_KEY = 0x46_48_4C_57  # "FHLW"
+# How long a Postgres writer waits for that lock before the ledger counts as busy: SQLite's
+# default busy timeout (5 s), so both answer 503 `ledger_busy` after the same wait (lane PG).
+POSTGRES_LOCK_WAIT_MS = 5000
 
 
 class SqlAlchemyUnitOfWork(IUnitOfWork):
@@ -46,7 +49,8 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         SQLite: `BEGIN IMMEDIATE` through the engine's `SQLITE_WRITE_LOCK` option, as the spend
         ledger takes it. An engine made without `configure_sqlite_transactions` (a scratch
         engine in a test) has no such hook and runs unlocked: the app's own engine always has
-        it. PostgreSQL: a transaction-scoped advisory lock (not run here: no database).
+        it. PostgreSQL: a transaction-scoped advisory lock, given up after
+        `POSTGRES_LOCK_WAIT_MS` (`lock_timeout`, local to the transaction): `LedgerBusyError`.
         """
         name = self._session.get_bind().dialect.name
         if name == "sqlite":
@@ -57,7 +61,15 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
                     raise LedgerBusyError from None
                 raise
         elif name == "postgresql":
-            self._session.execute(select(func.pg_advisory_xact_lock(_LEDGER_WRITE_LOCK_KEY)))
+            try:
+                self._session.execute(
+                    select(func.set_config("lock_timeout", f"{POSTGRES_LOCK_WAIT_MS}ms", True))
+                )
+                self._session.execute(select(func.pg_advisory_xact_lock(_LEDGER_WRITE_LOCK_KEY)))
+            except OperationalError as exc:
+                if is_lock_timeout(exc):  # another writer held the lock past `lock_timeout`
+                    raise LedgerBusyError from None
+                raise
 
     def commit(self) -> None:
         self._session.commit()

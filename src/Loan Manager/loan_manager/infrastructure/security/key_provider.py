@@ -45,6 +45,8 @@ from typing import TYPE_CHECKING
 from loan_manager.infrastructure.security import windows_acl
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from sqlalchemy.engine import Engine
+
     from finhive.db.keys import KeyRing
 
 
@@ -437,10 +439,89 @@ def _restrict_existing(target: Path, *, directory: bool) -> None:
         ) from None
 
 
-def _verify_reads(ring: KeyRing, dbs: list[Path], source: str) -> KeyRing:
-    """Refuse a key that cannot decrypt a database it is about to serve
-    (Opus review of F-006, #3) -- at startup, not at the first decrypt."""
+def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:
+    """One stored `_ct` blob from the ledger behind `engine` (SQLite or Postgres), or None when
+    it holds none. The tables and columns come from the ORM's own metadata, so a table that moved
+    to another schema is still found; no SQL is written by hand. STACK-FIX item 2 (PG review S2):
+    the start-up key check used to open database FILES only, so on Postgres it saw nothing."""
+    from sqlalchemy import LargeBinary, column, inspect, select, table
+
+    from loan_manager.infrastructure.database.models import Base
+
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        for model_table in Base.metadata.sorted_tables:
+            sealed = [c.name for c in model_table.columns if c.name.endswith("_ct")]
+            if not sealed or not inspector.has_table(model_table.name, schema=model_table.schema):
+                continue
+            # C2 review N1: a ledger from before a migration lacks the columns it added, and the
+            # check runs before the upgrade. Read only what the table has, so an older ledger gets
+            # the key check and not a raw driver error.
+            have = {c["name"] for c in inspector.get_columns(model_table.name, model_table.schema)}
+            sealed = [name for name in sealed if name in have]
+            for name in sealed:
+                # plain bytes, not the model's decrypting type: this is the check of the key
+                raw = column(name, LargeBinary)
+                source = table(model_table.name, raw, schema=model_table.schema)
+                row = conn.execute(
+                    select(raw).select_from(source).where(raw.is_not(None)).limit(1)
+                ).first()
+                if row is not None and isinstance(row[0], bytes | memoryview):
+                    return bytes(row[0])
+    return None
+
+
+def key_versions_in_engine(engine: Engine) -> set[int]:
+    """Every `key_version` stamped on a row of the ledger behind `engine`, through the ORM's own
+    metadata (lane KEYROT item 2). During a key rotation the ledger holds rows under two versions,
+    and the one stored value `sample_ciphertext_in_engine` returns may be under the new one."""
+    from sqlalchemy import column, inspect, select, table
+
+    from loan_manager.infrastructure.database.models import Base
+
+    found: set[int] = set()
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        for model_table in Base.metadata.sorted_tables:
+            if "key_version" not in model_table.columns:
+                continue
+            if not inspector.has_table(model_table.name, schema=model_table.schema):
+                continue
+            version = column("key_version")
+            source = table(model_table.name, version, schema=model_table.schema)
+            rows = conn.execute(select(version).select_from(source).distinct()).all()
+            found.update(int(row[0]) for row in rows if row[0] is not None)
+    return found
+
+
+def _reads(ring: KeyRing, blob: bytes) -> bool:
+    """True when one master of `ring` opens `blob` (AES-GCM's tag rejects a wrong key)."""
     from finhive.db.encryption import DecryptionError, decrypt_field
+
+    for version in ring.masters:
+        try:
+            decrypt_field(blob, ring.key_data(version))
+        except DecryptionError:
+            continue
+        except UnicodeDecodeError:
+            pass  # the tag verified; only the text decoding differs
+        return True
+    return False
+
+
+_CANNOT_READ_ENGINE = (
+    "The master key from {source} cannot read the ledger database.\n"
+    "That database was encrypted with a different key. Nothing was written. Set "
+    "FINHIVE_KEY_VERSION and FINHIVE_MASTER_KEY_V<n> to the key it was encrypted with."
+)
+
+
+def _verify_reads(
+    ring: KeyRing, dbs: list[Path], source: str, engine: Engine | None = None
+) -> KeyRing:
+    """Refuse a key that cannot decrypt a database it is about to serve
+    (Opus review of F-006, #3) -- at startup, not at the first decrypt. `engine`, when given, is
+    the ledger itself (a server database has no file): it is read through SQLAlchemy."""
     from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
         sample_ciphertext,
     )
@@ -452,17 +533,7 @@ def _verify_reads(ring: KeyRing, dbs: list[Path], source: str) -> KeyRing:
             raise KeyConfigurationError(f"{db} cannot be read as a database: {exc}") from exc
         if blob is None:
             continue
-        readable = False
-        for version in ring.masters:
-            try:
-                decrypt_field(blob, ring.key_data(version))
-            except DecryptionError:
-                continue
-            except UnicodeDecodeError:
-                pass  # the tag verified; only the text decoding differs
-            readable = True
-            break
-        if not readable:
+        if not _reads(ring, blob):
             raise KeyConfigurationError(
                 f"The master key from {source} cannot read\n    {db}\n"
                 "That database was encrypted with a different key. Nothing was "
@@ -471,12 +542,32 @@ def _verify_reads(ring: KeyRing, dbs: list[Path], source: str) -> KeyRing:
                 "FINHIVE_DB_PATH at the database this key belongs to. If this is the "
                 "synthetic demo ledger, start it over with demo-reset."
             )
+    if engine is not None:
+        blob = sample_ciphertext_in_engine(engine)
+        if blob is not None and not _reads(ring, blob):
+            raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
+        # A server ledger in the middle of a key rotation holds rows under two versions: every
+        # version a row names must still be loaded, not just the one the sample happened to use.
+        # A SQLite file's key file keeps every old master, so it is left as it was.
+        if engine.dialect.name != "sqlite" and not key_versions_in_engine(engine) <= set(
+            ring.masters
+        ):
+            raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
     return ring
+
 
 def check_key_reads(ring: KeyRing, dbs: Iterable[Path | str], source: str) -> KeyRing:
     """Refuse `ring` (`KeyConfigurationError`) if it cannot read a database in `dbs` that holds
     ciphertext. Lane W-ACCT: a restored key backup is checked before it is written."""
     return _verify_reads(ring, [Path(d) for d in dbs], source)
+
+
+_HOSTED_KEY_HELP = (
+    "The hosted service, and any server database, takes its master key from the environment "
+    "and never makes one: set FINHIVE_KEY_VERSION and FINHIVE_MASTER_KEY_V<n> (base64 of 32 "
+    "random bytes) from the secret store. A key made on the container's disk would be gone at "
+    "the next start and could not read what it wrote."
+)
 
 
 def _announce_new_key(path: Path) -> None:
@@ -500,6 +591,8 @@ def load_or_create_keys(
     env: Mapping[str, str] | None = None,
     key_file: Path | str | None = None,
     db_paths: Iterable[Path | str] | None = None,
+    engine: Engine | None = None,
+    server: bool = False,
 ) -> KeyRing:
     """The app's key ring: environment, else key file, else a new key file.
 
@@ -507,10 +600,17 @@ def load_or_create_keys(
     app's `DB_PATH`). A new key is created only when none of them holds
     encrypted data; otherwise the person is told to restore their key.
 
+    `engine` is the ledger itself, when it is a server database (Postgres) rather than a file:
+    the loaded key must read its ciphertext too (STACK-FIX item 2). In hosted mode, with a
+    non-SQLite `engine`, and with
+    `server=True` (a tool that writes a server ledger from outside the service), the key comes
+    from the environment alone: no key file is read and none is made, because a key minted on a
+    container's disk is gone at the next start and cannot read what the old one wrote.
+
     Raises `KeyConfigurationError` when the key file holds a master the
     environment does not match (rows written under one would be unreadable
     under the other, so neither is picked silently), and when a loaded key
-    cannot decrypt a database in `db_paths` that holds ciphertext.
+    cannot decrypt a database in `db_paths` (or the `engine`) that holds ciphertext.
     """
     from loan_manager import config
     from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
@@ -518,6 +618,11 @@ def load_or_create_keys(
     )
 
     env = os.environ if env is None else env
+    # C2 review S1: a server ledger (any non-SQLite engine) takes its key from the environment
+    # whether or not this process is hosted: a key made beside it could not read its rows.
+    on_server_ledger = engine is not None and engine.dialect.name != "sqlite"
+    if (config.hosted_mode(env) or server or on_server_ledger) and not _key_vars(env):
+        raise KeyConfigurationError(_HOSTED_KEY_HELP)
     path = Path(config.KEY_FILE if key_file is None else key_file)
     dbs = [Path(p) for p in ((config.DB_PATH,) if db_paths is None else db_paths)]
     if path.exists():
@@ -546,7 +651,7 @@ def load_or_create_keys(
                     "either remove the environment variables (setx / ops/.env.local) "
                     "or move the key file aside."
                 )
-        return _verify_reads(load_keys(env), dbs, "the environment")
+        return _verify_reads(load_keys(env), dbs, "the environment", engine)
 
     if from_file is not None:
         try:
@@ -558,7 +663,7 @@ def load_or_create_keys(
                 "Restore it from your backup. Do not delete it: a new key "
                 "cannot read data the old one encrypted."
             ) from exc
-        return _verify_reads(ring, dbs, str(path))
+        return _verify_reads(ring, dbs, str(path), engine)
 
     try:
         locked = [db for db in dbs if holds_encrypted_rows(db)]

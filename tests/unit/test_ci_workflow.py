@@ -160,3 +160,30 @@ def test_the_mvp1_matrix_has_room_for_the_whole_suite() -> None:
     # Keep about 15 minutes of headroom over the slowest Python.
     workflow = yaml.safe_load(WORKFLOW.read_text())
     assert workflow["jobs"]["mvp1-regression-matrix"]["timeout-minutes"] >= 35
+
+
+def test_the_loan_manager_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_sqlite() -> None:
+    """Lane PG: `tests/api` of the Loan Manager on a Postgres 16 service, Python 3.12.
+
+    Without FINHIVE_TEST_POSTGRES_URL the harness runs every test on SQLite and the job would
+    report green having proved nothing about Postgres; with it, a wrong URL fails at the first
+    connection, never skips."""
+    job = _job("loan-manager-postgres")
+    assert job.get("if") is None, "the Postgres suite must run unconditionally"
+    assert not job.get("continue-on-error", False), "it must not tolerate failure"
+    service = (job.get("services") or {}).get("postgres") or {}
+    assert str(service.get("image", "")).startswith("postgres:16"), "Postgres 16, as Supabase"
+    assert job.get("timeout-minutes", 0) <= 35, "within the 35-minute limit"
+
+    setups = [s for s in job["steps"] if "setup-python" in s.get("uses", "")]
+    assert setups and str(setups[0]["with"]["python-version"]) == "3.12"
+
+    runs = [
+        s for s in job["steps"]
+        if "pytest tests/api" in s.get("run", "")
+        and s.get("if") is None
+        and not s.get("continue-on-error", False)
+    ]
+    assert runs, "no unconditional step runs `pytest tests/api`"
+    url = str((runs[0].get("env") or {}).get("FINHIVE_TEST_POSTGRES_URL", ""))
+    assert url.startswith("postgresql://"), "without the URL every test runs on SQLite"

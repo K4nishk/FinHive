@@ -62,6 +62,9 @@ def require_role(minimum: Role) -> Callable[..., Principal]:
         require(principal, minimum)
         return principal
 
+    # Read back by `confirm_policy` (lane ASK-WEB, Q197a): Ask FinHive's confirm asks the real
+    # routes which role they need, so there is one rule and not a second table.
+    dependency.minimum = minimum  # type: ignore[attr-defined]
     return dependency
 
 

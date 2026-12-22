@@ -67,6 +67,7 @@ from loan_manager.api.models.common import (
     Problem,
 )
 from loan_manager.api.paging import CursorCodec, RequestCursors
+from loan_manager.api.purge_endpoint import GoogleOidcVerifier, build_purge_router
 from loan_manager.api.routers import account as account_routes
 from loan_manager.api.routers import agent as agent_routes
 from loan_manager.api.routers import approvals as approvals_routes
@@ -79,6 +80,7 @@ from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 from loan_manager.api.static_web import StaticWebMiddleware
+from loan_manager.config import hosted_allowed_hosts, hosted_mode, purge_settings
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -273,10 +275,12 @@ def create_app(
     """Build the app. With no `container`, the lifespan builds the real one on start-up.
     `metrics` is the sink for per-request metrics (None: none recorded); the lifespan sets
     it from the real Container. `cursor_key` is for tests; by default a fresh key per app.
-    `docs=False` serves no `/api/docs` and no `/api/openapi.json` (the desktop's app: see
+    `docs=False`, or hosted mode (threat T9), serves no `/api/docs` and no
+    `/api/openapi.json` (the desktop's app: see
     `create_embedded_app`); the default keeps both, as before. `purge_every` (seconds) runs the
     report expiry purge at start-up and then on that period (lane DEL); None runs none, so a
     test's app deletes nothing it was not asked to."""
+    docs = docs and not hosted_mode()  # hosted mode (T9): no public map of the API
     app = FastAPI(
         title="FinHive Loan Manager API",
         version=API_VERSION,
@@ -295,11 +299,29 @@ def create_app(
     app.state.import_store = ImportStore()  # previews waiting for a commit: memory only (W-I)
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)
+    if hosted_mode():
+        # Behind the Pages Function the API sees plain http and its own host, so a slash
+        # redirect would send the browser to `http://<cloud-run-host>/...`: off in hosted mode
+        # (lane HFIX-FU, democloud N1). The web app never calls a path with a trailing slash.
+        app.router.redirect_slashes = False
+        # T1, also for the headless app (`uvicorn ...:app`, the container's): only the listed
+        # Host names are answered. No list means no name is answered (fail closed); the desktop
+        # never gets here. `create_embedded_app` adds the same guard again, harmlessly.
+        app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT, hosts=hosted_allowed_hosts())
     app.include_router(identity_router)
     app.include_router(admin_router)
+    if hosted_mode():  # T6: only the hosted service has the purge route; the desktop has none
+        app.state.oidc_verifier = GoogleOidcVerifier()
+        app.include_router(build_purge_router(*purge_settings()))
     for router in extra_routers:
         app.include_router(router)
     return app
+
+
+HOSTED_NO_HOSTS = (
+    "hosted mode needs FINHIVE_ALLOWED_HOSTS: the host names this service answers to, "
+    "separated by commas"
+)
 
 
 def create_embedded_app(
@@ -323,6 +345,10 @@ def create_embedded_app(
     from `web_dist` (default `FINHIVE_WEB_DIST`, else `web/dist` at the repository root), with the
     single-page fallback, a Content-Security-Policy on HTML, and a plain "not built" page when the
     folder holds no build (`static_web`). `create_app`, the headless `uvicorn` run, serves none."""
+    # Hosted mode (T1): the Host names come from configuration, and none is a refusal to start.
+    hosts = hosted_allowed_hosts()
+    if hosts is not None and not hosts:
+        raise StartupError(HOSTED_NO_HOSTS)
     container.build_shared_objects()
     # No Swagger page and no OpenAPI route here: the page loads script from a CDN with no
     # Content-Security-Policy, and it would share an origin with the session cookie (review S2).
@@ -335,7 +361,9 @@ def create_embedded_app(
     )
     app.state.recovery_pending = recovery_pending
     app.add_middleware(StaticWebMiddleware, dist=web_dist)
-    app.add_middleware(LoopbackHostGuard, port=LOCAL_PORT if port is None else port)
+    app.add_middleware(
+        LoopbackHostGuard, port=LOCAL_PORT if port is None else port, hosts=hosts
+    )
     return app
 
 

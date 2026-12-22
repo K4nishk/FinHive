@@ -115,8 +115,8 @@ class TestCalculatorSanity:
 
     def test_daily(self):
         result = InterestCalculator.calculate_daily(10000, Decimal("12"), 90)
-        # (10000 * 12 * 90) / (365 * 100) = 295.89...
-        assert result == Decimal("295.89")
+        # (10000 * 12 * 90) / 36000 = 300.00 (Q187)
+        assert result == Decimal("300.00")
 
     def test_tds(self):
         assert InterestCalculator.calculate_tds(Decimal("300.00")) == Decimal("30.00")

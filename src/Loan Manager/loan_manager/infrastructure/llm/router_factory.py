@@ -46,6 +46,15 @@ class PriceTableEstimator:
 _LOCAL_KEY = "local-no-key"
 
 
+def _hosted_timeout(timeout_s: float) -> float:
+    """In hosted mode a model call ends before the request's own time limit (C2 review S2): the
+    504 cannot stop a worker thread, so the call itself must not outlast it."""
+    from loan_manager import config
+
+    cap = config.model_call_timeout_cap_seconds()
+    return timeout_s if cap is None else min(timeout_s, cap)
+
+
 def _port(
     route: RouteSettings, base: LLMSettings, client_factory: Callable[..., LLMPort]
 ) -> LLMPort:
@@ -55,7 +64,7 @@ def _port(
         api_key_env=route.api_key_env or "UNUSED_LOCAL_ROUTE",
         temperature=base.temperature,
         max_steps=base.max_steps,
-        timeout_s=route.timeout_s or base.timeout_s,
+        timeout_s=_hosted_timeout(route.timeout_s or base.timeout_s),
         max_tokens=base.max_tokens,
     )
     if route.tier is RouteTier.LOCAL:

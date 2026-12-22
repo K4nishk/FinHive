@@ -102,8 +102,8 @@ describe("hostile borrower names stay text", () => {
     render(wrap(<ReportPrintPage reportId={id} />));
     const cell = await screen.findByText(HOSTILE);
     expect(cell.textContent).toBe(HOSTILE);
-    expect(cell.closest("tr")!.getAttribute("data-testid")).toBe("section-header"); // text in the section header
-    expect(document.querySelectorAll(".print-sheet th span")).toHaveLength(2); // the name and the total rate: text nodes only
+    expect(cell.closest("h2")!.getAttribute("data-testid")).toBe("print-borrower"); // text in the borrower's heading
+    expect(document.querySelectorAll(".print-sheet h2 span")).toHaveLength(1); // the name: a text node only
     noElementFromText();
   });
 });

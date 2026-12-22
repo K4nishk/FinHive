@@ -14,6 +14,8 @@
   --destructive: #b42318;
   --destructive-foreground: #ffffff;
   --ring: #2f5bff;
+  --highlight: #e7edff; /* the borrower heading's background, 17:1 with its text */
+  --highlight-foreground: #0b0b0c;
 
   --status-active-bg: #d4edda;
   --status-active-fg: #155724;
@@ -44,6 +46,8 @@
     --destructive: #f04438;
     --destructive-foreground: #0b0b0c;
     --ring: #5b7cff;
+    --highlight: #1f2a52;
+    --highlight-foreground: #f4f4f5;
 
     --status-active-bg: #025c33;
     --status-active-fg: #ffffff;
@@ -67,6 +71,8 @@
   --destructive: #f04438;
   --destructive-foreground: #0b0b0c;
   --ring: #5b7cff;
+  --highlight: #1f2a52;
+  --highlight-foreground: #f4f4f5;
 
   --status-active-bg: #025c33;
   --status-active-fg: #ffffff;
@@ -89,6 +95,8 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--ring);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
   --radius-md: 6px;
 }
 
@@ -137,16 +145,24 @@ body {
   font-style: italic;
 }
 
-/* Printing a report (rules 15 and 16): A4 landscape, drawn by the print route (`ReportPrintPage`).
+/* Printing a report (rules 15 and 16): A4 portrait, drawn by the print route (`ReportPrintPage`).
    Paper is white with black ink whatever the theme. Page numbers are an @page margin box: Chromium
    draws them. A browser without margin boxes ignores the rule and prints its own page numbers. */
 @page {
-  size: A4 landscape;
+  size: A4 portrait;
   margin: 10mm;
   @bottom-right {
     content: "Page " counter(page) " of " counter(pages);
     font-size: 8pt;
   }
+}
+
+/* The sheet is white paper whatever the theme, so the heading highlight is the light one too. */
+.print-sheet {
+  --highlight: #e7edff;
+  --highlight-foreground: #0b0b0c;
+  /* The paper's font on screen too, so the print page shows the paper's columns (demo 4). */
+  font-size: 8pt;
 }
 
 @media print {
@@ -165,6 +181,12 @@ body {
     overflow: visible !important;
     background: white !important;
   }
+  /* The heading's highlight must reach the paper (Q191). */
+  .print-sheet,
+  .print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   .print-sheet {
     max-width: none !important;
     margin: 0 !important;
@@ -172,7 +194,7 @@ body {
     box-shadow: none !important;
     font-size: 8pt;
   }
-  /* The column headers (and, on a pending report, the banner above them) repeat on every page a
+  /* The column headers repeat on every page a
      table runs onto (Q108, Q110). */
   .print-sheet thead {
     display: table-header-group;
@@ -188,8 +210,10 @@ body {
     break-before: page;
     page-break-before: always;
   }
-  .print-sheet tr.section-header {
+  /* The borrower's heading stays with its table: never alone at the bottom of a page (Q190). */
+  .print-sheet .print-borrower {
     break-after: avoid;
+    page-break-after: avoid;
   }
   .print-sheet .print-reference {
     break-inside: avoid;

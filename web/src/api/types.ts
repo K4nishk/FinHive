@@ -67,6 +67,15 @@ export type ImportCommitApplied = Schemas["ImportCommitApplied"];
 export type ImportCommitAccepted = Schemas["ImportCommitAccepted"];
 export type ImportCommitResult = (ImportCommitApplied & { report_id: null }) | ImportCommitAccepted;
 
+// ---- Ask FinHive on the web (lane ASK-WEB, Q197). All from the snapshot. ----
+
+/** `POST /api/agent/turns`: the answer, and a change Ask FinHive drafted (still PENDING) in `proposal`. */
+export type AskResponse = Schemas["AskResponse"];
+/** The longest question the route takes (`MAX_PROMPT_CHARS`); a longer one is a 422. */
+export const ASK_QUESTION_MAX = 2000;
+/** The change Ask FinHive drafted: the approval the Approvals tab lists. `row_version` is the If-Match. */
+export type AskProposal = NonNullable<AskResponse["proposal"]>;
+
 // ---- Agent feedback (W-F). The route is in the brief; this is its body (FeedbackRequest). ------
 
 export type Rating = "up" | "down";

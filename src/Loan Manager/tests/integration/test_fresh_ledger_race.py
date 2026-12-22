@@ -34,7 +34,8 @@ def test_two_start_ups_on_a_fresh_data_folder_both_succeed(tmp_path: Path, round
         "FINHIVE_DB_PATH": str(db),
         "FINHIVE_SPEND_DIR": str(tmp_path / "spend"),
     }
-    env.pop("FINHIVE_KEY_VERSION", None)
+    if "FINHIVE_DATABASE_URL" not in env:  # a Postgres run keeps the key conftest set for it
+        env.pop("FINHIVE_KEY_VERSION", None)
     children = []
     for n in range(2):
         ready = tmp_path / f"ready{n}"

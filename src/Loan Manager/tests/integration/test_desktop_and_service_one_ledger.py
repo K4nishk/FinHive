@@ -28,7 +28,7 @@ from .test_startup_upgrade_race import R0008, _ledger_at_0008, _revision
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_one_ledger_child.py")
 UPGRADE_CHILD = Path(__file__).with_name("_upgrade_race_child.py")
-HEAD = "0012_report_record_original_rates"
+HEAD = "0015_hosted_key_state"
 
 
 def _env(tmp_path: Path, db: Path) -> dict[str, str]:
@@ -39,7 +39,8 @@ def _env(tmp_path: Path, db: Path) -> dict[str, str]:
         "FINHIVE_DB_PATH": str(db),
         "FINHIVE_SPEND_DIR": str(tmp_path / "spend"),
     }
-    env.pop("FINHIVE_KEY_VERSION", None)
+    if "FINHIVE_DATABASE_URL" not in env:  # a Postgres run keeps the key conftest set for it
+        env.pop("FINHIVE_KEY_VERSION", None)
     return env
 
 
@@ -140,7 +141,7 @@ def test_the_service_and_the_desktop_starting_together_upgrade_the_ledger_once(t
         assert (desktop["code"], desktop["ok"]) == (0, True), (round_, desktop)
         assert _revision(db) == HEAD
         backups = sorted((folder / "data" / "backups").glob("pre-migration-*"))
-        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0012"]]  # one
+        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0015"]]  # one
 
 
 # ---- the purge -------------------------------------------------------------------------------

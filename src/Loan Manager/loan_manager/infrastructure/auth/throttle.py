@@ -18,6 +18,14 @@ address can create at most `max_failures` account keys per window. And a hard `m
 is a backstop: it drops expired keys, then the oldest key that is not locked, and refuses a
 new key when every key is locked.
 
+Hosted mode (lane HFIX-FU, democloud S2): the account's emails are public, so a lock-out that
+counts per account alone lets a stranger lock `owner@` out from any address. With
+`per_client_accounts` the lock-out counts per account AND client address: one address's failures
+lock that address out of that account, nobody else. A per-account CEILING (`ceiling` failures
+across all addresses) never LOCKS the account: past it, `pace` lets one attempt a second through
+and tells the route to answer the rest 429 `Retry-After: 1`, which slows a spread guess without
+ever locking the owner out and without a thread asleep in the route (C2 review S6).
+
 Memory only: a restart forgets the counts. Hosted-phase debt: key the client counter by the
 real peer behind the proxy, and keep the counts where every worker sees them.
 """
@@ -35,6 +43,11 @@ from collections.abc import Callable
 MAX_FAILURES = 5
 WINDOW_SECONDS = 15 * 60
 MAX_KEYS = 10_000
+# Hosted mode: failures on one account, across every address, after which only one attempt per
+# CEILING_DELAY_SECONDS goes through. It never locks the account: a second later the owner's
+# correct password signs in.
+ACCOUNT_CEILING = 25
+CEILING_DELAY_SECONDS = 1.0
 
 
 def account_key(email: str) -> str:
@@ -46,6 +59,16 @@ def client_key(client: str) -> str:
     return "c:" + client
 
 
+def account_client_key(email: str, client: str) -> str:
+    """Hosted mode: the account counter of one client address (a digest, never the email)."""
+    return account_key(email) + "|" + client
+
+
+def ceiling_key(email: str) -> str:
+    """Hosted mode: the account's failures from every address. Counts, never locks."""
+    return "t:" + hashlib.sha256(email.strip().lower().encode()).hexdigest()
+
+
 class SignInThrottle:
     def __init__(
         self,
@@ -54,12 +77,17 @@ class SignInThrottle:
         window_seconds: float = WINDOW_SECONDS,
         max_keys: int = MAX_KEYS,
         now: Callable[[], float] = time.monotonic,
+        per_client_accounts: bool = False,
+        ceiling: int = ACCOUNT_CEILING,
     ) -> None:
+        self._per_client = per_client_accounts
+        self._ceiling = ceiling
         self._max = max_failures
         self._window = window_seconds
         self._max_keys = max_keys
         self._now = now
         self._failures: dict[str, deque[float]] = {}
+        self._last_paced: dict[str, float] = {}  # ceiling key -> when the last attempt went through
         self._lock = threading.Lock()
 
     def _live(self, key: str, now: float) -> deque[float]:
@@ -83,10 +111,41 @@ class SignInThrottle:
         if len(self._failures) < self._max_keys:
             return True
         for key, failures in self._failures.items():
-            if len(failures) < self._max:
+            if key.startswith("t:") or len(failures) < self._max:  # a ceiling key never locks
                 del self._failures[key]
                 return True
         return False
+
+    def _account(self, client: str, email: str) -> str:
+        return account_client_key(email, client) if self._per_client else account_key(email)
+
+    def _counted(self, client: str, email: str) -> tuple[str, ...]:
+        """The keys an attempt is counted in: the two that can lock, and in hosted mode the
+        ceiling (which never does)."""
+        keys = (client_key(client), self._account(client, email))
+        return (*keys, ceiling_key(email)) if self._per_client else keys
+
+    def pace(self, email: str) -> int | None:
+        """Hosted mode, past the account's ceiling: one attempt per CEILING_DELAY_SECONDS goes
+        through across ALL clients; the others get the whole seconds to wait (the route answers
+        429 with that `Retry-After`) and nothing is counted. None: this attempt may go on (and,
+        past the ceiling, it is the one for this second). Always None outside hosted mode and
+        below the ceiling. A rate, not a lock-out: the owner is always let in one a second."""
+        if not self._per_client:
+            return None
+        with self._lock:
+            now = self._now()
+            key = ceiling_key(email)
+            if len(self._live(key, now)) < self._ceiling:
+                self._last_paced.pop(key, None)
+                return None
+            last = self._last_paced.get(key)
+            if last is not None and now - last < CEILING_DELAY_SECONDS:
+                return max(1, math.ceil(CEILING_DELAY_SECONDS - (now - last)))
+            if len(self._last_paced) >= self._max_keys:  # a backstop: forget the oldest
+                self._last_paced.pop(next(iter(self._last_paced)))
+            self._last_paced[key] = now
+            return None
 
     def begin(self, client: str, email: str) -> tuple[int | None, float | None]:
         """Check and reserve in ONE locked step (review S1). Returns `(wait, None)` when the
@@ -96,10 +155,10 @@ class SignInThrottle:
         `stamp` to `succeed` or `abandon`. Reads the counters only: it never looks the
         account up."""
         now = self._now()
-        keys = (client_key(client), account_key(email))
+        keys = self._counted(client, email)
         with self._lock:
             waits = []
-            for key in keys:
+            for key in keys[:2]:  # the ceiling key (third) never locks
                 failures = self._live(key, now)
                 if len(failures) >= self._max:
                     waits.append(failures[0] + self._window - now)
@@ -127,14 +186,23 @@ class SignInThrottle:
         off the client's count. The client's OTHER failures stay, so a person who owns one
         account cannot reset the count of their guesses at another."""
         with self._lock:
-            self._failures.pop(account_key(email), None)
+            self._failures.pop(self._account(client, email), None)
             self._release(client_key(client), stamp)
+            if self._per_client:
+                self._release(ceiling_key(email), stamp)
 
     def abandon(self, client: str, email: str, stamp: float) -> None:
         """The attempt did not reach a verdict (the provider failed): give both counts back."""
         with self._lock:
-            self._release(client_key(client), stamp)
-            self._release(account_key(email), stamp)
+            for key in self._counted(client, email):
+                self._release(key, stamp)
 
 
-__all__ = ["SignInThrottle", "MAX_FAILURES", "WINDOW_SECONDS", "account_key"]
+__all__ = [
+    "ACCOUNT_CEILING",
+    "CEILING_DELAY_SECONDS",
+    "MAX_FAILURES",
+    "WINDOW_SECONDS",
+    "SignInThrottle",
+    "account_key",
+]

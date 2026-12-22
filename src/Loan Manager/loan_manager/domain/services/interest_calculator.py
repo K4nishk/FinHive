@@ -17,8 +17,14 @@ class InterestCalculator:
 
     @staticmethod
     def calculate_daily(amount: int, interest_rate: Decimal, extension_period: int) -> Decimal:
-        """Interest = (amount x interest_rate x extension_period) / (365 x 100)"""
-        result = (Decimal(amount) * interest_rate * Decimal(extension_period)) / Decimal(36500)
+        """The client's day rule (Q187): a day is 1/30 of a month.
+
+        Interest = amount x (rate / (100 x 12)) x (days / 30)
+                 = (amount x interest_rate x extension_period) / 36000
+
+        So 30 days earn exactly what one month earns. Rounded once, at the end, half up to two
+        places. Commission uses the same rule with the commission rate."""
+        result = (Decimal(amount) * interest_rate * Decimal(extension_period)) / Decimal(36000)
         return result.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
     @staticmethod

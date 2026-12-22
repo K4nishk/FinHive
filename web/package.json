@@ -9,9 +9,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint src e2e scripts",
-    "format:check": "prettier --check src e2e scripts",
-    "format": "prettier --write src e2e scripts",
+    "lint": "eslint src e2e scripts functions",
+    "format:check": "prettier --check src e2e scripts functions",
+    "format": "prettier --write src e2e scripts functions",
     "check:dist": "node scripts/check-dist.mjs",
     "gen:api": "openapi-typescript src/api/openapi.json -o src/api/schema.d.ts",
     "e2e": "playwright test"

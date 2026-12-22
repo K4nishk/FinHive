@@ -37,7 +37,7 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "2d7a2a1ea696"
+    assert PROMPT_VERSION == "1b3819b21288"
 
 
 def test_prompt_states_the_loan_only_scope_and_change_on_request_rules() -> None:

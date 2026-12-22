@@ -137,6 +137,7 @@ def make_rig(
     loans: list | None = None,
     read_registry: ToolRegistry | None = None,
     propose_registry_for: Callable[..., ToolRegistry] | None = None,
+    **turn_options: Any,
 ) -> Rig:
     loans = loans if loans is not None else demo_loans()
     reports: list = []
@@ -157,6 +158,7 @@ def make_rig(
         or (lambda **kw: build_propose_registry(uf, clock, EventBus(), **kw)),
         recorder=recorder,
         new_id=lambda: f"turn-{next(counter)}",
+        **turn_options,
     )
     return Rig(uc, conv, llm, recorder, loans, reports)
 

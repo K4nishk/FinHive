@@ -45,7 +45,7 @@ describe("the totals while a changed row has no figures yet", () => {
     render(<ReportTable records={records} draft={draft} onRow={() => {}} previews={{}} />);
     return {
       subtotal: screen.getByTestId("subtotal-row").textContent ?? "",
-      grand: within(screen.getByTestId("totals-row")).getByText("Grand total").parentElement!.textContent ?? "",
+      grand: within(screen.getByTestId("totals-row")).getByText("Grand Total").parentElement!.textContent ?? "",
     };
   }
 

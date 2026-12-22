@@ -62,6 +62,21 @@ class LedgerBackupError(RuntimeError):
         super().__init__("the ledger could not be backed up before its upgrade")
 
 
+def _is_the_configured_ledger(engine) -> bool:
+    """True when `engine` is open on the server database `FINHIVE_DATABASE_URL` names."""
+    from loan_manager.infrastructure.database.database_url import (
+        DatabaseUrlError,
+        is_sqlite,
+        resolve_database_url,
+    )
+
+    try:
+        url = resolve_database_url()
+    except DatabaseUrlError:
+        return False
+    return not is_sqlite(url) and engine.url == url
+
+
 class Container:
     def __init__(self) -> None:
         self.recovery_service = RecoveryService()
@@ -81,7 +96,13 @@ class Container:
         session = DatabaseSession.get_session()
         return SqlAlchemyUnitOfWork(session)
 
-    def get_key_ring(self, also_protect: Sequence[Path] = ()) -> KeyRing:
+    def get_key_ring(
+        self,
+        also_protect: Sequence[Path] = (),
+        *,
+        server_ledger: bool = True,
+        env_key_only: bool = False,
+    ) -> KeyRing:
         """The master key ring, loaded once per process.
 
         Lazy rather than loaded in `__init__` so constructing a Container in a
@@ -92,12 +113,25 @@ class Container:
         With no key configured, a key file is created on first use (F-006)
         unless `DB_PATH` -- or a database in `also_protect`, e.g. the demo
         seeder's target -- already holds encrypted data.
+
+        `server_ledger=False` says this call is about database FILES only, whatever the
+        environment names (the demo seeder's `--db`): the open engine is not consulted.
+        `env_key_only=True` (the seeder run against a server ledger) never makes or reads a key
+        file. Hosted mode implies it.
         """
         if self._key_ring is None:
             from loan_manager import config
 
+            # A server ledger (FINHIVE_DATABASE_URL, Postgres) has no file: its key is checked
+            # against the rows through the open engine (hosted mode and `env_key_only` take the
+            # key from the environment alone).
+            engine = DatabaseSession.get_engine() if server_ledger else None
+            if engine is not None and not _is_the_configured_ledger(engine):
+                engine = None  # one left over from another database: not the one to check
             self._key_ring = load_or_create_keys(
-                db_paths=[config.DB_PATH, *also_protect]
+                db_paths=[config.DB_PATH, *also_protect],
+                engine=engine,
+                server=env_key_only,
             )
             # Wires up the encrypted-column TypeDecorators (KCH-227) -- they
             # cannot reach this Container, so this is the one call site that
@@ -113,6 +147,8 @@ class Container:
         route and the monthly spending cap (ARB D-18). Construction opens no
         connection -- the first `complete()` call does -- but a missing API
         key raises `LLMConfigError` here, at construction."""
+        from loan_manager import config
+
         if llm is None:
             from loan_manager.infrastructure.llm.router_factory import build_router
             from loan_manager.infrastructure.llm.settings import (
@@ -143,6 +179,8 @@ class Container:
             build_read_registry(uow_factory, self.clock),
             propose_registry_for,
             recorder=self.turn_recorder,
+            # hosted mode: a turn ends by itself before the request's time limit (C2 S2)
+            time_budget_s=config.agent_turn_budget_seconds(),
         )
 
     def turn_feedback_store(self) -> TurnFeedbackStore:
@@ -165,16 +203,16 @@ class Container:
 
     def identity_provider(self):
         """The sign-in provider `auth.provider` in settings.json selects (default
-        "local"). Built once per Container."""
+        "local"); in hosted mode `FINHIVE_AUTH_PROVIDER` wins. Built once per Container."""
         provider = getattr(self, "_identity_provider_instance", None)
         if provider is None:
             from loan_manager import config
             from loan_manager.infrastructure.auth.settings import (
                 build_identity_provider,
-                load_auth_settings,
+                resolve_auth_settings,
             )
 
-            settings = load_auth_settings(config.SETTINGS_FILE)
+            settings = resolve_auth_settings(config.SETTINGS_FILE)
             sessions = None
             if settings.provider == "local":
                 # The local provider keeps refresh tokens in the ledger.
@@ -214,7 +252,9 @@ class Container:
     def get_spend_meter(self):
         """The spend meter: both caps count in ONE file per API key, outside every ledger
         (Q38, `infrastructure/llm/spend_store.py`), so every process that uses the key shares
-        one count. Built once per Container; it opens nothing until a key is set and used."""
+        one count. Built once per Container; it opens nothing until a key is set and used.
+        On a server database (Postgres, the hosted service) the count lives in the database
+        instead, so a restart does not reset the daily cap (T5)."""
         meter = getattr(self, "_spend_meter_instance", None)
         if meter is None:
             from loan_manager.application.agent.llm_port import LLMConfigError
@@ -223,13 +263,14 @@ class Container:
                 default_routes,
                 load_router_settings,
             )
-            from loan_manager.infrastructure.llm.spend_store import keyed_spend_meter
+            from loan_manager.infrastructure.llm.spend_store import spend_meter_for
 
             try:
                 settings = load_router_settings()
             except LLMConfigError:  # no settings file yet: the default route and key apply
                 settings = RouterSettings(routes=default_routes())
-            meter = keyed_spend_meter(settings)
+            # A server database counts in the database (T5); SQLite keeps the spend file.
+            meter = spend_meter_for(settings, DatabaseSession.get_engine())
             self._spend_meter_instance = meter
         return meter
 
@@ -277,6 +318,13 @@ class Container:
             if span is not None:
                 self._backup_before_upgrade(engine, span)
             upgrade_to_head(engine)
+            if engine.dialect.name != "sqlite":
+                # C2 review S5: a table `create_all` made after migration 0013 has RLS off until
+                # something turns it on. Idempotent, so it runs at every upgrade, under the lock.
+                from loan_manager.infrastructure.database import row_security
+
+                with engine.begin() as connection:
+                    row_security.enable_row_level_security(connection)
 
     def _backup_before_upgrade(self, engine, span: tuple[str, str]) -> None:
         """Copy the ledger to `backups/` before a pending migration runs on it (a migration may
@@ -285,6 +333,15 @@ class Container:
         from datetime import datetime
         from pathlib import Path
 
+        if engine.dialect.name != "sqlite":
+            # A server database (lane PG) is not a file this app can copy: its provider's backups
+            # (Supabase's daily backups or point-in-time recovery) cover the upgrade instead.
+            import logging
+
+            logging.getLogger(__name__).info(
+                "Ledger upgrade %s to %s on a server database: no file copy taken", *span
+            )
+            return
         name = f"pre-migration-{span[0]}-to-{span[1]}-{datetime.now():%Y%m%d_%H%M%S}"
         try:
             self.backup_service.create_backup(Path(str(engine.url.database)), name=name)
@@ -375,12 +432,98 @@ class Container:
             env=os.environ,
             today=self.clock.today(),
             version=self.get_key_ring().current_version,
+            hosted=self._hosted_key_state(),
+        )
+
+    # ---- the hosted key's due date and reminders (lane KEYDUE, Q199) ------------------------
+
+    def _hosted_key_state(self):
+        """The hosted ledger's key row, or None: not hosted, not a server ledger, or no row yet.
+        The desktop and a SQLite ledger always get None, so their status is unchanged."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        if not config.hosted_mode():
+            return None
+        return hosted_key_state.read(DatabaseSession.get_engine())
+
+    def start_hosted_key_state(self) -> None:
+        """First hosted start: a ledger with no rotation date counts a year from today. Never
+        raises (start-up goes on; the next start tries again)."""
+        import logging
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        if not config.hosted_mode():
+            return
+        try:
+            hosted_key_state.ensure(
+                DatabaseSession.get_engine(),
+                today=self.clock.today(),
+                key_version=self.get_key_ring().current_version,
+            )
+        except Exception as exc:  # noqa: BLE001 - a fixed line; the type only
+            logging.getLogger(__name__).error(
+                "hosted key date not started (%s)", type(exc).__name__
+            )
+
+    def key_reminders_available(self) -> bool:
+        """True on a hosted server ledger at the head (the address list has a table to live in)."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        return config.hosted_mode() and hosted_key_state.is_available(
+            DatabaseSession.get_engine()
+        )
+
+    def key_reminder_email_configured(self) -> bool:
+        """True when the mail sender and its app password are set (never their values)."""
+        from loan_manager import config
+
+        return config.smtp_settings() is not None
+
+    def key_reminder_addresses(self) -> list[str]:
+        """The owner's reminder addresses (owner routes only)."""
+        from loan_manager.infrastructure.security import hosted_key_state
+
+        return list(hosted_key_state.addresses(DatabaseSession.get_engine()))
+
+    def set_key_reminder_addresses(self, addresses: list[str]) -> list[str]:
+        """Replace the list. Raises `InvalidAddressesError` or `RotationRefused("not_hosted")`."""
+        from loan_manager.infrastructure.security import hosted_key_state, key_rotation
+
+        if not self.key_reminders_available():
+            raise key_rotation.RotationRefused("not_hosted")
+        return hosted_key_state.set_addresses(
+            DatabaseSession.get_engine(), addresses, today=self.clock.today()
+        )
+
+    def send_key_reminder(self, sender=None) -> str:
+        """The daily check: send the reminder due today, if any (`key_reminders.send_due`).
+        `sender` is the mail sender; None builds the Gmail one from the environment, or sends
+        nothing when no password is set. Returns a fixed outcome word; never raises."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_reminders
+
+        if not config.hosted_mode():
+            return "not_hosted"
+        return key_reminders.send_due(
+            DatabaseSession.get_engine(),
+            today=self.clock.today(),
+            sender=sender if sender is not None else key_reminders.sender_from_environment(),
         )
 
     def rotate_key(self) -> int:
-        """"Rotate now": the new version, or `key_rotation.RotationRefused`."""
+        """"Rotate now": the new version, or `key_rotation.RotationRefused`. A hosted service
+        takes its key from the environment and keeps its ledger in a server database: it is
+        rotated with `tools.rotate_server_key` (lane KEYROT), so this refuses before it
+        touches a key, a backup or a row."""
+        from loan_manager import config
         from loan_manager.infrastructure.security import key_rotation
 
+        if config.hosted_mode():
+            raise key_rotation.RotationRefused("server_ledger")
         self.get_key_ring()
         return key_rotation.rotate(**self._key_rotation_calls())
 
