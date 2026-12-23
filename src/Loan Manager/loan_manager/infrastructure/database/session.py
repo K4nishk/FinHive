@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from loan_manager.config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_DIR
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.schema import (
+    RENAMED_TABLES,
     ensure_schema,
     refuse_ledger_in_public,
 )
@@ -131,14 +132,6 @@ def create_sqlite_engine(db_path: Path) -> Engine:
     )
     event.listen(engine, "connect", _set_sqlite_pragmas)
     return configure_sqlite_transactions(engine)
-
-
-# Q207: old table name -> new. Alembic 0018 renames them, after the pre-upgrade backup.
-RENAMED_TABLES = {
-    "loans": "securities",
-    "loan_meta": "security_meta",
-    "loan_history": "security_history",
-}
 
 
 def tables_waiting_for_rename(engine: Engine) -> set[str]:

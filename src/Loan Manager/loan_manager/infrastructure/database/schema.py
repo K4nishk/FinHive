@@ -48,6 +48,22 @@ def ensure_schema(bind: Engine | Connection) -> None:
         bind.execute(CreateSchema(FINHIVE_SCHEMA, if_not_exists=True))
 
 
+# Q207: old table name -> new. Alembic 0018 renames them, after the pre-upgrade backup.
+RENAMED_TABLES = {
+    "loans": "securities",
+    "loan_meta": "security_meta",
+    "loan_history": "security_history",
+}
+
+
+def ledger_table_names() -> set[str]:
+    """Every table name a FinHive ledger has or, before the rename (Q207), had."""
+    import loan_manager.infrastructure.auth.models  # noqa: F401 - registers its tables
+    from loan_manager.infrastructure.database.models import Base
+
+    return {t.name for t in Base.metadata.sorted_tables} | {*RENAMED_TABLES, "alembic_version"}
+
+
 class LedgerInPublicSchemaError(RuntimeError):
     """The database holds FinHive tables in schema `public` (C2 review S4). The message is fixed
     apart from table names: no URL, no row."""
@@ -61,11 +77,7 @@ def refuse_ledger_in_public(bind: Engine) -> None:
         return
     from sqlalchemy import inspect
 
-    import loan_manager.infrastructure.auth.models  # noqa: F401 - registers its tables
-    from loan_manager.infrastructure.database.models import Base
-
-    ours = {table.name for table in Base.metadata.sorted_tables} | {"alembic_version"}
-    found = sorted(ours & set(inspect(bind).get_table_names(schema="public")))
+    found = sorted(ledger_table_names() & set(inspect(bind).get_table_names(schema="public")))
     if found:
         raise LedgerInPublicSchemaError(
             f"the database holds FinHive tables in schema public ({', '.join(found)}): move each "

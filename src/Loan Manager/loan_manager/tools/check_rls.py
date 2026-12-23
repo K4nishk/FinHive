@@ -51,10 +51,9 @@ def findings(engine: Engine, finhive_names: set[str] | None = None) -> list[str]
 
 
 def _model_table_names() -> set[str]:
-    import loan_manager.infrastructure.auth.models  # noqa: F401 - registers its tables
-    from loan_manager.infrastructure.database.models import Base
+    from loan_manager.infrastructure.database.schema import ledger_table_names
 
-    return {table.name for table in Base.metadata.sorted_tables} | {"alembic_version"}
+    return ledger_table_names()
 
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:

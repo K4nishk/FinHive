@@ -19,6 +19,7 @@ from loan_manager.api.app import create_app
 from loan_manager.api.lifecycle import StartupError
 from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
 from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.tools import check_rls
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, inspect
 from sqlalchemy.engine import URL
 
@@ -67,9 +68,17 @@ def test_a_ledger_in_public_refuses_and_makes_no_finhive_table(pg_ledger: URL) -
         DatabaseSession.initialize()
     text = str(refused.value)
     assert "ALTER TABLE public.<table> SET SCHEMA finhive" in text
-    assert "alembic_version, security_history, securities" in text  # table names only
+    assert "alembic_version, securities, security_history" in text  # table names only
     assert _tables_in(pg_ledger, "finhive") == []  # nothing was made beside them
-    assert _tables_in(pg_ledger, "public") == ["alembic_version", "security_history", "securities"]
+    assert _tables_in(pg_ledger, "public") == ["alembic_version", "securities", "security_history"]
+
+
+@pytest.mark.parametrize("name", ["loans", "loan_meta", "loan_history"])
+def test_a_table_with_its_name_from_before_the_rename_is_refused_too(pg_ledger: URL, name) -> None:
+    _put_in_public(pg_ledger, name)
+    with pytest.raises(LedgerInPublicSchemaError, match=name):
+        DatabaseSession.initialize()
+    assert name in check_rls._model_table_names()
 
 
 def test_the_hosted_start_refuses_with_that_sentence_not_the_could_not_open_one(

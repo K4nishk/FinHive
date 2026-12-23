@@ -18,6 +18,10 @@ from loan_manager.infrastructure.database.session import (
     tables_waiting_for_rename,
 )
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
+from loan_manager.infrastructure.security.key_provider import (
+    key_versions_in_engine,
+    sample_ciphertext_in_engine,
+)
 from loan_manager.infrastructure.seed import demo_seed
 from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 from loan_manager.infrastructure.seed.demo_marker import holds_demo_marker
@@ -90,6 +94,16 @@ def test_the_demo_marker_is_read_before_and_after_the_upgrade(old):
     upgrade_to_head(old)
     with sessionmaker(bind=old)() as session:
         assert holds_demo_marker(session)
+
+
+def test_the_key_check_reads_the_old_tables_before_the_upgrade(old):
+    """The check runs before 0018. Blind to `loans`, it would let a wrong key start FinHive."""
+    with old.begin() as connection:
+        for name in inspect(connection).get_table_names():
+            if name not in {*RENAMED_TABLES, "alembic_version"}:
+                connection.execute(text(f"DELETE FROM {name}"))  # noqa: S608 - its own names
+    assert sample_ciphertext_in_engine(old) is not None
+    assert key_versions_in_engine(old) == {1}
 
 
 def test_an_empty_new_table_beside_the_full_old_one_is_replaced(old):

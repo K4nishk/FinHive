@@ -442,10 +442,16 @@ def _restrict_existing(target: Path, *, directory: bool) -> None:
 def _ledger_tables() -> list:
     """Every table the ledger's ORM metadata knows that can hold ciphertext: the ledger's own
     (`Base`) and the server-only ones (`HostedBase`: `hosted_key_state`, lane KEYDUE). C3 N2: the
-    start-up check used to walk `Base` alone and never saw the second kind."""
-    from loan_manager.infrastructure.database.models import Base, HostedBase
+    start-up check used to walk `Base` alone and never saw the second kind. The check runs before
+    the upgrade, so the three tables of Q207 are listed under their old names too."""
+    from sqlalchemy import MetaData
 
-    return [*Base.metadata.sorted_tables, *HostedBase.metadata.sorted_tables]
+    from loan_manager.infrastructure.database.models import Base, HostedBase
+    from loan_manager.infrastructure.database.schema import RENAMED_TABLES
+
+    before = MetaData()
+    old = [Base.metadata.tables[new].to_metadata(before, name=o) for o, new in RENAMED_TABLES.items()]
+    return [*Base.metadata.sorted_tables, *old, *HostedBase.metadata.sorted_tables]
 
 
 def sample_ciphertext_in_engine(engine: Engine) -> bytes | None:

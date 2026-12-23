@@ -1,7 +1,7 @@
 import logging
 from logging.handlers import RotatingFileHandler
 
-from loan_manager.config import LOG_FILE, LOG_DIR, LOG_MAX_BYTES, LOG_BACKUP_COUNT
+from loan_manager.config import LOG_BACKUP_COUNT, LOG_DIR, LOG_FILE, LOG_MAX_BYTES
 
 
 def setup_logging(level: int = logging.INFO) -> None:
