@@ -1,0 +1,53 @@
+"""Q220/Q225: the read tools cover both lists and never add them together."""
+from __future__ import annotations
+
+from datetime import date
+
+from finhive_app.application.agent.tool_registry import parse_args
+from finhive_app.application.agent.tools.read_tools import build_read_registry
+from finhive_app.application.interfaces.clock import FixedClock
+from finhive_app.domain.value_objects.status import SecurityStatus
+
+from .conftest import make_security, uow_factory_for
+
+
+def _registry(securities, deposits):
+    base = uow_factory_for(securities)
+    other = uow_factory_for(deposits)
+
+    def factory():
+        uow = base()
+        uow.deposits = other().securities
+        return uow
+
+    return build_read_registry(factory, FixedClock(date(2026, 6, 1)))
+
+
+def _entry(amount: int):
+    return make_security(
+        amount=amount,
+        status=SecurityStatus.ACTIVE,
+        giving_date=date(2026, 1, 1),
+        due_date=date(2026, 12, 31),
+    )
+
+
+def _call(registry, name, args):
+    return registry.handler(name)(parse_args(name, args))
+
+
+def test_no_list_gives_both_lists_apart() -> None:
+    registry = _registry([_entry(1000)], [_entry(500), _entry(700)])
+    result = _call(registry, "query_securities", {"status": "active"})
+    assert result["securities"]["total_amount"] == 1000
+    assert result["deposits"]["total_amount"] == 1200
+    assert "total_amount" not in result and "count" not in result
+    summary = _call(registry, "get_portfolio_summary", {})
+    assert summary["securities"]["total_exposure"] == 1000
+    assert summary["deposits"]["total_exposure"] == 1200
+
+
+def test_a_named_list_is_read_alone() -> None:
+    registry = _registry([_entry(1000)], [_entry(500)])
+    result = _call(registry, "query_securities", {"status": "active", "list": "deposits"})
+    assert (result["list"], result["total_amount"]) == ("deposits", 500)

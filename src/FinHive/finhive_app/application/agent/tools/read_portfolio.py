@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from finhive_app.application.agent.tools.list_scope import per_list
 from finhive_app.application.agent.tools.observations import ok
 from finhive_app.application.dtos.security_dto import SecurityDTO
 from finhive_app.application.interfaces.clock import Clock
@@ -63,13 +64,27 @@ def _group(securities: list[SecurityDTO]) -> list[_BorrowerAggregate]:
 
 
 class GetPortfolioSummaryTool:
-    def __init__(self, get_all_securities: GetAllSecurities, clock: Clock) -> None:
+    def __init__(
+        self,
+        get_all_securities: GetAllSecurities,
+        clock: Clock,
+        get_all_deposits: GetAllSecurities | None = None,
+    ) -> None:
         self._get_all_securities = get_all_securities
+        self._get_all_deposits = get_all_deposits
         self._clock = clock
 
     def execute(self, args: Any) -> dict[str, Any]:
+        return per_list(
+            getattr(args, "list", None),
+            self._get_all_securities,
+            self._get_all_deposits,
+            lambda get_all: self._summarise(args, get_all),
+        )
+
+    def _summarise(self, args: Any, get_all: GetAllSecurities) -> dict[str, Any]:
         today = self._clock.today()
-        securities = self._get_all_securities.execute()
+        securities = get_all.execute()
         exposed = [
             security
             for security in securities

@@ -162,6 +162,7 @@ def _facts(query: Mapping[str, Any], token_map: TokenMap) -> dict[str, Any]:
     """The last `query_securities` observation as `expected_facts` shape. Its
     `total_amount` reaches the trace as an AMOUNT_n token; the token map
     (the run's own) turns it back into the figure."""
+    query = query.get("securities", query)  # no list named: each list under its own key
     total = query.get("total_amount")
     if isinstance(total, str) and total.startswith("AMOUNT_"):
         total = token_map.value_of(total)

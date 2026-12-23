@@ -194,6 +194,7 @@ PASSTHROUGH_KEYS: frozenset[str] = frozenset(
         "max_days_overdue",
         "security_count",
         "borrower_count",
+        "list",
         "ref_ids",
         "ref_id",
         "months",
@@ -226,7 +227,10 @@ ECHO_TEXT_KEYS: frozenset[str] = frozenset({"query", "rejected_value"})
 FREE_TEXT_KEYS: frozenset[str] = SYSTEM_TEXT_KEYS | ECHO_TEXT_KEYS
 # Keys whose value is itself a container (list/dict of further keys) that
 # must be walked, but which carry no scalar of their own to classify.
-CONTAINER_KEYS: frozenset[str] = frozenset({"candidates", "top", "error", "items"})
+CONTAINER_KEYS: frozenset[str] = frozenset(
+    # "securities"/"deposits": each list's own result when a read names no list (Q225).
+    {"candidates", "top", "error", "items", "securities", "deposits"}
+)
 # `candidates[].value` -- its TokenKind depends on the sibling `field`
 # entry, handled specially in `_tokenise_candidate`, not by a static key
 # lookup; it is still a real key the completeness test must know about.
