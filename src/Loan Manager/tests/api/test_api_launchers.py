@@ -217,7 +217,7 @@ def test_run_windows_starts_after_the_demo_step_and_the_self_check():
 def test_run_windows_has_no_desktop_and_no_server_of_its_own():
     text = RUN_WINDOWS.read_text(encoding="utf-8")
     assert "loan_manager.main" not in text
-    assert "uvicorn" not in text
+    assert "-m uvicorn" not in text  # the web service binds loopback itself
     assert "0.0.0.0" not in text  # noqa: S104
 
 

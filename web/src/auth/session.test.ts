@@ -132,7 +132,7 @@ describe("signing in", () => {
 
   it("says so when the API cannot be reached", async () => {
     const result = await signIn(typed.email, typed.password);
-    expect(result).toEqual({ ok: false, message: "Cannot reach FinHive. Is the desktop app running?" });
+    expect(result).toEqual({ ok: false, message: "Cannot reach FinHive. Is it still running?" });
   });
 
   it("signs a person with no access out again at once", async () => {

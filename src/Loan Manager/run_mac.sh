@@ -109,12 +109,12 @@ if [ -f "$ENV_FILE" ]; then
     fi
 fi
 unset ENV_FILE ENV_LINE ENV_KEY ENV_SKIPPED
-# --smoke: run the offscreen self-check against a throwaway data folder (it never
-# touches the real data folder or key) and stop. Used by the desktop-nightly job.
+# --smoke: run the self-check against a throwaway data folder (it never touches the
+# real data folder or key) and stop. Used by the desktop-nightly job.
 if [ "${1:-}" = "--smoke" ]; then
     cd "$APP_DIR"
-    echo "Running the self-check (offscreen, throwaway data folder)..."
-    exec env QT_QPA_PLATFORM=offscreen python -m loan_manager.selfcheck
+    echo "Running the self-check (throwaway data folder)..."
+    exec python -m loan_manager.selfcheck
 fi
 # No key in the environment: the app creates data/encryption/master_key.key on
 # first launch and reuses it after that (F-006).

@@ -3,10 +3,8 @@
 Real interpreters on one data folder, nothing mocked in the process under test:
 
 - the web service is the real `python -m loan_manager.web_service`;
-- the second desktop is the real `python -m loan_manager.main` (it quits at step 0, before Qt);
-- a desktop that is ALREADY running is `_slot_holder_child.py`, which runs the desktop's own
-  step 0 (`main.claim_instance_or_quit`) and then waits: a real Qt window cannot be held open in
-  this sandbox's offscreen run long enough to race (the self-check quits after 500 ms).
+- another FinHive that holds the slot but serves no port (a command-line tool, or a service
+  that is still starting) is `_slot_holder_child.py`, which claims the slot and waits.
 
 The service runs as a launcher self-check (`FINHIVE_SELFCHECK=1`), so it serves on a free port,
 never the real 8765, and a second service has no port to probe: it is refused outright.
@@ -38,7 +36,6 @@ def _env(tmp_path: Path) -> dict[str, str]:
         "FINHIVE_DATA_DIR": str(tmp_path / "data"),
         "FINHIVE_SPEND_DIR": str(tmp_path / "spend"),
         "FINHIVE_SELFCHECK": "1",
-        "QT_QPA_PLATFORM": "offscreen",
         "PYTHONUNBUFFERED": "1",  # the service's "running" line reaches the pipe at once
     }
     if "FINHIVE_DATABASE_URL" not in env:  # a Postgres run keeps the key conftest set for it
@@ -111,7 +108,7 @@ class _Service:
 
 
 class _Holder:
-    """A desktop that is already open (its step 0, then waiting)."""
+    """Another FinHive that is already open: it holds the slot and waits."""
 
     def __init__(self, tmp_path: Path, name: str = "holder") -> None:
         self.ready = tmp_path / f"{name}.ready"
@@ -150,36 +147,12 @@ def _run(tmp_path: Path, *argv: str) -> subprocess.CompletedProcess:
     )
 
 
-def _desktop(tmp_path: Path) -> subprocess.CompletedProcess:
-    return _run(tmp_path, "-m", "loan_manager.main")
-
-
 def _service_once(tmp_path: Path) -> subprocess.CompletedProcess:
     return _run(tmp_path, "-m", "loan_manager.web_service")
 
 
-@pytest.mark.sqlite_only("it fingerprints the ledger file to prove nothing was written")
-def test_service_first_then_the_desktop_says_already_open_and_quits_untouched(tmp_path):
-    service = _Service(tmp_path)
-    try:
-        before = _fingerprint(tmp_path)
-        assert before["loans.db"] is not None  # the service opened its ledger
-
-        desktop = _desktop(tmp_path)
-
-        assert desktop.returncode == 1, desktop.stderr[-2000:]
-        assert desktop.stderr.strip().splitlines()[0] == SENTENCE
-        assert "What to do:" in desktop.stderr
-        assert "Traceback" not in desktop.stderr
-        assert _fingerprint(tmp_path) == before
-        assert len(_slots(tmp_path)) == 1
-    finally:
-        assert service.stop() == 0
-    assert _slots(tmp_path) == []  # the service gave its slot back
-
-
-def test_desktop_first_then_the_service_says_already_open_and_quits_untouched(tmp_path):
-    desktop = _Holder(tmp_path)
+def test_another_holder_first_then_the_service_says_already_open_and_quits_untouched(tmp_path):
+    other = _Holder(tmp_path)
     try:
         service = _service_once(tmp_path)
 
@@ -189,18 +162,7 @@ def test_desktop_first_then_the_service_says_already_open_and_quits_untouched(tm
         assert not _ledger(tmp_path).exists()  # it never opened the ledger
         assert _fingerprint(tmp_path)["master_key.key"] is None  # nor made a key
     finally:
-        desktop.stop()
-
-
-def test_a_second_desktop_quits_the_same_way(tmp_path):
-    first = _Holder(tmp_path)
-    try:
-        second = _desktop(tmp_path)
-        assert second.returncode == 1
-        assert second.stderr.strip().splitlines()[0] == SENTENCE
-        assert not _ledger(tmp_path).exists()
-    finally:
-        first.stop()
+        other.stop()
 
 
 def test_a_second_service_quits_the_same_way(tmp_path):
@@ -229,8 +191,8 @@ def test_a_crashed_holders_slot_does_not_block_the_next_start(tmp_path):
         assert service.stop() == 0
 
 
-def test_after_the_service_stops_the_desktop_can_start(tmp_path):
+def test_after_the_service_stops_another_finhive_can_start(tmp_path):
     _Service(tmp_path).stop()
-    after = _Holder(tmp_path, "after")  # the desktop's step 0 now succeeds
+    after = _Holder(tmp_path, "after")  # the claim now succeeds
     after.stop()
     assert after.child.returncode == 0

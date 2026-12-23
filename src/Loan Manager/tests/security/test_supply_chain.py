@@ -35,7 +35,6 @@ PACKAGE = SRC_DIR / "loan_manager"
 DEV_ONLY = {
     "pytest",
     "pytest-cov",
-    "pytest-qt",
     "pytest-asyncio",
     "ruff",
     "pytest-xdist",
@@ -507,9 +506,7 @@ def undeclared_imports(declared: set[str], dist_map: dict[str, list[str]]) -> di
         if top == "finhive" and "finhive" in declared:
             continue
         dists = {_norm_dist(d) for d in dist_map.get(top, [])}
-        # PySide6 is a meta-package: its modules ship in PySide6_Essentials / PySide6_Addons.
-        pyside = top == "PySide6" and "pyside6" in declared
-        if not (dists & declared) and not pyside:
+        if not dists & declared:
             missing[top] = sorted(files)
     return missing
 
@@ -520,7 +517,7 @@ def test_every_third_party_import_maps_to_a_declared_requirement():
     declared = declared_distributions(
         REQUIREMENTS.read_text(), ROOT_PYPROJECT.read_text() if ROOT_PYPROJECT.exists() else None
     )
-    assert {"pyside6", "jwt".replace("jwt", "pyjwt"), "argon2-cffi", "langgraph"} <= declared
+    assert {"pyjwt", "argon2-cffi", "langgraph"} <= declared
     assert undeclared_imports(declared, packages_distributions()) == {}
 
 
@@ -561,8 +558,6 @@ def test_every_third_party_import_in_the_tests_is_a_listed_requirement():
                 if top in stdlib or top in {"tests", "loan_manager", "finhive", "conftest"}:
                     continue
                 dists = {_norm_dist(d) for d in dist_map.get(top, [top])}
-                if top == "PySide6" and "pyside6" in listed:
-                    continue  # a meta-package: its modules ship in PySide6_Essentials and _Addons
                 if not dists & listed:
                     missing.setdefault(top, str(path.relative_to(TESTS_DIR)))
     assert missing == {}

@@ -1,9 +1,11 @@
-"""The HTTP API inside the desktop process (wave 4, lane W4-0; decisions Q9 and Q84).
+"""The loopback socket and server settings every local FinHive server uses, and `EmbeddedApi`, the
+app served from a background thread (wave 4, lane W4-0; decisions Q9 and Q84).
 
 It lives here and not in `loan_manager.api` on purpose: it OPENS a listening socket, and the
 security test `test_the_api_package_makes_no_outbound_call` keeps every module of the API package
-free of `socket`. The API package serves requests; this module, which belongs to the desktop's
-start-up, decides where they are served.
+free of `socket`. The API package serves requests; `web_service` and this module decide where
+they are served. Since the desktop went (Q208), `EmbeddedApi` serves the browser journeys and the
+server tests.
 """
 
 from __future__ import annotations

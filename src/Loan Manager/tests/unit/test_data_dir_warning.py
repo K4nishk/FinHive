@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 
-from loan_manager.main import warn_if_data_dir_overridden
+from loan_manager.housekeeping import warn_if_data_dir_overridden
 
 
 def test_a_set_data_dir_override_is_warned_about_in_the_log(caplog):

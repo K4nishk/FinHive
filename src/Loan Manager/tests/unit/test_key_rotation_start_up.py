@@ -1,9 +1,8 @@
-"""Lane W-ACCT (Q147): both start-ups check the key rotation, right after the ledger upgrade.
+"""Lane W-ACCT (Q147): the start-up checks the key rotation, right after the ledger upgrade.
 
-The desktop (`main.main`) and FinHive Web / the API (`lifecycle._prepare`) call
-`Container.rotate_key_at_start` once the ledger is at head and before statuses are recomputed.
-It never raises, so a rotation that cannot run never stops a start. The desktop shows nothing
-new (no screen, Q147): the owner sees the banner on the web Account page.
+FinHive Web and the API (`lifecycle._prepare`) call `Container.rotate_key_at_start` once the
+ledger is at head and before statuses are recomputed. It never raises, so a rotation that cannot
+run never stops a start: the owner sees the banner on the web Account page.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from __future__ import annotations
 import pytest
 from loan_manager.container import Container
 
-from tests.unit.test_main_startup_gate import _key_env, _point_db_at  # noqa: F401 (autouse key)
+from tests.unit.test_start_up_gate import _key_env, _point_db_at  # noqa: F401 (autouse key)
 from tests.unit.test_report_proposal_migration import _pre_kch242_db, _ring
 
 
@@ -54,17 +53,6 @@ def _ledger(tmp_path, monkeypatch):
     _pre_kch242_db(db_path, ring)
     migrate(db_path, ring)
     _point_db_at(monkeypatch, db_path)
-
-
-def test_the_desktop_checks_the_rotation_after_the_upgrade_and_before_step_4(
-    tmp_path, monkeypatch, order
-):
-    _ledger(tmp_path, monkeypatch)
-    from loan_manager import main
-
-    with pytest.raises(_ReachedStep4):
-        main.main([])
-    assert order == ["upgrade", "rotation", "recompute"]
 
 
 def test_the_web_start_checks_the_rotation_after_the_upgrade_and_before_step_4(

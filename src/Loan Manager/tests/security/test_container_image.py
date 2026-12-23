@@ -55,12 +55,12 @@ def test_the_image_runs_as_a_non_root_user():
     assert any("useradd" in run or "adduser" in run for run in _all("RUN"))
 
 
-def test_dependencies_come_from_the_apps_requirements_file_and_leave_out_qt():
+def test_dependencies_come_from_the_apps_requirements_file_and_leave_out_test_tools():
     runs = "\n".join(_all("RUN"))
     assert "pip install -r" in runs
     copies = " ".join(_all("COPY"))
     assert "requirements.txt" in copies
-    assert re.search(r"grep -viE '\^\(PySide6", runs), "the API image must not install Qt"
+    assert re.search(r"grep -viE '\^pytest'", runs), "the API image must not install test tools"
 
 
 def test_it_listens_on_the_port_cloud_run_gives_and_runs_one_worker():

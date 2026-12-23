@@ -19,7 +19,7 @@ APP_DIR = Path(__file__).resolve().parents[2]
 
 
 def _run_selfcheck(env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     env.update(env_extra)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(APP_DIR), str(APP_DIR.parents[1]), env.get("PYTHONPATH", "")]
@@ -112,9 +112,8 @@ def test_a_self_check_run_needs_the_flag_and_a_throwaway_data_folder(
     assert selfcheck.is_selfcheck_run() is expected
 
 
-def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_point(tmp_path):
-    """DEBT row 20: `web_service.requested_port` imported the private `main._selfcheck_run`, so
-    the service loaded the desktop's entry point. The flag is read here, in `selfcheck`."""
+def test_the_web_service_takes_a_free_port_in_a_self_check_run(tmp_path):
+    """DEBT row 20: the flag is read in `selfcheck`, and the service takes any free port."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("FINHIVE_")}
     env.update(
         {
@@ -130,10 +129,8 @@ def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_poi
         [
             sys.executable,
             "-c",
-            "import sys\n"
             "from loan_manager import web_service\n"
-            "print(web_service.requested_port())\n"
-            "print('loan_manager.main' in sys.modules)\n",
+            "print(web_service.requested_port())\n",
         ],
         cwd=APP_DIR,
         env=env,
@@ -143,9 +140,7 @@ def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_poi
     )
 
     assert result.returncode == 0, result.stderr[-2000:]
-    port, main_loaded = result.stdout.split()
-    assert port == "0"  # the self-check's free port
-    assert main_loaded == "False"
+    assert result.stdout.strip() == "0"  # the self-check's free port
 
 
 def _run_code(code: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:

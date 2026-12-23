@@ -11,7 +11,7 @@ service that starts, refuses bad input safely and measures itself:
 - Routers: a module `loan_manager/api/routers/<service>.py` exports `router`; the lane adds one
   import and one line to `service_routers()` below, and `app` serves it.
 
-The API is a presentation layer, next to PySide6. A route parses the request, calls a use
+The API is a presentation layer. A route parses the request, calls a use
 case that already exists, and maps its DTO to a response model. No business rule lives in a
 route. Conventions: wave-0/API_CONVENTIONS.md.
 

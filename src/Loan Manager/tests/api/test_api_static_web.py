@@ -1,4 +1,4 @@
-"""The desktop's API serves the built web app (wave 4b, lane 4b-1; Q95).
+"""The local service serves the built web app (wave 4b, lane 4b-1; Q95).
 
 `create_embedded_app` answers every GET or HEAD outside `/api/` from the `web/dist` folder: files
 with their content type, the single-page fallback, a strict Content-Security-Policy on HTML, no way
@@ -27,7 +27,7 @@ SECRET = "secret-outside-dist-7f3a"  # noqa: S105 - a marker the tests look for,
 
 
 @pytest.fixture
-def desktop_container():
+def local_container():
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()
     container.get_key_ring()
@@ -52,8 +52,8 @@ def dist(tmp_path) -> Path:
 
 
 @pytest.fixture
-def served(desktop_container, dist):
-    app = create_embedded_app(desktop_container, web_dist=dist)
+def served(local_container, dist):
+    app = create_embedded_app(local_container, web_dist=dist)
     return TestClient(app, base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
 
 
@@ -179,7 +179,7 @@ def test_the_host_guard_covers_the_pages_too(served):
     assert INDEX not in got.text
 
 
-def test_the_desktops_app_serves_no_swagger_page_or_openapi_route(served):
+def test_the_local_app_serves_no_swagger_page_or_openapi_route(served):
     # The Swagger page loads script from a CDN with no CSP and would share an origin with the
     # session cookie (review S2). Every method on these paths is the API's JSON 404.
     for path in ("/api/docs", "/api/redoc", "/api/openapi.json", "/api/docs/oauth2-redirect"):
@@ -189,21 +189,21 @@ def test_the_desktops_app_serves_no_swagger_page_or_openapi_route(served):
             assert "swagger" not in got.text.lower() and "cdn.jsdelivr" not in got.text
 
 
-def test_the_headless_app_still_has_its_docs(desktop_container):
+def test_the_headless_app_still_has_its_docs(local_container):
     from loan_manager.api.app import service_routers
 
     client = TestClient(
-        create_app(desktop_container, extra_routers=service_routers()),
+        create_app(local_container, extra_routers=service_routers()),
         raise_server_exceptions=False,
     )
     assert client.get("/api/docs").status_code == 200
     assert client.get("/api/openapi.json").status_code == 200
 
 
-def test_the_headless_app_serves_no_web_app(desktop_container):
+def test_the_headless_app_serves_no_web_app(local_container):
     from loan_manager.api.app import service_routers
 
-    app = create_app(desktop_container, extra_routers=service_routers())
+    app = create_app(local_container, extra_routers=service_routers())
     got = TestClient(app, raise_server_exceptions=False).get("/")
     assert got.status_code == 404 and got.headers["content-type"].startswith("application/problem")
 
@@ -259,8 +259,8 @@ def _asgi_get(app, path: str) -> tuple[int, bytes]:
         "/assets/app.js\x00.png",
     ],
 )
-def test_a_path_that_leaves_the_folder_is_404_and_reveals_nothing(desktop_container, dist, path):
-    app = create_embedded_app(desktop_container, web_dist=dist)
+def test_a_path_that_leaves_the_folder_is_404_and_reveals_nothing(local_container, dist, path):
+    app = create_embedded_app(local_container, web_dist=dist)
     status, body = _asgi_get(app, path)
     assert status == 404, path
     assert SECRET.encode() not in body and b"root:" not in body and INDEX.encode() not in body
@@ -273,15 +273,15 @@ def test_an_encoded_traversal_through_a_real_client_is_not_served_either(served)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="creating a symlink needs a privilege there")
-def test_a_symlink_that_points_outside_the_folder_is_404(desktop_container, dist, tmp_path):
+def test_a_symlink_that_points_outside_the_folder_is_404(local_container, dist, tmp_path):
     (dist / "assets" / "link.txt").symlink_to(tmp_path / "web" / "secret.txt")
-    app = create_embedded_app(desktop_container, web_dist=dist)
+    app = create_embedded_app(local_container, web_dist=dist)
     status, body = _asgi_get(app, "/assets/link.txt")
     assert status == 404 and SECRET.encode() not in body
 
 
 def test_a_file_that_resolves_outside_the_folder_is_404_on_every_platform(
-    desktop_container, dist, tmp_path, monkeypatch
+    local_container, dist, tmp_path, monkeypatch
 ):
     """The inside check without a symlink, so it also runs on Windows (where making a symlink
     needs a privilege, and the test above skips). A file whose resolved path is outside the
@@ -294,7 +294,7 @@ def test_a_file_that_resolves_outside_the_folder_is_404_on_every_platform(
         return outside if self.name == "link.txt" else real_resolve(self, strict=strict)
 
     monkeypatch.setattr(type(dist), "resolve", resolve)
-    app = create_embedded_app(desktop_container, web_dist=dist)
+    app = create_embedded_app(local_container, web_dist=dist)
     status, body = _asgi_get(app, "/assets/link.txt")
     assert status == 404 and SECRET.encode() not in body
 
@@ -302,10 +302,10 @@ def test_a_file_that_resolves_outside_the_folder_is_404_on_every_platform(
 # --- nothing built ------------------------------------------------------------------------------
 
 
-def test_with_no_build_the_root_says_so_and_the_api_keeps_running(desktop_container, tmp_path):
+def test_with_no_build_the_root_says_so_and_the_api_keeps_running(local_container, tmp_path):
     missing = tmp_path / "nowhere" / "dist"
     client = TestClient(
-        create_embedded_app(desktop_container, web_dist=missing),
+        create_embedded_app(local_container, web_dist=missing),
         base_url="http://127.0.0.1:8765",
         raise_server_exceptions=False,
     )
@@ -321,21 +321,21 @@ def test_with_no_build_the_root_says_so_and_the_api_keeps_running(desktop_contai
     assert client.get("/api/admin/health").status_code == 200
 
 
-def test_a_folder_with_no_index_counts_as_not_built(desktop_container, tmp_path):
+def test_a_folder_with_no_index_counts_as_not_built(local_container, tmp_path):
     empty = tmp_path / "dist"
     empty.mkdir()
     client = TestClient(
-        create_embedded_app(desktop_container, web_dist=empty),
+        create_embedded_app(local_container, web_dist=empty),
         base_url="http://127.0.0.1:8765",
         raise_server_exceptions=False,
     )
     assert client.get("/").status_code == 503
 
 
-def test_a_build_made_after_the_start_is_served_without_a_restart(desktop_container, tmp_path):
+def test_a_build_made_after_the_start_is_served_without_a_restart(local_container, tmp_path):
     later = tmp_path / "dist"
     client = TestClient(
-        create_embedded_app(desktop_container, web_dist=later),
+        create_embedded_app(local_container, web_dist=later),
         base_url="http://127.0.0.1:8765",
         raise_server_exceptions=False,
     )
@@ -357,49 +357,3 @@ def test_the_build_folder_is_the_env_override_else_web_dist_at_the_repository_ro
     assert default.parent.is_dir()  # <repo>/web exists in this tree
     monkeypatch.setenv(static_web.WEB_DIST_ENV, str(tmp_path / "elsewhere"))
     assert static_web.default_web_dist() == tmp_path / "elsewhere"
-
-
-# --- the desktop's status bar ---------------------------------------------------------------------
-
-
-def test_the_status_bar_shows_the_web_address_when_the_api_starts(
-    qtbot, desktop_container, monkeypatch
-):
-    import httpx
-    import loan_manager.main as desktop
-    from PySide6.QtWidgets import QLabel, QMainWindow
-
-    monkeypatch.setenv("FINHIVE_SELFCHECK", "1")  # a free port, never the real 8765
-    monkeypatch.setenv("FINHIVE_DATA_DIR", str(config.DATA_DIR))
-    window = QMainWindow()
-    qtbot.addWidget(window)
-
-    started = desktop.start_web_api(desktop_container, window)
-    try:
-        assert started is not None and started.wait_started()
-        labels = [w.text() for w in window.statusBar().findChildren(QLabel)]
-        address = f"http://127.0.0.1:{started.port}/"
-        assert labels == [f"Web app: {address}"]
-        assert httpx.get(address, timeout=10).status_code in (200, 503)  # the address answers
-    finally:
-        if started is not None:
-            started.stop()
-
-
-def test_a_failed_start_shows_no_web_address(qtbot, desktop_container, monkeypatch):
-    import socket
-
-    import loan_manager.api.app as api_app
-    import loan_manager.main as desktop
-    from PySide6.QtWidgets import QLabel, QMainWindow
-
-    with socket.socket() as holder:
-        holder.bind(("127.0.0.1", 0))
-        holder.listen(1)
-        monkeypatch.setattr(api_app, "LOCAL_PORT", holder.getsockname()[1])
-        window = QMainWindow()
-        qtbot.addWidget(window)
-        assert desktop.start_web_api(desktop_container, window) is None
-
-    labels = [w.text() for w in window.statusBar().findChildren(QLabel)]
-    assert not any("Web app" in text for text in labels)

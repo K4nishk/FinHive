@@ -139,7 +139,7 @@ describe("the words", () => {
     expect(failureText(err(400, "wrong_password"))).toBe("The current password is wrong.");
     expect(failureText(err(429, "rate_limited"))).toBe("Too many attempts. Wait a few minutes, then try again.");
     expect(failureText(err(503, "backup_failed"))).toContain("Nothing changed");
-    expect(failureText(err(409, "another_finhive_open"))).toBe("Close the desktop app first, then try again.");
+    expect(failureText(err(409, "another_finhive_open"))).toBe("Close the other FinHive first, then try again.");
     expect(failureText(err(500, "something_new"))).toBe("That did not work. Try again.");
     expect(failureText(new TypeError("fetch failed"))).toBe("FinHive could not be reached. Try again.");
   });

@@ -165,10 +165,10 @@ if errorlevel 1 set "FAIL_STEP=installing the finhive package (the pip error is 
 call :log "finhive installed"
 
 REM ---- Step 6: prove the venv works -----------------------------------------
-"%VPY%" -c "import PySide6, sqlalchemy, cryptography" >nul 2>&1
+"%VPY%" -c "import sqlalchemy, cryptography, uvicorn" >nul 2>&1
 if not errorlevel 1 goto :venv_proved
-call :log "import check failed (PySide6, sqlalchemy, cryptography)"
-if "%VENV_RECREATED%"=="1" set "FAIL_STEP=checking that PySide6, sqlalchemy and cryptography import (they do not, even in a fresh .venv)" & goto :die
+call :log "import check failed (sqlalchemy, cryptography, uvicorn)"
+if "%VENV_RECREATED%"=="1" set "FAIL_STEP=checking that sqlalchemy, cryptography and uvicorn import (they do not, even in a fresh .venv)" & goto :die
 echo The .venv cannot import its packages. Recreating it.
 rmdir /s /q "%VENV_DIR%" >nul 2>&1
 if exist "%VENV_DIR%" set "FAIL_STEP=removing the broken .venv folder (close anything using it, then delete it by hand)" & goto :die

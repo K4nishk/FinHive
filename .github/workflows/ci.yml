@@ -23,9 +23,9 @@ permissions:
 
 jobs:
   # OWASP Top 10:2025 A03 (wave 4b, lane W-SEC): a known vulnerability in a Python dependency
-  # fails the build. Its own job, not a fast-gates step: `pip-audit -r` installs the desktop
-  # app's requirements (PySide6 among them) into a temporary environment, which does not fit
-  # the fast gates' two-minute budget.
+  # fails the build. Its own job, not a fast-gates step: `pip-audit -r` installs the
+  # app's requirements into a temporary environment, which does not fit the fast gates'
+  # two-minute budget.
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -190,9 +190,6 @@ jobs:
           cache: pip
           cache-dependency-path: src/Loan Manager/requirements.txt
 
-      - name: Qt runtime libraries (the app's requirements include PySide6)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
-
       - name: Install the app
         run: |
           pip install -r "src/Loan Manager/requirements.txt"
@@ -217,7 +214,6 @@ jobs:
       - name: Playwright smokes
         working-directory: web
         env:
-          QT_QPA_PLATFORM: offscreen
           FINHIVE_E2E_PYTHON: python
         run: npx playwright test --project=chromium e2e/smoke.spec.ts e2e/cookie.spec.ts
 
@@ -272,7 +268,7 @@ jobs:
       # The pytest step above builds and drops its own schema (finhive_integration),
       # so it leaves nothing in `public`. The step below applies the migrations
       # there with the same runner the app uses; it is a no-op if they are already
-      # applied. dbt is pinned and installed in THIS job only, not the desktop or
+      # applied. dbt is pinned and installed in THIS job only, not the app or
       # server requirements.
       - name: Apply migrations for the dbt contracts
         env:
@@ -307,7 +303,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
-    # Business-continuity gate (KCH-88): the MVP1 desktop app under active real-world
+    # Business-continuity gate (KCH-88): the MVP1 app under active real-world
     # use must never regress while MVP2 is built alongside it, so this job runs the
     # full MVP1 suite against src/Loan Manager on every PR -- regardless of which
     # paths changed. The required check is the gate job below, which needs all three.
@@ -328,12 +324,6 @@ jobs:
           cache: pip
           cache-dependency-path: src/Loan Manager/requirements.txt
 
-      # PySide6 needs libEGL even for offscreen Qt; ubuntu-latest does not ship it.
-      # Without it any test that imports a presentation module fails at
-      # collection (ImportError: libEGL.so.1). KCH-234.
-      - name: Install Qt runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
-
       - name: Install MVP1 dependencies
         run: pip install -r requirements.txt
 
@@ -352,16 +342,7 @@ jobs:
         run: pip install -e "$GITHUB_WORKSPACE"
 
       - name: Run MVP1 unit, integration and smoke tests
-        env:
-          QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/ -v --cov=loan_manager
-
-      # Desktop end-to-end journeys (pytest-qt, offscreen, Linux only). They also
-      # run in the step above; this one names them so a red journey is easy to find.
-      - name: Run desktop end-to-end journeys
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/e2e_desktop -m e2e -v -p no:cacheprovider
 
   # The required check "MVP1 regression" (since 2026-09-25 the repo ruleset on development
   # and main requires it, with Fast gates and Postgres integration). It needs every matrix
@@ -418,9 +399,6 @@ jobs:
           cache: pip
           cache-dependency-path: src/Loan Manager/requirements.txt
 
-      - name: Install Qt runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
-
       - name: Install the app's dependencies
         run: pip install -r requirements.txt
 
@@ -429,6 +407,5 @@ jobs:
 
       - name: Run the API suite on Postgres
         env:
-          QT_QPA_PLATFORM: offscreen
           FINHIVE_TEST_POSTGRES_URL: postgresql://finhive:finhive@localhost:5432/postgres
         run: python -m pytest tests/api tests/integration/test_migrations_on_postgres.py tests/integration/test_ledger_on_postgres.py -p no:cacheprovider -rs
