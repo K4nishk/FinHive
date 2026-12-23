@@ -503,7 +503,8 @@ class ImportLoans:
                     "borrower_name", first=True,
                 )
             ref_id = plan.reference_id
-            if ref_id and self._rules.refuse_other_list and self._other_ids.matches(ref_id.upper().replace("-", "_")):
+            spelled = (ref_id or "").upper().replace("-", "_")  # N1: any spelling of the shape
+            if spelled and self._rules.refuse_other_list and self._other_ids.matches(spelled):
                 plan.add_problem(
                     ImportMessageCode.REFERENCE_ID_OTHER_LIST,
                     "this reference_id belongs to the other list",

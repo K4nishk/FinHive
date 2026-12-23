@@ -188,7 +188,8 @@ def pending_upgrade(engine: Engine) -> tuple[str, str] | None:
 
 def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
     """`(from, to)` when a SERVER database (not SQLite) has a revision still to run, else None.
-    A brand-new ledger is exempt: no Alembic revision yet and no loan and no deposit, so nothing is there to back
+    A brand-new ledger is exempt: no Alembic revision yet, no loan and no deposit, so nothing is
+    there to back
     up (`initialize`'s `create_all` has made the tables of a fresh database, which would
     otherwise read as pending from base). Q198: hosted start-up refuses a pending span, and the
     upgrade command is the only way through it."""
