@@ -556,17 +556,19 @@ def _verify_reads(
     (Opus review of F-006, #3) -- at startup, not at the first decrypt. `engine`, when given, is
     the ledger itself (a server database has no file): it is read through SQLAlchemy."""
     from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
+        key_versions_in_file,
         sample_ciphertext,
     )
 
     for db in dbs:
         try:
             blob = sample_ciphertext(db)
+            versions = key_versions_in_file(db)
         except sqlite3.DatabaseError as exc:
             raise KeyConfigurationError(f"{db} cannot be read as a database: {exc}") from exc
-        if blob is None:
-            continue
-        if not _reads(ring, blob):
+        # A rotation that was cut off leaves rows under two versions, and an older backup or
+        # drive holds only one of them.
+        if (blob is not None and not _reads(ring, blob)) or not versions <= set(ring.masters):
             raise KeyConfigurationError(
                 f"The master key from {source} cannot read\n    {db}\n"
                 "That database was encrypted with a different key. Nothing was "
@@ -581,7 +583,7 @@ def _verify_reads(
             raise KeyConfigurationError(_CANNOT_READ_ENGINE.format(source=source))
         # A server ledger in the middle of a key rotation holds rows under two versions: every
         # version a row names must still be loaded, not just the one the sample happened to use.
-        # A SQLite file's key file keeps every old master, so it is left as it was.
+        # A file ledger is checked the same way above.
         if engine.dialect.name != "sqlite" and not key_versions_in_engine(engine) <= set(
             ring.masters
         ):

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sqlite3
 
 import pytest
 from loan_manager.infrastructure.security import (
@@ -17,7 +18,10 @@ from loan_manager.infrastructure.security import (
     key_move,
     key_rotation,
 )
-from loan_manager.infrastructure.security.key_provider import load_or_create_keys
+from loan_manager.infrastructure.security.key_provider import (
+    KeyConfigurationError,
+    load_or_create_keys,
+)
 from loan_manager.infrastructure.security.key_store import (
     FolderKeyStore,
     KeyNotSavedError,
@@ -323,3 +327,41 @@ def test_the_restore_command_refuses_another_key_while_a_place_is_saved(
 
     assert code == 1 and "another key" in capsys.readouterr().err
     assert w.location.exists() and not w.ledger.key_file.exists()
+
+
+# ---- S4: a file ledger can need a newer key than the one offered -----------------------------
+
+
+def _stamp_one_row_with_version_2(db) -> None:
+    """What a rotation that was cut off leaves: rows added under the new key."""
+    with sqlite3.connect(db) as conn:
+        changed = conn.execute(
+            "UPDATE loans SET key_version = 2 WHERE rowid = (SELECT min(rowid) FROM loans)"
+        ).rowcount
+    assert changed == 1
+
+
+def test_an_old_backup_is_refused_on_a_ledger_that_also_needs_a_newer_key(tmp_path):
+    w = World(tmp_path, start="drive")
+    backup = key_backup.export_backup(w.source.read(), WORDS, CHEAP)
+    _stamp_one_row_with_version_2(w.ledger.db)
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        key_move.restore(
+            backup_text=backup,
+            words=WORDS,
+            folder=str(w.new),
+            location_file=w.location,
+            dbs=[w.ledger.db],
+        )
+
+    assert refused.value.code == "does_not_open_ledger"
+    assert w.location.read_bytes() == w.old_location
+
+
+def test_an_old_key_at_the_saved_place_is_refused_the_same_way(tmp_path):
+    w = World(tmp_path, start="drive")
+    _stamp_one_row_with_version_2(w.ledger.db)
+
+    with pytest.raises(KeyConfigurationError):
+        w.next_start()

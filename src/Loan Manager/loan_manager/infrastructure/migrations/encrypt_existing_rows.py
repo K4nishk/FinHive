@@ -170,6 +170,24 @@ def holds_encrypted_rows(db_path: Path | str) -> bool:
         conn.close()
 
 
+def key_versions_in_file(db_path: Path | str) -> set[int]:
+    """Every `key_version` a row of the SQLite ledger at `db_path` names."""
+    path = Path(db_path)
+    if not path.is_file():
+        return set()
+    conn = _open_read_only(path)
+    try:
+        found: set[int] = set()
+        for table in _tables(conn):
+            if "key_version" not in _columns(conn, _quoted(table)):
+                continue
+            query = f"SELECT DISTINCT key_version FROM {_quoted(table)}"  # noqa: S608 -- quoted
+            found.update(int(row[0]) for row in conn.execute(query) if row[0] is not None)
+        return found
+    finally:
+        conn.close()
+
+
 def sample_ciphertext(db_path: Path | str) -> bytes | None:
     """One stored `_ct` blob from `db_path`, or None if it holds none.
 
