@@ -756,11 +756,14 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # no bearer token, so the size and rate limits are all that stand in front of them. W-M adds
     # the Modify save, PUT /api/reports/{report_id}/records (a body of rows, with If-Match). DEL
     # adds the owner's report delete, DELETE /api/reports/{report_id} (changes state, no body).
-    # Every one was sent the 8 MB body and the burst.
+    # Every one was sent the 8 MB body and the burst. Wave 5 (lane DEPOSITS): the four writes of
+    # the Deposits list, which run the loan writes' use cases under the loan writes' limits.
     assert sorted(g.body_routes(_real_app(stack))) == [
+        "DELETE /api/deposits/{reference_id}",
         "DELETE /api/imports/{import_id}",
         "DELETE /api/loans/{reference_id}",
         "DELETE /api/reports/{report_id}",
+        "PATCH /api/deposits/{reference_id}",
         "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
         # Lane W-ACCT: the owner's key backup and "Rotate now" (no body), my password change
@@ -786,6 +789,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/auth/sign-out",
         "POST /api/auth/token",
         "POST /api/calculations",
+        "POST /api/deposits",
+        "POST /api/deposits/{reference_id}/extend",
         "POST /api/imports",
         "POST /api/imports/{import_id}/commit",
         "POST /api/loans",

@@ -10,7 +10,11 @@ Three steps, so a person sees what a file would do before anything is written:
 3. `DELETE /api/imports/{id}` throws a preview away (204).
 
 Bookkeeper and owner may import; a viewer gets 403 on all three (ARD section 8). A route parses
-the request, calls `ImportLoans` and maps its DTO; the rules live there. The file is client data:
+the request, calls `ImportLoans` and maps its DTO; the rules live there.
+
+`?target=securities|deposits` (default securities) says which list a file fills (Q209). The
+preview is kept with its target and the commit uses the kept one; a commit that names the other
+list is a 409 and writes nothing. The file is client data:
 no response, log line or error body carries a cell's text, a name or an amount, only our codes.
 """
 
@@ -37,12 +41,19 @@ from loan_manager.api.models.imports import (
     ImportCommitApplied,
     ImportCreated,
     ImportPreview,
+    ImportTarget,
     to_items,
 )
+from loan_manager.application.deposit_list import deposit_uow
 from loan_manager.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
 from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
-from loan_manager.application.use_cases.data.import_loans import API_IMPORT_RULES, ImportLoans
+from loan_manager.application.use_cases.data.import_loans import (
+    API_IMPORT_RULES,
+    DEPOSIT_IMPORT_RULES,
+    ImportLoans,
+)
+from loan_manager.domain.services.reference_id_service import DepositReferenceIdService
 from loan_manager.infrastructure.csv.import_service import FIELDS
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
@@ -145,10 +156,19 @@ def _upload_refusal(exc: _BadUpload) -> Response:
 
 
 
-def _importer(container) -> ImportLoans:
+def _importer(container, target: str) -> ImportLoans:
+    reader = GuardedReader(container.get_spreadsheet_reader())
+    if target == "deposits":
+        return ImportLoans(
+            deposit_uow(container.get_uow),
+            reader,
+            container.clock,
+            rules=DEPOSIT_IMPORT_RULES,
+            ids=DepositReferenceIdService,
+        )
     return ImportLoans(
         container.get_uow,
-        GuardedReader(container.get_spreadsheet_reader()),
+        reader,
         container.clock,
         rules=API_IMPORT_RULES,
         event_bus=container.event_bus,
@@ -170,9 +190,11 @@ def _preview_model(dto: ImportPreviewDTO) -> ImportPreview:
     )
 
 
-def _preview(container, principal: Principal, store: ImportStore, source: SpreadsheetSource):
+def _preview(
+    container, principal: Principal, store: ImportStore, source: SpreadsheetSource, target: str
+):
     """The blocking part of an upload: read, check, keep. Returns a response."""
-    preview = _importer(container).preview(source)
+    preview = _importer(container, target).preview(source)
     if preview.file_error:
         code = ImportMessageCode.FILE_UNREADABLE
         if preview.error_items:
@@ -184,7 +206,7 @@ def _preview(container, principal: Principal, store: ImportStore, source: Spread
             errors=[FieldProblem(loc=["body", "file"], code=code.value)],
         )
     try:
-        import_id = store.add(principal, source, preview.overwrite_ids)
+        import_id = store.add(principal, source, preview.overwrite_ids, target)
     except StoreFull:
         return problem_response(
             429,
@@ -195,6 +217,7 @@ def _preview(container, principal: Principal, store: ImportStore, source: Spread
     created = ImportCreated(
         import_id=import_id,
         expires_in=PREVIEW_TTL_SECONDS,
+        target=target,
         preview=_preview_model(preview),
     )
     return Response(
@@ -244,7 +267,10 @@ def _preview(container, principal: Principal, store: ImportStore, source: Spread
     },
 )
 async def upload_import(
-    request: Request, principal: BookkeeperDep, container: ContainerDep
+    request: Request,
+    principal: BookkeeperDep,
+    container: ContainerDep,
+    target: ImportTarget = "securities",
 ):
     """Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.
     A row that names a loan that exists will wait for the owner; a row naming a deleted loan's
@@ -257,7 +283,7 @@ async def upload_import(
     except _BadUpload as exc:
         return _upload_refusal(exc)
     return await run_in_threadpool(
-        _preview, container, principal, request.app.state.import_store, source
+        _preview, container, principal, request.app.state.import_store, source, target
     )
 
 
@@ -296,7 +322,10 @@ def _accepted(result: ImportResultDTO) -> Response:
         },
         409: {
             "model": Problem,
-            "description": "The loan book changed since the preview: nothing was written",
+            "description": (
+                "Nothing was written: the loan book changed since the preview (`ledger_changed`),"
+                " or `target` is not the preview's (`import_target_mismatch`; the preview is kept)"
+            ),
         },
         422: {"model": Problem, "description": "The file can no longer be read"},
         503: {
@@ -315,6 +344,7 @@ def commit_import(
     import_id: ImportIdPath,
     container: ContainerDep,
     request: Request,
+    target: ImportTarget | None = None,
 ):
     """Apply what the preview showed (R6.4, R6.6). New rows are added at once; rows that replace
     a loan are queued for the owner, together, in one report (202). The whole import is one
@@ -324,7 +354,16 @@ def commit_import(
     stored = store.take(principal, import_id)
     if stored is None:
         raise HTTPException(status_code=404)
-    result = _importer(container).commit(stored.source, approved_overwrites=stored.overwrite_ids)
+    if target is not None and target != stored.target:
+        store.restore(import_id, stored)
+        return problem_response(
+            409,
+            "import_target_mismatch",
+            "This preview was made for the other list; nothing was imported",
+        )
+    result = _importer(container, stored.target).commit(
+        stored.source, approved_overwrites=stored.overwrite_ids
+    )
     if any(item.code == ImportMessageCode.LEDGER_BUSY for item in result.error_items):
         # Another writer held the lock past the timeout. Nothing was written, so the preview
         # waits for a second try (S5).

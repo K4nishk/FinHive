@@ -4118,6 +4118,20 @@
         "operationId": "upload_import_api_imports_post",
         "parameters": [
           {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "securities",
+                "deposits"
+              ],
+              "type": "string",
+              "default": "securities",
+              "title": "Target"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -4258,6 +4272,26 @@
             }
           },
           {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "securities",
+                    "deposits"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -4344,7 +4378,7 @@
             }
           },
           "409": {
-            "description": "The loan book changed since the preview: nothing was written",
+            "description": "Nothing was written: the loan book changed since the preview (`ledger_changed`), or `target` is not the preview's (`import_target_mismatch`; the preview is kept)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8006,6 +8040,15 @@
             "title": "Expires In",
             "description": "Seconds the preview waits in memory before it is dropped"
           },
+          "target": {
+            "type": "string",
+            "enum": [
+              "securities",
+              "deposits"
+            ],
+            "title": "Target",
+            "description": "The list the file fills; commit goes there only"
+          },
           "preview": {
             "$ref": "#/components/schemas/ImportPreview"
           }
@@ -8014,6 +8057,7 @@
         "required": [
           "import_id",
           "expires_in",
+          "target",
           "preview"
         ],
         "title": "ImportCreated"
@@ -8083,6 +8127,8 @@
           "loan_not_active",
           "value_out_of_range",
           "value_has_control_character",
+          "reference_id_other_list",
+          "replacement_not_supported",
           "giving_date_blank",
           "legacy_reference_id",
           "dates_read_month_first",

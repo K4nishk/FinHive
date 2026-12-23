@@ -1584,6 +1584,12 @@ export interface components {
              * @description Seconds the preview waits in memory before it is dropped
              */
             expires_in: number;
+            /**
+             * Target
+             * @description The list the file fills; commit goes there only
+             * @enum {string}
+             */
+            target: "securities" | "deposits";
             preview: components["schemas"]["ImportPreview"];
         };
         /**
@@ -1607,7 +1613,7 @@ export interface components {
          * ImportMessageCode
          * @enum {string}
          */
-        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "loan_not_active" | "value_out_of_range" | "value_has_control_character" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
+        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "loan_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "replacement_not_supported" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
         /**
          * ImportPreview
          * @description What the file would do. Nothing has been written.
@@ -5021,7 +5027,9 @@ export interface operations {
     };
     upload_import_api_imports_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target?: "securities" | "deposits";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -5109,7 +5117,9 @@ export interface operations {
     };
     commit_import_api_imports__import_id__commit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target?: ("securities" | "deposits") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -5167,7 +5177,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan book changed since the preview: nothing was written */
+            /** @description Nothing was written: the loan book changed since the preview (`ledger_changed`), or `target` is not the preview's (`import_target_mismatch`; the preview is kept) */
             409: {
                 headers: {
                     [name: string]: unknown;

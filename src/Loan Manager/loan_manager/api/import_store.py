@@ -52,6 +52,7 @@ class StoredImport:
     source: SpreadsheetSource  # a fixed name (`import.csv` or `import.xlsx`), never the client's
     overwrite_ids: dict[str, int]  # the preview's {reference_id: database id}
     expires_at: float
+    target: str = "securities"  # the list the file fills (Q209); a commit goes nowhere else
 
 
 class StoreFull(Exception):
@@ -67,7 +68,11 @@ class ImportStore:
         self._items: dict[str, StoredImport] = {}
 
     def add(
-        self, principal: Principal, source: SpreadsheetSource, overwrite_ids: dict[str, int]
+        self,
+        principal: Principal,
+        source: SpreadsheetSource,
+        overwrite_ids: dict[str, int],
+        target: str = "securities",
     ) -> str:
         """Keep a preview; returns its id (unguessable). Raises `StoreFull` at the caps."""
         with self._lock:
@@ -82,6 +87,7 @@ class ImportStore:
                 source=source,
                 overwrite_ids=dict(overwrite_ids),
                 expires_at=self._now() + PREVIEW_TTL_SECONDS,
+                target=target,
             )
             return import_id
 

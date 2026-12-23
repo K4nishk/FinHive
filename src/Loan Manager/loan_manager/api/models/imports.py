@@ -7,6 +7,8 @@ may hold anything, so the only words in a response are ours.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from loan_manager.api.models.common import PendingApproval
@@ -47,9 +49,13 @@ class ImportPreview(BaseModel):
     ignored_columns: int = Field(description="How many columns were not recognised")
 
 
+ImportTarget = Literal["securities", "deposits"]
+
+
 class ImportCreated(BaseModel):
     import_id: str = Field(description="Hand it to `/commit` or `DELETE`; valid for `expires_in`")
     expires_in: int = Field(description="Seconds the preview waits in memory before it is dropped")
+    target: ImportTarget = Field(description="The list the file fills; commit goes there only")
     preview: ImportPreview
 
 

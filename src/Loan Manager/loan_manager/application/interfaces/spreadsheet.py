@@ -102,6 +102,9 @@ class ImportMessageCode(str, Enum):
     LOAN_NOT_ACTIVE = "loan_not_active"  # the id names an archived (paid-off) loan
     VALUE_OUT_OF_RANGE = "value_out_of_range"  # a value no loan could hold (length, size, date)
     VALUE_HAS_CONTROL_CHARACTER = "value_has_control_character"  # a name with a C0 control char
+    # the two lists (Q209): a row whose id belongs to the other list; a deposit that exists
+    REFERENCE_ID_OTHER_LIST = "reference_id_other_list"
+    REPLACEMENT_NOT_SUPPORTED = "replacement_not_supported"
     # notes and warnings
     GIVING_DATE_BLANK = "giving_date_blank"
     LEGACY_REFERENCE_ID = "legacy_reference_id"

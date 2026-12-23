@@ -6,11 +6,12 @@ from loan_manager.application.dtos.loan_dto import LoanDTO
 from loan_manager.application.dtos.loan_read_dto import LoanPageDTO, LoanPageQueryDTO
 from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
+from loan_manager.domain.value_objects.reference_id import DEPOSIT_REFERENCE_PREFIX
 
 
 def _ref_key(ref: str) -> tuple:
-    """`2026_01_999` sorts before `2026_01_1000`."""
-    parts = ref.split("_")
+    """`2026_01_999` sorts before `2026_01_1000`. A deposit id's `D` is not part of the year."""
+    parts = ref.removeprefix(DEPOSIT_REFERENCE_PREFIX).split("_")
     return tuple(int(p) if p.isdigit() else 0 for p in parts) + (ref,)
 
 

@@ -115,6 +115,18 @@ def test_deposit_ids_sort_by_year_month_and_number_not_as_text(stack):
     assert refs[:3] == ["D2026_05_1", "D2026_05_2", "D2026_05_3"] and refs[-1] == "D2026_05_11"
 
 
+def test_deposit_ids_of_two_years_sort_by_the_year_first(stack):
+    add(stack, "deposits")
+    with stack.container.get_uow() as uow:
+        for ref in ("D2027_01_1", "D2025_12_1"):
+            row = uow.deposits.get_by_reference_id("D2026_05_1")
+            row.id, row.reference_id = None, ReferenceId(ref)
+            uow.deposits.add(row)
+        uow.commit()
+    want = ["D2025_12_1", "D2026_05_1", "D2027_01_1"]
+    assert [r["reference_id"] for r in rows(stack, "deposits")] == want
+
+
 def test_facets_hold_the_deposit_values_only(stack):
     add(stack, "deposits", depositor_name=ONLY_DEPOSIT)
     add(stack, "loans", depositor_name=ONLY_LOAN)
@@ -160,6 +172,18 @@ def test_delete_needs_the_version_and_the_id_is_not_issued_again(stack):
     assert stack.client.delete(url, headers={**stack.auth(), **v(1)}).status_code == 204
     assert rows(stack, "deposits") == []
     assert add(stack, "deposits")["reference_id"] == "D2026_05_2"
+
+
+def test_deleting_holds_the_id_even_where_the_counter_never_saw_it(stack):
+    add(stack, "deposits")
+    with stack.container.get_uow() as uow:
+        row = uow.deposits.get_by_reference_id("D2026_05_1")
+        row.id, row.reference_id = None, ReferenceId("D2026_05_7")
+        uow.deposits.add(row)  # straight in: the month's counter still says 1
+        uow.commit()
+    gone = stack.client.delete("/api/deposits/D2026_05_7", headers={**stack.auth(), **v(1)})
+    assert gone.status_code == 204
+    assert add(stack, "deposits")["reference_id"] == "D2026_05_8"
 
 
 def test_extend_one_deposit_at_once(stack):

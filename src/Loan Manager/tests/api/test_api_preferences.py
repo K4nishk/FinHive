@@ -313,8 +313,9 @@ def test_the_recompute_is_one_select_and_one_update_however_many_loans_change(st
     changed = sum(1 for ref, status in _statuses().items() if before[ref] != status)
     assert changed >= 3
     assert seen.count("UPDATE") == 1
-    # the route's statements: the sign-in's membership lookup, the active loans, ONE update
-    assert seen == ["SELECT", "SELECT", "UPDATE"]
+    # the route's statements: the sign-in's membership lookup, the active loans, ONE update,
+    # then the active deposits (Q209: a second list; none here, so no second update)
+    assert seen == ["SELECT", "SELECT", "UPDATE", "SELECT"]
 
 
 def test_the_use_case_alone_is_exactly_one_select_and_one_update(stack):
@@ -323,7 +324,7 @@ def test_the_use_case_alone_is_exactly_one_select_and_one_update(stack):
     clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     use_case = RecomputeAllStatuses(stack.container.get_uow, clock=clock)
     seen = _count_statements(use_case.execute)
-    assert seen == ["SELECT", "UPDATE"]
+    assert seen == ["SELECT", "UPDATE", "SELECT"]  # loans (read, write), then deposits (read)
 
 
 def test_a_recompute_that_changes_nothing_writes_nothing(stack):

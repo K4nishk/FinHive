@@ -26,10 +26,13 @@ from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.errors import LedgerChangedSincePreviewError
 from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
-from loan_manager.domain.services.reference_id_service import ReferenceIdService
+from loan_manager.domain.services.reference_id_service import (
+    DepositReferenceIdService,
+    ReferenceIdService,
+)
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
-from loan_manager.domain.value_objects.reference_id import REFERENCE_ID_PATTERN, ReferenceId
+from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
@@ -80,16 +83,32 @@ class ImportRules:
     - `bound_values`: a value no loan could hold (the bounds of the loan write routes).
     - `queue_replacements` (R6.4): a row that replaces a loan is not applied. The owner decides:
       all of one import's replacements wait in ONE `REPLACE` report. New rows are applied.
+    - `refuse_other_list` (Q209): a row whose id has the other list's shape (the securities
+      file given to Import Deposits, or the reverse).
+    - `refuse_replacements` (Q209): a row that names a row that exists. Deposits are not
+      replaced by import yet (they have no approval queue).
     """
 
     refuse_retired_ids: bool = False
     refuse_archived: bool = False
     bound_values: bool = False
     queue_replacements: bool = False
+    refuse_other_list: bool = False
+    refuse_replacements: bool = False
 
 
 API_IMPORT_RULES = ImportRules(
-    refuse_retired_ids=True, refuse_archived=True, bound_values=True, queue_replacements=True
+    refuse_retired_ids=True,
+    refuse_archived=True,
+    bound_values=True,
+    queue_replacements=True,
+    refuse_other_list=True,
+)
+DEPOSIT_IMPORT_RULES = ImportRules(
+    refuse_retired_ids=True,
+    bound_values=True,
+    refuse_other_list=True,
+    refuse_replacements=True,
 )
 
 MAX_TEXT_LENGTH = 200
@@ -110,10 +129,15 @@ class ImportLoans:
         clock: Clock | None = None,
         rules: ImportRules | None = None,
         event_bus: EventBus | None = None,
+        ids: type[ReferenceIdService] = ReferenceIdService,
     ) -> None:
+        """`ids` is the numbering of the list `uow_factory` opens (loans, or deposits)."""
         self._uow_factory = uow_factory
         self._reader = reader
-        self._ref_id_service = ReferenceIdService()
+        self._ref_id_service = ids()
+        self._other_ids = (
+            DepositReferenceIdService if ids is ReferenceIdService else ReferenceIdService
+        )
         self._clock = clock or SystemClock()
         self._rules = rules or ImportRules()
         if self._rules.queue_replacements and event_bus is None:
@@ -286,7 +310,12 @@ class ImportLoans:
         count it as invalid and commit skips it). It only reads, and reads each month's counter
         once, before any write: a later row of the file is judged on the same counter."""
         rules = self._rules
-        if not (rules.refuse_retired_ids or rules.refuse_archived or rules.bound_values):
+        if not (
+            rules.refuse_retired_ids
+            or rules.refuse_archived
+            or rules.bound_values
+            or rules.refuse_replacements
+        ):
             return
         counters: dict[str, int | None] = {}
         for plan in plans:
@@ -301,7 +330,13 @@ class ImportLoans:
                 continue
             found = ledger.get(ref)
             if found is not None:
-                if rules.refuse_archived and not found.is_active:
+                if rules.refuse_replacements:
+                    plan.add_problem(
+                        ImportMessageCode.REPLACEMENT_NOT_SUPPORTED,
+                        "this deposit exists, and replacing one by import is not available yet",
+                        "reference_id",
+                    )
+                elif rules.refuse_archived and not found.is_active:
                     plan.add_problem(
                         ImportMessageCode.LOAN_NOT_ACTIVE,
                         "this loan is archived (paid off) and cannot be replaced",
@@ -321,8 +356,7 @@ class ImportLoans:
                         "reference_id",
                     )
 
-    @staticmethod
-    def _check_bounds(plan: _Plan) -> None:
+    def _check_bounds(self, plan: _Plan) -> None:
         """A value no loan could hold, by the bounds of the loan write routes (never echoed)."""
         values = plan.row.values
         out_of_range = ImportMessageCode.VALUE_OUT_OF_RANGE
@@ -345,7 +379,7 @@ class ImportLoans:
                 plan.add_problem(out_of_range, f"{name} is outside 1900 to 2200", name)
         ref = plan.reference_id
         if ref:
-            year, month, order = ReferenceIdService.parse(ref)
+            year, month, order = self._ref_id_service.parse(ref)
             if not (1900 <= year <= 2200 and 1 <= month <= 12 and order <= MAX_ORDER):
                 plan.add_problem(out_of_range, "reference_id is out of range", "reference_id")
 
@@ -453,8 +487,7 @@ class ImportLoans:
             rolled_back=True,
         )
 
-    @staticmethod
-    def _plan(parsed: ParsedFile) -> list[_Plan]:
+    def _plan(self, parsed: ParsedFile) -> list[_Plan]:
         first_line_of: dict[str, int] = {}
         plans: list[_Plan] = []
         for row in parsed.rows:
@@ -469,7 +502,14 @@ class ImportLoans:
                     "borrower_name", first=True,
                 )
             ref_id = plan.reference_id
-            if ref_id and not REFERENCE_ID_PATTERN.match(ref_id):
+            if ref_id and self._rules.refuse_other_list and self._other_ids.matches(ref_id):
+                plan.add_problem(
+                    ImportMessageCode.REFERENCE_ID_OTHER_LIST,
+                    "this reference_id belongs to the other list",
+                    "reference_id",
+                )
+                plan.reference_id = None
+            elif ref_id and not self._ref_id_service.matches(ref_id):
                 # Legacy/free-text ids are replaced, not rejected (REQUIREMENTS:
                 # import of reference_ids in a different format).
                 plan.add_note(
@@ -524,10 +564,10 @@ class ImportLoans:
         key = self._ref_id_service.year_month_key(today.year, today.month)
         last = uow.loan_meta.get_last_order(key)
         order = 1 if last is None else last + 1
-        ref_id = ReferenceId.build(today.year, today.month, order)
+        ref_id = self._ref_id_service.build(today.year, today.month, order)
         while uow.loans.get_by_reference_id(str(ref_id)) is not None:
             order += 1
-            ref_id = ReferenceId.build(today.year, today.month, order)
+            ref_id = self._ref_id_service.build(today.year, today.month, order)
         uow.loan_meta.raise_last_order(key, order)
         return str(ref_id)
 
