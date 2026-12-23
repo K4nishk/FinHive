@@ -268,8 +268,11 @@ def restore(
         raise MoveRefused("not_a_backup") from None
     known = _known_check(location_file)
     if not key_location.matches(known, values):
-        older = key_location.is_older(known, values)
-        raise MoveRefused("does_not_open_ledger" if older else "other_key")
+        if not key_location.is_older(known, values):
+            raise MoveRefused("other_key")
+        if not key_custody.older_key_reads(values, dbs):
+            raise MoveRefused("does_not_open_ledger")
+        known = {}  # the ledger from before the rotation is back: this key alone is its key
     try:
         check_key_reads(key_custody.ring_of(values), dbs, "the key backup")
     except KeyStoreError:

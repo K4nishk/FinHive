@@ -20,6 +20,7 @@ from loan_manager.infrastructure.security.key_provider import (
     KeyConfigurationError,
     _key_vars,
     _verify_reads,
+    check_key_reads,
     load_keys,
     load_or_create_keys,
 )
@@ -102,6 +103,18 @@ def record_check(location_file: Path, key_file: Path, values: Mapping[str, str])
         logger.warning("the key's check value was not recorded (%s)", type(exc).__name__)
 
 
+def older_key_reads(values: Mapping[str, str], dbs: list[Path]) -> bool:
+    """True when `values`, a key from before a rotation, reads the ledger that is in place: the
+    owner put the ledger from before that rotation back. An empty ledger proves nothing."""
+    from loan_manager.infrastructure.migrations.encrypt_existing_rows import sample_ciphertext
+
+    try:
+        check_key_reads(ring_of(values), dbs, "the key backup")
+        return any(sample_ciphertext(db) is not None for db in dbs)
+    except (KeyStoreError, KeyConfigurationError):
+        return False
+
+
 def _covers(values: Mapping[str, str], other: Mapping[str, str]) -> bool:
     """True when `values` holds every master `other` holds, the same."""
     masters = {k: v for k, v in _key_vars(other).items() if k.startswith(_MASTER_PREFIX)}
@@ -123,12 +136,13 @@ def _remove_leftover(
     local = LocalKeyFile(local_key_file)
     folder = getattr(store, "path", None)
     try:
-        if local.exists():
-            if folder is not None and _same_file(local.path, folder):
-                return  # the saved place IS the local file: nothing to remove
-            if not _covers(values, local.read()):
-                logger.warning("an old key file holds a key the saved place lacks: left there")
-                return
+        if not local.exists():
+            return  # nothing to remove, so nothing to put back
+        if folder is not None and _same_file(local.path, folder):
+            return  # the saved place IS the local file: nothing to remove
+        if not _covers(values, local.read()):
+            logger.warning("an old key file holds a key the saved place lacks: left there")
+            return
         local.delete()
     except (OSError, KeyConfigurationError) as exc:
         logger.warning("the old key file could not be removed (%s)", type(exc).__name__)

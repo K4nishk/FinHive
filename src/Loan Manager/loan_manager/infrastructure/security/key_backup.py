@@ -232,17 +232,18 @@ def main(
             return 1
         target = Path(config.KEY_FILE if key_file is None else key_file)
         saved = location_file is not None and key_location.is_saved(location_file)
+        dbs = [Path(db) for db in ([config.DB_PATH] if db_paths is None else db_paths)]
         try:
             if saved:
                 _refuse_when_the_saved_place_has_it(location_file, target)
             words = _ask_passphrase()
             if saved:
-                _refuse_another_key(location_file, text, words)
+                _refuse_another_key(location_file, text, words, dbs)
             restore(
                 text,
                 words,
                 key_file=target,
-                db_paths=[config.DB_PATH] if db_paths is None else db_paths,
+                db_paths=dbs,
             )
             if saved:  # the key is in the data folder again: FinHive asks for a new place
                 location_file.unlink(missing_ok=True)
@@ -279,8 +280,8 @@ def main(
         slot.release()
 
 
-def _refuse_another_key(location_file: Path, text: str, words: str) -> None:
-    from loan_manager.infrastructure.security import key_location
+def _refuse_another_key(location_file: Path, text: str, words: str, dbs: list[Path]) -> None:
+    from loan_manager.infrastructure.security import key_custody, key_location
     from loan_manager.infrastructure.security.key_store import KeyStoreError
 
     try:
@@ -290,7 +291,9 @@ def _refuse_another_key(location_file: Path, text: str, words: str) -> None:
     if location is None:
         return
     values = open_backup(text, words)
-    if key_location.is_older(location.check, values):  # told as a key that reads nothing new
+    if key_location.is_older(location.check, values):
+        if key_custody.older_key_reads(values, dbs):
+            return  # the ledger from before the rotation is back
         raise KeyConfigurationError("the backup is from before a key rotation")
     if not key_location.matches(location.check, values):
         raise OtherKeyBackupError

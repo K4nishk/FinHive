@@ -9,7 +9,11 @@ import base64
 import json
 import ntpath
 import os
+import shutil
 import sqlite3
+from contextlib import closing
+from datetime import date
+from pathlib import Path
 
 import pytest
 from loan_manager.infrastructure.security import (
@@ -31,6 +35,7 @@ from loan_manager.infrastructure.security.key_store import (
     KeyStoreError,
 )
 
+from tests.sqlite_support import committed_connection
 from tests.unit.infrastructure.test_key_move import (  # noqa: F401
     CHEAP,
     WORDS,
@@ -337,7 +342,7 @@ def test_the_restore_command_refuses_another_key_while_a_place_is_saved(
 
 def _stamp_one_row_with_version_2(db) -> None:
     """What a rotation that was cut off leaves: rows added under the new key."""
-    with sqlite3.connect(db) as conn:
+    with committed_connection(db) as conn:
         changed = conn.execute(
             "UPDATE loans SET key_version = 2 WHERE rowid = (SELECT min(rowid) FROM loans)"
         ).rowcount
@@ -547,3 +552,93 @@ def test_the_restore_command_still_names_the_backup_from_before_the_rotation(
     assert code == 1 and "does not read this ledger" in said
     assert "before-key-rotation-20261223_120000.db" in said
     assert not w.ledger.key_file.exists()
+
+
+# ---- the second check: the rescue after a rotation, and a drive pulled at the start ------------
+
+
+def _rotate(w) -> None:
+    key_rotation.rotate(
+        engine=w.ledger.engine,
+        key_file=w.ledger.key_file,
+        backup=lambda: None,
+        env={},
+        today=date(2026, 12, 23),
+        others_alive=lambda: False,
+        adopt_ring=lambda ring: None,
+        after=lambda: None,
+        store=w.source,
+        in_use=w.ledger.ring,
+    )
+
+
+def _older_ledger_put_back(tmp_path):
+    """The rescue: rotated, no new key backup, the drive lost, the older ledger put back."""
+    w = World(tmp_path, start="drive")
+    w.next_start()
+    old_key = w.source.read()
+    backup = key_backup.export_backup(old_key, WORDS, CHEAP)
+    w.ledger.engine.dispose()
+    before = tmp_path / "before.db"
+    with closing(sqlite3.connect(w.ledger.db)) as here, closing(sqlite3.connect(before)) as copy:
+        here.backup(copy)
+    _rotate(w)
+    key_custody.record_check(w.location, w.ledger.key_file, w.source.read())
+    assert set(key_location.load(w.location).check) == {"1", "2"}
+    w.source.delete()
+    w.ledger.engine.dispose()
+    for tail in ("-wal", "-shm"):
+        Path(f"{w.ledger.db}{tail}").unlink(missing_ok=True)
+    shutil.copy(before, w.ledger.db)
+    return w, old_key, backup
+
+
+def test_the_older_ledger_and_its_key_backup_open_after_a_rotation(tmp_path):
+    w, old_key, backup = _older_ledger_put_back(tmp_path)
+
+    key_move.restore(
+        backup_text=backup,
+        words=WORDS,
+        folder=str(w.new),
+        location_file=w.location,
+        dbs=[w.ledger.db],
+        key_file=w.ledger.key_file,
+    )
+
+    assert FolderKeyStore(w.new).read() == old_key
+    assert set(key_location.load(w.location).check) == {"1"}  # that key alone, or no start
+    assert set(w.next_start().masters) == {1}
+
+
+def test_the_restore_command_opens_the_older_ledger_too(tmp_path, monkeypatch):
+    w, _old_key, backup = _older_ledger_put_back(tmp_path)
+    (tmp_path / "backup.json").write_text(backup)
+    monkeypatch.setattr(key_backup, "_ask_passphrase", lambda: WORDS)
+
+    code = key_backup.main(
+        ["restore", str(tmp_path / "backup.json")],
+        data_dir=tmp_path / "slot",
+        key_file=w.ledger.key_file,
+        db_paths=[w.ledger.db],
+        backup_dir=tmp_path,
+        location_file=w.location,
+    )
+
+    assert code == 0 and w.ledger.key_file.exists() and not w.location.exists()
+
+
+def test_a_drive_pulled_at_the_start_puts_no_key_beside_the_ledger(tmp_path, monkeypatch):
+    w = World(tmp_path, start="drive")
+    w.next_start()
+    record = key_custody.record_check
+
+    def pulled(*args):
+        record(*args)
+        shutil.move(w.source.folder, tmp_path / "gone")
+        Path(w.source.folder).write_text("not a folder")
+
+    monkeypatch.setattr(key_custody, "record_check", pulled)
+    w.next_start()
+
+    assert not w.ledger.key_file.exists()
+    assert w.location.exists()
