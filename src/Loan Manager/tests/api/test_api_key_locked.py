@@ -270,6 +270,36 @@ def test_a_start_that_fails_at_the_unlock_stays_locked_and_logs_no_path(drive, c
     assert str(tmp_path) not in caplog.text
 
 
+def test_a_start_up_job_that_fails_at_the_unlock_stays_locked_and_closes_the_ledger(
+    drive, monkeypatch, claimed
+):
+    drive.unplug()
+    closed: list[int] = []
+    real_shutdown = Container.shutdown
+
+    def shutdown(self):
+        closed.append(1)
+        real_shutdown(self)
+
+    def broken(_container):
+        raise RuntimeError("purge failed")
+
+    monkeypatch.setattr(Container, "shutdown", shutdown)
+    monkeypatch.setattr(app_module, "purge_expired", broken)
+    gate = _gate()
+    try:
+        with _client(gate) as client:
+            drive.plug()
+            got = client.post("/api/key/look-again", headers=PAGE)
+
+            assert got.status_code == 200, got.text
+            assert got.json()["reason"] == "start_failed"
+            assert client.get("/api/loans").status_code == 423
+            assert gate.container is None and closed == [1]
+    finally:
+        gate.close()
+
+
 def test_the_start_up_of_any_other_host_refuses_without_opening_the_ledger(drive, opened):
     drive.unplug()
 

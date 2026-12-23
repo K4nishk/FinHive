@@ -283,12 +283,13 @@ class KeyGateApp:
                 return
             try:
                 app = await asyncio.to_thread(self._open)
+                if self._serving:
+                    await self._enter(app)
             except Exception as exc:  # noqa: BLE001 - stays locked; the type only is logged
                 logger.error("web service: unlock failed (%s)", type(exc).__name__)
                 self.problem = "start_failed"
+                self.close()  # nothing half-open stays behind for the next try
                 return
-            if self._serving:
-                await self._enter(app)
             self._full = app
             logger.warning("web service: unlocked")
 
