@@ -95,7 +95,7 @@ def store_pan(uow, person: Person, pan: str, clock: Clock, user_id: str) -> Pers
     else:
         saved = uow.people.change(person.held.id, pan, person.held.row_version)
         action = PanAction.CHANGED
-    uow.people.record(PanEvent(_utc(clock), saved.id, action, user_id))
+    uow.people.record(PanEvent(_utc(clock), saved.id, action, user_id, saved.name))
     person.held = saved
     return saved
 
@@ -149,7 +149,9 @@ class RevealPan:
             held = uow.people.get(person_id)
             if held is None:
                 raise PanRefused("person_not_found")
-            uow.people.record(PanEvent(_utc(self._clock), held.id, PanAction.REVEALED, user_id))
+            uow.people.record(
+                PanEvent(_utc(self._clock), held.id, PanAction.REVEALED, user_id, held.name)
+            )
             uow.commit()  # recorded first: if this fails, the PAN is not shown
             return held.pan
 
@@ -162,11 +164,12 @@ class RemovePan:
     def execute(self, person_id: int, expected_version: int, user_id: str) -> None:
         with self._uow_factory() as uow:
             lock_for_write(uow)
-            if uow.people.get(person_id) is None:
+            held = uow.people.get(person_id)
+            if held is None:
                 raise PanRefused("person_not_found")
             uow.people.remove(person_id, expected_version)
             uow.people.record(
-                PanEvent(_utc(self._clock), person_id, PanAction.REMOVED, user_id)
+                PanEvent(_utc(self._clock), person_id, PanAction.REMOVED, user_id, held.name)
             )
             uow.commit()
 
@@ -174,7 +177,7 @@ class RemovePan:
 @dataclass(frozen=True)
 class PanEventDTO:
     at: object
-    name: str | None  # None once the PAN was removed: the number no longer leads to a name
+    name: str | None  # None only on an old record (no stored name) of a removed PAN
     action: str
     user_id: str
 
@@ -190,5 +193,6 @@ class ListPanEvents:
             names = {p.id: p.name for p in uow.people.get_all()}
             events = uow.people.recent_events(self.LIMIT)
         return [
-            PanEventDTO(e.at, names.get(e.person_id), e.action.value, e.user_id) for e in events
+            PanEventDTO(e.at, e.name or names.get(e.person_id), e.action.value, e.user_id)
+            for e in events
         ]

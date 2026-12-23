@@ -96,7 +96,7 @@ class PanRevealed(BaseModel):
 
 class PanEventResponse(BaseModel):
     at: datetime
-    name: str | None = Field(description="Null once the PAN was removed")
+    name: str | None = Field(description="Null only for an old record of a PAN that was removed")
     action: Literal["added", "changed", "revealed", "removed"]
 
 

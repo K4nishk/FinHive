@@ -526,8 +526,9 @@ class PersonPanModel(Base):
 
 
 class PanEventModel(Base):
-    """The record of every PAN added, changed, revealed or removed (Q217). A number for the person,
-    never a name or a PAN, so nothing here is encrypted. Rows are only ever added."""
+    """The record of every PAN added, changed, revealed or removed (Q217). Never the PAN. The name
+    is ciphertext (Alembic 0021, Q227), empty on a record written before it. Rows are only ever
+    added."""
 
     __tablename__ = "pan_events"
 
@@ -536,6 +537,8 @@ class PanEventModel(Base):
     person_id: Mapped[int] = mapped_column(Integer, nullable=False)
     action: Mapped[str] = mapped_column(String(10), nullable=False)
     user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str | None] = mapped_column("name_ct", EncryptedString(), nullable=True)
+    key_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
 
 class UserPreferencesModel(Base):

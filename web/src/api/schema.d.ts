@@ -2237,7 +2237,7 @@ export interface components {
             at: string;
             /**
              * Name
-             * @description Null once the PAN was removed
+             * @description Null only for an old record of a PAN that was removed
              */
             name: string | null;
             /**

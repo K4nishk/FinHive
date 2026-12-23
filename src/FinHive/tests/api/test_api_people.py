@@ -130,7 +130,7 @@ def test_the_owner_adds_reveals_changes_and_removes_and_each_is_recorded(stack):
     assert people(stack)["ravi mehta"]["person_id"] is None
     assert reveal(stack, pid).status_code == 404
     assert [a for a, _ in actions(stack)] == ["removed", "revealed", "changed", "revealed", "added"]
-    assert {n for _, n in actions(stack)} == {""}  # the number leads to no name any more
+    assert {n for _, n in actions(stack)} == {"ravi mehta"}  # the record still says whose (Q227)
     assert save(stack, "ravi mehta", A).json()["person_id"] != pid  # nor to somebody else's
 
 
@@ -161,6 +161,25 @@ def test_a_save_is_refused_for_a_stranger_a_bad_pan_a_stale_view_and_a_shared_pa
     assert (shared.status_code, shared.json()["code"]) == (409, "pan_used_by_other")
     assert save(stack, "anil kumar", A, allow_shared=True).status_code == 200
     assert save(stack, "x" * 201, A).status_code == 422
+
+
+def test_the_record_holds_the_name_encrypted_and_never_the_pan(stack):
+    save(stack, "ravi mehta", A)
+    with stack.container.get_uow() as uow:
+        row = uow._session.execute(text("SELECT * FROM pan_events")).one()._mapping
+    assert row["key_version"] == 1 and b"Ravi" not in row["name_ct"]
+    assert all(A not in str(value) for value in row.values())
+
+
+def test_an_old_record_without_a_name_shows_the_holder_of_the_pan_still(stack):
+    pid = save(stack, "ravi mehta", A).json()["person_id"]
+    with stack.container.get_uow() as uow:
+        uow._session.execute(text("UPDATE pan_events SET name_ct = NULL, key_version = NULL"))
+        uow.commit()
+    assert actions(stack) == [("added", "ravi mehta")]
+    url = f"/api/people/{pid}/pan"
+    stack.client.delete(url, headers={**stack.auth(), "If-Match": '"v1"'})
+    assert actions(stack) == [("removed", "ravi mehta"), ("added", "")]
 
 
 def test_a_reveal_that_cannot_be_recorded_shows_nothing(stack, monkeypatch):

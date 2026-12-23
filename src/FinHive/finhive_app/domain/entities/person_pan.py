@@ -30,3 +30,5 @@ class PanEvent:
     person_id: int
     action: PanAction
     user_id: str
+    # Whose PAN (Q227), so the record still says it after a removal. None on an old record.
+    name: str | None = field(default=None, repr=False)

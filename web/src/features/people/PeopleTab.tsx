@@ -199,7 +199,7 @@ export function PeopleTab() {
           <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
             {events.data.map((e, i) => (
               <li key={i}>
-                {formatWhen(e.at)} · {capital(e.action)} · {e.name ?? "a removed PAN"}
+                {formatWhen(e.at)} · {capital(e.action)} · {e.name ?? "name not recorded (PAN removed)"}
               </li>
             ))}
           </ul>
