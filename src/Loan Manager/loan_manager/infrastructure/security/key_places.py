@@ -15,6 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 from loan_manager.infrastructure.security import key_location, windows_acl
 
@@ -120,6 +121,27 @@ def list_places(
         )
     )
     return [place for place in found if _allowed(place.folder)]
+
+
+def same_folder_elsewhere(
+    saved: str, places: Sequence[Place], *, pathmod: ModuleType = os.path
+) -> list[str]:
+    """`saved` as it would read on each other listed drive: Windows can give a drive another
+    letter, and macOS or Linux can mount it under another name."""
+    roots = [pathmod.dirname(p.folder) for p in places if p.kind != "pc"]
+    drive, tail = pathmod.splitdrive(saved)
+    if drive:
+        letters = [pathmod.splitdrive(root)[0] for root in roots]
+        return [letter + tail for letter in letters if letter.upper() != drive.upper()]
+    found = []
+    for root in roots:
+        mounts = pathmod.dirname(root) + pathmod.sep
+        if saved.startswith(mounts):
+            _, separator, rest = saved[len(mounts) :].partition(pathmod.sep)
+            candidate = root + pathmod.sep + rest
+            if separator and candidate != saved:
+                found.append(candidate)
+    return found
 
 
 def _allowed(folder: str) -> bool:

@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from loan_manager.infrastructure.security import key_location
+from loan_manager.infrastructure.security import key_location, key_log
 from loan_manager.infrastructure.security.key_provider import (
     KeyConfigurationError,
     _key_vars,
@@ -160,7 +160,14 @@ def load_saved_key(
     if location is None:  # removed between the check and here
         raise KeyNotThereError
     store = key_location.open_store(location)
-    values = store.read()
+    try:
+        values = store.read()
+    except KeyNotThereError:
+        found = _on_another_drive(location, dbs, engine)
+        if found is None:
+            raise
+        location, store, values = found
+        _remember_new_path(location_file, local_key_file, location)
     if not key_location.matches(location.check, values):
         raise OtherKeyError
     ring = _verify_reads(ring_of(values), dbs, SOURCE, engine)
@@ -170,6 +177,40 @@ def load_saved_key(
     record_check(location_file, local_key_file, values)
     _remove_leftover(location_file, local_key_file, store, values)
     return ring
+
+
+def _on_another_drive(
+    location: key_location.KeyLocation, dbs: list[Path], engine: Engine | None
+) -> tuple[key_location.KeyLocation, KeyStore, dict[str, str]] | None:
+    """The saved folder on another listed drive, only with a key that matches the check value
+    and reads the ledger. A location with no check value is not searched for."""
+    from loan_manager.infrastructure.security import key_places
+
+    if not location.check:
+        return None
+    for folder in key_places.same_folder_elsewhere(location.path, key_places.list_places()):
+        try:
+            moved = replace(location, path=key_location.check_new_place(folder))
+            store = key_location.open_store(moved)
+            values = store.read()
+            if not key_location.matches(moved.check, values):
+                continue
+            _verify_reads(ring_of(values), dbs, SOURCE, engine)
+        except (OSError, KeyStoreError, KeyConfigurationError):
+            continue
+        return moved, store, values
+    return None
+
+
+def _remember_new_path(
+    location_file: Path, local_key_file: Path, location: key_location.KeyLocation
+) -> None:
+    try:
+        key_location.save(location_file, location)
+    except OSError as exc:  # this run has the key; the next one searches again
+        logger.warning("the key drive's new name was not saved (%s)", type(exc).__name__)
+        return
+    key_log.record(local_key_file.parent, "moved", None)
 
 
 def setup_required(env: Mapping[str, str] | None = None) -> bool:

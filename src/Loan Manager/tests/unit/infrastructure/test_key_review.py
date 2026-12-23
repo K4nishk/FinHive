@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ntpath
 import os
 import sqlite3
 
@@ -15,7 +16,9 @@ from loan_manager.infrastructure.security import (
     key_backup,
     key_custody,
     key_location,
+    key_log,
     key_move,
+    key_places,
     key_rotation,
 )
 from loan_manager.infrastructure.security.key_provider import (
@@ -365,3 +368,68 @@ def test_an_old_key_at_the_saved_place_is_refused_the_same_way(tmp_path):
 
     with pytest.raises(KeyConfigurationError):
         w.next_start()
+
+
+# ---- S7: a drive that comes back under another name ------------------------------------------
+
+
+def _listed(monkeypatch, *drives):
+    places = [
+        key_places.Place(str(d / "FinHive key"), d.name, "removable", True) for d in drives
+    ]
+    monkeypatch.setattr(key_places, "list_places", lambda **_: places)
+
+
+def _came_back_as(w, tmp_path, monkeypatch, name="driveC"):
+    (tmp_path / "driveB").rename(tmp_path / name)
+    _listed(monkeypatch, tmp_path / name)
+    return tmp_path / name / "FinHive key"
+
+
+def _saved_path(w) -> str:
+    return json.loads(w.location.read_text())["path"]
+
+
+def test_the_key_drive_is_found_under_its_new_name(tmp_path, monkeypatch):
+    w = World(tmp_path, start="data folder")
+    w.move()
+    now = _came_back_as(w, tmp_path, monkeypatch)
+
+    assert w.next_start().masters == w.ledger.ring.masters
+
+    assert _saved_path(w) == str(now) and _recorded(w) == {"1"}
+    moves = key_log.read(w.ledger.key_file.parent)
+    assert [(m.action, m.user_number) for m in moves] == [("moved", None)]
+
+
+def test_another_key_in_that_folder_on_another_drive_is_not_taken(tmp_path, monkeypatch):
+    w = World(tmp_path, start="data folder")
+    w.move()
+    saved = w.location.read_bytes()
+    FolderKeyStore(_came_back_as(w, tmp_path, monkeypatch)).write(vals(9))
+
+    with pytest.raises(KeyStoreError):
+        _load(w)
+
+    assert w.location.read_bytes() == saved
+
+
+def test_without_a_check_value_no_other_drive_is_searched(tmp_path, monkeypatch):
+    w = World(tmp_path, start="drive")  # a location file from before the check value
+    (tmp_path / "driveA").rename(tmp_path / "driveC")
+    _listed(monkeypatch, tmp_path / "driveC")
+
+    with pytest.raises(KeyStoreError):
+        w.next_start()
+
+
+def test_a_new_drive_letter_is_tried_on_windows():
+    places = [
+        key_places.Place("E:\\FinHive key", "E:", "removable", False),
+        key_places.Place("F:\\FinHive key", "F:", "removable", False),
+        key_places.Place("C:\\Users\\a\\FinHive vault", "A folder on this PC", "pc", True),
+    ]
+
+    found = key_places.same_folder_elsewhere("E:\\keys\\mine", places, pathmod=ntpath)
+
+    assert found == ["F:\\keys\\mine"]

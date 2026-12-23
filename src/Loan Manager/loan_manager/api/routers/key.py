@@ -88,7 +88,7 @@ class KeyStateResponse(BaseModel):
 
 class KeyMoveEntry(BaseModel):
     at: datetime
-    user_number: int | None = Field(description="Null: restored on the locked screen")
+    user_number: int | None = Field(description="Null: done with nobody signed in")
     action: Literal["set", "moved", "restored"]
 
 

@@ -66,7 +66,7 @@ export function KeyPlaceSection() {
             {s.moves.map((m) => (
               <li key={`${m.at}-${m.action}`}>
                 {formatWhen(m.at)}: {ACTIONS[m.action]}
-                {m.user_number === null ? " (on the locked screen)" : ` (user ${m.user_number})`}
+                {m.user_number === null ? " (nobody signed in)" : ` (user ${m.user_number})`}
               </li>
             ))}
           </ul>

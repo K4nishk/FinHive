@@ -8791,7 +8791,7 @@
               }
             ],
             "title": "User Number",
-            "description": "Null: restored on the locked screen"
+            "description": "Null: done with nobody signed in"
           },
           "action": {
             "type": "string",

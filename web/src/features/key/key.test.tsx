@@ -275,7 +275,7 @@ describe("Account settings", () => {
     show(<KeyPlaceSection />);
     expect((await screen.findByTestId("key-place")).textContent).toBe(STICK);
     const rows = screen.getAllByRole("listitem").map((li) => li.textContent);
-    expect(rows[0]).toContain("Restored the key from a backup (on the locked screen)");
+    expect(rows[0]).toContain("Restored the key from a backup (nobody signed in)");
     expect(rows[1]).toContain("Set the key's place (user 1)");
   });
 

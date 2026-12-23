@@ -1801,7 +1801,7 @@ export interface components {
             at: string;
             /**
              * User Number
-             * @description Null: restored on the locked screen
+             * @description Null: done with nobody signed in
              */
             user_number: number | null;
             /**
