@@ -1764,3 +1764,20 @@ def test_n3_an_issued_novel_name_plus_a_suffix_is_a_new_q_of_the_full_text() -> 
 
     assert tm.tokenise_prompt("ask Rohanji") == "ask Q001"
     assert tm.value_of("Q001") == "Rohanji"
+
+
+def test_a_name_joined_to_digits_or_ji_to_a_code_is_not_recognised() -> None:
+    """A KNOWN LIMIT, pinned so a change to it is seen: a name typed against digits, or 'ji'
+    against a code, is not tokenised and could be sent as typed. Moved from the desktop's Ask
+    tab test when the desktop went (Q208); the desktop showed a note saying this."""
+    from loan_manager.application.agent import tokeniser as tk
+
+    from tests.unit.application.agent.test_tokeniser_acceptance import _resolver
+
+    def tokenise(text: str) -> str:
+        return tk.TokenMap(_resolver("DEMO")).tokenise_prompt(text)
+
+    assert "anilsharma" in tokenise("anilsharma2026")
+    assert "b1ji" in tokenise("ask b1ji")
+    assert "sharma" not in tokenise("anil sharma 2026")
+    assert "b1" not in tokenise("ask b1 ji")

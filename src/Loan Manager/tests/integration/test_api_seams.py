@@ -159,6 +159,7 @@ def test_export_returns_csv_bytes_and_writes_no_file(uow_factory):
     out = ExportLoans(uow_factory).execute("csv")
     assert out.content_type == "text/csv"
     assert out.file_name.startswith("loans_export_") and out.file_name.endswith(".csv")
+    assert out.data.decode().startswith('"reference_id",')  # every field is quoted (Q58)
     assert list(csv.DictReader(out.data.decode().splitlines()))[0]["borrower_name"] == "alice"
 
 

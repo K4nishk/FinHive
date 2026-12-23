@@ -32,10 +32,11 @@ LEDGER_NOT_OPENED_STEP = (
 )
 
 
-def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
+def _refuse(step: str, exc: BaseException | None = None, what_to_do: str = "") -> StartupError:
+    """`what_to_do` is shown to the person and never logged: it names their files."""
     detail = f" ({type(exc).__name__})" if exc is not None else ""
     logger.error("API start-up refused: %s%s", step, detail)
-    return StartupError(f"{step}{detail}")
+    return StartupError(f"{step}{detail}{what_to_do}")
 
 
 NOT_DEMO_STEP = (
@@ -197,7 +198,11 @@ def _warn_about_tables_without_rls() -> None:
 
 def _prepare(app: FastAPI, container: Any) -> None:
     from loan_manager import config
-    from loan_manager.housekeeping import recompute_statuses
+    from loan_manager.housekeeping import (
+        encryption_steps,
+        recompute_statuses,
+        report_proposal_steps,
+    )
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
         needs_migration as needs_report_proposal_migration,
@@ -227,11 +232,19 @@ def _prepare(app: FastAPI, container: Any) -> None:
                 raise _refuse(NOT_DEMO_STEP)
 
     # A ledger that predates encryption or report proposals is migrated by hand, never by the
-    # server (main.py steps 3b and 3c): refuse and say which.
+    # service: refuse, say which, and on this PC say how.
     if needs_encryption_migration(config.DB_PATH):
-        raise _refuse("the ledger predates encryption at rest: run the migration from the desktop")
+        steps = "" if config.hosted_mode() else encryption_steps(config.DB_PATH, config.KEY_FILE)
+        raise _refuse(
+            "the ledger predates encryption at rest and must be migrated once, by hand",
+            what_to_do=steps,
+        )
     if needs_report_proposal_migration(config.DB_PATH):
-        raise _refuse("the ledger predates report proposals: run the migration from the desktop")
+        steps = "" if config.hosted_mode() else report_proposal_steps(config.DB_PATH)
+        raise _refuse(
+            "the ledger predates report proposals and must be migrated once, by hand",
+            what_to_do=steps,
+        )
 
     # Step 3d. Every read of `reports` names a column this adds, so a failed upgrade must stop
     # start-up. It is NOT inside a try that continues.

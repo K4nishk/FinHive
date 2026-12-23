@@ -449,3 +449,26 @@ def test_off_hosted_mode_there_is_no_rate_limit(stack):
     stack.app.state.ask_throttle = AskThrottle(per_user=1, per_client=1)
 
     assert [stack.ask("How many loans?").status_code for _ in range(3)] == [200, 200, 200]
+
+
+def test_rating_a_real_turn_moves_the_health_thumbs_count(stack):
+    """The real graph, recorder, store and health query: the turn the web route ran is the turn
+    the thumbs lands on. Moved from the desktop's tab test when the desktop went (Q208)."""
+    from loan_manager.infrastructure.repositories.sqlalchemy_metrics_store import (
+        SqlAlchemyMetricsStore,
+    )
+
+    stack.use(fake(rec("Fine.")))
+    body = stack.ask("How many loans are there?").json()
+    metrics = SqlAlchemyMetricsStore(DatabaseSession.get_session)
+    since = datetime(2000, 1, 1)
+    before = metrics.feedback_counts(since)
+    assert (before.up, before.down) == (0, 0)
+
+    rated = stack.client.post(
+        f"{URL}/{body['turn_id']}/feedback", json={"rating": "down"}, headers=stack.auth()
+    )
+
+    assert rated.status_code == 204
+    after = metrics.feedback_counts(since)
+    assert (after.up, after.down) == (0, 1)
