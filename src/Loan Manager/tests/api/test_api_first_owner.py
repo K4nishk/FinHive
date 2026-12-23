@@ -279,3 +279,44 @@ def test_the_log_names_the_event_and_no_email_or_password(stack, caplog):
     ours = [r.getMessage() for r in caplog.records if r.name.startswith("loan_manager")]
     assert "first_owner_created" in ours and "first_owner_refused" in ours
     assert not [line for line in ours if EMAIL in line or stack.password in line]
+
+
+# ---- item 4: the bookkeeper and the viewer ----------------------------------------------------
+
+
+def _token(client: TestClient, email: str, password: str) -> dict[str, str]:
+    got = client.post("/api/auth/token", json={"email": email, "password": password})
+    return {"Authorization": f"Bearer {got.json()['access_token']}"}
+
+
+def test_the_account_command_adds_the_other_two_and_no_second_owner(stack):
+    """The Team tab cannot ADD a member: the account command does, then the owner resets their
+    passwords in the web app. After a browser-made owner it must not ask for another owner."""
+    from loan_manager.infrastructure.auth import seed as account_command
+
+    client = stack.client()
+    _make(client, stack.password)
+    owner = _token(client, EMAIL, stack.password)
+    before = client.get("/api/account/team", headers=owner).json()["members"]
+    assert [m["role"] for m in before] == ["owner"]
+    asked: list[str] = []
+
+    def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return stack.password
+
+    account_command.seed(
+        stack.container.identity_provider(), stack.container.memberships(), ask, out=lambda _l: None
+    )
+
+    assert not [p for p in asked if "owner@" in p]
+    team = client.get("/api/account/team", headers=owner).json()["members"]
+    assert sorted(m["role"] for m in team) == ["bookkeeper", "owner", "viewer"]
+    viewer = next(m for m in team if m["role"] == "viewer")
+    new = client.post(
+        f"/api/account/team/{viewer['user_id']}/password",
+        json={"current_password": stack.password, "kind": "words"},
+        headers=owner,
+    )
+    assert new.status_code == 200
+    assert _token(client, viewer["email"], new.json()["password"])

@@ -3,7 +3,8 @@
     python -m loan_manager.infrastructure.auth.seed [--org-name NAME]
 
 Asks for each password at the prompt. There is no default password. Existing
-accounts are left alone. The ledger is the one `FINHIVE_DB_PATH` selects.
+accounts are left alone, and no second owner is made when the ledger has one (the
+owner made in the browser, Q208). The ledger is the one `FINHIVE_DB_PATH` selects.
 """
 
 from __future__ import annotations
@@ -38,6 +39,11 @@ def seed(
     """Returns the emails created. `ask_password(prompt)` returns a password."""
     existing = memberships.org_of_any()
     org_id, org_name = existing if existing else (str(uuid.uuid4()), org_name)
+    # An owner made in the browser (Q208) has an address of their own: ask for no second one.
+    has_owner = any(
+        m.role is Role.OWNER and m.active and provider.email_of(m.user_id)
+        for m in memberships.members_of(org_id)
+    )
     created: list[str] = []
     for role, email in ACCOUNTS:
         existing_id = provider.user_id_for(email)
@@ -49,6 +55,9 @@ def seed(
                 out(f"{email}: exists, membership added as {role.value}")
             else:
                 out(f"{email}: exists, skipped")
+            continue
+        if role is Role.OWNER and has_owner:
+            out(f"{email}: the ledger has an owner, skipped")
             continue
         while True:
             password = ask_password(f"Password for {email} ({role.value}): ")
