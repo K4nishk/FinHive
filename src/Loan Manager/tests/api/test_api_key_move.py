@@ -161,6 +161,24 @@ def test_place_check_says_whether_the_folder_holds_another_key(setup, new_place)
     assert not config.key_location_file().exists()
 
 
+def test_a_folder_this_account_may_not_read_is_a_plain_refusal(
+    setup, new_place, monkeypatch
+):
+    from loan_manager.infrastructure.security.key_store import FolderKeyStore
+
+    def denied(_store):
+        raise PermissionError(13, "denied", str(new_place))
+
+    monkeypatch.setattr(FolderKeyStore, "exists", denied)
+
+    got = setup.client.post(
+        "/api/key/place-check", headers=setup.owner, json={"folder": str(new_place)}
+    )
+
+    assert got.status_code == 503 and got.json()["code"] == "not_saved"
+    assert str(new_place) not in got.text
+
+
 def test_a_key_from_the_environment_is_not_moved(setup, new_place, monkeypatch):
     _text, words = _backup(setup)
     monkeypatch.setenv("FINHIVE_KEY_VERSION", "1")

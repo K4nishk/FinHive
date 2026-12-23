@@ -198,16 +198,18 @@ def check_place(
     except key_location.PlaceRefused as refused:
         return place_refused(refused)
     store = FolderKeyStore(folder)
-    taken = False
-    if store.exists():
-        try:
-            held = container.key_store().read()
-            taken = not key_custody._covers(held, store.read())
-        except (OSError, KeyStoreError):
-            taken = True
-    return PlaceCheckResponse(
-        folder=folder, keeps_access_rules=store.describe().keeps_access_rules, taken=taken
-    )
+    try:
+        taken = False
+        if store.exists():
+            try:
+                held = container.key_store().read()
+                taken = not key_custody._covers(held, store.read())
+            except KeyStoreError:
+                taken = True
+        keeps = store.describe().keeps_access_rules
+    except OSError:  # a folder this account may not read: no path in the answer or the log
+        return move_refused("not_saved")
+    return PlaceCheckResponse(folder=folder, keeps_access_rules=keeps, taken=taken)
 
 
 @router.post(
