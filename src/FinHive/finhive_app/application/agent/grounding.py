@@ -444,7 +444,7 @@ def query_securities_ref_ids(events: Iterable[TraceEvent]) -> tuple[str, ...]:
     for e in events:
         if e.kind is TraceKind.OBSERVATION and e.tool == "query_securities" and e.payload:
             # One list's result is flat; both lists come back each under its own key.
-            results = (e.payload, e.payload.get("securities"), e.payload.get("deposits"))
+            results = (e.payload, e.payload.get("security_list"), e.payload.get("deposit_list"))
             for result in results:
                 ids = result.get("ref_ids") if isinstance(result, Mapping) else None
                 if isinstance(ids, list):

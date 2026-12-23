@@ -17,16 +17,16 @@ class GetAutocompleteValues:
         empty dropdown that looks like "you have no borrowers yet".
         """
         with self._uow_factory() as uow:
-            values = self._repository(uow).get_unique_values(field, active_only=active_only)
+            values = self._unique_values(uow, field, active_only)
         return [v.lower() for v in values if v]
 
-    def _repository(self, uow):
-        return uow.securities
+    def _unique_values(self, uow, field: str, active_only: bool) -> list:
+        return uow.securities.get_unique_values(field, active_only=active_only)
 
 
 class GetDepositAutocompleteValues(GetAutocompleteValues):
     """The same look-up over the Deposits list, with no write path behind it (see
     `GetAllDeposits`)."""
 
-    def _repository(self, uow):
-        return uow.deposits
+    def _unique_values(self, uow, field: str, active_only: bool) -> list:
+        return uow.deposits.get_unique_values(field, active_only=active_only)

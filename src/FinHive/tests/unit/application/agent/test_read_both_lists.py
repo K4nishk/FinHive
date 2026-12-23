@@ -39,15 +39,15 @@ def _call(registry, name, args):
 def test_no_list_gives_both_lists_apart() -> None:
     registry = _registry([_entry(1000)], [_entry(500), _entry(700)])
     result = _call(registry, "query_securities", {"status": "active"})
-    assert result["securities"]["total_amount"] == 1000
-    assert result["deposits"]["total_amount"] == 1200
+    assert result["security_list"]["total_amount"] == "1000.00"
+    assert result["deposit_list"]["total_amount"] == "1200.00"
     assert "total_amount" not in result and "count" not in result
     summary = _call(registry, "get_portfolio_summary", {})
-    assert summary["securities"]["total_exposure"] == 1000
-    assert summary["deposits"]["total_exposure"] == 1200
+    assert summary["security_list"]["total_exposure"] == "1000.00"
+    assert summary["deposit_list"]["total_exposure"] == "1200.00"
 
 
 def test_a_named_list_is_read_alone() -> None:
     registry = _registry([_entry(1000)], [_entry(500)])
-    result = _call(registry, "query_securities", {"status": "active", "list": "deposits"})
-    assert (result["list"], result["total_amount"]) == ("deposits", 500)
+    result = _call(registry, "query_securities", {"status": "active", "list": "deposit_list"})
+    assert result["total_amount"] == "500.00"

@@ -145,7 +145,7 @@ class GetCurrentContext(ToolArgs):
 
 
 ListName = Annotated[
-    Literal["securities", "deposits"] | None,
+    Literal["security_list", "deposit_list"] | None,
     Field(description="Which list to read; leave out to get each list on its own"),
 ]
 

@@ -162,7 +162,7 @@ def _facts(query: Mapping[str, Any], token_map: TokenMap) -> dict[str, Any]:
     """The last `query_securities` observation as `expected_facts` shape. Its
     `total_amount` reaches the trace as an AMOUNT_n token; the token map
     (the run's own) turns it back into the figure."""
-    query = query.get("securities", query)  # no list named: each list under its own key
+    query = query.get("security_list", query)  # no list named: each list under its own key
     total = query.get("total_amount")
     if isinstance(total, str) and total.startswith("AMOUNT_"):
         total = token_map.value_of(total)
@@ -203,7 +203,7 @@ def run_case(
         resolution = resolver.resolve(case.focus["entity"])
 
     queries = _query_observations(events)
-    ref_ids = sorted({ref for q in queries for ref in q.get("ref_ids", [])})
+    ref_ids = sorted({ref for q in queries for ref in q.get("security_list", q).get("ref_ids", [])})
     facts = _facts(queries[-1], conversation.token_map) if queries else None
     final = next(e for e in reversed(events) if e.kind is TraceKind.FINAL)
     return CaseRun(

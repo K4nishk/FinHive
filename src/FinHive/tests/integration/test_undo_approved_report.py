@@ -1055,7 +1055,7 @@ class TestUndoRefusesWholeBatchWithTwoConflictingSecurities:
     (`sorted(conflicts, reverse=True)`): the expected list is asserted in
     ascending order, so a reversed result fails the same assertion."""
 
-    def test_undo_refuses_whole_batch_with_two_conflicting_securities_lists_both(self, db_session):
+    def test_undo_refuses_whole_batch_with_two_conflicting_security_lists_both(self, db_session):
         uow = _make_uow(db_session)
         _seed_security(uow, ref_id="2026_03_201")
         _seed_security(uow, ref_id="2026_03_202")
