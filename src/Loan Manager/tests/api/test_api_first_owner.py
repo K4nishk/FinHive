@@ -402,3 +402,29 @@ def test_the_account_command_adds_the_other_two_and_no_second_owner(stack):
     )
     assert new.status_code == 200
     assert _token(client, viewer["email"], new.json()["password"])
+
+
+def test_the_account_command_refuses_while_finhive_is_open(stack, monkeypatch, capsys):
+    """Review S1: it checks for an owner once, then waits at a password prompt. A browser-made
+    owner in that gap gave the ledger two owners in two organisations."""
+    from loan_manager.infrastructure import single_instance
+    from loan_manager.infrastructure.auth import seed as account_command
+
+    asked: list[str] = []
+
+    def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return stack.password
+
+    monkeypatch.setattr(account_command.getpass, "getpass", ask)
+    running = single_instance.claim(config.DATA_DIR)  # the slot a running FinHive holds
+    try:
+        code = account_command.main([])
+    finally:
+        running.release()
+
+    assert (code, asked, _accounts(stack), _members(stack)) == (1, [], [], [])
+    assert "Close FinHive first" in capsys.readouterr().err
+
+    assert account_command.main([]) == 0  # closed: the command runs and lets go of the slot
+    single_instance.claim(config.DATA_DIR).release()

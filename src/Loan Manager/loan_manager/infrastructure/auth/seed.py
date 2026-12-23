@@ -5,12 +5,14 @@
 Asks for each password at the prompt. There is no default password. Existing
 accounts are left alone, and no second owner is made when the ledger has one (the
 owner made in the browser, Q208). The ledger is the one `FINHIVE_DB_PATH` selects.
+Close FinHive first: the command holds the same one-at-a-time slot (Q160).
 """
 
 from __future__ import annotations
 
 import argparse
 import getpass
+import sys
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -80,6 +82,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--org-name", default="FinHive")
     args = parser.parse_args(argv)
 
+    from loan_manager import config
+    from loan_manager.infrastructure import single_instance
+
+    # It looks for an owner once and then waits at a prompt, so nothing else may be running.
+    try:
+        slot = single_instance.claim(config.DATA_DIR)
+    except single_instance.AlreadyOpenError:
+        print(f"{single_instance.ALREADY_OPEN}\n{CLOSE_FIRST}", file=sys.stderr)
+        return 1
+    try:
+        _run(args.org_name)
+    finally:
+        slot.release()
+    return 0
+
+
+CLOSE_FIRST = "Close FinHive first, then run the account command again."
+
+
+def _run(org_name: str) -> None:
     from sqlalchemy.orm import sessionmaker
 
     from loan_manager import config
@@ -93,8 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     repo = SqlAlchemyMembershipRepository(sessions)
     provider = LocalIdentityProvider(accounts_data_dir(sessions) / "auth", sessions)
-    seed(provider, repo, getpass.getpass, org_name=args.org_name)
-    return 0
+    seed(provider, repo, getpass.getpass, org_name=org_name)
 
 
 if __name__ == "__main__":  # pragma: no cover

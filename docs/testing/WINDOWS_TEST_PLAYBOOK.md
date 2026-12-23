@@ -79,7 +79,7 @@ If a step fails, stop and send the output to Claude.
 2. Wait for the browser to open `http://127.0.0.1:8765/`. It shows **Create the owner's account**.
 3. Type an email, for example `owner@example.test`. Type a password of at least 12 characters, two times. Click **Continue**. These are test passwords for this folder only.
 4. Sign in with that email and password.
-5. Make the bookkeeper and viewer accounts. Keep FinHive open, and run this in the same PowerShell window:
+5. Make the bookkeeper and viewer accounts. Close the FinHive window, and run this in the same PowerShell window:
 
    ```powershell
    $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
@@ -88,6 +88,8 @@ If a step fails, stop and send the output to Claude.
    ```
 
    It skips the owner, and asks for the bookkeeper and viewer passwords, two times each. The window shows nothing while you type.
+
+6. Start FinHive again: `.\run_windows.bat demo`.
 
 FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close that window to stop FinHive.
 

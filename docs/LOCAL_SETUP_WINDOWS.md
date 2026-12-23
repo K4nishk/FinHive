@@ -25,7 +25,8 @@ The first time, the browser shows **Create the owner's account**. Type your emai
 password of at least 12 characters, two times, then click **Continue**. No command is needed.
 The screen appears only when no account exists, and only on this computer.
 
-To add a bookkeeper and a viewer, run the account command from `src\Loan Manager`:
+To add a bookkeeper and a viewer, close FinHive, then run the account command from
+`src\Loan Manager`. It refuses while FinHive is open.
 
 ```bat
 .venv\Scripts\python.exe -m loan_manager.infrastructure.auth.seed
