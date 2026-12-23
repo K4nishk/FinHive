@@ -289,11 +289,13 @@ SERVER_LEDGER_NOT_EMPTY = (
 
 
 def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
-    """True when the server ledger holds no loan, no archived loan and no demo mark: an
-    unseeded ledger is the only one this may write to."""
+    """True when the server ledger holds no loan, no archived loan, no deposit and no demo
+    mark: an unseeded ledger is the only one this may write to."""
     from sqlalchemy import func, select
 
     from loan_manager.infrastructure.database.models import (
+        DepositMetaModel,
+        DepositModel,
         LoanHistoryModel,
         LoanMetaModel,
         LoanModel,
@@ -303,7 +305,13 @@ def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
     try:
         return all(
             session.scalar(select(func.count()).select_from(model)) == 0
-            for model in (LoanModel, LoanHistoryModel, LoanMetaModel)
+            for model in (
+                LoanModel,
+                LoanHistoryModel,
+                LoanMetaModel,
+                DepositModel,
+                DepositMetaModel,
+            )
         )
     finally:
         session.close()

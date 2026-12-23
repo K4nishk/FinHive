@@ -188,14 +188,18 @@ def pending_upgrade(engine: Engine) -> tuple[str, str] | None:
 
 def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
     """`(from, to)` when a SERVER database (not SQLite) has a revision still to run, else None.
-    A brand-new ledger is exempt: no Alembic revision yet and no loan, so nothing is there to back
+    A brand-new ledger is exempt: no Alembic revision yet and no loan and no deposit, so nothing is there to back
     up (`initialize`'s `create_all` has made the tables of a fresh database, which would
     otherwise read as pending from base). Q198: hosted start-up refuses a pending span, and the
     upgrade command is the only way through it."""
     from alembic.runtime.migration import MigrationContext
     from sqlalchemy import func, select
 
-    from loan_manager.infrastructure.database.models import LoanModel
+    from loan_manager.infrastructure.database.models import (
+        DepositMetaModel,
+        DepositModel,
+        LoanModel,
+    )
 
     if engine.dialect.name == "sqlite":
         return None
@@ -204,7 +208,10 @@ def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
         return None
     with engine.connect() as connection:
         never_stamped = MigrationContext.configure(connection).get_current_revision() is None
-        if never_stamped and connection.scalar(select(func.count()).select_from(LoanModel)) == 0:
+        if never_stamped and all(
+            connection.scalar(select(func.count()).select_from(model)) == 0
+            for model in (LoanModel, DepositModel, DepositMetaModel)
+        ):
             return None
     return span
 

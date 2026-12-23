@@ -7,7 +7,7 @@ from loan_manager.application.dtos.loan_dto import ExtendLoanDTO, LoanDTO
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
-from loan_manager.application.loan_dates import add_to_date
+from loan_manager.application.loan_dates import add_to_date, check_within_range
 from loan_manager.application.loan_errors import (
     LoanNotActive,
     LoanNotFound,
@@ -63,6 +63,9 @@ class ExtendLoan:
                 if dto.new_due_date is None:
                     raise NewDueDateRequired()
                 new_due_date = dto.new_due_date
+
+            if strict:
+                check_within_range(new_due_date)
 
             loan.giving_date = new_giving_date
             loan.due_date = new_due_date

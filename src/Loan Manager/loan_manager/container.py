@@ -7,6 +7,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
+from loan_manager.application.deposit_list import deposit_uow
 from loan_manager.application.interfaces.spreadsheet import SpreadsheetReader
 from loan_manager.application.use_cases.data.import_loans import ImportLoans
 from loan_manager.infrastructure.csv.import_service import CsvImportService
@@ -200,7 +201,11 @@ class Container:
         get_autocomplete = GetAutocompleteValues(uow_factory)
         return StartAgentConversation(
             BuildEntityResolver(get_autocomplete),
-            GetProtectedNames(get_autocomplete, GetPendingReports(uow_factory)),
+            GetProtectedNames(
+                get_autocomplete,
+                GetPendingReports(uow_factory),
+                GetAutocompleteValues(deposit_uow(uow_factory)),
+            ),
             new_id=lambda: uuid.uuid4().hex,
         )
 

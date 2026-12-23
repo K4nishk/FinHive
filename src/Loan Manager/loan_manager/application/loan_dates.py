@@ -14,12 +14,22 @@ from dateutil.relativedelta import relativedelta
 from loan_manager.application.loan_errors import DateOutOfRange
 from loan_manager.domain.value_objects.status import ExtensionPeriodUnit
 
+LAST_DATE = date(2200, 12, 31)
+
 
 def add_months(start: date, months: int) -> date:
     try:
         return start + relativedelta(months=months)
     except (OverflowError, ValueError):
         raise DateOutOfRange() from None
+
+
+def check_within_range(new_date: date) -> date:
+    """A date the rules made is held to the bound a typed one has (`LAST_DATE`), or the row
+    could not be imported or edited again."""
+    if new_date > LAST_DATE:
+        raise DateOutOfRange()
+    return new_date
 
 
 def add_to_date(start: date, amount: int, unit: ExtensionPeriodUnit) -> date:

@@ -21,6 +21,7 @@ from loan_manager.application.interfaces.spreadsheet import (
     SpreadsheetReader,
     SpreadsheetSource,
 )
+from loan_manager.application.loan_dates import LAST_DATE
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
 from loan_manager.application.write_lock import lock_for_write
 from loan_manager.domain.entities.loan import Loan
@@ -115,7 +116,7 @@ MAX_TEXT_LENGTH = 200
 CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")  # C0: TAB, LF and CR too, in a one-line name
 MAX_AMOUNT = 10**12
 MAX_ORDER = 999_999_999
-FIRST_DATE, LAST_DATE = date(1900, 1, 1), date(2200, 12, 31)
+FIRST_DATE = date(1900, 1, 1)
 
 
 class ImportLoans:
@@ -502,7 +503,7 @@ class ImportLoans:
                     "borrower_name", first=True,
                 )
             ref_id = plan.reference_id
-            if ref_id and self._rules.refuse_other_list and self._other_ids.matches(ref_id):
+            if ref_id and self._rules.refuse_other_list and self._other_ids.matches(ref_id.upper().replace("-", "_")):
                 plan.add_problem(
                     ImportMessageCode.REFERENCE_ID_OTHER_LIST,
                     "this reference_id belongs to the other list",

@@ -264,6 +264,22 @@ def test_an_old_ledger_with_loans_and_no_revision_is_pending_not_exempt(
     assert str(refused.value) == lifecycle.UPGRADE_PENDING_STEP
 
 
+def test_an_unstamped_ledger_with_only_deposits_is_pending_not_exempt(pg_ledger: URL) -> None:
+    """DEPOSITS review N3: deposits are data too, so this is not a brand-new ledger."""
+    from loan_manager.infrastructure.alembic_migrations import pending_upgrade_on_server
+    from loan_manager.infrastructure.database.models import Base
+    from sqlalchemy import text
+
+    DatabaseSession.initialize()
+    Base.metadata.create_all(_engine())
+    assert pending_upgrade_on_server(_engine()) is None
+    with _engine().begin() as connection:
+        connection.execute(
+            text("INSERT INTO finhive.deposit_meta (year_month, last_order) VALUES ('2026_05', 1)")
+        )
+    assert pending_upgrade_on_server(_engine()) == ("base", "0017")
+
+
 def test_a_seeded_server_ledger_is_at_head_with_rls_on_every_table(pg_ledger: URL) -> None:
     from loan_manager.infrastructure.alembic_migrations import pending_upgrade
     from loan_manager.infrastructure.database.row_security import (

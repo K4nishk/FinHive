@@ -6,7 +6,7 @@ from typing import Callable
 from loan_manager.application.dtos.loan_dto import LoanUpdateDTO, LoanDTO
 from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.interfaces.clock import Clock, SystemClock
-from loan_manager.application.loan_dates import add_months
+from loan_manager.application.loan_dates import add_months, check_within_range
 from loan_manager.application.loan_errors import (
     DueDateMismatch,
     FutureDueDateRequired,
@@ -117,7 +117,7 @@ class UpdateLoan:
         """R1.2 on an edit: due date = giving date + due period (months)."""
         if dto.due_period is None:
             return
-        derived = add_months(loan.giving_date, dto.due_period)
+        derived = check_within_range(add_months(loan.giving_date, dto.due_period))
         if dto.due_date is None:
             loan.due_date = derived
         elif dto.due_date != derived:

@@ -165,3 +165,16 @@ def test_0017_makes_the_tables_the_model_names_and_the_downgrade_drops_them(in_m
     if in_memory_engine.dialect.name != "sqlite":
         assert row_security.tables_without_rls(in_memory_engine).count("deposits") == 0
         assert row_security.tables_without_rls(in_memory_engine).count("deposit_meta") == 0
+
+
+def test_the_0017_downgrade_refuses_while_deposits_holds_rows(in_memory_engine):
+    """N2: dropping the table and its counter would let old reference ids be issued again."""
+    upgrade_to_head(in_memory_engine)
+    factory = sessionmaker(bind=in_memory_engine, expire_on_commit=False)
+    with SqlAlchemyUnitOfWork(factory()) as uow:
+        uow.deposits.add(_record("D2026_05_1"))
+        uow.commit()
+    with pytest.raises(RuntimeError, match="holds deposits"):
+        downgrade_to(in_memory_engine, "0016_ask_usage")
+    with SqlAlchemyUnitOfWork(factory()) as uow:
+        assert uow.deposits.get_by_reference_id("D2026_05_1") is not None

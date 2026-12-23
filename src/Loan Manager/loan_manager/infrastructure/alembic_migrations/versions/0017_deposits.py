@@ -10,7 +10,9 @@ loans can include a deposit. `deposit_meta` is its reference id counter.
 
 Idempotent like 0008: a ledger that `create_all` already gave the tables is left as it is. On
 Postgres both get row-level security, as every table of the schema does (0013). The downgrade
-drops both, with every deposit in them.
+drops both, and refuses while `deposits` holds a row: the deposits would be lost. Dropping the
+counter also means a later upgrade can issue an id again that a deleted deposit had, so a person
+who downgrades an emptied list must expect ids to be used a second time.
 """
 
 import sqlalchemy as sa
@@ -67,7 +69,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    bind = op.get_bind()
+    tables = set(sa.inspect(bind).get_table_names())
+    if "deposits" in tables:
+        deposits = sa.table("deposits")
+        if bind.execute(sa.select(sa.func.count()).select_from(deposits)).scalar():
+            raise RuntimeError(
+                "the ledger holds deposits, and this downgrade would delete them; export and "
+                "delete them first"
+            )
     for name in ("deposits", "deposit_meta"):
         if name in tables:
             op.drop_table(name)

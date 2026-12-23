@@ -17,6 +17,9 @@ class GetProtectedNames:
     stays active-only (`BuildEntityResolver`): these names are protected,
     never resolved to as if they were live loans.
 
+    The Deposits list's names are in the ledger too (Q209), so they are protected the same
+    way, though Ask FinHive reads no deposit.
+
     Values are lowercased, like `GetAutocompleteValues`.
     """
 
@@ -24,15 +27,21 @@ class GetProtectedNames:
         self,
         get_autocomplete: GetAutocompleteValues,
         get_pending_reports: GetPendingReports,
+        get_deposit_autocomplete: GetAutocompleteValues | None = None,
     ) -> None:
         self._get_autocomplete = get_autocomplete
         self._get_pending_reports = get_pending_reports
+        self._get_deposit_autocomplete = get_deposit_autocomplete
 
     def execute(self) -> dict[str, list[str]]:
         names: dict[str, set[str]] = {
             field: set(self._get_autocomplete.execute(field, active_only=False))
             for field in NAME_FIELDS
         }
+        if self._get_deposit_autocomplete is not None:
+            for field in NAME_FIELDS:
+                deposit_names = self._get_deposit_autocomplete.execute(field, active_only=False)
+                names[field].update(deposit_names)
         for report in self._get_pending_reports.execute():
             for record in report.records:
                 for field in NAME_FIELDS:
