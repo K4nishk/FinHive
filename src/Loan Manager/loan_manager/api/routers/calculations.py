@@ -1,8 +1,8 @@
 """`POST /api/calculations`: the calculator (wave 3, lane W-C; API-05, R5.3).
 
-Works out interest, commission, TDS and the cheque amount for the active loans a filter picks,
+Works out interest, commission, TDS and the cheque amount for the active securities a filter picks,
 in Monthly, Daily or Both mode, with per-row overrides, through `CalculateInterest`. It writes
-nothing. Any signed-in role may use it (it changes no state and shows only what the loan reads
+nothing. Any signed-in role may use it (it changes no state and shows only what the security reads
 show); the report it feeds, `POST /api/reports`, needs a bookkeeper.
 """
 
@@ -24,7 +24,7 @@ from loan_manager.application.dtos.calculation_dto import (
     CalculationRequestDTO,
     RowOverrideDTO,
 )
-from loan_manager.application.dtos.loan_dto import LoanFilterDTO
+from loan_manager.application.dtos.security_dto import SecurityFilterDTO
 from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
 
 router = APIRouter(prefix="/api/calculations", tags=["calculations"])
@@ -39,7 +39,7 @@ def to_request_dto(
     f = filters or CalculationFilters()
     return CalculationRequestDTO(
         mode=body.calculation_mode,
-        filters=LoanFilterDTO(
+        filters=SecurityFilterDTO(
             borrower_name=f.borrower_name,
             borrower_group=f.borrower_group,
             depositor_name=f.depositor_name,

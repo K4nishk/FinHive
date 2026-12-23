@@ -24,7 +24,7 @@ from loan_manager.config import resolve_db_path
 # with the fallback behaviour these tests exist to pin.
 
 
-def test_default_is_data_loans_db() -> None:
+def test_default_is_data_securities_db() -> None:
     assert config.DEFAULT_DB_PATH == config.DATA_DIR / "loans.db"
 
 

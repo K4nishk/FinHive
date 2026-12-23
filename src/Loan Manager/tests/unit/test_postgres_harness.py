@@ -56,13 +56,13 @@ def test_the_shared_engine_fixture_is_postgres_with_the_setting(in_memory_engine
 
 
 def test_the_row_snapshot_sees_a_write_on_either_database(in_memory_engine: Engine) -> None:
-    from loan_manager.infrastructure.database.models import LoanMetaModel
+    from loan_manager.infrastructure.database.models import SecurityMetaModel
     from sqlalchemy.orm import Session
 
     before = pg.ledger_rows(in_memory_engine)
     with Session(in_memory_engine) as session:
-        session.add(LoanMetaModel(year_month="2026-12", last_order=7))
+        session.add(SecurityMetaModel(year_month="2026-12", last_order=7))
         session.commit()
     after = pg.ledger_rows(in_memory_engine)
     assert after != before
-    assert ("loan_meta", (("2026-12", 7),)) in after
+    assert ("security_meta", (("2026-12", 7),)) in after

@@ -28,8 +28,8 @@ import { AccountSettings } from "@/features/account/AccountSettings";
 import { KeyBanner } from "@/features/account/KeyBanner";
 import { ExportTab } from "@/features/export/ExportTab";
 import { ImportTab } from "@/features/imports/ImportTab";
-import { DEPOSITS } from "@/features/loans/ledger";
-import { SpreadsheetTab } from "@/features/loans/SpreadsheetTab";
+import { DEPOSITS } from "@/features/securities/ledger";
+import { SpreadsheetTab } from "@/features/securities/SpreadsheetTab";
 import { applyStatusColours, applyTheme } from "@/features/settings/preferences";
 import { useApplySavedPreferences } from "@/features/settings/usePreferences";
 import { cn } from "@/lib/utils";
@@ -75,7 +75,7 @@ interface Screen {
 }
 
 const SCREENS: Screen[] = [
-  { id: "loans", label: "Loans", icon: Table2, ready: true },
+  { id: "securities", label: "Securities", icon: Table2, ready: true },
   { id: "deposits", label: "Deposits", icon: Landmark, ready: true },
   // Opened from the Deposits grid's Export button.
   { id: "deposits-export", label: "Export Deposits", icon: Download, ready: true, needs: "export", sidebar: false },
@@ -94,8 +94,8 @@ const NARROW = 768; // Tailwind's md breakpoint, in px: below it the sidebar sta
 /** The shell: a sidebar that collapses, a header bar, a workspace of open tabs, and the Ask panel. */
 export function App() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW);
-  const [tabs, setTabs] = useState<string[]>(["loans"]);
-  const [active, setActive] = useState("loans");
+  const [tabs, setTabs] = useState<string[]>(["securities"]);
+  const [active, setActive] = useState("securities");
   const [askOpen, setAskOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
@@ -126,7 +126,7 @@ export function App() {
       return !needs || can(next, needs);
     };
     setTabs((t) => t.filter(keep));
-    if (!keep(active)) setActive("loans");
+    if (!keep(active)) setActive("securities");
   }
 
   // The demo drives the shell through one stable object; `latest` keeps it pointing at this render.
@@ -156,8 +156,8 @@ export function App() {
   async function resetDemo() {
     (await import("@/api/mockServer")).resetMock();
     setRole("owner");
-    setTabs(["loans"]);
-    setActive("loans");
+    setTabs(["securities"]);
+    setActive("securities");
     setAskOpen(false);
     setNotesOn(false);
     setResetKey((k) => k + 1);
@@ -314,7 +314,7 @@ export function App() {
         {!MOCK && role === "owner" ? <KeyBanner onOpen={() => open("account")} /> : null}
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
-            {active === "loans" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
+            {active === "securities" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
             {active === "deposits" ? (
               <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} />
             ) : null}

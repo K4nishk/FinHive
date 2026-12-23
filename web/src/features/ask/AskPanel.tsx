@@ -66,9 +66,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     await hold(1200);
     patch(second.turn_id, { asking: true });
     await hold(1000);
-    patch(second.turn_id, { note: "Please also show each loan's due date." });
+    patch(second.turn_id, { note: "Please also show each security's due date." });
     await hold(1800);
-    await send(second.turn_id, "down", "Please also show each loan's due date.");
+    await send(second.turn_id, "down", "Please also show each security's due date.");
   });
 
   return (

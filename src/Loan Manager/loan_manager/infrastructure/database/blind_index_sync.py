@@ -10,7 +10,7 @@ precisely so leaking one never leaks the other).
 This is a SQLAlchemy mapper event, not a step a repository remembers to
 call, because a caller who forgets writes a row that can never be found by
 any filter again. `before_insert`/`before_update` fire for every ORM-level
-write to `LoanModel`, `LoanHistoryModel` and `ReportRecordModel`, and
+write to `SecurityModel`, `SecurityHistoryModel` and `ReportRecordModel`, and
 recompute every `_bidx` column on the target from its paired identity
 column's *current* plaintext attribute -- unconditionally, whether or not
 that particular field actually changed, since re-hashing a handful of short
@@ -20,7 +20,7 @@ Registered by importing this module once, at the bottom of `models.py`,
 after the three classes exist -- see the comment there.
 
 Bulk updates (`Query.update()`, used by `bulk_update_status`,
-`bulk_update_dates` and `set_inactive` in `sqlalchemy_loan_repo.py`) do NOT
+`bulk_update_dates` and `set_inactive` in `sqlalchemy_security_repo.py`) do NOT
 fire mapper events and so do NOT go through this module -- but none of them
 ever assigns an identity column, only status/date/is_active fields, so their
 rows' `_bidx` values (set correctly at the original instance-level insert or
@@ -37,9 +37,9 @@ from sqlalchemy import event
 from finhive.db.blind_index import compute_blind_index
 from loan_manager.infrastructure.database.models import (
     DepositModel,
-    LoanHistoryModel,
-    LoanModel,
     ReportRecordModel,
+    SecurityHistoryModel,
+    SecurityModel,
 )
 from loan_manager.infrastructure.database.versioning import with_version_bump
 from loan_manager.infrastructure.security.key_provider import (
@@ -52,8 +52,8 @@ from loan_manager.infrastructure.security.key_provider import (
 # exactly, including that report_records has no borrower_group (it never
 # had one).
 _BIDX_SOURCE_COLUMNS: dict[type, tuple[str, ...]] = {
-    LoanModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
-    LoanHistoryModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
+    SecurityModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
+    SecurityHistoryModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
     DepositModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
     ReportRecordModel: ("borrower_name", "depositor_name", "depositor_group"),
 }

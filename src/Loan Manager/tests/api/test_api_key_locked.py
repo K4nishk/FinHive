@@ -55,11 +55,11 @@ def web_dist(tmp_path):
     return dist
 
 
-def _ledger_with_a_loan() -> None:
+def _ledger_with_a_security() -> None:
     engine = DatabaseSession.get_engine()
     _write_rows(engine)
     with engine.begin() as conn:  # the helper's reference is not one the app can read back
-        for table in ("loans", "loan_history"):
+        for table in ("securities", "security_history"):
             conn.execute(text(f"UPDATE {table} SET reference_id = '2026_12_001'"))  # noqa: S608
 
 
@@ -72,11 +72,11 @@ def _move_the_key_away(folder) -> None:
 
 @pytest.fixture
 def drive(tmp_path):
-    """A ledger with a loan in it whose key has moved to a pretend drive; `drive.unplug()`."""
+    """A ledger with a security in it whose key has moved to a pretend drive; `drive.unplug()`."""
     DatabaseSession.initialize(config.DB_PATH)
     built = Container()
     built.get_key_ring()
-    _ledger_with_a_loan()
+    _ledger_with_a_security()
     built.shutdown()
     root = tmp_path / "pendrive"
     _move_the_key_away(root / "FinHive key")
@@ -206,7 +206,7 @@ def test_look_again_opens_the_ledger_without_a_restart(drive, opened, claimed):
             assert found.json() == {"state": "open", "reason": None, "saved_place": None}
             assert opened == [1]
             assert client.get("/api/admin/health").status_code == 200
-            assert client.get("/api/loans").status_code == 401  # the real app now
+            assert client.get("/api/securities").status_code == 401  # the real app now
             assert client.get("/api/key/state").json()["state"] == "open"
             # The key is in memory: the drive may be taken out again.
             drive.unplug()
@@ -269,7 +269,7 @@ def test_a_start_that_fails_at_the_unlock_stays_locked_and_logs_no_path(drive, c
         "reason": "start_failed",
         "saved_place": str(drive.folder),
     }
-    assert client.get("/api/loans").status_code == 423
+    assert client.get("/api/securities").status_code == 423
     assert str(tmp_path) not in caplog.text
 
 
@@ -297,7 +297,7 @@ def test_a_start_up_job_that_fails_at_the_unlock_stays_locked_and_closes_the_led
 
             assert got.status_code == 200, got.text
             assert got.json()["reason"] == "start_failed"
-            assert client.get("/api/loans").status_code == 423
+            assert client.get("/api/securities").status_code == 423
             assert gate.container is None and closed == [1]
     finally:
         gate.close()
@@ -383,7 +383,7 @@ def test_another_423_on_the_port_is_not_finhive():
 def setup(stack):
     """A running FinHive whose key is still the data folder's file, and the owner signed in."""
     stack.container.get_key_ring()
-    _ledger_with_a_loan()
+    _ledger_with_a_security()
     gate = _gate(open_ledger=lambda: (stack.container, False))
     client = _client(gate)
     return SimpleNamespace(stack=stack, client=client, owner=_auth(_token(stack, OWNER)))
@@ -424,7 +424,7 @@ def test_the_setup_step_itself_can_sign_in_and_back_up_the_key(setup):
     )
     assert backup.status_code == 200, backup.text
     # No bearer token: the route answers for itself (401 here; a first-account route may pass).
-    assert client.get("/api/loans").status_code == 401
+    assert client.get("/api/securities").status_code == 401
 
 
 @pytest.mark.parametrize("how", ["a saved place", "a key from the environment"])
@@ -435,7 +435,7 @@ def test_there_is_no_gate_once_the_key_is_elsewhere(setup, tmp_path, monkeypatch
         monkeypatch.setenv("FINHIVE_KEY_VERSION", "1")
 
     assert setup.client.get("/api/key/state").json()["state"] == "open"
-    assert setup.client.get("/api/loans", headers=setup.owner).status_code == 200
+    assert setup.client.get("/api/securities", headers=setup.owner).status_code == 200
 
 
 def test_there_is_no_gate_for_a_sign_in_that_is_not_finhives_own(setup, monkeypatch):

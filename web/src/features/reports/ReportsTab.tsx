@@ -1,7 +1,7 @@
-// The Reports tab (rule 13, Q72). Top: the calculator. It picks the active loans by filter (the
+// The Reports tab (rule 13, Q72). Top: the calculator. It picks the active securities by filter (the
 // server's calculator takes filters, not ids), works every row and the totals out with
-// POST /api/calculations (nothing is stored), and lets the person untick loans and choose a unit per
-// loan in Both mode. Send for approval makes a pending report (POST /api/reports). Bottom: a history
+// POST /api/calculations (nothing is stored), and lets the person untick securities and choose a unit per
+// security in Both mode. Send for approval makes a pending report (POST /api/reports). Bottom: a history
 // of every report (GET /api/reports) with a status filter; open one read-only, and print it.
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Printer, Send } from "lucide-react";
@@ -61,7 +61,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const [depositor, setDepositor] = useState("");
   const [depositorGroup, setDepositorGroup] = useState("");
   const [dueMonths, setDueMonths] = useState<number[]>([]);
-  const [allLoans, setAllLoans] = useState(false);
+  const [allSecurities, setAllSecurities] = useState(false);
   const [mode, setMode] = useState<Mode>("Monthly");
   const [interest, setInterest] = useState(""); // no default: the person types the annual rates (Q115)
   const [tds, setTds] = useState(false);
@@ -101,7 +101,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
   const effectiveUnit: ReportUnit = mode === "Monthly" ? "months" : mode === "Daily" ? "days" : unit;
   const problems = [periodProblem, interestProblem, commissionProblem].filter((p): p is string => p !== null);
 
-  /** A loan's own unit in Both mode, when it differs from the one chosen above. */
+  /** A security's own unit in Both mode, when it differs from the one chosen above. */
   const overrides: RowOverride[] =
     mode === "Both"
       ? Object.entries(rowUnits)
@@ -111,7 +111,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
       : [];
 
   const body: CalculatorBody | null =
-    (hasFilter || allLoans) && problems.length === 0
+    (hasFilter || allSecurities) && problems.length === 0
       ? {
           mode,
           interest_rate: rateToSend(interest)!,
@@ -178,7 +178,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
     }
   }
 
-  // The guided demo (the stand-in server only): a 7-loan, 3-month report, sent.
+  // The guided demo (the stand-in server only): a 7-security, 3-month report, sent.
   const live = useRef({ calc: calc.data, send });
   live.current = { calc: calc.data, send };
   useDemoTarget(
@@ -199,13 +199,13 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
           setCommission("1");
           setTds(false);
           setPeriod("3");
-          setAllLoans(true);
+          setAllSecurities(true);
           const everyLine = await until(
             () => (live.current.calc?.lines.length ? live.current.calc.lines : null),
-            "The loans",
+            "The securities",
           );
           const chosen = everyLine.filter((l) => !taken.has(l.reference_id)).slice(0, 7);
-          if (chosen.length < 7) throw new Error("Fewer than seven untouched loans are left. Reset the demo.");
+          if (chosen.length < 7) throw new Error("Fewer than seven untouched securities are left. Reset the demo.");
           const keep = new Set(chosen.map((l) => l.reference_id));
           setLeft(everyLine.map((l) => l.reference_id).filter((ref) => !keep.has(ref)));
           await hold(2200);
@@ -232,7 +232,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
           <h2 className="text-base font-semibold">Calculator</h2>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
             <div className="flex min-w-0 flex-col gap-2">
-              <p className="text-sm text-muted-foreground">Choose loans: every active loan that matches.</p>
+              <p className="text-sm text-muted-foreground">Choose securities: every active security that matches.</p>
               <Input
                 placeholder="Borrower (exact name)"
                 aria-label="Borrower"
@@ -271,8 +271,8 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 ))}
               </div>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={allLoans} onChange={(e) => setAllLoans(e.target.checked)} />
-                All active loans
+                <input type="checkbox" checked={allSecurities} onChange={(e) => setAllSecurities(e.target.checked)} />
+                All active securities
               </label>
             </div>
 
@@ -342,7 +342,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
               {lines.length > 0 ? (
                 <ul
                   className="max-h-48 overflow-y-auto rounded-md border border-border text-sm"
-                  aria-label="Loans in this report"
+                  aria-label="Securities in this report"
                 >
                   {lines.map((l) => (
                     <li
@@ -377,7 +377,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 </ul>
               ) : null}
 
-              {hasFilter || allLoans
+              {hasFilter || allSecurities
                 ? problems.map((problem) => (
                     <p key={problem} role="alert" className="text-sm text-destructive">
                       {problem}
@@ -386,7 +386,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                 : null}
               {tooMany ? (
                 <p role="alert" className="text-sm text-destructive">
-                  A report holds at most {MAX_ROWS} loans. Narrow the choice.
+                  A report holds at most {MAX_ROWS} securities. Narrow the choice.
                 </p>
               ) : null}
               {calc.isError ? (
@@ -423,7 +423,7 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Choose loans by borrower, depositor, group or due month to see each row and the totals.
+              Choose securities by borrower, depositor, group or due month to see each row and the totals.
             </p>
           )}
         </div>
@@ -506,8 +506,8 @@ export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }
                   >
                     <span className="font-medium">{item.report_id}</span>
                     <span className="text-xs text-muted-foreground">
-                      {MODE_LABEL[item.mode]} · {item.record_count} {item.record_count === 1 ? "loan" : "loans"} ·{" "}
-                      {formatDate(item.created_at.slice(0, 10))}
+                      {MODE_LABEL[item.mode]} · {item.record_count}{" "}
+                      {item.record_count === 1 ? "security" : "securities"} · {formatDate(item.created_at.slice(0, 10))}
                     </span>
                     <span className={cn("chip", STATUS_CLASS[item.status])}>{STATUS_LABEL[item.status]}</span>
                   </button>

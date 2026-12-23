@@ -1,6 +1,6 @@
 // Import, as W-I's routes answer it: choose a CSV, the server (here the stand-in) answers with
 // COUNTS and a list of problems (a code, a line and a field; never cell text), then Commit or
-// Cancel. New rows apply at once; rows that replace a loan wait together in one approval.
+// Cancel. New rows apply at once; rows that replace a security wait together in one approval.
 // Two buttons, one per list (Q209): a file fills the list it was chosen for and no other.
 import { useQueryClient } from "@tanstack/react-query";
 import { FileUp, FlaskConical } from "lucide-react";
@@ -14,7 +14,7 @@ import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { depositsKey, loansKey, matchesKey, useLoans } from "@/features/loans/useLoans";
+import { depositsKey, securitiesKey, matchesKey, useSecurities } from "@/features/securities/useSecurities";
 import { cn } from "@/lib/utils";
 import { messageText } from "./importPreview";
 
@@ -33,7 +33,7 @@ export function importErrorText(error: unknown): string {
   if (error.code === "import_target_mismatch")
     return "That preview was made for the other list, so nothing was imported. Choose the file again.";
   if (error.status === 409)
-    return "The loan book changed since the preview, so nothing was imported. Choose the file again.";
+    return "The ledger changed since the preview, so nothing was imported. Choose the file again.";
   if (error.status === 404) return "That preview is gone (it expires after 30 minutes). Choose the file again.";
   if (error.status === 422 && error.errors[0]) return messageText(error.errors[0].code);
   return "The file could not be previewed.";
@@ -42,7 +42,7 @@ export function importErrorText(error: unknown): string {
 export function ImportTab() {
   const { role } = useRole();
   const client = useQueryClient();
-  const loans = useLoans();
+  const securities = useSecurities();
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState<string | null>(null);
   const [created, setCreated] = useState<ImportCreated | null>(null);
@@ -115,12 +115,12 @@ export function ImportTab() {
       const skipped = result.skipped ? ` ${result.skipped} skipped.` : "";
       toast.success(
         result.report_id
-          ? `${result.inserted} new loans added. ${result.queued} replacements wait for approval as ${result.report_id}.${skipped}`
-          : `${result.inserted} new ${target === "deposits" ? "deposits" : "loans"} added.${skipped}`,
+          ? `${result.inserted} new securities added. ${result.queued} replacements wait for approval as ${result.report_id}.${skipped}`
+          : `${result.inserted} new ${target === "deposits" ? "deposits" : "securities"} added.${skipped}`,
       );
       reset();
       await Promise.all([
-        client.invalidateQueries({ queryKey: target === "deposits" ? depositsKey : loansKey }),
+        client.invalidateQueries({ queryKey: target === "deposits" ? depositsKey : securitiesKey }),
         client.invalidateQueries({ queryKey: matchesKey }),
         client.invalidateQueries({ queryKey: approvalsKey }),
       ]);
@@ -135,11 +135,11 @@ export function ImportTab() {
   async function loadSample() {
     if (!__API_MOCK__) return; // the sample file is the demo's: not in a real build
     const { buildSampleCsv } = await import("./sample");
-    const all = loans.data ?? [];
+    const all = securities.data ?? [];
     const active = all.find((l) => l.status === "Active");
     const archived = all.find((l) => l.status === "Paidoff");
     if (!active || !archived) {
-      toast.error("The loans are still loading.");
+      toast.error("The securities are still loading.");
       return;
     }
     await start(
@@ -152,8 +152,8 @@ export function ImportTab() {
   }
 
   // The guided demo's commands: the same sample file and the same Commit button as a person's.
-  const live = useRef({ created, loans: loans.data, loadSample, commit, reset });
-  live.current = { created, loans: loans.data, loadSample, commit, reset };
+  const live = useRef({ created, securities: securities.data, loadSample, commit, reset });
+  live.current = { created, securities: securities.data, loadSample, commit, reset };
   useDemoTarget(
     "import",
     __API_MOCK__
@@ -161,7 +161,7 @@ export function ImportTab() {
           if (command !== "preview" && command !== "commit") throw new Error(`Unknown demo command ${command}`);
           if (command === "preview" || !live.current.created) {
             live.current.reset();
-            await until(() => live.current.loans?.length, "The loans");
+            await until(() => live.current.securities?.length, "The securities");
             await live.current.loadSample();
             await until(() => live.current.created, "The preview");
             if (command === "commit") await hold(2500);
@@ -177,7 +177,8 @@ export function ImportTab() {
   const preview = created?.preview ?? null;
   const applying = preview ? preview.total_new + preview.total_replace : 0;
 
-  if (!can(role, "import")) return <p className="p-4 text-sm text-muted-foreground">Your role cannot import loans.</p>;
+  if (!can(role, "import"))
+    return <p className="p-4 text-sm text-muted-foreground">Your role cannot import securities.</p>;
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
@@ -215,16 +216,16 @@ export function ImportTab() {
                 Import Deposits
               </Button>
               {__API_MOCK__ ? (
-                <Button variant="outline" disabled={busy || loans.isPending} onClick={() => void loadSample()}>
+                <Button variant="outline" disabled={busy || securities.isPending} onClick={() => void loadSample()}>
                   <FlaskConical /> Sample CSV
                 </Button>
               ) : null}
             </div>
             <p className="max-w-md text-xs text-muted-foreground">
               Columns: reference_id (optional), borrower_name, borrower_group, depositor_name, depositor_group, amount,
-              giving_date, due_date. A row that names a loan replaces it, and replacements wait together for the owner.
-              A row with no id is a new loan. For deposits, a row that names one that exists is skipped: replacing by
-              import is not available yet.
+              giving_date, due_date. A row that names a security replaces it, and replacements wait together for the
+              owner. A row with no id is a new security. For deposits, a row that names one that exists is skipped:
+              replacing by import is not available yet.
             </p>
           </div>
         </>

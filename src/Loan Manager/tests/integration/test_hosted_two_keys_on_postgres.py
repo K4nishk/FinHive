@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from loan_manager import config
 from loan_manager.api.app import create_app
 from loan_manager.api.lifecycle import StartupError
-from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.models import SecurityModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 from loan_manager.infrastructure.seed import demo_seed
@@ -77,19 +77,21 @@ def _start() -> None:
 
 
 def _versions() -> list[int]:
-    """Every loan's key_version, reading each one through the ORM (so each value decrypts)."""
+    """Every security's key_version, reading each one through the ORM (so each value decrypts)."""
     with Session(DatabaseSession.get_engine()) as s:
-        loans = s.query(LoanModel).order_by(LoanModel.id).all()
-        assert loans and all(loan.borrower_name and loan.amount >= 0 for loan in loans)
-        return [loan.key_version for loan in loans]
+        securities = s.query(SecurityModel).order_by(SecurityModel.id).all()
+        assert securities and all(
+            security.borrower_name and security.amount >= 0 for security in securities
+        )
+        return [security.key_version for security in securities]
 
 
-def _add_a_loan_under_the_current_key() -> None:
+def _add_a_security_under_the_current_key() -> None:
     """What the service does in the window: a write, under the current (new) key."""
     now = datetime(2026, 12, 18, 9, 0)
     with Session(DatabaseSession.get_engine()) as s:
         s.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_12_9999",
                 borrower_name="window borrower",
                 borrower_group="window group",
@@ -113,7 +115,7 @@ def test_a_start_with_both_keys_reads_rows_under_either(
     with TestClient(create_app()):
         before = _versions()
         assert set(before) == {1}  # the seeded rows are still under the old key, and they read
-        _add_a_loan_under_the_current_key()
+        _add_a_security_under_the_current_key()
         assert sorted(set(_versions())) == [1, 2]  # old rows and the new row, all readable
 
 
@@ -122,7 +124,7 @@ def test_the_job_then_moves_only_what_is_left_and_the_old_key_can_go(
 ) -> None:
     _map_both_keys(monkeypatch)
     with TestClient(create_app()):
-        _add_a_loan_under_the_current_key()
+        _add_a_security_under_the_current_key()
     capsys.readouterr()
     assert rotate_server_key.main(["--backup-confirmed"]) == 0
     assert "rows re-encrypted under key version 2" in capsys.readouterr().out
@@ -151,7 +153,7 @@ def test_a_start_with_only_the_new_key_refuses_when_one_old_row_remains_among_ne
     assert rotate_server_key.main(["--backup-confirmed"]) == 0
     capsys.readouterr()
     set_active_key_ring(KeyRing(current_version=1, masters={1: base64.b64decode(OLD)}))
-    _add_a_loan_under_the_current_key()  # stamped key_version 1: the active ring is the old one
+    _add_a_security_under_the_current_key()  # stamped key_version 1: the active ring is the old one
     _new_key_only(monkeypatch)  # the old key unmapped, but one old row is left
     with pytest.raises(StartupError) as refused:
         _start()

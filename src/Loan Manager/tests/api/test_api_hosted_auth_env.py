@@ -119,7 +119,7 @@ def test_a_go_live_start_that_chooses_local_refuses_too(env):
 def test_local_sign_in_still_starts_before_go_live_on_demo_data(env, monkeypatch):
     from loan_manager.infrastructure.seed import demo_marker
 
-    monkeypatch.setattr(demo_marker, "is_demo_ledger", lambda meta: True)  # staging, demo book
+    monkeypatch.setattr(demo_marker, "holds_demo_marker", lambda session: True)  # staging, demo book
     env(
         FINHIVE_HOSTED="1",
         FINHIVE_ALLOWED_HOSTS=HOST,

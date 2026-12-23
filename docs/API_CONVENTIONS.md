@@ -1,4 +1,4 @@
-# Loan Manager API conventions (FastAPI)
+# FinHive API conventions (FastAPI)
 
 | Field | Value |
 |---|---|

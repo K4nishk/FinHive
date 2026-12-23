@@ -17,7 +17,7 @@ def _routed(**kw):
     usage = Usage(120, 30, 812.5, Decimal("0.0042"), "v1")
     comp = Completion(
         "G001 has AMOUNT_1",
-        (ToolCall("c1", "query_loans", '{"status":"overdue"}'),),
+        (ToolCall("c1", "query_securities", '{"status":"overdue"}'),),
         "stop",
         "openai/gpt-6-luna",
         usage,
@@ -29,7 +29,7 @@ def test_span_names_are_the_four_fixed_names():
     t = RecordingTurnTracer(ledger_gate())
     t.turn_started("t", "c", {})
     t.model_call("t", 1, _routed())
-    t.event("t", TraceEvent(TraceKind.ACTION, 1, 6, "{}", "query_loans"))
+    t.event("t", TraceEvent(TraceKind.ACTION, 1, 6, "{}", "query_securities"))
     t.verdict("t", 1, StepVerdict(0.9, False, JudgeMode.SHADOW, "laya/x", 3.0))
     t.turn_finished("t", TurnOutcome.ANSWERED, 1, "done")
     assert {s.name for s in t.spans} == set(SPAN_NAMES)
@@ -53,7 +53,10 @@ def test_model_call_span_carries_route_tier_model_tokens_latency_and_cost_text()
     assert a["finhive.latency_ms"] == 812.5
     assert a["finhive.cost_usd"] == "0.0042"  # Decimal as text, never a float
     assert a["finhive.fell_back"] is True and a["finhive.fallback_reason"] == "LLMTimeoutError"
-    assert a["llm.output_messages.0.message.tool_calls.0.tool_call.function.name"] == "query_loans"
+    assert (
+        a["llm.output_messages.0.message.tool_calls.0.tool_call.function.name"]
+        == "query_securities"
+    )
 
 
 def test_final_event_is_never_exported():

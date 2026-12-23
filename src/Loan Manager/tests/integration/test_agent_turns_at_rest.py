@@ -34,8 +34,8 @@ from tests.unit.application.agent.test_run_agent_turn import OWNER, _no_propose,
 
 pytestmark = needs_crypto
 
-USER_TEXT = "extend Anil Kumar's ₹1,50,000 loan"
-FINAL_TEXT = "Anil Kumar's loan of ₹1,50,000 is overdue"
+USER_TEXT = "extend Anil Kumar's ₹1,50,000 security"
+FINAL_TEXT = "Anil Kumar's security of ₹1,50,000 is overdue"
 NAMES = ["Anil Kumar"]
 AMOUNTS = [150000]
 
@@ -83,11 +83,11 @@ def _fixture_record() -> TurnRecord:
         outcome=TurnOutcome.ANSWERED, step_count=1,
         events=(
             TraceEvent(TraceKind.THOUGHT, 1, 6, text="looking at Anil Kumar"),
-            TraceEvent(TraceKind.ACTION, 1, 6, text='{"amount": 150000}', tool="query_loans"),
+            TraceEvent(TraceKind.ACTION, 1, 6, text='{"amount": 150000}', tool="query_securities"),
             TraceEvent(TraceKind.FINAL, 1, 6, text=FINAL_TEXT, outcome=TurnOutcome.ANSWERED),
         ),
         completions=(_completion("looking at Anil Kumar",
-                                 [ToolCall("c1", "query_loans", '{"amount": 150000}')]),),
+                                 [ToolCall("c1", "query_securities", '{"amount": 150000}')]),),
         latency_ms=10,
     )
 
@@ -121,7 +121,7 @@ def test_a_full_agent_turn_leaves_no_plaintext_on_disk(wal_db) -> None:
     path, engine, factory = wal_db
     rig = make_rig([
         _rec("checking Q001", calls=[("c1", "get_current_context", {})]),
-        _rec("Q001's loan of AMOUNT_1 is overdue"),
+        _rec("Q001's security of AMOUNT_1 is overdue"),
     ])
     recorder = SqlAlchemyTurnRecorder(factory)
     uc = RunAgentTurn(rig.llm, rig.uc._read_registry, _no_propose, recorder=recorder,
@@ -130,7 +130,7 @@ def test_a_full_agent_turn_leaves_no_plaintext_on_disk(wal_db) -> None:
     result = uc.execute(rig.conv, USER_TEXT, OWNER)
 
     assert result.outcome is TurnOutcome.ANSWERED
-    assert result.text == "Anil Kumar's loan of ₹1,50,000.00 is overdue"  # rehydrated
+    assert result.text == "Anil Kumar's security of ₹1,50,000.00 is overdue"  # rehydrated
     assert recorder.failure_count == 0
     _assert_wal_written(path)
     _assert_no_needles(_haystacks(path), _needles(), label="agent_turns e2e")

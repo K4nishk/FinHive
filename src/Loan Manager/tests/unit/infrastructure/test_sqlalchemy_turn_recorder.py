@@ -32,8 +32,8 @@ from sqlalchemy.pool import StaticPool
 
 from finhive.db.keys import KeyRing
 
-USER_TEXT = "extend Anil Kumar's ₹1,50,000 loan"
-FINAL_TEXT = "Anil Kumar's loan of ₹1,50,000 is overdue"
+USER_TEXT = "extend Anil Kumar's ₹1,50,000 security"
+FINAL_TEXT = "Anil Kumar's security of ₹1,50,000 is overdue"
 NOW = datetime(2026, 9, 29, 10, 30, tzinfo=timezone.utc)
 
 
@@ -51,13 +51,13 @@ def _completion(usage: Usage | None = None, *, calls=(), content="thinking about
 def _record(completions=None, latency_ms: int | None = 250, turn_id="turn-1") -> TurnRecord:
     if completions is None:
         completions = (
-            _completion(calls=[ToolCall("c1", "query_loans", '{"amount": 150000}')]),
+            _completion(calls=[ToolCall("c1", "query_securities", '{"amount": 150000}')]),
             _completion(content="done", finish="stop", model="m/two"),
         )
     events = (
         TraceEvent(TraceKind.THOUGHT, 1, 6, text="checking Anil Kumar"),
-        TraceEvent(TraceKind.ACTION, 1, 6, text='{"amount": 150000}', tool="query_loans"),
-        TraceEvent(TraceKind.OBSERVATION, 1, 6, tool="query_loans",
+        TraceEvent(TraceKind.ACTION, 1, 6, text='{"amount": 150000}', tool="query_securities"),
+        TraceEvent(TraceKind.OBSERVATION, 1, 6, tool="query_securities",
                    payload={"ok": True, "rows": [{"ref_id": "2026_03_004", "due": "2026-04-01"}]}),
         TraceEvent(TraceKind.FINAL, 2, 6, text=FINAL_TEXT, outcome=TurnOutcome.ANSWERED),
     )
@@ -168,7 +168,7 @@ def test_eval_scores_persisted_encrypted_with_grounding_shape(recorder, factory,
 
 
 def test_eval_scores_count_unsupported_facts_from_this_turn(recorder, factory) -> None:
-    done = _completion(content="2 loans: 2026_03_004 and 2026_03_099", finish="stop")
+    done = _completion(content="2 securities: 2026_03_004 and 2026_03_099", finish="stop")
     recorder.record(_record(completions=(done,)))
     scores = _row(factory).eval_scores
     assert (scores["facts_total"], scores["facts_unsupported"]) == (3, 2)
@@ -277,7 +277,7 @@ def test_read_and_propose_observation_shapes_encrypt(recorder, factory) -> None:
         {"ok": False, "error": {"code": "INVALID_ARGS", "message": "x", "hint": "y"}},
     ]
     events = tuple(
-        TraceEvent(TraceKind.OBSERVATION, 1, 6, tool="query_loans", payload=p) for p in shapes
+        TraceEvent(TraceKind.OBSERVATION, 1, 6, tool="query_securities", payload=p) for p in shapes
     ) + (TraceEvent(TraceKind.FINAL, 1, 6, text="ok", outcome=TurnOutcome.ANSWERED),)
     base = _record()
     recorder.record(TurnRecord(**{**base.__dict__, "events": events}))
@@ -355,7 +355,7 @@ def test_feedback_check_constraint(recorder, factory) -> None:
             s.commit()
 
 
-def test_create_all_adds_agent_turns_to_a_pre_240_db_without_touching_loans(tmp_path) -> None:
+def test_create_all_adds_agent_turns_to_a_pre_240_db_without_touching_securities(tmp_path) -> None:
     eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     tables = [t for n, t in Base.metadata.tables.items() if n != "agent_turns"]
     Base.metadata.create_all(eng, tables=tables)

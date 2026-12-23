@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
-import { listAllLoans } from "@/api/loans";
+import { listAllSecurities } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 import { RoleProvider } from "@/auth/role";
 
@@ -42,8 +42,8 @@ async function openImport() {
 const pick = (chosen: File) =>
   fireEvent.change(screen.getByLabelText("Choose a CSV file"), { target: { files: [chosen] } });
 const counts = async () => ({
-  securities: (await listAllLoans()).length,
-  deposits: (await listAllLoans(undefined, "/api/deposits")).length,
+  securities: (await listAllSecurities()).length,
+  deposits: (await listAllSecurities(undefined, "/api/deposits")).length,
 });
 const commit = () => fireEvent.click(screen.getByRole("button", { name: /^Commit \d+ row/ }));
 

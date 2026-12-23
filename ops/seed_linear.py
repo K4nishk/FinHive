@@ -93,8 +93,10 @@ def gql(query: str, variables: dict | None = None, *, key: str, retries: int = 3
             last = exc
             if attempt < retries - 1:
                 wait = 2 ** attempt
-                print(f"{YEL}  truncated response ({type(exc).__name__}) — retrying in {wait}s{RST}",
-                      file=sys.stderr)
+                print(
+                    f"{YEL}  truncated response ({type(exc).__name__}) — retrying in {wait}s{RST}",
+                    file=sys.stderr,
+                )
                 time.sleep(wait)
                 continue
             raise LinearError(f"connection failed after {retries} attempts: {exc}") from exc
@@ -297,8 +299,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Seed Linear issues from a CSV.")
     ap.add_argument("--apply", action="store_true", help="actually create (default: dry run)")
     ap.add_argument("--csv", type=Path, default=DEFAULT_CSV)
-    ap.add_argument("--milestone", help="only import rows in this Milestone (substring match, e.g. M1)")
-    ap.add_argument("--limit", type=int, help="cap the number of issues (useful for a first smoke import)")
+    ap.add_argument(
+        "--milestone", help="only import rows in this Milestone (substring match, e.g. M1)"
+    )
+    ap.add_argument(
+        "--limit", type=int, help="cap the number of issues (useful for a first smoke import)"
+    )
     ap.add_argument("--write-queue", action="store_true",
                     help="write ops/queue.tsv from Linear (build order) and exit")
     args = ap.parse_args()
@@ -307,11 +313,17 @@ def main() -> int:
     team_key = os.environ.get("LINEAR_TEAM_KEY", "").strip()
     if not key:
         print(f"{RED}LINEAR_API_KEY is not set.{RST}", file=sys.stderr)
-        print("  Create one at Linear → Settings → Security & access → Personal API keys", file=sys.stderr)
+        print(
+            "  Create one at Linear → Settings → Security & access → Personal API keys",
+            file=sys.stderr,
+        )
         return 2
     if not team_key:
         print(f"{RED}LINEAR_TEAM_KEY is not set.{RST}", file=sys.stderr)
-        print("  This is the issue-id PREFIX (e.g. FIN for FIN-1), not the team name.", file=sys.stderr)
+        print(
+            "  This is the issue-id PREFIX (e.g. FIN for FIN-1), not the team name.",
+            file=sys.stderr,
+        )
         return 2
     if not args.write_queue and not args.csv.exists():
         print(f"{RED}CSV not found: {args.csv}{RST}", file=sys.stderr)
@@ -352,13 +364,22 @@ def main() -> int:
                 est = t.get("issueEstimationType") or "notUsed"
                 note = "" if est not in (None, "notUsed") else "  (estimation off)"
                 print(f"    LINEAR_TEAM_KEY={t['key']:<8} {t['name']}{note}", file=sys.stderr)
-            print(f"\n  {DIM}LINEAR_TEAM_KEY is the issue-id PREFIX (e.g. FIN for FIN-1),{RST}", file=sys.stderr)
-            print(f"  {DIM}not the team name. Create a new team in Linear if none of these fit.{RST}", file=sys.stderr)
+            print(
+                f"\n  {DIM}LINEAR_TEAM_KEY is the issue-id PREFIX (e.g. FIN for FIN-1),{RST}",
+                file=sys.stderr,
+            )
+            print(
+                f"  {DIM}not the team name. Create a new team in Linear if none of these fit.{RST}",
+                file=sys.stderr,
+            )
         return 2
     team = teams[0]
     team_id = team["id"]
 
-    projects = {p["name"]: p["id"] for p in gql(Q_PROJECTS, {"teamId": team_id}, key=key)["team"]["projects"]["nodes"]}
+    projects = {
+        p["name"]: p["id"]
+        for p in gql(Q_PROJECTS, {"teamId": team_id}, key=key)["team"]["projects"]["nodes"]
+    }
     labels = fetch_labels(key, team_id)
     existing = fetch_existing_titles(key, team_id)
 
@@ -383,31 +404,45 @@ def main() -> int:
     print()
     print(f"  {mode}  ·  team {team['key']} — {team['name']}")
     print(f"  {DIM}{'─' * 62}{RST}")
-    print(f"  csv          : {args.csv.relative_to(REPO) if args.csv.is_relative_to(REPO) else args.csv}")
+    print(
+        f"  csv          : {args.csv.relative_to(REPO) if args.csv.is_relative_to(REPO) else args.csv}"
+    )
     print(f"  rows         : {len(rows)}")
     print(f"  to create    : {len(to_create)}")
     print(f"  already there: {skipped}{'  (skipped by title)' if skipped else ''}")
     print(f"  milestones   : {len(want_projects)} wanted, {len(new_projects)} new")
     for name in want_projects:
         n = sum(1 for r in to_create if r["Milestone"].strip() == name)
-        pts = sum(int(r["Estimate"]) for r in to_create if r["Milestone"].strip() == name and r["Estimate"].strip().isdigit())
+        pts = sum(
+            int(r["Estimate"])
+            for r in to_create
+            if r["Milestone"].strip() == name and r["Estimate"].strip().isdigit()
+        )
         print(f"    {DIM}·{RST} {name:<40} {n:>3} issue(s)  {pts:>3} pt")
     print(f"  labels       : {len(want_labels)} wanted, {len(new_labels)} new")
     print(f"  estimation   : {team.get('issueEstimationType') or 'not set'}")
     if team.get("issueEstimationType") in (None, "notUsed"):
         dropped = sum(int(r["Estimate"]) for r in to_create if r["Estimate"].strip().isdigit())
-        print(f"  {YEL}! estimation is OFF for team {team['key']} — all {dropped} points will be silently dropped.{RST}")
+        print(
+            f"  {YEL}! estimation is OFF for team {team['key']} — all {dropped} points will be silently dropped.{RST}"
+        )
         print(f"  {DIM}  Fix first: Linear → Settings → Teams → {team['key']} → Estimates{RST}")
         print(f"  {DIM}             set Estimates to Fibonacci (1,2,3,5,8,13), then re-run.{RST}")
-        print(f"  {DIM}  Turning it on afterwards does NOT backfill — you would re-enter 147 estimates by hand.{RST}")
+        print(
+            f"  {DIM}  Turning it on afterwards does NOT backfill — you would re-enter 147 estimates by hand.{RST}"
+        )
     print()
 
     if not args.apply:
         print(f"  {DIM}first 10 in build order:{RST}")
         for r in to_create[:10]:
-            pr = {"1": "Urgent", "2": "High", "3": "Medium", "4": "Low"}.get(r["Priority"].strip(), "None")
+            pr = {"1": "Urgent", "2": "High", "3": "Medium", "4": "Low"}.get(
+                r["Priority"].strip(), "None"
+            )
             ms = r["Milestone"].split("·")[0].strip()
-            print(f"    {DIM}[{ms}/{r.get('Workstream','')}]{RST} {r['Title']}  {DIM}({pr}, {r['Estimate']}pt){RST}")
+            print(
+                f"    {DIM}[{ms}/{r.get('Workstream', '')}]{RST} {r['Title']}  {DIM}({pr}, {r['Estimate']}pt){RST}"
+            )
         if len(to_create) > 10:
             print(f"    {DIM}… and {len(to_create) - 10} more{RST}")
         print()
@@ -451,7 +486,10 @@ def main() -> int:
 
         if row["Priority"].strip().isdigit():
             inp["priority"] = int(row["Priority"].strip())
-        if row["Estimate"].strip().isdigit() and team.get("issueEstimationType") not in (None, "notUsed"):
+        if row["Estimate"].strip().isdigit() and team.get("issueEstimationType") not in (
+            None,
+            "notUsed",
+        ):
             inp["estimate"] = int(row["Estimate"].strip())
         if (pid := projects.get(row["Milestone"].strip())):
             inp["projectId"] = pid

@@ -14,18 +14,18 @@ imports:
     loan_manager.application.interfaces.unit_of_work — wrong direction of
     dependency for Clean Architecture (the agent boundary talks to use
     cases, never to a repository/session interface or a UI module directly).
-  - the mutating use cases (create/update/extend/delete_loan, mark_paidoff,
-    recompute_statuses, import_loans, approve/decline/undo_approved_report),
+  - the mutating use cases (create/update/extend/delete_security, mark_paidoff,
+    recompute_statuses, import_securities, approve/decline/undo_approved_report),
     by their fully-qualified module path, however it is spelled: absolute
-    (`from loan_manager.application.use_cases.loans import create_loan`),
-    relative (`from ...use_cases.loans import create_loan`), or a direct
-    dotted import (`import loan_manager.application.use_cases.loans.create_loan`).
-  - `from loan_manager.application.use_cases import loans` (and the same
+    (`from loan_manager.application.use_cases.securities import create_security`),
+    relative (`from ...use_cases.securities import create_security`), or a direct
+    dotted import (`import loan_manager.application.use_cases.securities.create_security`).
+  - `from loan_manager.application.use_cases import securities` (and the same
     form for `reports`, `data`, or for `use_cases` itself — e.g.
     `from loan_manager.application import use_cases` or, written relatively,
     `from .. import use_cases`) — importing a use_cases (sub)package as a
     namespace object exposes every mutating use case inside it
-    (`loans.create_loan(...)`, or transitively `use_cases.loans.create_loan`)
+    (`securities.create_security(...)`, or transitively `use_cases.securities.create_security`)
     just as much as importing the name directly, and a plain per-name deny
     list cannot see through that; reject the (sub)package import itself
     instead. generate_report and get_reports (both reads) stay importable
@@ -36,18 +36,18 @@ imports:
     outright rather than pattern-matched.
 
   generate_report is the one exception, PROPOSE path: agent proposals are
-  report batches (ARB D-8, D-2 human approval); D-6 forbids loan WRITES, not
+  report batches (ARB D-8, D-2 human approval); D-6 forbids security WRITES, not
   proposal writes, and generate_report only builds a report, it does not
-  mutate a loan. approve_report/decline_report (the human-approval step
+  mutate a security. approve_report/decline_report (the human-approval step
   itself) stay denied — the agent proposes, it never approves its own
   proposal.
 
 Relative imports are resolved against the FILE'S OWN PACKAGE before being
-checked — `from ...use_cases.loans import create_loan` written inside
-`agent/tools/args.py` (4 path segments deep) and `from ..use_cases.loans
-import create_loan` written inside `agent/tool_registry.py` (3 path segments
+checked — `from ...use_cases.securities import create_security` written inside
+`agent/tools/args.py` (4 path segments deep) and `from ..use_cases.securities
+import create_security` written inside `agent/tool_registry.py` (3 path segments
 deep) both resolve to the identical fully-qualified
-`loan_manager.application.use_cases.loans.create_loan`, and either is
+`loan_manager.application.use_cases.securities.create_security`, and either is
 caught. A suffix-only match (the review-cycle-1 BLOCKER: matching only the
 last two dotted segments regardless of how many dots or which absolute path
 they resolved to) cannot tell a correctly-scoped relative import from one
@@ -78,13 +78,13 @@ _DENIED_PREFIXES: frozenset[str] = frozenset(
         "loan_manager.infrastructure",
         "loan_manager.presentation",
         "loan_manager.application.interfaces.unit_of_work",
-        "loan_manager.application.use_cases.loans.create_loan",
-        "loan_manager.application.use_cases.loans.update_loan",
-        "loan_manager.application.use_cases.loans.extend_loan",
-        "loan_manager.application.use_cases.loans.delete_loan",
-        "loan_manager.application.use_cases.loans.mark_paidoff",
-        "loan_manager.application.use_cases.loans.recompute_statuses",
-        "loan_manager.application.use_cases.data.import_loans",
+        "loan_manager.application.use_cases.securities.create_security",
+        "loan_manager.application.use_cases.securities.update_security",
+        "loan_manager.application.use_cases.securities.extend_security",
+        "loan_manager.application.use_cases.securities.delete_security",
+        "loan_manager.application.use_cases.securities.mark_paidoff",
+        "loan_manager.application.use_cases.securities.recompute_statuses",
+        "loan_manager.application.use_cases.data.import_securities",
         "loan_manager.application.use_cases.reports.approve_report",
         "loan_manager.application.use_cases.reports.decline_report",
         # KCH-244: the human-approval undo step -- the agent proposes, it
@@ -96,13 +96,13 @@ _DENIED_PREFIXES: frozenset[str] = frozenset(
 # Denied only by EXACT match: each use_cases (sub)package itself, imported
 # bare as a namespace object, is denied — but a PREFIX match here would also
 # wrongly catch the READ use cases living in the very same packages
-# (`...loans.get_loans`, `...loans.get_autocomplete`, `...reports.
+# (`...securities.get_securities`, `...securities.get_autocomplete`, `...reports.
 # generate_report`, `...reports.get_reports`), which stay allowed by their
 # own full module path.
 _DENIED_EXACT: frozenset[str] = frozenset(
     {
         "loan_manager.application.use_cases",
-        "loan_manager.application.use_cases.loans",
+        "loan_manager.application.use_cases.securities",
         "loan_manager.application.use_cases.reports",
         "loan_manager.application.use_cases.data",
     }
@@ -244,26 +244,28 @@ def test_guard_catches_violation() -> None:
 
     # Mutating use cases, absolute.
     assert violations(
-        "from loan_manager.application.use_cases.loans import create_loan\n"
-    ) == ["loan_manager.application.use_cases.loans.create_loan"]
+        "from loan_manager.application.use_cases.securities import create_security\n"
+    ) == ["loan_manager.application.use_cases.securities.create_security"]
     assert violations(
-        "from loan_manager.application.use_cases.loans.create_loan import CreateLoan\n"
-    ) == ["loan_manager.application.use_cases.loans.create_loan.CreateLoan"]
-    assert violations("import loan_manager.application.use_cases.loans.create_loan\n") == [
-        "loan_manager.application.use_cases.loans.create_loan"
+        "from loan_manager.application.use_cases.securities.create_security import CreateSecurity\n"
+    ) == ["loan_manager.application.use_cases.securities.create_security.CreateSecurity"]
+    assert violations("import loan_manager.application.use_cases.securities.create_security\n") == [
+        "loan_manager.application.use_cases.securities.create_security"
     ]
-    # The subpackage-as-namespace bypass: `loans.create_loan(...)`.
-    assert violations("from loan_manager.application.use_cases import loans\n") == [
-        "loan_manager.application.use_cases.loans"
+    # The subpackage-as-namespace bypass: `securities.create_security(...)`.
+    assert violations("from loan_manager.application.use_cases import securities\n") == [
+        "loan_manager.application.use_cases.securities"
     ]
     # ... but the READ use cases in the SAME package stay allowed.
     assert (
-        violations("from loan_manager.application.use_cases.loans.get_loans import GetAllLoans\n")
+        violations(
+            "from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities\n"
+        )
         == []
     )
     assert (
         violations(
-            "from loan_manager.application.use_cases.loans import get_autocomplete\n"
+            "from loan_manager.application.use_cases.securities import get_autocomplete\n"
         )
         == []
     )
@@ -273,21 +275,21 @@ def test_guard_catches_violation() -> None:
     # reach loan_manager.application; a file at agent/*.py (3 segments)
     # needs 2. Both must resolve to the identical fully-qualified name.
     assert violations(
-        "from ...use_cases.loans import create_loan\n",
+        "from ...use_cases.securities import create_security\n",
         package="loan_manager.application.agent.tools",
-    ) == ["loan_manager.application.use_cases.loans.create_loan"]
+    ) == ["loan_manager.application.use_cases.securities.create_security"]
     assert violations(
-        "from ...use_cases.loans.create_loan import CreateLoan\n",
+        "from ...use_cases.securities.create_security import CreateSecurity\n",
         package="loan_manager.application.agent.tools",
-    ) == ["loan_manager.application.use_cases.loans.create_loan.CreateLoan"]
+    ) == ["loan_manager.application.use_cases.securities.create_security.CreateSecurity"]
     assert violations(
-        "from ..use_cases.loans import create_loan\n",
+        "from ..use_cases.securities import create_security\n",
         package="loan_manager.application.agent",
-    ) == ["loan_manager.application.use_cases.loans.create_loan"]
+    ) == ["loan_manager.application.use_cases.securities.create_security"]
     assert violations(
-        "from ..use_cases.data import import_loans\n",
+        "from ..use_cases.data import import_securities\n",
         package="loan_manager.application.agent",
-    ) == ["loan_manager.application.use_cases.data.import_loans"]
+    ) == ["loan_manager.application.use_cases.data.import_securities"]
     assert violations(
         "from ..use_cases.reports import approve_report\n",
         package="loan_manager.application.agent",
@@ -297,7 +299,7 @@ def test_guard_catches_violation() -> None:
         package="loan_manager.application.agent",
     ) == ["loan_manager.application.use_cases.reports.decline_report"]
     # generate_report is the documented PROPOSE exception (ARB D-8/D-2;
-    # D-6 forbids loan WRITES, not proposal writes) and stays allowed — see
+    # D-6 forbids security WRITES, not proposal writes) and stays allowed — see
     # module docstring.
     assert (
         violations(

@@ -120,22 +120,24 @@ def check_recovery_file() -> bool:
         return False
     logger.warning(
         "approval_recovery.tmp detected — an approval was in progress when the app last closed. "
-        "Please check the Pending Approval queue and verify loan records."
+        "Please check the Pending Approval queue and verify security records."
     )
     print(
         "\nWARNING: An approval was in progress when the application last closed. "
-        "Please check the Pending Approval queue and verify loan records.\n"
+        "Please check the Pending Approval queue and verify security records.\n"
     )
     return True
 
 
 def recompute_statuses(container: Any) -> int:
-    """Recompute every loan's status from its dates, overriding the stored one (CLAUDE.md: it
-    runs on every launch). Returns how many loans changed."""
-    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+    """Recompute every security's status from its dates, overriding the stored one (CLAUDE.md: it
+    runs on every launch). Returns how many securities changed."""
+    from loan_manager.application.use_cases.securities.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
 
     updated = RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
-    logger.info(f"Recomputed statuses for {updated} loans")
+    logger.info(f"Recomputed statuses for {updated} securities")
     return updated
 
 

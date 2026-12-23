@@ -45,7 +45,7 @@ def _decrypt_with_any(decryptor: Any, value: bytes) -> Any:
 
     Writes always use the CURRENT key (`active_key_data`), but reads must
     tolerate rows still encrypted under an older one, or rotation is a
-    one-way trip that bricks the existing loan book -- see
+    one-way trip that bricks the existing ledger -- see
     `candidate_key_data` for why trying each master is sound and why the
     decorator cannot simply read the row's `key_version` column.
 

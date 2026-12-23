@@ -1,4 +1,4 @@
-"""The DEPOSITS review's findings (wave 5): the code that still read `loans` only, and the
+"""The DEPOSITS review's findings (wave 5): the code that still read `securities` only, and the
 bounds an extension could pass. Made-up data only.
 """
 
@@ -7,11 +7,11 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from loan_manager.application.dtos.loan_dto import ExtendLoanDTO
+from loan_manager.application.dtos.security_dto import ExtendSecurityDTO
 from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
-from loan_manager.application.loan_errors import DateOutOfRange
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
+from loan_manager.application.security_errors import DateOutOfRange
+from loan_manager.application.use_cases.data.import_securities import ImportSecurities
+from loan_manager.application.use_cases.securities.extend_security import ExtendSecurity
 from loan_manager.infrastructure.database.models import DepositMetaModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.seed import demo_seed
@@ -56,18 +56,20 @@ def test_extending_a_deposit_past_2200_is_refused_and_writes_nothing(stack):  # 
 
 
 def test_extending_one_security_past_2200_is_refused_by_the_api_rules(stack):  # noqa: F811
-    ref = add(stack, "loans", giving_date="2199-01-01", due_date="2200-10-01")["reference_id"]
-    extend = ExtendLoan(stack.container.get_uow, stack.container.event_bus, stack.container.clock)
-    with pytest.raises(DateOutOfRange):
-        extend.execute(ref, ExtendLoanDTO(extension_period=92), 1, strict=True)
-    assert rows(stack, "loans")[0]["due_date"] == "2200-10-01"
-    # the last day itself is allowed
-    assert extend.execute(ref, ExtendLoanDTO(extension_period=2), 1, strict=True).due_date == date(
-        2200, 12, 1
+    ref = add(stack, "securities", giving_date="2199-01-01", due_date="2200-10-01")["reference_id"]
+    extend = ExtendSecurity(
+        stack.container.get_uow, stack.container.event_bus, stack.container.clock
     )
+    with pytest.raises(DateOutOfRange):
+        extend.execute(ref, ExtendSecurityDTO(extension_period=92), 1, strict=True)
+    assert rows(stack, "securities")[0]["due_date"] == "2200-10-01"
+    # the last day itself is allowed
+    assert extend.execute(
+        ref, ExtendSecurityDTO(extension_period=2), 1, strict=True
+    ).due_date == date(2200, 12, 1)
 
 
-@pytest.mark.parametrize("list_name", ["loans", "deposits"])
+@pytest.mark.parametrize("list_name", ["securities", "deposits"])
 def test_a_due_period_alone_cannot_put_the_due_date_past_2200(stack, list_name):  # noqa: F811
     made = add(stack, list_name, giving_date="2190-01-01", due_date="2190-06-01")
     before = rows(stack, list_name)
@@ -98,7 +100,7 @@ def test_another_spelling_of_the_other_lists_id_is_refused_too(stack, target, wr
 def test_the_importer_refuses_the_other_lists_id_without_being_asked(stack):  # noqa: F811
     """S3: a deposits export read with no rules at all must not become new securities."""
     source = SpreadsheetSource("import.csv", sheet(row("D2026_05_1")))
-    preview = ImportLoans(
+    preview = ImportSecurities(
         stack.container.get_uow, stack.container.get_spreadsheet_reader(), stack.container.clock
     ).preview(source)
     assert (preview.total_new, preview.total_invalid) == (0, 1)

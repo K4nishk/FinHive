@@ -5,7 +5,7 @@ harness of `test_api_approval_actions.py`). The clock is injected everywhere: no
 
 - Each status starts its own clock in the shared repository layer, so the desktop (which calls
   the use cases directly) and the web (the routes) get the same one (Q121).
-- `DELETE /api/reports/{id}`: the owner only, a decided report only, If-Match, the loans left as
+- `DELETE /api/reports/{id}`: the owner only, a decided report only, If-Match, the securities left as
   they are, one log line with no name and no amount (Q117 to Q119; OWASP A01, A09).
 - The purge: at start-up, then on a timer; a purge and a decision on the same report never both
   win (A04).
@@ -66,10 +66,10 @@ from .test_api_approval_actions import (
     REF_B,
     TODAY,
     act,
-    add_loans,
     add_report,
-    loan,
+    add_securities,
     report,
+    security,
 )
 
 stack = base.stack  # the fixture of the approval tests: same ledger, same three sign-ins
@@ -121,7 +121,7 @@ def delete(stack, rid, *, role=Role.OWNER, version="current"):
 
 def decided(stack, status: ReportStatus) -> str:
     """A report in `status`, reached through the owner's real actions."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     if status is ReportStatus.APPROVED:
         assert act(stack, rid, "approve").status_code == 200
@@ -146,7 +146,7 @@ def generate(stack, clock) -> str:
 
 
 def test_a_new_report_expires_three_calendar_months_after_it_was_made(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     made = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
 
     rid = generate(stack, FixedClock(made.date(), now=made))
@@ -172,13 +172,13 @@ THREE_MONTHS_AFTER_NOW = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
                 "records": [{"reference_id": REF_A}],
             },
         ),
-        ("/api/loans/bulk-delete", {"reference_ids": [REF_A]}),
+        ("/api/securities/bulk-delete", {"reference_ids": [REF_A]}),
         (
-            "/api/loans/extend",
+            "/api/securities/extend",
             {"reference_ids": [REF_A], "extension_period": 2, "interest_rate": "12"},
         ),
         (
-            f"/api/loans/{REF_A}/paid-off",
+            f"/api/securities/{REF_A}/paid-off",
             {"paidoff_date": "2026-08-31", "interest_rate": "12"},
         ),
     ],
@@ -186,7 +186,7 @@ THREE_MONTHS_AFTER_NOW = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
 )
 def test_every_report_the_web_makes_takes_the_containers_clock(clocked, path, body):
     """N4: each maker is built with `container.clock`, so a pinned clock pins the expiry too."""
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
 
     answer = clocked.client.post(path, headers=clocked.auth(Role.OWNER), json=body)
 
@@ -200,15 +200,15 @@ def test_every_report_maker_passes_its_clock_on(monkeypatch):
     """N4, the makers the web does not reach here (the import's replacements, the agent's
     proposals, the desktop's calculator and paid-off): each hands `GenerateReport` the clock it
     was given."""
-    from loan_manager.application.use_cases.data.import_loans import ImportLoans
-    from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
-    from loan_manager.application.use_cases.loans.propose_bulk_extend import ProposeBulkExtend
-    from loan_manager.application.use_cases.loans.propose_loan_deletion import (
-        ProposeLoanDeletion,
-    )
+    from loan_manager.application.use_cases.data.import_securities import ImportSecurities
     from loan_manager.application.use_cases.reports import generate_report
     from loan_manager.application.use_cases.reports.generate_calculated_report import (
         GenerateCalculatedReport,
+    )
+    from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
+    from loan_manager.application.use_cases.securities.propose_bulk_extend import ProposeBulkExtend
+    from loan_manager.application.use_cases.securities.propose_security_deletion import (
+        ProposeSecurityDeletion,
     )
 
     given: list[object] = []
@@ -222,9 +222,14 @@ def test_every_report_maker_passes_its_clock_on(monkeypatch):
     clock = FixedClock(TODAY, now=NOW)
     bus = EventBus()
 
-    for maker in (ProposeLoanDeletion, MarkPaidOff, ProposeBulkExtend, GenerateCalculatedReport):
+    for maker in (
+        ProposeSecurityDeletion,
+        MarkPaidOff,
+        ProposeBulkExtend,
+        GenerateCalculatedReport,
+    ):
         maker(lambda: None, bus, clock)
-    ImportLoans(lambda: None, object(), clock, event_bus=bus)
+    ImportSecurities(lambda: None, object(), clock, event_bus=bus)
 
     assert given == [clock] * 5
 
@@ -237,7 +242,7 @@ def test_a_maker_that_set_no_clock_still_gets_one_from_the_repository(stack):
 
 
 def test_a_modify_does_not_reset_the_pending_clock(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = generate(clocked, FixedClock(NOW.date(), now=NOW))
     first = stored(clocked, rid)
     at(clocked, LATER)
@@ -269,7 +274,7 @@ def test_a_rejection_on_the_web_starts_a_seven_day_clock(clocked):
 
 
 def test_a_revert_on_the_web_starts_a_new_six_month_clock_from_the_revert(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
     assert act(clocked, rid, "approve").status_code == 200
     at(clocked, LATER)
@@ -284,7 +289,7 @@ def test_the_desktops_own_approve_reject_and_undo_calls_set_the_same_clocks(cloc
     """The desktop builds the use cases exactly so (pending_approval_tab.py): its Decline passes
     no clock, so it counts from the real now."""
     c = clocked.container
-    add_loans(clocked, REF_A, REF_B)
+    add_securities(clocked, REF_A, REF_B)
     approved, declined = add_report(clocked, refs=(REF_A,)), add_report(clocked, refs=(REF_B,))
     approve = ApproveReport(
         c.get_uow, c.recovery_service, c.backup_service, c.event_bus, clock=c.clock
@@ -364,7 +369,7 @@ def test_no_token_is_401(clocked):
 
 
 def test_a_pending_report_is_409_reject_first_and_stays(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
 
     answer = delete(clocked, rid)
@@ -391,14 +396,14 @@ def test_a_stale_if_match_is_409_edit_conflict_and_a_missing_one_428(clocked):
     assert stored(clocked, rid) is not None
 
 
-def test_deleting_an_approved_report_leaves_the_loans_new_dates_in_place(clocked):
+def test_deleting_an_approved_report_leaves_the_securities_new_dates_in_place(clocked):
     rid = decided(clocked, ReportStatus.APPROVED)
-    moved = loan(clocked, REF_A)
+    moved = security(clocked, REF_A)
     assert (moved.giving_date, moved.due_date) == (date(2026, 4, 1), date(2026, 7, 1))
 
     assert delete(clocked, rid).status_code == 204
 
-    kept = loan(clocked, REF_A)
+    kept = security(clocked, REF_A)
     assert (kept.giving_date, kept.due_date, kept.status, kept.row_version) == (
         moved.giving_date,
         moved.due_date,
@@ -433,12 +438,12 @@ def test_a_delete_writes_one_security_line_with_the_report_and_the_role_and_noth
 
 
 def test_the_purge_deletes_what_has_expired_at_or_before_now_and_keeps_the_rest(clocked):
-    add_loans(clocked, REF_A, REF_B)
+    add_securities(clocked, REF_A, REF_B)
     gone, edge, kept = (add_report(clocked, refs=(ref,)) for ref in (REF_A, REF_B, REF_B))
     set_expiry(clocked, gone, NOW - timedelta(days=3))
     set_expiry(clocked, edge, NOW)  # "expires_at <= now": the very moment counts
     set_expiry(clocked, kept, NOW + timedelta(seconds=1))
-    before = loan(clocked, REF_A)
+    before = security(clocked, REF_A)
 
     deleted = PurgeExpiredReports(clocked.container.get_uow, clocked.container.clock).execute()
 
@@ -446,7 +451,7 @@ def test_the_purge_deletes_what_has_expired_at_or_before_now_and_keeps_the_rest(
     assert stored(clocked, gone) is None and stored(clocked, edge) is None
     assert record_count(clocked, gone) == 0
     assert stored(clocked, kept) is not None
-    assert loan(clocked, REF_A) == before  # a purge never touches a loan
+    assert security(clocked, REF_A) == before  # a purge never touches a security
 
 
 def test_the_purge_logs_one_line_per_report_with_no_name_or_amount(clocked, caplog):
@@ -467,7 +472,7 @@ def test_the_purge_logs_one_line_per_report_with_no_name_or_amount(clocked, capl
 
 
 def test_the_api_purges_at_start_up_before_it_serves(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     expired, fresh = add_report(clocked), add_report(clocked)
     set_expiry(clocked, expired, NOW - timedelta(hours=1))
     app = create_app(clocked.container, extra_routers=service_routers(), purge_every=3600)
@@ -511,7 +516,7 @@ class _Stop(Exception):
 
 
 def test_the_timer_purges_after_each_tick_on_an_injected_clock(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
     set_expiry(clocked, rid, NOW + timedelta(minutes=90))
     clock = _MovingClock(NOW)
@@ -535,7 +540,7 @@ def test_the_timer_purges_after_each_tick_on_an_injected_clock(clocked):
 
 def test_a_purge_that_fails_logs_the_error_type_only_and_the_timer_goes_on(clocked, caplog):
     def broken(*_a, **_k):
-        raise RuntimeError(f"no such loan for {NAME}")
+        raise RuntimeError(f"no such security for {NAME}")
 
     caplog.set_level(logging.DEBUG)
     with pytest.MonkeyPatch.context() as mp:
@@ -602,7 +607,7 @@ def test_the_agents_approval_rate_is_the_same_after_its_reports_are_deleted(cloc
     tracking: the owner deletes two, the purge takes the rest. The rate's inputs do not move,
     and a FORM report never counts."""
     refs = ("2026_05_101", "2026_05_102", "2026_05_103", "2026_05_104", "2026_05_105")
-    add_loans(clocked, *refs, "2026_05_106")
+    add_securities(clocked, *refs, "2026_05_106")
     rids = [add_report(clocked, refs=(ref,), actor=ReportActor.AGENT) for ref in refs]
     form = add_report(clocked, refs=("2026_05_106",))
     for rid in (rids[0], rids[1], rids[3], rids[4]):
@@ -637,7 +642,7 @@ def test_the_agents_approval_rate_is_the_same_after_its_reports_are_deleted(cloc
 
 
 def test_a_pending_agent_report_that_expires_counts_as_no_decision(clocked):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked, actor=ReportActor.AGENT)
     before = _agent_decisions(clocked)
     set_expiry(clocked, rid, NOW - timedelta(minutes=1))
@@ -654,7 +659,7 @@ def test_a_pending_agent_report_that_expires_counts_as_no_decision(clocked):
 def test_an_approval_that_lands_while_the_purge_runs_keeps_the_report_with_a_new_clock(
     clocked, monkeypatch
 ):
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
     set_expiry(clocked, rid, NOW - timedelta(days=1))  # it is due to go
     listed = SqlAlchemyReportRepository.expired_report_ids
@@ -679,12 +684,12 @@ def test_an_approval_that_read_the_report_before_the_purge_deleted_it_writes_not
 ):
     """The desktop's path (no API claim): the approval reads the pending report, the purge
     deletes it, then the approval writes. The report is gone, so the whole approval rolls back:
-    no loan moves."""
+    no security moves."""
     c = clocked.container
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
     set_expiry(clocked, rid, NOW - timedelta(days=1))
-    before = loan(clocked, REF_A)
+    before = security(clocked, REF_A)
     pending = SqlAlchemyReportRepository.get_all_pending
     fired = []
 
@@ -703,23 +708,23 @@ def test_an_approval_that_read_the_report_before_the_purge_deleted_it_writes_not
 
     assert fired == [[rid]]
     assert stored(clocked, rid) is None
-    assert loan(clocked, REF_A) == before  # deleted, not half approved
+    assert security(clocked, REF_A) == before  # deleted, not half approved
     # Nothing was applied, so no approval is "in progress": the next start must not warn (N1).
     assert not c.recovery_service.exists()
 
 
-def test_an_approval_on_the_web_after_the_purge_is_404_and_moves_no_loan(clocked):
-    add_loans(clocked, REF_A)
+def test_an_approval_on_the_web_after_the_purge_is_404_and_moves_no_security(clocked):
+    add_securities(clocked, REF_A)
     rid = add_report(clocked)
     version = base.etag(clocked, rid)
     set_expiry(clocked, rid, NOW - timedelta(days=1))
-    before = loan(clocked, REF_A)
+    before = security(clocked, REF_A)
     PurgeExpiredReports(clocked.container.get_uow, clocked.container.clock).execute()
 
     answer = act(clocked, rid, "approve", version=version)
 
     assert answer.status_code == 404
-    assert loan(clocked, REF_A) == before
+    assert security(clocked, REF_A) == before
 
 
 def test_a_decision_on_a_report_gone_from_the_ledger_raises_and_names_no_value(clocked):
@@ -730,7 +735,7 @@ def test_a_decision_on_a_report_gone_from_the_ledger_raises_and_names_no_value(c
 
 def test_a_report_id_is_a_report_id_never_a_new_one_after_a_delete(clocked):
     """The id counter is not moved back by a delete: a later report gets a new id."""
-    add_loans(clocked, REF_A)
+    add_securities(clocked, REF_A)
     first = generate(clocked, FixedClock(NOW.date(), now=NOW))
     assert act(clocked, first, "reject").status_code == 200
     assert delete(clocked, first).status_code == 204

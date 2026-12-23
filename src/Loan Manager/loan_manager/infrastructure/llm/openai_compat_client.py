@@ -64,7 +64,7 @@ class OpenAICompatClient:
             api_key=key,
             timeout=settings.timeout_s,
             max_retries=0,  # the agent loop (KCH-239) owns retry/step budget, not the SDK
-            default_headers={"X-Title": "FinHive Loan Manager"},
+            default_headers={"X-Title": "FinHive"},
             # OpenAI(http_client=None) is its own default -- production
             # callers never pass `_http_client`, so this is None for them.
             http_client=_http_client,

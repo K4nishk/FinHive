@@ -56,7 +56,7 @@ class LedgerInPublicSchemaError(RuntimeError):
 def refuse_ledger_in_public(bind: Engine) -> None:
     """Postgres only: raise `LedgerInPublicSchemaError` when `public` holds a FinHive table.
     Lane PG's first layout kept the ledger there; starting beside it would make a new, empty
-    ledger in `finhive` and serve no loans while the old rows stay in the Data API's schema."""
+    ledger in `finhive` and serve no securities while the old rows stay in the Data API's schema."""
     if bind.dialect.name == "sqlite":
         return
     from sqlalchemy import inspect

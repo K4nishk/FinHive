@@ -17,7 +17,7 @@
           "type": "number"
         },
         "ref_id": {
-          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
           "pattern": "^\\d{4}_\\d{2}_\\d+$",
           "type": "string"
         }
@@ -30,7 +30,7 @@
       "type": "object"
     }
   },
-  "create_loan": {
+  "create_security": {
     "mode": "propose",
     "parameters": {
       "additionalProperties": false,
@@ -83,7 +83,7 @@
       "type": "object"
     }
   },
-  "extend_loan": {
+  "extend_security": {
     "mode": "propose",
     "parameters": {
       "additionalProperties": false,
@@ -96,7 +96,7 @@
         },
         "new_due_date": {
           "default": null,
-          "description": "ONLY for a loan with no due date: agreed new due date, ISO YYYY-MM-DD; omit otherwise",
+          "description": "ONLY for a security with no due date: agreed new due date, ISO YYYY-MM-DD; omit otherwise",
           "format": "date",
           "type": "string"
         },
@@ -107,7 +107,7 @@
           "type": "number"
         },
         "ref_id": {
-          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
           "pattern": "^\\d{4}_\\d{2}_\\d+$",
           "type": "string"
         },
@@ -200,7 +200,7 @@
       "type": "object"
     }
   },
-  "query_loans": {
+  "query_securities": {
     "mode": "read",
     "parameters": {
       "additionalProperties": false,
@@ -267,11 +267,11 @@
       "type": "object"
     }
   },
-  "update_loan": {
+  "update_security": {
     "mode": "propose",
     "parameters": {
       "additionalProperties": false,
-      "description": "PROPOSE changing borrower_name, depositor_name and/or amount on an\nexisting loan. borrower_group/depositor_group, if given, are MEMBERSHIP\nCHECKS ONLY -- verified against the loan's own current group\n(GROUP_MISMATCH if it doesn't match) and never written; update_loan has\nno way to move a loan to a different group ([REVIEW REQUIRED], plan\nDEBT). A group alone, with no other field set, does not satisfy\n`_require_at_least_one_field` below -- checking a group is not\nproposing a change.",
+      "description": "PROPOSE changing borrower_name, depositor_name and/or amount on an\nexisting security. borrower_group/depositor_group, if given, are MEMBERSHIP\nCHECKS ONLY -- verified against the security's own current group\n(GROUP_MISMATCH if it doesn't match) and never written; update_security has\nno way to move a security to a different group ([REVIEW REQUIRED], plan\nDEBT). A group alone, with no other field set, does not satisfy\n`_require_at_least_one_field` below -- checking a group is not\nproposing a change.",
       "properties": {
         "amount": {
           "default": null,
@@ -309,7 +309,7 @@
           "type": "string"
         },
         "ref_id": {
-          "description": "Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
           "pattern": "^\\d{4}_\\d{2}_\\d+$",
           "type": "string"
         }

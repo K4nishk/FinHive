@@ -215,7 +215,7 @@ def test_a_key_that_does_not_read_the_ledger_points_to_the_newest_before_rotatio
     for name in (
         "before-key-rotation-20261201_100000.db",
         "before-key-rotation-20261210_090000.db",
-        "loans_backup_20261214_080000.db",
+        "securities_backup_20261214_080000.db",
     ):
         (backups / name).write_bytes(b"")
     code = _restore_with_a_key_that_does_not_read(
@@ -225,7 +225,7 @@ def test_a_key_that_does_not_read_the_ledger_points_to_the_newest_before_rotatio
     assert code == 1
     assert "does not read this ledger" in err
     assert "before-key-rotation-20261210_090000.db" in err
-    assert "20261201" not in err and "loans_backup" not in err
+    assert "20261201" not in err and "securities_backup" not in err
     assert str(tmp_path) not in err  # the file name only, never a path
     assert not key_file.exists()
 

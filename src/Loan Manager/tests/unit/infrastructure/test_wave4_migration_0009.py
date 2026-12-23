@@ -213,7 +213,7 @@ def test_round_trip_up_down_up_leaves_every_row_and_decrypted_value_unchanged(le
     The fingerprint is the raw stored bytes and the decrypted value of every pre-0009 column
     (what `snapshot()` reads), compared at each step."""
     before = ledger.snapshot()
-    assert len(before["raw"]["loans"]) > 0 and len(before["raw"]["agent_turns"]) == 1
+    assert len(before["raw"]["securities"]) > 0 and len(before["raw"]["agent_turns"]) == 1
 
     upgrade_to(ledger.engine, R0009)
     _check_untouched(ledger, before)
@@ -244,7 +244,7 @@ def _turn_record(asked_by: str | None) -> TurnRecord:
         conversation_id="conv-9",
         turn_id="turn-9",
         prompt_version="pv-9",
-        user_text="which loans are overdue",
+        user_text="which securities are overdue",
         outcome=TurnOutcome.ANSWERED,
         step_count=1,
         events=(),
@@ -311,7 +311,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0017-")  # head: 0017
+    assert copy.name.startswith("pre-migration-0008-to-0018-")  # head: 0018
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:

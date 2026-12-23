@@ -1,6 +1,6 @@
 """Wave 3, lane W0 (KCH-121, decision Q43): every write path raises `row_version` by 1.
 
-One test per write path of `loans`, `reports` and `report_records`: the ORM updates of the
+One test per write path of `securities`, `reports` and `report_records`: the ORM updates of the
 repositories, the bulk `Query.update()` paths (all through `checked_update`) and the use cases
 that reach them. Plus compare-and-swap: a write that names a version lands only on that version.
 The version is read back with a column select, so it is what the DATABASE holds, never what a
@@ -18,30 +18,30 @@ from loan_manager.application.errors import StaleVersionError
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+from loan_manager.application.use_cases.data.import_securities import ImportSecurities
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.get_reports import UpdateReportRecord
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
 from loan_manager.domain.entities.report import Report, ReportRecord
-from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
+from loan_manager.domain.entities.security import Security
+from loan_manager.domain.repositories.security_repository import SecurityNotFoundError
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportActor,
     ReportStatus,
+    SecurityStatus,
 )
 from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
 from loan_manager.infrastructure.database.models import (
     Base,
-    LoanModel,
     ReportModel,
     ReportRecordModel,
+    SecurityModel,
 )
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
@@ -69,9 +69,11 @@ def uow_factory(factory):
     return lambda: SqlAlchemyUnitOfWork(factory())
 
 
-def _loan(ref: str = REF, status: LoanStatus = LoanStatus.ACTIVE, giving=date(2026, 1, 1)) -> Loan:
+def _security(
+    ref: str = REF, status: SecurityStatus = SecurityStatus.ACTIVE, giving=date(2026, 1, 1)
+) -> Security:
     now = datetime(2026, 3, 1)
-    return Loan(
+    return Security(
         id=None,
         reference_id=ReferenceId(ref),
         borrower_name="borrower",
@@ -129,9 +131,9 @@ def _report(rid: str = RPT, actor: ReportActor = ReportActor.FORM) -> Report:
     )
 
 
-def _seed_loan(uow_factory, **kw) -> None:
+def _seed_security(uow_factory, **kw) -> None:
     with uow_factory() as uow:
-        uow.loans.add(_loan(**kw))
+        uow.securities.add(_security(**kw))
         uow.commit()
 
 
@@ -141,10 +143,10 @@ def _seed_report(uow_factory, actor: ReportActor = ReportActor.FORM) -> None:
         uow.commit()
 
 
-def loan_version(factory, ref: str = REF) -> int:
+def security_version(factory, ref: str = REF) -> int:
     with factory() as session:
         return session.execute(
-            select(LoanModel.row_version).where(LoanModel.reference_id == ref)
+            select(SecurityModel.row_version).where(SecurityModel.reference_id == ref)
         ).scalar_one()
 
 
@@ -166,81 +168,83 @@ def record_versions(factory, rid: str = RPT) -> list[int]:
         )
 
 
-# --- loans ----------------------------------------------------------------------------
+# --- securities ----------------------------------------------------------------------------
 
 
-def test_a_new_loan_starts_at_version_1(factory, uow_factory):
-    _seed_loan(uow_factory)
+def test_a_new_security_starts_at_version_1(factory, uow_factory):
+    _seed_security(uow_factory)
 
-    assert loan_version(factory) == 1
+    assert security_version(factory) == 1
 
 
-def test_a_loan_update_raises_its_version_by_one(factory, uow_factory):
-    _seed_loan(uow_factory)
+def test_a_security_update_raises_its_version_by_one(factory, uow_factory):
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        loan = uow.loans.get_by_reference_id(REF)
-        loan.amount = Money(20000)
-        loan.updated_at = datetime(2026, 3, 2)
-        saved = uow.loans.update(loan)
+        security = uow.securities.get_by_reference_id(REF)
+        security.amount = Money(20000)
+        security.updated_at = datetime(2026, 3, 2)
+        saved = uow.securities.update(security)
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
     assert saved.row_version == 2  # the entity it returns carries the new version
 
 
-def test_a_loan_replace_raises_its_version_by_one(factory, uow_factory):
-    _seed_loan(uow_factory)
+def test_a_security_replace_raises_its_version_by_one(factory, uow_factory):
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        loan = uow.loans.get_by_reference_id(REF)
-        loan.borrower_name = "someone else"
-        loan.updated_at = datetime(2026, 3, 2)
-        uow.loans.replace(REF, loan)
+        security = uow.securities.get_by_reference_id(REF)
+        security.borrower_name = "someone else"
+        security.updated_at = datetime(2026, 3, 2)
+        uow.securities.replace(REF, security)
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
 
 
 def test_bulk_update_status_raises_the_version_by_one(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        uow.loans.bulk_update_status([(REF, LoanStatus.OVERDUE)])
+        uow.securities.bulk_update_status([(REF, SecurityStatus.OVERDUE)])
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
 
 
 def test_bulk_update_dates_raises_the_version_by_one(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        uow.loans.bulk_update_dates(
+        uow.securities.bulk_update_dates(
             [{"reference_id": REF, "giving_date": date(2026, 4, 1), "due_date": date(2026, 7, 1)}]
         )
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
 
 
 def test_set_inactive_raises_the_version_by_one(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        uow.loans.set_inactive(REF)
+        uow.securities.set_inactive(REF)
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
 
 
-def test_recompute_all_statuses_raises_the_version_of_every_loan_it_changes(factory, uow_factory):
-    _seed_loan(uow_factory, ref="2026_03_001", status=LoanStatus.PENDING)  # stored wrong
-    _seed_loan(uow_factory, ref="2026_03_002", status=LoanStatus.ACTIVE)  # already right
+def test_recompute_all_statuses_raises_the_version_of_every_security_it_changes(
+    factory, uow_factory
+):
+    _seed_security(uow_factory, ref="2026_03_001", status=SecurityStatus.PENDING)  # stored wrong
+    _seed_security(uow_factory, ref="2026_03_002", status=SecurityStatus.ACTIVE)  # already right
 
     changed = RecomputeAllStatuses(uow_factory, FixedClock(date(2026, 3, 1))).execute()
 
     assert changed == 1
-    assert loan_version(factory, "2026_03_001") == 2
-    assert loan_version(factory, "2026_03_002") == 1  # untouched: no write, no bump
+    assert security_version(factory, "2026_03_001") == 2
+    assert security_version(factory, "2026_03_002") == 1  # untouched: no write, no bump
 
 
-def test_an_import_overwrite_raises_the_version_of_the_loan_it_replaces(factory, uow_factory):
+def test_an_import_overwrite_raises_the_version_of_the_security_it_replaces(factory, uow_factory):
     header = (
         "borrower_name,borrower_group,amount,giving_date,depositor_name,depositor_group,"
         "due_date,reference_id\n"
@@ -249,14 +253,14 @@ def test_an_import_overwrite_raises_the_version_of_the_loan_it_replaces(factory,
                                         "2026_01_001\n").encode())
     again = SpreadsheetSource("b.csv", (header + "alice,bg1,99000,2026-01-15,dan,dg1,2026-04-15,"
                                         "2026_01_001\n").encode())
-    use_case = ImportLoans(uow_factory, CsvImportService(), FixedClock(date(2026, 3, 1)))
+    use_case = ImportSecurities(uow_factory, CsvImportService(), FixedClock(date(2026, 3, 1)))
     use_case.commit(first)
-    assert loan_version(factory, "2026_01_001") == 1
+    assert security_version(factory, "2026_01_001") == 1
     overwrites = use_case.preview(again).overwrite_ids
 
     use_case.commit(again, approved_overwrites=overwrites)
 
-    assert loan_version(factory, "2026_01_001") == 2
+    assert security_version(factory, "2026_01_001") == 2
 
 
 def test_the_legacy_csv_migration_overwrite_raises_the_version(factory, tmp_path):
@@ -270,21 +274,22 @@ def test_the_legacy_csv_migration_overwrite_raises_the_version(factory, tmp_path
     )
     with factory() as session:
         migration = CsvToSqliteMigration(session)
-        migration._migrate_loans(csv_path)
+        migration._migrate_securities(csv_path)
         session.commit()
-        assert loan_version(factory, "2026_01_001") == 1
+        assert security_version(factory, "2026_01_001") == 1
 
-        inserted, updated, _errors = migration._migrate_loans(csv_path)  # imported data wins
+        inserted, updated, _errors = migration._migrate_securities(csv_path)  # imported data wins
         session.commit()
 
     assert (inserted, updated) == (0, 1)
-    assert loan_version(factory, "2026_01_001") == 2
+    assert security_version(factory, "2026_01_001") == 2
 
 
 def test_a_bulk_update_may_not_set_the_version_itself(factory):
     with factory() as session, pytest.raises(ValueError, match="row_version"):
         checked_update(
-            session.query(LoanModel).filter(LoanModel.reference_id == REF), {"row_version": 9}
+            session.query(SecurityModel).filter(SecurityModel.reference_id == REF),
+            {"row_version": 9},
         )
 
 
@@ -375,8 +380,8 @@ def test_an_edit_of_an_agent_proposal_raises_the_report_version_per_write(factor
     assert report_version(factory) == 3
 
 
-def test_approve_report_raises_the_versions_of_the_loan_and_the_report(factory, uow_factory):
-    _seed_loan(uow_factory)
+def test_approve_report_raises_the_versions_of_the_security_and_the_report(factory, uow_factory):
+    _seed_security(uow_factory)
     _seed_report(uow_factory)
 
     recovery = RecoveryService()
@@ -389,50 +394,52 @@ def test_approve_report_raises_the_versions_of_the_loan_and_the_report(factory, 
     ApproveReport(uow_factory, recovery, backup, EventBus(), clock).execute(RPT)
 
     assert report_version(factory) == 2  # mark_approved
-    assert loan_version(factory) == 2  # the dates of the extended loan, then its status: one UPDATE
+    assert (
+        security_version(factory) == 2
+    )  # the dates of the extended security, then its status: one UPDATE
 
 
 # --- compare and swap -----------------------------------------------------------------
 
 
 def test_a_write_naming_the_stored_version_lands_and_raises_it(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        loan = uow.loans.get_by_reference_id(REF)
-        loan.amount = Money(20000)
-        loan.updated_at = datetime(2026, 3, 2)
-        uow.loans.update(loan, expected_version=1)
+        security = uow.securities.get_by_reference_id(REF)
+        security.amount = Money(20000)
+        security.updated_at = datetime(2026, 3, 2)
+        uow.securities.update(security, expected_version=1)
         uow.commit()
 
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
 
 
 def test_a_write_naming_an_old_version_is_refused_and_changes_nothing(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:  # someone else writes first
-        uow.loans.set_inactive(REF)
+        uow.securities.set_inactive(REF)
         uow.commit()
     with uow_factory() as uow:
-        loan = uow.loans.get_by_reference_id(REF)
-        loan.amount = Money(77777)
+        security = uow.securities.get_by_reference_id(REF)
+        security.amount = Money(77777)
         with pytest.raises(StaleVersionError) as stale:
-            uow.loans.update(loan, expected_version=1)
+            uow.securities.update(security, expected_version=1)
 
     assert stale.value.current_version == 2
-    assert loan_version(factory) == 2  # not 3: nothing was written
+    assert security_version(factory) == 2  # not 3: nothing was written
     with factory() as session:
         stored = session.execute(
-            select(LoanModel.amount).where(LoanModel.reference_id == REF)
+            select(SecurityModel.amount).where(SecurityModel.reference_id == REF)
         ).scalar_one()
     assert stored == 10000
 
 
 def test_a_replace_naming_an_old_version_is_refused(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as uow:
-        loan = uow.loans.get_by_reference_id(REF)
+        security = uow.securities.get_by_reference_id(REF)
         with pytest.raises(StaleVersionError) as stale:
-            uow.loans.replace(REF, loan, expected_version=5)
+            uow.securities.replace(REF, security, expected_version=5)
 
     assert stale.value.current_version == 1
 
@@ -455,28 +462,32 @@ def test_a_write_that_loses_a_race_after_the_check_is_refused_with_the_new_versi
 ):
     """The check passes on what this session read, and another writer commits before our
     UPDATE. The UPDATE itself is guarded (`WHERE row_version = <read>`), so it matches no row."""
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     session = factory()
-    model = session.execute(select(LoanModel).where(LoanModel.reference_id == REF)).scalar_one()
+    model = session.execute(
+        select(SecurityModel).where(SecurityModel.reference_id == REF)
+    ).scalar_one()
     assert model.row_version == 1
     with uow_factory() as other:  # the rival commits version 2 after our read
-        other.loans.set_inactive(REF)
+        other.securities.set_inactive(REF)
         other.commit()
 
     with pytest.raises(StaleVersionError) as stale:
         compare_and_swap(session, model, 1, lambda: setattr(model, "amount", 55555))
 
     assert stale.value.current_version == 2
-    assert loan_version(factory) == 2
+    assert security_version(factory) == 2
     session.close()
 
 
 def test_a_write_that_loses_a_race_to_a_delete_reports_version_zero(factory, uow_factory):
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     session = factory()
-    model = session.execute(select(LoanModel).where(LoanModel.reference_id == REF)).scalar_one()
+    model = session.execute(
+        select(SecurityModel).where(SecurityModel.reference_id == REF)
+    ).scalar_one()
     with uow_factory() as other:
-        other.loans.delete(REF)
+        other.securities.delete(REF)
         other.commit()
 
     with pytest.raises(StaleVersionError) as stale:
@@ -488,19 +499,19 @@ def test_a_write_that_loses_a_race_to_a_delete_reports_version_zero(factory, uow
 
 def test_an_unversioned_update_that_loses_a_race_is_the_old_not_found_error(factory, uow_factory):
     """No version named: the desktop's old behaviour, a 'changed or removed' error, not a 500."""
-    _seed_loan(uow_factory)
+    _seed_security(uow_factory)
     with uow_factory() as mine:
-        loan = mine.loans.get_by_reference_id(REF)
-        loan.amount = Money(55555)
-        loan.updated_at = datetime(2026, 3, 2)
+        security = mine.securities.get_by_reference_id(REF)
+        security.amount = Money(55555)
+        security.updated_at = datetime(2026, 3, 2)
         # Keep the loaded row alive (the identity map holds it weakly), so this session still
         # believes in version 1 when the rival commits version 2.
         held = mine.session.execute(
-            select(LoanModel).where(LoanModel.reference_id == REF)
+            select(SecurityModel).where(SecurityModel.reference_id == REF)
         ).scalar_one()
         assert held.row_version == 1
         with uow_factory() as rival:
-            rival.loans.set_inactive(REF)
+            rival.securities.set_inactive(REF)
             rival.commit()
-        with pytest.raises(LoanNotFoundError):
-            mine.loans.update(loan)
+        with pytest.raises(SecurityNotFoundError):
+            mine.securities.update(security)

@@ -27,5 +27,5 @@ def test_the_api_names_a_busy_lock_at_the_database_step_as_its_refusal(monkeypat
         pass  # pragma: no cover
 
     assert str(refused.value) == (
-        "another Loan Manager is still upgrading the ledger: start again soon"
+        "another FinHive is still upgrading the ledger: start again soon"
     )

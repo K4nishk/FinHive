@@ -205,7 +205,7 @@ service account `finhive-api@finhive-staging.iam.gserviceaccount.com`. Change `<
    Look for one line: `<n> rows re-encrypted under key version 2`. The job prints counts and a
    version number only. If it says that nothing was changed, no row moved: read the sentence, fix
    the cause, and run it again. A second run is safe, and it prints `0 rows` when the work is
-   done. Then open the app, sign in, and open a loan list.
+   done. Then open the app, sign in, and open a security list.
 
 6. **Deploy again with the old key unmapped.** Remove `FINHIVE_MASTER_KEY_V1` from the service
    (and from the job), and leave `FINHIVE_KEY_VERSION=2`. The service now refuses to start if

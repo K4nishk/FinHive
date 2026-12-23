@@ -8,32 +8,15 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from loan_manager.application.deposit_list import deposit_uow
-from loan_manager.application.interfaces.spreadsheet import SpreadsheetReader
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.infrastructure.csv.import_service import CsvImportService
-from loan_manager.infrastructure.database.session import DatabaseSession
-from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
-from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
-from loan_manager.infrastructure.repositories.sqlalchemy_turn_feedback_store import (
-    SqlAlchemyTurnFeedbackStore,
-)
-from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
-    SqlAlchemyTurnRecorder,
-)
-from loan_manager.infrastructure.recovery.backup_service import BackupService
-from loan_manager.infrastructure.security.key_move import BackupProof
-from loan_manager.infrastructure.security.key_provider import (
-    load_or_create_keys,
-    set_active_key_ring,
-)
-from loan_manager.application.event_bus import EventBus
 from loan_manager.application.agent.llm_port import LLMPort
 from loan_manager.application.agent.tools.propose_tools import build_propose_registry
 from loan_manager.application.agent.tools.read_tools import build_read_registry
+from loan_manager.application.deposit_list import deposit_uow
+from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
-from loan_manager.application.interfaces.turn_recorder import TurnRecorder
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetReader
 from loan_manager.application.interfaces.turn_feedback import TurnFeedbackStore
+from loan_manager.application.interfaces.turn_recorder import TurnRecorder
 from loan_manager.application.use_cases.agent.record_answer_feedback import (
     RecordAnswerFeedback,
 )
@@ -41,16 +24,33 @@ from loan_manager.application.use_cases.agent.run_agent_turn import RunAgentTurn
 from loan_manager.application.use_cases.agent.start_agent_conversation import (
     StartAgentConversation,
 )
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.data.import_securities import ImportSecurities
+from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
-from loan_manager.application.use_cases.loans.get_autocomplete import (
+from loan_manager.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
-from loan_manager.application.use_cases.loans.get_protected_names import (
+from loan_manager.application.use_cases.securities.get_protected_names import (
     GetProtectedNames,
 )
-from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+from loan_manager.infrastructure.csv.import_service import CsvImportService
+from loan_manager.infrastructure.database.session import DatabaseSession
+from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
+from loan_manager.infrastructure.recovery.backup_service import BackupService
+from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
+from loan_manager.infrastructure.repositories.sqlalchemy_turn_feedback_store import (
+    SqlAlchemyTurnFeedbackStore,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
+    SqlAlchemyTurnRecorder,
+)
+from loan_manager.infrastructure.security.key_move import BackupProof
+from loan_manager.infrastructure.security.key_provider import (
+    load_or_create_keys,
+    set_active_key_ring,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -98,8 +98,8 @@ class Container:
     def get_spreadsheet_reader(self) -> SpreadsheetReader:
         return CsvImportService()
 
-    def get_import_loans(self) -> ImportLoans:
-        return ImportLoans(self.get_uow, self.get_spreadsheet_reader(), self.clock)
+    def get_import_securities(self) -> ImportSecurities:
+        return ImportSecurities(self.get_uow, self.get_spreadsheet_reader(), self.clock)
 
     def get_uow(self) -> SqlAlchemyUnitOfWork:
         session = DatabaseSession.get_session()

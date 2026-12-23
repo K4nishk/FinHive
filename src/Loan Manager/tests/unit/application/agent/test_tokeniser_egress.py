@@ -5,7 +5,7 @@ into an outbound LLM request body.
 Drives the six-step loop MANUALLY (KCH-239 owns the real loop): tokenise the
 prompt, hand it to a `RecordedFakeLLM` (which records the exact body
 `OpenAICompatClient` would send), detokenise the model's tool-call
-arguments, run the real handler against `DEMO_LOANS`, tokenise its
+arguments, run the real handler against `DEMO_SECURITIES`, tokenise its
 observation, append it, repeat. The scanner at the end is deliberately NOT
 `assert_no_plaintext` -- an independent, from-scratch check over the raw
 fixture data, so a bug shared between the production guard and this test
@@ -23,18 +23,18 @@ from loan_manager.application.agent.tools.args import (
     CalculateInterestArgs,
     FormatInr,
     GetPortfolioSummary,
-    QueryLoans,
+    QuerySecurities,
     ResolveEntity,
 )
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.build_entity_resolver import BuildEntityResolver
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.build_entity_resolver import BuildEntityResolver
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
 from loan_manager.infrastructure.llm.fake import RecordedFakeLLM
 from loan_manager.infrastructure.llm.settings import LLMSettings
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 
 def _settings() -> LLMSettings:
@@ -48,9 +48,9 @@ def _settings() -> LLMSettings:
     )
 
 
-def _fixture_loans() -> list:
+def _fixture_securities() -> list:
     return [
-        make_loan(
+        make_security(
             borrower_name=fl.borrower_name,
             borrower_group=fl.borrower_group,
             depositor_name=fl.depositor_name,
@@ -59,7 +59,7 @@ def _fixture_loans() -> list:
             giving_date=fl.giving_date,
             due_date=fl.due_date,
         )
-        for fl in DEMO_LOANS
+        for fl in DEMO_SECURITIES
         if fl.paidoff_date is None
     ]
 
@@ -83,11 +83,11 @@ def _fixture_scanner_patterns(extra_amounts: frozenset[Decimal] = frozenset()) -
     regex/rendering helpers) collection of every name and every amount
     rendering that must never appear in an outbound message. `extra_amounts`
     adds raw handler-returned sums/interest/exposure values on top of the
-    DEMO_LOANS principals (M5 ORCH ruling: scan for those too, not only
+    DEMO_SECURITIES principals (M5 ORCH ruling: scan for those too, not only
     principals)."""
     name_values: set[str] = set()
     amounts: set[Decimal] = set(extra_amounts)
-    for fl in DEMO_LOANS:
+    for fl in DEMO_SECURITIES:
         for value in (fl.borrower_name, fl.borrower_group, fl.depositor_name, fl.depositor_group):
             if value:
                 name_values.add(value)
@@ -148,13 +148,13 @@ def _scan_request_bodies_for_leaks(
 
 
 def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
-    loans = _fixture_loans()
-    uow_factory = uow_factory_for(loans)
+    securities = _fixture_securities()
+    uow_factory = uow_factory_for(securities)
     clock = FixedClock(FIXTURE_TODAY)
     registry = build_read_registry(uow_factory, clock)
     resolver = BuildEntityResolver(GetAutocompleteValues(uow_factory)).execute()
     token_map = TokenMap(resolver)
-    interest_ref_id = loans[0].reference_id.value
+    interest_ref_id = securities[0].reference_id.value
 
     recordings = [
         {
@@ -171,7 +171,7 @@ def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
             "tool_calls": [
                 {
                     "id": "call_2",
-                    "name": "query_loans",
+                    "name": "query_securities",
                     "arguments": json.dumps({"status": "overdue", "borrower_group": "G001"}),
                 }
             ],
@@ -214,7 +214,7 @@ def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
     fake = RecordedFakeLLM(recordings, _settings())
     tools = tool_schemas(frozenset({ToolMode.READ}))
 
-    prompt = "Check on iyer loans in sharma group and give me the total in rupees."
+    prompt = "Check on iyer securities in sharma group and give me the total in rupees."
     tokenised_prompt = token_map.tokenise_prompt(prompt)
     assert "iyer" not in tokenised_prompt.lower().split()  # sanity: prompt itself is tokenised
 
@@ -222,7 +222,7 @@ def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
 
     ARGS_MODELS = {
         "resolve_entity": ResolveEntity,
-        "query_loans": QueryLoans,
+        "query_securities": QuerySecurities,
         "get_portfolio_summary": GetPortfolioSummary,
         "format_inr": FormatInr,
         "calculate_interest": CalculateInterestArgs,
@@ -230,7 +230,7 @@ def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
 
     # M5 ORCH ruling: scan the RAW (pre-tokenisation) handler observations
     # for every money-shaped leaf too (sums/interest/exposure), not only the
-    # DEMO_LOANS principals -- excluding `rate_percent`, a percentage, never
+    # DEMO_SECURITIES principals -- excluding `rate_percent`, a percentage, never
     # rupees.
     observed_amounts: set[Decimal] = set()
 

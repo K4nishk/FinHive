@@ -1,6 +1,6 @@
 """One person's display preferences, and the store that keeps them (wave 3, lane W-P; API-12).
 
-A theme name and a colour for each loan status. No name, group or amount, so the store holds
+A theme name and a colour for each security status. No name, group or amount, so the store holds
 nothing encrypted. The row is the person's own: every call names the `user_id` it is for, and
 the API passes the signed-in person's id and nobody else's.
 """

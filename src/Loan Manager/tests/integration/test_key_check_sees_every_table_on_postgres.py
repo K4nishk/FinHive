@@ -22,8 +22,8 @@ from loan_manager.infrastructure.database.models import (
     Base,
     HostedBase,
     HostedKeyStateModel,
-    LoanModel,
     ReportModel,
+    SecurityModel,
 )
 from loan_manager.infrastructure.database.schema import ensure_schema
 from loan_manager.infrastructure.security.key_provider import (
@@ -70,12 +70,12 @@ def engine(tmp_path) -> Iterator[Engine]:
             eng.dispose()
 
 
-def _loan_under_the_new_key(engine: Engine) -> None:
-    """The first encrypted row the check meets (`loans` sorts before `reports`)."""
+def _security_under_the_new_key(engine: Engine) -> None:
+    """The first encrypted row the check meets (`securities` sorts before `reports`)."""
     set_active_key_ring(NEW_RING)
     with Session(engine) as s:
         s.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_12_0001", borrower_name="new borrower", borrower_group="g",
                 depositor_name="d", depositor_group="dg", amount=1000,
                 giving_date=date(2026, 12, 18), status="Active", is_active=True,
@@ -104,7 +104,7 @@ def test_the_check_sees_the_key_version_of_the_hosted_key_state_row(engine: Engi
 
 
 def test_a_start_without_the_key_that_the_reminder_list_is_under_refuses(engine: Engine) -> None:
-    _loan_under_the_new_key(engine)
+    _security_under_the_new_key(engine)
     set_active_key_ring(OLD_RING)  # a writer that still held the old key saved the list
     with Session(engine) as s:
         s.add(
@@ -123,13 +123,13 @@ def test_a_start_without_the_key_that_the_reminder_list_is_under_refuses(engine:
 def test_a_start_without_the_key_a_report_is_under_refuses(engine: Engine) -> None:
     """`reports` has no `key_version` column, so it is checked by trying a master on its own
     stored value, whichever other row the check meets first."""
-    _loan_under_the_new_key(engine)
+    _security_under_the_new_key(engine)
     set_active_key_ring(OLD_RING)  # an old-key writer drafted a report after the job ran
     with Session(engine) as s:
         s.add(
             ReportModel(
                 report_id="RPT_20261218_1", report_mode="Monthly", status="Pending", actor="AGENT",
-                user_request="extend the loan", created_at=NOW, updated_at=NOW,
+                user_request="extend the security", created_at=NOW, updated_at=NOW,
             )
         )
         s.commit()
@@ -142,13 +142,13 @@ def test_a_start_without_the_key_a_report_is_under_refuses(engine: Engine) -> No
 def test_a_ledger_with_everything_under_the_new_key_starts_with_only_the_new_key(
     engine: Engine,
 ) -> None:
-    _loan_under_the_new_key(engine)
+    _security_under_the_new_key(engine)
     set_active_key_ring(NEW_RING)
     with Session(engine) as s:
         s.add(
             ReportModel(
                 report_id="RPT_20261218_1", report_mode="Monthly", status="Pending", actor="AGENT",
-                user_request="extend the loan", created_at=NOW, updated_at=NOW,
+                user_request="extend the security", created_at=NOW, updated_at=NOW,
             )
         )
         s.add(

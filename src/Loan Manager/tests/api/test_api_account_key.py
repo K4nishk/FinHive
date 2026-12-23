@@ -19,7 +19,7 @@ import pytest
 from loan_manager import config
 from loan_manager.infrastructure.auth import passphrase
 from loan_manager.infrastructure.auth.throttle import MAX_FAILURES
-from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.models import SecurityModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.security import key_backup, key_provider
 
@@ -119,8 +119,12 @@ def test_rotate_now_backs_up_re_encrypts_and_ends_every_web_session(stack, owner
     )
     session = DatabaseSession.get_session()
     try:
-        loan = session.query(LoanModel).one()
-        assert (loan.borrower_name, loan.amount, loan.key_version) == ("asha rao", 150000, 2)
+        security = session.query(SecurityModel).one()
+        assert (security.borrower_name, security.amount, security.key_version) == (
+            "asha rao",
+            150000,
+            2,
+        )
     finally:
         session.close()
 

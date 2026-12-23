@@ -1,10 +1,12 @@
 from __future__ import annotations
+
 from datetime import date
 from decimal import Decimal
 from typing import Optional
+
 from pydantic import BaseModel
 
-from loan_manager.application.dtos.loan_dto import LoanFilterDTO
+from loan_manager.application.dtos.security_dto import SecurityFilterDTO
 from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
 
 
@@ -21,7 +23,7 @@ class RowOverrideDTO(BaseModel):
 
 class CalculationRequestDTO(BaseModel):
     mode: CalculationMode
-    filters: LoanFilterDTO
+    filters: SecurityFilterDTO
     interest_rate: Decimal
     commission_rate: Decimal
     extension_period: int
@@ -29,7 +31,7 @@ class CalculationRequestDTO(BaseModel):
     tds_flag: bool = False
     # Wave 3 (W-C): overrides by reference_id. A unit override counts in Both mode only.
     overrides: dict[str, RowOverrideDTO] = {}
-    # Wave 3 (W-C): when set, only these loans are calculated (the rows the user kept).
+    # Wave 3 (W-C): when set, only these securities are calculated (the rows the user kept).
     reference_ids: Optional[list[str]] = None
 
 

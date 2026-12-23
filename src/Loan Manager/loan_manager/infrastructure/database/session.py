@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import URL
 from sqlalchemy.engine.base import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -50,7 +50,7 @@ def _begin_before_first_savepoint(connection, name) -> None:
     """Open the driver's transaction before a SAVEPOINT, if none is open yet.
 
     pysqlite only begins a transaction at the first INSERT, UPDATE or DELETE.
-    A SAVEPOINT issued before that (the loan repository uses one per insert,
+    A SAVEPOINT issued before that (the security repository uses one per insert,
     to retry a reference-id clash) starts a transaction itself, and RELEASE
     then COMMITS it: rows staged earlier in the unit of work would be saved,
     and a later rollback could not undo them. SQLAlchemy fires this event
@@ -133,6 +133,21 @@ def create_sqlite_engine(db_path: Path) -> Engine:
     return configure_sqlite_transactions(engine)
 
 
+# Q207: old table name -> new. Alembic 0018 renames them, after the pre-upgrade backup.
+RENAMED_TABLES = {
+    "loans": "securities",
+    "loan_meta": "security_meta",
+    "loan_history": "security_history",
+}
+
+
+def tables_waiting_for_rename(engine: Engine) -> set[str]:
+    """The new names whose old table is still in this ledger. `create_all` must not make them:
+    an empty `securities` beside a full `loans` would look like a ledger that lost its rows."""
+    present = set(inspect(engine).get_table_names())
+    return {new for old, new in RENAMED_TABLES.items() if old in present}
+
+
 def create_database_engine(url):
     """Indirection so a test can see which URL the session built its engine from."""
     from loan_manager.infrastructure.database.database_url import create_database_engine as make
@@ -178,17 +193,20 @@ class DatabaseSession:
         # instances starting at once cannot race to create them here. For the
         # other tables the same holds under the #111 upgrade lock (review N1,
         # Q157): two start-ups on a fresh data folder take turns, so neither
-        # fails with "table loans already exists". The lock is re-entrant per
+        # fails with "table securities already exists". The lock is re-entrant per
         # thread and is released before `upgrade_ledger` asks for it again.
         from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
 
         with ledger_upgrade_lock(cls._engine):
             refuse_ledger_in_public(cls._engine)  # before anything is made (C2 review S4)
             ensure_schema(cls._engine)  # T8: schema `finhive` first (Postgres; SQLite: nothing)
+            waiting = tables_waiting_for_rename(cls._engine)
             Base.metadata.create_all(
                 cls._engine,
                 tables=[
-                    t for t in Base.metadata.sorted_tables if t.name not in ALEMBIC_ONLY_TABLES
+                    t
+                    for t in Base.metadata.sorted_tables
+                    if t.name not in ALEMBIC_ONLY_TABLES and t.name not in waiting
                 ],
             )
         cls._SessionLocal = sessionmaker(bind=cls._engine, expire_on_commit=False)

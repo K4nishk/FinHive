@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getApproval } from "@/api/approvals";
 import { ApiError, request, setPrototypeRole } from "@/api/client";
 import { cancelImport, commitImport, createImport } from "@/api/imports";
-import { deleteLoan, listAllLoans } from "@/api/loans";
+import { deleteSecurity, listAllSecurities } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 
 beforeEach(() => {
@@ -24,7 +24,7 @@ const caught = async (promise: Promise<unknown>) =>
 
 describe("POST /api/imports (multipart)", () => {
   it("answers 201 with an import id, a 30 minute expiry and COUNTS, and writes nothing", async () => {
-    const before = (await listAllLoans()).length;
+    const before = (await listAllSecurities()).length;
     const created = await createImport(
       csv(",ravi,bg1,meera,1000,2026-03-01", ",anil,bg2,meera,0.5,2026-03-01"),
       "loans.csv",
@@ -33,7 +33,7 @@ describe("POST /api/imports (multipart)", () => {
     expect(created.expires_in).toBe(1800);
     expect(created.preview).toMatchObject({ total_new: 1, total_replace: 0, total_invalid: 1 });
     expect(created.preview.problems).toEqual([{ code: "amount_has_paise", line: 3, field: "amount" }]);
-    expect((await listAllLoans()).length).toBe(before);
+    expect((await listAllSecurities()).length).toBe(before);
   });
 
   it("is multipart only: a JSON body is 415", async () => {
@@ -43,7 +43,7 @@ describe("POST /api/imports (multipart)", () => {
   });
 
   it("refuses a bad upload with 422 validation_failed and errors [{loc, code}]", async () => {
-    const wrongType = await caught(createImport(csv(",a,b,c,1,2026-03-01"), "loans.txt"));
+    const wrongType = await caught(createImport(csv(",a,b,c,1,2026-03-01"), "securities.txt"));
     expect([wrongType.status, wrongType.errors]).toEqual([
       422,
       [{ loc: ["body", "file"], code: "file_type_not_allowed" }],
@@ -66,16 +66,16 @@ describe("POST /api/imports (multipart)", () => {
 
 describe("POST /api/imports/{id}/commit", () => {
   it("201 {inserted, queued: 0, skipped, skipped_items}: new rows are added at once", async () => {
-    const before = (await listAllLoans()).length;
+    const before = (await listAllSecurities()).length;
     const created = await createImport(csv(",ravi,bg1,meera,1000,2026-03-01", ",anil,bg2,meera,x,2026-03-01"), "a.csv");
     const result = await commitImport(created.import_id);
     expect(result).toMatchObject({ inserted: 1, queued: 0, skipped: 1, report_id: null, skipped_truncated: false });
     expect(result.skipped_items).toEqual([{ code: "amount_not_number", line: 3, field: "amount" }]);
-    expect((await listAllLoans()).length).toBe(before + 1);
+    expect((await listAllSecurities()).length).toBe(before + 1);
   });
 
-  it("202 with report_id and status pending when rows replace a loan; ONE Replace report holds them", async () => {
-    const active = (await listAllLoans()).filter((l) => l.status === "Active").slice(0, 2);
+  it("202 with report_id and status pending when rows replace a security; ONE Replace report holds them", async () => {
+    const active = (await listAllSecurities()).filter((l) => l.status === "Active").slice(0, 2);
     const rows = active.map((l) => `${l.reference_id},changed,bg1,meera,777,2026-03-01`);
     const created = await createImport(csv(",ravi,bg1,meera,1000,2026-03-01", ...rows), "a.csv");
     expect(created.preview).toMatchObject({ total_new: 1, total_replace: 2 });
@@ -95,15 +95,15 @@ describe("POST /api/imports/{id}/commit", () => {
     expect((await caught(commitImport(other.import_id))).status).toBe(404);
   });
 
-  it("409 ledger_changed when the loan book moved since the preview, and nothing is written", async () => {
-    const [target] = (await listAllLoans()).filter((l) => l.status === "Active");
+  it("409 ledger_changed when the ledger moved since the preview, and nothing is written", async () => {
+    const [target] = (await listAllSecurities()).filter((l) => l.status === "Active");
     const created = await createImport(csv(`${target!.reference_id},changed,bg1,meera,777,2026-03-01`), "a.csv");
-    // someone deletes the loan after the preview: the file no longer matches the book
-    await deleteLoan(target!);
-    const before = (await listAllLoans()).length;
+    // someone deletes the security after the preview: the file no longer matches the book
+    await deleteSecurity(target!);
+    const before = (await listAllSecurities()).length;
     const error = await caught(commitImport(created.import_id));
     expect(error.status).toBe(409);
     expect(error.code).toBe("ledger_changed");
-    expect((await listAllLoans()).length).toBe(before);
+    expect((await listAllSecurities()).length).toBe(before);
   });
 });

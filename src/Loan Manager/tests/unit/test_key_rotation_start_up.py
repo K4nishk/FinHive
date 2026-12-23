@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 from loan_manager.container import Container
 
-from tests.unit.test_start_up_gate import _key_env, _point_db_at  # noqa: F401 (autouse key)
 from tests.unit.test_report_proposal_migration import _pre_kch242_db, _ring
+from tests.unit.test_start_up_gate import _key_env, _point_db_at  # noqa: F401 (autouse key)
 
 
 class _ReachedStep4(Exception):
@@ -20,7 +20,7 @@ class _ReachedStep4(Exception):
 
 @pytest.fixture
 def order(monkeypatch):
-    from loan_manager.application.use_cases.loans.recompute_statuses import (
+    from loan_manager.application.use_cases.securities.recompute_statuses import (
         RecomputeAllStatuses,
     )
 

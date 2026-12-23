@@ -7,7 +7,7 @@ cannot unlock a write; it fails closed to READ.
 
 Matching is whole-word on the lower-cased raw text: "renewal" and "extended"
 do not match "renew" / "extend". A question that merely contains a verb
-("can I extend loan X?") does unlock PROPOSE; that false positive is
+("can I extend security X?") does unlock PROPOSE; that false positive is
 accepted, because a proposal is only a draft a human approves.
 [REVIEW REQUIRED] English verbs only; Hinglish verbs are debt (KCH-249/253).
 """
@@ -20,7 +20,8 @@ from loan_manager.application.agent.tool_registry import ToolMode
 CHANGE_VERBS: tuple[str, ...] = (
     "create",
     "add",
-    "new loan",
+    "new security",
+    "new loan",  # the old word for a security: people still type it (Q207)
     "extend",
     "renew",
     "update",

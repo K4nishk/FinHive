@@ -23,12 +23,12 @@ use `Field(strict=True)`: pydantic's lax `int` mode accepts `True` (bool is
 an int subclass), the string `"3"`, and `3.0`, any of which would otherwise
 smuggle the wrong type past an LLM's loose JSON past this boundary.
 
-No field anywhere carries a date, with ONE deliberate exception: `ExtendLoan.
+No field anywhere carries a date, with ONE deliberate exception: `ExtendSecurity.
 new_due_date` (KCH-243). `giving_date` itself is still banned outright, and
 `new_due_date` never enters interest arithmetic either -- it exists solely
-to let extend_loan set a FIRST due date on a loan that was given with none
+to let extend_security set a FIRST due date on a security that was given with none
 (there is no due_date to extend FROM), the same undated-extend case
-`extend_loan.py`'s UI use case already handles. It is allowlisted by name in
+`extend_security.py`'s UI use case already handles. It is allowlisted by name in
 `test_tool_args.py::_DATE_ALLOWLIST`.
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ from pydantic import (
 )
 
 from loan_manager.domain.value_objects.reference_id import REFERENCE_ID_PATTERN
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 
 
 class ToolArgs(BaseModel):
@@ -82,7 +82,7 @@ RefId = Annotated[
     str,
     Field(
         pattern=REFERENCE_ID_PATTERN.pattern,
-        description="Loan reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+        description="Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
     ),
 ]
 
@@ -122,8 +122,8 @@ RupeesWhole = Annotated[
 
 # Canonical slug returned by resolve_entity. Slug itself does not validate
 # that the value NAMES AN EXISTING borrower/group — KCH-237 adds that check
-# for query_loans (READ), and KCH-243 owns the equivalent check for the
-# PROPOSE tools (extend_loan, update_loan, extend_overdue_batch). Until then
+# for query_securities (READ), and KCH-243 owns the equivalent check for the
+# PROPOSE tools (extend_security, update_security, extend_overdue_batch). Until then
 # this type only enforces shape (non-empty, bounded length).
 Slug = Annotated[
     str,
@@ -134,7 +134,7 @@ Slug = Annotated[
     ),
 ]
 
-_STATUS_VALUES = tuple(sorted(s.value.lower() for s in LoanStatus))
+_STATUS_VALUES = tuple(sorted(s.value.lower() for s in SecurityStatus))
 StatusLiteral = Literal[_STATUS_VALUES]  # type: ignore[valid-type]
 
 
@@ -155,7 +155,7 @@ class ResolveEntity(ToolArgs):
     ]
 
 
-class QueryLoans(ToolArgs):
+class QuerySecurities(ToolArgs):
     status: StatusLiteral
     borrower_group: Slug | None = None
     depositor_group: Slug | None = None
@@ -200,7 +200,7 @@ class FormatInr(ToolArgs):
 
 # ── PROPOSE tools ────────────────────────────────────────────────────────────
 
-class ExtendLoan(ToolArgs):
+class ExtendSecurity(ToolArgs):
     ref_id: RefId
     months: Months
     rate: PercentRate
@@ -210,32 +210,32 @@ class ExtendLoan(ToolArgs):
         BeforeValidator(_default_when_null(False)),
     ] = False
     # KCH-243: the module docstring's ONE date exception. Required when the
-    # loan has no due_date to extend from (UNDATED_LOAN otherwise); must be
-    # omitted for a loan that already has one (NEW_DUE_DATE_INVALID
+    # security has no due_date to extend from (UNDATED_SECURITY otherwise); must be
+    # omitted for a security that already has one (NEW_DUE_DATE_INVALID
     # otherwise) -- propose_extend.py enforces both, this field only carries
     # the value.
     new_due_date: Annotated[
         date,
         Field(
             description=(
-                "ONLY for a loan with no due date: agreed new due date, "
+                "ONLY for a security with no due date: agreed new due date, "
                 "ISO YYYY-MM-DD; omit otherwise"
             )
         ),
     ] | None = None
 
 
-class CreateLoan(ToolArgs):
+class CreateSecurity(ToolArgs):
     borrower_name: Annotated[
         str, Field(min_length=1, max_length=200, description="Borrower's full name")
     ]
     # borrower_group/depositor_group are Slug, i.e. a value resolve_entity
-    # already returned for an EXISTING group. create_loan has no way to
+    # already returned for an EXISTING group. create_security has no way to
     # name a brand-new group that has never been seen before -- RESOLVED
     # (KCH-243 review cycle 1, [REVIEW REQUIRED] verdict 2, ACCEPTED): this
     # is intentional, not a gap. propose_create.py's resolve_group rejects
     # an unknown group with UNRESOLVED_ENTITY and routes the user to the
-    # New Loan form, so a typo can never mint a permanent new group string.
+    # New Security form, so a typo can never mint a permanent new group string.
     borrower_group: Slug
     depositor_name: Annotated[
         str, Field(min_length=1, max_length=200, description="Depositor's full name")
@@ -253,12 +253,12 @@ NewDepositorName = Annotated[
 ]
 
 
-class UpdateLoan(ToolArgs):
+class UpdateSecurity(ToolArgs):
     """PROPOSE changing borrower_name, depositor_name and/or amount on an
-    existing loan. borrower_group/depositor_group, if given, are MEMBERSHIP
-    CHECKS ONLY -- verified against the loan's own current group
-    (GROUP_MISMATCH if it doesn't match) and never written; update_loan has
-    no way to move a loan to a different group ([REVIEW REQUIRED], plan
+    existing security. borrower_group/depositor_group, if given, are MEMBERSHIP
+    CHECKS ONLY -- verified against the security's own current group
+    (GROUP_MISMATCH if it doesn't match) and never written; update_security has
+    no way to move a security to a different group ([REVIEW REQUIRED], plan
     DEBT). A group alone, with no other field set, does not satisfy
     `_require_at_least_one_field` below -- checking a group is not
     proposing a change."""
@@ -271,10 +271,10 @@ class UpdateLoan(ToolArgs):
     amount: RupeesWhole | None = None
 
     @model_validator(mode="after")
-    def _require_at_least_one_field(self) -> UpdateLoan:
+    def _require_at_least_one_field(self) -> UpdateSecurity:
         updatable = ("borrower_name", "depositor_name", "amount")
         if not any(getattr(self, field) is not None for field in updatable):
-            raise ValueError("update_loan requires at least one field to update")
+            raise ValueError("update_security requires at least one field to update")
         return self
 
 

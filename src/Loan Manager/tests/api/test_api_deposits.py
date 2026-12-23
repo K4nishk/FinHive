@@ -19,13 +19,13 @@ from loan_manager.application.agent.tool_registry import parse_args
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
-from loan_manager.application.use_cases.loans.get_matches import GetMatches
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+from loan_manager.application.use_cases.securities.get_matches import GetMatches
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.database.session import DatabaseSession
 
 TODAY = date(2026, 5, 15)
@@ -36,7 +36,7 @@ EMAILS = {
 }
 # Made-up names and an amount that exist in ONE list only, so a leak into the other shows.
 ONLY_DEPOSIT = "quorvexdepositor"
-ONLY_LOAN = "plimsollsecurity"
+ONLY_SECURITY = "plimsollsecurity"
 
 NEW = {
     "borrower_name": "Ravi Kumar",
@@ -129,10 +129,10 @@ def test_deposit_ids_of_two_years_sort_by_the_year_first(stack):
 
 def test_facets_hold_the_deposit_values_only(stack):
     add(stack, "deposits", depositor_name=ONLY_DEPOSIT)
-    add(stack, "loans", depositor_name=ONLY_LOAN)
+    add(stack, "securities", depositor_name=ONLY_SECURITY)
     for list_name, mine, other in (
-        ("deposits", ONLY_DEPOSIT, ONLY_LOAN),
-        ("loans", ONLY_LOAN, ONLY_DEPOSIT),
+        ("deposits", ONLY_DEPOSIT, ONLY_SECURITY),
+        ("securities", ONLY_SECURITY, ONLY_DEPOSIT),
     ):
         got = stack.client.get(
             f"/api/{list_name}/facets?field=depositor_name", headers=stack.auth()
@@ -151,7 +151,7 @@ def test_edit_needs_if_match_and_a_stale_version_changes_nothing(stack):
     assert rows(stack, "deposits")[0]["amount"] == 5
 
 
-def test_the_same_bounds_as_loans(stack):
+def test_the_same_bounds_as_securities(stack):
     for change in (
         {"amount": -1},
         {"amount": 10**12 + 1},
@@ -228,41 +228,41 @@ def test_a_viewer_reads_and_cannot_write_and_no_token_is_401(stack):
 @pytest.fixture
 def both(stack):
     """One overdue-next-month row in each list, each with a name of its own."""
-    loan = add(stack, "loans", borrower_name=ONLY_LOAN, amount=111111)
+    security = add(stack, "securities", borrower_name=ONLY_SECURITY, amount=111111)
     deposit = add(stack, "deposits", borrower_name=ONLY_DEPOSIT, amount=222222)
-    return stack, loan["reference_id"], deposit["reference_id"]
+    return stack, security["reference_id"], deposit["reference_id"]
 
 
 def test_neither_list_shows_the_others_rows(both):
-    stack, loan, deposit = both
-    assert [r["reference_id"] for r in rows(stack, "loans")] == [loan]
+    stack, security, deposit = both
+    assert [r["reference_id"] for r in rows(stack, "securities")] == [security]
     assert [r["reference_id"] for r in rows(stack, "deposits")] == [deposit]
     found = stack.client.post(
-        "/api/loans/search", json={"borrower_name": ONLY_DEPOSIT}, headers=stack.auth()
+        "/api/securities/search", json={"borrower_name": ONLY_DEPOSIT}, headers=stack.auth()
     ).json()
     assert found["total"] == 0
 
 
 def test_an_id_of_one_list_is_unknown_to_the_other_lists_routes(both):
-    stack, loan, deposit = both
-    for url, ref in (("/api/loans", deposit), ("/api/deposits", loan)):
+    stack, security, deposit = both
+    for url, ref in (("/api/securities", deposit), ("/api/deposits", security)):
         assert stack.client.get(f"{url}/{ref}", headers=stack.auth()).status_code == 404
         headers = {**stack.auth(), **v(1)}
         patched = stack.client.patch(f"{url}/{ref}", json={"amount": 1}, headers=headers)
         assert patched.status_code == 404
         assert stack.client.delete(f"{url}/{ref}", headers=headers).status_code in (404, 409)
-    assert [r["amount"] for r in rows(stack, "loans")] == [111111]
+    assert [r["amount"] for r in rows(stack, "securities")] == [111111]
     assert [r["amount"] for r in rows(stack, "deposits")] == [222222]
 
 
 def test_no_report_lookup_portfolio_or_export_of_the_securities_holds_a_deposit(both):
-    stack, loan, deposit = both
+    stack, security, deposit = both
     owner = stack.auth()
     said = []
     for url in (
         "/api/lookups/borrower_name",
         "/api/portfolio/summary",
-        "/api/loans/export?format=csv",
+        "/api/securities/export?format=csv",
     ):
         got = stack.client.get(url, headers=owner)
         assert got.status_code == 200, (url, got.text)
@@ -282,7 +282,7 @@ def test_no_report_lookup_portfolio_or_export_of_the_securities_holds_a_deposit(
     assert calculated.status_code == 200, calculated.text
     said.append(calculated.text)
     everything = "\n".join(said)
-    assert ONLY_LOAN in everything  # the control: the loan is there
+    assert ONLY_SECURITY in everything  # the control: the security is there
     assert ONLY_DEPOSIT not in everything and deposit not in everything
     assert "222222" not in everything and "333333" not in everything
     # a report cannot be made of a deposit either
@@ -302,7 +302,7 @@ def test_no_report_lookup_portfolio_or_export_of_the_securities_holds_a_deposit(
 
 
 def test_ask_finhive_reads_the_securities_and_never_a_deposit(both):
-    stack, loan, deposit = both
+    stack, security, deposit = both
     registry = build_read_registry(stack.container.get_uow, stack.container.clock)
 
     def ask(tool: str, **args) -> str:
@@ -310,31 +310,33 @@ def test_ask_finhive_reads_the_securities_and_never_a_deposit(both):
 
     everything = "\n".join(
         [
-            ask("query_loans", status="active"),
+            ask("query_securities", status="active"),
             ask("get_portfolio_summary"),
             ask("resolve_entity", text=ONLY_DEPOSIT),
-            ask("calculate_interest", ref_id=loan, rate=12, months=1),
+            ask("calculate_interest", ref_id=security, rate=12, months=1),
         ]
     )
-    assert loan in everything and "111111" in everything.replace(",", "")  # the control
+    assert security in everything and "111111" in everything.replace(",", "")  # the control
     for secret in (deposit, "222222", "333333"):
         assert secret not in everything.replace(",", "")
     # the resolver echoes what it was asked for; it must not have found the deposit's name
-    assert ONLY_DEPOSIT not in ask("query_loans", status="active") + ask("get_portfolio_summary")
+    assert ONLY_DEPOSIT not in ask("query_securities", status="active") + ask(
+        "get_portfolio_summary"
+    )
     # and an id of the other list is not even a valid argument
     with pytest.raises(ValueError):
         parse_args("calculate_interest", {"ref_id": deposit, "rate": 12, "months": 1})
 
 
 def test_the_deposits_export_holds_the_deposits_only_and_guards_formulas(both):
-    stack, loan, deposit = both
+    stack, security, deposit = both
     add(stack, "deposits", borrower_name="=HYPERLINK(1)", depositor_name="+cmd", amount=1)
     got = stack.client.get("/api/deposits/export?format=csv", headers=stack.auth(Role.VIEWER))
     assert got.status_code == 200
     assert 'filename="deposits_export_' in got.headers["Content-Disposition"]
     table = list(csv.DictReader(io.StringIO(got.text)))
     assert sorted(r["reference_id"] for r in table) == ["D2026_05_1", "D2026_05_2"]
-    assert ONLY_LOAN not in got.text and loan not in got.text
+    assert ONLY_SECURITY not in got.text and security not in got.text
     hostile = next(r for r in table if r["amount"] == "1")
     assert hostile["borrower_name"] == "'=hyperlink(1)" and hostile["depositor_name"] == "'+cmd"
     xlsx = stack.client.get("/api/deposits/export?format=xlsx", headers=stack.auth())
@@ -345,11 +347,11 @@ def test_the_deposits_export_holds_the_deposits_only_and_guards_formulas(both):
     assert all(c.data_type != "f" for row in sheet.iter_rows() for c in row)
 
 
-def test_the_status_recompute_covers_both_lists_and_counts_the_loans(stack):
+def test_the_status_recompute_covers_both_lists_and_counts_the_securities(stack):
     with stack.container.get_uow() as uow:
-        for repo, ref in ((uow.loans, "2026_01_001"), (uow.deposits, "D2026_01_1")):
+        for repo, ref in ((uow.securities, "2026_01_001"), (uow.deposits, "D2026_01_1")):
             repo.add(
-                Loan(
+                Security(
                     id=None,
                     reference_id=ReferenceId(ref),
                     borrower_name="a",
@@ -360,7 +362,7 @@ def test_the_status_recompute_covers_both_lists_and_counts_the_loans(stack):
                     giving_date=date(2026, 1, 1),
                     due_period=None,
                     due_date=date(2026, 2, 1),
-                    status=LoanStatus.ACTIVE,  # stale: it is past due today
+                    status=SecurityStatus.ACTIVE,  # stale: it is past due today
                     is_active=True,
                     created_at=date(2026, 1, 1),
                     updated_at=date(2026, 1, 1),
@@ -368,7 +370,7 @@ def test_the_status_recompute_covers_both_lists_and_counts_the_loans(stack):
             )
         uow.commit()
     assert RecomputeAllStatuses(stack.container.get_uow, stack.container.clock).execute() == 1
-    assert rows(stack, "loans")[0]["status"] == "Overdue"
+    assert rows(stack, "securities")[0]["status"] == "Overdue"
     assert rows(stack, "deposits")[0]["status"] == "Overdue"
 
 
@@ -390,42 +392,44 @@ def matches(stack) -> dict:
     ],
 )
 def test_a_twin_needs_all_five_values_equal(stack, change):
-    add(stack, "loans")
+    add(stack, "securities")
     add(stack, "deposits", **change)
     assert matches(stack) == {"securities": [], "deposits": []}
 
 
 def test_a_row_with_the_same_five_values_is_marked_on_both_sides(stack):
-    loan = add(stack, "loans")["reference_id"]
-    other = add(stack, "loans", amount=5)["reference_id"]
+    security = add(stack, "securities")["reference_id"]
+    other = add(stack, "securities", amount=5)["reference_id"]
     # groups and letter case are not part of the match
     twin = add(stack, "deposits", borrower_name="RAVI kumar", borrower_group="another")
     add(stack, "deposits", amount=6)
     got = matches(stack)
-    assert got == {"securities": [loan], "deposits": [twin["reference_id"]]}
+    assert got == {"securities": [security], "deposits": [twin["reference_id"]]}
     assert other not in got["securities"]
     assert "ravi" not in json.dumps(got)
 
 
 def test_a_twin_links_nothing_an_edit_of_one_side_leaves_the_other(stack):
-    loan = add(stack, "loans")["reference_id"]
+    security = add(stack, "securities")["reference_id"]
     deposit = add(stack, "deposits")["reference_id"]
-    before = rows(stack, "loans")
+    before = rows(stack, "securities")
     edited = stack.client.patch(
         f"/api/deposits/{deposit}", json={"amount": 7}, headers={**stack.auth(), **v(1)}
     )
     assert edited.status_code == 200
-    assert rows(stack, "loans") == before
+    assert rows(stack, "securities") == before
     assert matches(stack) == {"securities": [], "deposits": []}
-    stack.client.patch(f"/api/loans/{loan}", json={"amount": 8}, headers={**stack.auth(), **v(1)})
+    stack.client.patch(
+        f"/api/securities/{security}", json={"amount": 8}, headers={**stack.auth(), **v(1)}
+    )
     assert rows(stack, "deposits")[0]["amount"] == 7
 
 
 def test_the_matches_of_1000_and_1000_rows(stack, capsys):
     """Q209's scale: about 20 of 1,000 match. The time is printed (run with -s)."""
 
-    def record(prefix: str, i: int, amount: int) -> Loan:
-        return Loan(
+    def record(prefix: str, i: int, amount: int) -> Security:
+        return Security(
             id=None,
             reference_id=ReferenceId(f"{prefix}2026_05_{i}"),
             borrower_name=f"borrower {i % 300}",
@@ -436,7 +440,7 @@ def test_the_matches_of_1000_and_1000_rows(stack, capsys):
             giving_date=date(2026, 1, 1 + i % 28),
             due_period=None,
             due_date=date(2026, 9, 1),
-            status=LoanStatus.ACTIVE,
+            status=SecurityStatus.ACTIVE,
             is_active=True,
             created_at=date(2026, 1, 1),
             updated_at=date(2026, 1, 1),
@@ -444,7 +448,7 @@ def test_the_matches_of_1000_and_1000_rows(stack, capsys):
 
     with stack.container.get_uow() as uow:
         for i in range(1000):
-            uow.loans.add(record("", i, 1000 + i))
+            uow.securities.add(record("", i, 1000 + i))
             uow.deposits.add(record("D", i, 1000 + i if i < 20 else 9_000_000 + i))
         uow.commit()
     started = time.perf_counter()

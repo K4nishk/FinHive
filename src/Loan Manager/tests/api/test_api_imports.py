@@ -26,22 +26,22 @@ from loan_manager import config
 from loan_manager.api import import_store as import_store_module
 from loan_manager.api.app import create_app, service_routers
 from loan_manager.api.import_store import PREVIEW_TTL_SECONDS, ImportStore
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO
+from loan_manager.application.dtos.security_dto import SecurityCreateDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.undo_approved_report import UndoApprovedReport
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.delete_security import DeleteSecurity
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import CalculationMode, LoanStatus, ReportStatus
-from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.domain.value_objects.status import CalculationMode, ReportStatus, SecurityStatus
+from loan_manager.infrastructure.database.models import SecurityModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.recovery.backup_service import BackupService
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
@@ -75,9 +75,9 @@ HEADER = [
 ]
 
 
-def _loan(row) -> Loan:
+def _security(row) -> Security:
     ref, b, bg, d, dg, amount, giving, due = row
-    return Loan(
+    return Security(
         id=None,
         reference_id=ReferenceId(ref),
         borrower_name=b,
@@ -88,7 +88,7 @@ def _loan(row) -> Loan:
         giving_date=giving,
         due_period=None,
         due_date=due,
-        status=LoanStatus.PAIDOFF if ref == ARCHIVED else LoanStatus.ACTIVE,
+        status=SecurityStatus.PAIDOFF if ref == ARCHIVED else SecurityStatus.ACTIVE,
         is_active=ref != ARCHIVED,
         created_at=NOW,
         updated_at=NOW,
@@ -108,8 +108,8 @@ def stack():
         container.memberships().add(Membership(uid, "org-1", "Test Org", role, True))
     with container.get_uow() as uow:
         for row in SEED:
-            uow.loans.add(_loan(row))
-        uow.loan_meta.raise_last_order("2026_05", 5)
+            uow.securities.add(_security(row))
+        uow.security_meta.raise_last_order("2026_05", 5)
         uow.commit()
 
     class Stack:
@@ -176,9 +176,9 @@ def commit(stack, import_id: str, role=Role.OWNER, headers=None):
 
 
 def ledger(stack) -> list[tuple]:
-    """Every loan row, archived included, as plain values: what a refused write must not move."""
+    """Every security row, archived included, as plain values: what a refused write must not move."""
     with stack.container.get_uow() as uow:
-        rows = uow.session.query(LoanModel).order_by(LoanModel.reference_id).all()
+        rows = uow.session.query(SecurityModel).order_by(SecurityModel.reference_id).all()
         return [
             (
                 r.reference_id, r.row_version, r.borrower_name, r.borrower_group,
@@ -193,7 +193,7 @@ def refs(stack) -> list[str]:
     return [r[0] for r in ledger(stack)]
 
 
-def loan_row(stack, ref):
+def security_row(stack, ref):
     return next(r for r in ledger(stack) if r[0] == ref)
 
 
@@ -204,7 +204,7 @@ def pending_reports(stack):
 
 def counter(stack, key="2026_05"):
     with stack.container.get_uow() as uow:
-        return uow.loan_meta.get_last_order(key)
+        return uow.security_meta.get_last_order(key)
 
 
 def approver(stack) -> ApproveReport:
@@ -312,7 +312,7 @@ def test_upload_gives_201_an_id_a_location_a_lifetime_and_a_preview_and_writes_n
 
 
 def test_upload_reads_an_xlsx_file_too(stack):
-    r = upload(stack, xlsx_file(row(), row(ref=A)), name="Loans.XLSX")
+    r = upload(stack, xlsx_file(row(), row(ref=A)), name="Securities.XLSX")
 
     assert r.status_code == 201
     assert (r.json()["preview"]["total_new"], r.json()["preview"]["total_replace"]) == (1, 1)
@@ -374,7 +374,7 @@ def test_a_long_list_of_bad_rows_is_cut_but_counted(stack):
         (b"first,second\nx,1\n", "loans.csv", "header_unrecognised"),
         (b"borrower_name,note\nx,1\n", "loans.csv", "header_missing_required"),
         (b"borrower_name,amount\nx,\x81\x8d1\n", "loans.csv", "file_encoding"),
-        (b"PK\x03\x04 not really a workbook", "loans.xlsx", "file_unreadable"),
+        (b"PK\x03\x04 not really a workbook", "securities.xlsx", "file_unreadable"),
     ],
 )
 def test_a_file_that_cannot_be_imported_at_all_is_422_with_its_code_and_is_not_kept(
@@ -518,7 +518,7 @@ def test_a_spreadsheet_that_unpacks_to_far_more_than_it_weighs_is_refused_unread
         z.writestr("xl/worksheets/sheet1.xml", b"\0" * (45 * 1024 * 1024))
     assert len(bomb.getvalue()) < 100_000
 
-    r = upload(stack, bomb.getvalue(), name="loans.xlsx")
+    r = upload(stack, bomb.getvalue(), name="securities.xlsx")
 
     assert r.status_code == 422
     assert r.json()["errors"] == [{"loc": ["body", "file"], "code": "file_too_large"}]
@@ -713,20 +713,20 @@ def test_commit_skips_a_bad_row_and_says_which_without_its_text(stack):
 def test_commit_is_one_transaction_a_row_that_cannot_be_saved_undoes_the_whole_import(
     stack, monkeypatch
 ):
-    from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
-        SqlAlchemyLoanRepository,
+    from loan_manager.infrastructure.repositories.sqlalchemy_security_repo import (
+        SqlAlchemySecurityRepository,
     )
 
-    real = SqlAlchemyLoanRepository.add
+    real = SqlAlchemySecurityRepository.add
     calls = []
 
-    def flaky(self, loan):
+    def flaky(self, security):
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError(f"disk exploded near {NAME} {AMOUNT}")
-        return real(self, loan)
+        return real(self, security)
 
-    monkeypatch.setattr(SqlAlchemyLoanRepository, "add", flaky)
+    monkeypatch.setattr(SqlAlchemySecurityRepository, "add", flaky)
     before = ledger(stack)
     made = preview(stack, row(), row(name="second"), row(name="third"))
 
@@ -756,7 +756,7 @@ def test_a_failed_approval_request_undoes_the_new_rows_too(stack, monkeypatch):
 # ---- commit: a replacement waits for the owner ------------------------------------------------
 
 
-def test_a_row_that_replaces_a_loan_does_not_change_it_and_waits_in_one_replace_report(stack):
+def test_a_row_that_replaces_a_security_does_not_change_it_and_waits_in_one_replace_report(stack):
     before = ledger(stack)
     made = preview(
         stack,
@@ -771,7 +771,7 @@ def test_a_row_that_replaces_a_loan_does_not_change_it_and_waits_in_one_replace_
     body = r.json()
     assert body["status"] == "pending" and body["inserted"] == 1 and body["queued"] == 2
     assert r.headers["location"] == f"/api/approvals/{body['report_id']}"
-    # the replaced loans are untouched; only the new row was added
+    # the replaced securities are untouched; only the new row was added
     assert [row_ for row_ in ledger(stack) if row_[0] in (A, D)] == [
         row_ for row_ in before if row_[0] in (A, D)
     ]
@@ -794,7 +794,7 @@ def test_a_commit_with_only_replacements_adds_nothing_and_is_202(stack):
     assert len(refs(stack)) == 5
 
 
-def test_approving_a_replace_report_overwrites_the_loans_and_works_out_their_status(stack):
+def test_approving_a_replace_report_overwrites_the_securities_and_works_out_their_status(stack):
     made = preview(
         stack,
         row(ref=A, name="new name", amount="123", giving="2026-04-01", due="2026-04-30"),
@@ -805,12 +805,12 @@ def test_approving_a_replace_report_overwrites_the_loans_and_works_out_their_sta
     result = approver(stack).execute(report_id)
 
     assert result.success is True
-    a = loan_row(stack, A)
+    a = security_row(stack, A)
     assert (a[2], a[3], a[6], a[7], a[8]) == (
         "new name", "nair fund", 123, date(2026, 4, 1), date(2026, 4, 30),
     )
     assert a[9] == "Overdue" and a[10] is True  # the due date passed: the status follows
-    c = loan_row(stack, C)
+    c = security_row(stack, C)
     assert c[8] is None and c[9] == "Pending"  # a giving date in the future
     with stack.container.get_uow() as uow:
         assert uow.reports.get_by_report_id(report_id).status == ReportStatus.APPROVED
@@ -827,13 +827,15 @@ def test_a_replace_report_cannot_be_undone(stack):
     ).execute(report_id)
 
     assert undone.success is False and undone.reason == "unrecognized_report_mode"
-    assert loan_row(stack, A)[2] == "new name"
+    assert security_row(stack, A)[2] == "new name"
 
 
-def test_approving_a_replace_report_warns_when_the_loan_was_deleted_and_never_brings_it_back(stack):
+def test_approving_a_replace_report_warns_when_the_security_was_deleted_and_never_brings_it_back(
+    stack,
+):
     made = preview(stack, row(ref=A, name="new name"), row(ref=D, name="other"))
     report_id = commit(stack, made["import_id"]).json()["report_id"]
-    stack.client.delete(f"/api/loans/{A}", headers={**stack.auth(), "If-Match": '"v1"'})
+    stack.client.delete(f"/api/securities/{A}", headers={**stack.auth(), "If-Match": '"v1"'})
 
     warned = approver(stack).execute(report_id)
 
@@ -842,20 +844,20 @@ def test_approving_a_replace_report_warns_when_the_loan_was_deleted_and_never_br
     forced = approver(stack).execute(report_id, force=True)
     assert forced.success is True
     assert A not in refs(stack)  # a deleted id does not come back (Q51)
-    assert loan_row(stack, D)[2] == "other"
+    assert security_row(stack, D)[2] == "other"
 
 
-def test_approving_a_replace_report_refuses_a_loan_archived_since_force_or_not(stack):
+def test_approving_a_replace_report_refuses_a_security_archived_since_force_or_not(stack):
     made = preview(stack, row(ref=A, name="new name"), row(ref=D, name="other"))
     report_id = commit(stack, made["import_id"]).json()["report_id"]
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive(A)
+        uow.securities.set_inactive(A)
         uow.commit()
 
     for force in (False, True):
         result = approver(stack).execute(report_id, force=force)
         assert result.success is False and result.inactive_ref_ids == [A]
-    assert loan_row(stack, D)[2] == "zoya khan" and loan_row(stack, A)[2] == "ravi kumar"
+    assert security_row(stack, D)[2] == "zoya khan" and security_row(stack, A)[2] == "ravi kumar"
 
 
 def test_the_replace_report_is_in_the_approval_queue_for_the_owner(stack):
@@ -886,40 +888,42 @@ def approve_over_http(stack, report_id, **body):
     )
 
 
-def test_the_owner_approves_a_replace_report_over_http_and_the_loan_changes(stack):
+def test_the_owner_approves_a_replace_report_over_http_and_the_security_changes(stack):
     made = preview(stack, row(ref=A, name="new name", amount="123"))
     report_id = commit(stack, made["import_id"]).json()["report_id"]
 
     r = approve_over_http(stack, report_id)
 
     assert r.status_code == 200, r.text
-    assert loan_row(stack, A)[2] == "new name" and loan_row(stack, A)[6] == 123
+    assert security_row(stack, A)[2] == "new name" and security_row(stack, A)[6] == 123
     assert not pending_reports(stack)
 
 
-def test_the_owner_cannot_approve_a_replace_report_for_a_loan_archived_since(stack):
+def test_the_owner_cannot_approve_a_replace_report_for_a_security_archived_since(stack):
     made = preview(stack, row(ref=A, name="new name"))
     report_id = commit(stack, made["import_id"]).json()["report_id"]
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive(A)
+        uow.securities.set_inactive(A)
         uow.commit()
 
     for body in ({}, {"force": True}):
         r = approve_over_http(stack, report_id, **body)
-        assert r.status_code == 409 and r.json()["code"] == "loans_not_active"
-    assert loan_row(stack, A)[2] == "ravi kumar" and len(pending_reports(stack)) == 1
+        assert r.status_code == 409 and r.json()["code"] == "securities_not_active"
+    assert security_row(stack, A)[2] == "ravi kumar" and len(pending_reports(stack)) == 1
 
 
-# ---- Q51: a deleted loan's id is not issued again ---------------------------------------------
+# ---- Q51: a deleted security's id is not issued again --------------------------------------------
 
 
-def delete_loan(stack, ref):
-    DeleteLoan(stack.container.get_uow).execute(ref, allow_pending=True)
+def delete_security(stack, ref):
+    DeleteSecurity(stack.container.get_uow).execute(ref, allow_pending=True)
 
 
-def test_a_row_naming_a_deleted_loans_id_is_flagged_in_the_preview_and_skipped_at_commit(stack):
-    delete_loan(stack, D)
-    delete_loan(stack, C)
+def test_a_row_naming_a_deleted_securities_id_is_flagged_in_the_preview_and_skipped_at_commit(
+    stack,
+):
+    delete_security(stack, D)
+    delete_security(stack, C)
 
     r = upload(stack, csv_file(row(ref=D, name=f"{CANARY}x"), row(), row(ref=C, name="y")))
 
@@ -936,10 +940,10 @@ def test_a_row_naming_a_deleted_loans_id_is_flagged_in_the_preview_and_skipped_a
     assert done.json()["skipped_items"][0]["code"] == "reference_id_retired"
 
 
-def test_the_highest_id_ever_issued_is_refused_once_its_loan_is_deleted(stack):
-    """The counter stands at 5 and E (005) is the loan that took it: the id EQUAL to the counter
+def test_the_highest_id_ever_issued_is_refused_once_its_security_is_deleted(stack):
+    """The counter stands at 5 and E (005) is the security that took it: the id EQUAL to the counter
     is as used as any below it."""
-    delete_loan(stack, ARCHIVED)
+    delete_security(stack, ARCHIVED)
     assert counter(stack) == 5
 
     r = upload(stack, csv_file(row(ref=ARCHIVED), row(ref="2026_05_006")))
@@ -949,7 +953,7 @@ def test_the_highest_id_ever_issued_is_refused_once_its_loan_is_deleted(stack):
     assert (p["total_new"], p["total_invalid"]) == (1, 1)
 
 
-def test_an_id_above_the_counter_is_a_new_loan_and_one_below_it_that_never_existed_is_refused(
+def test_an_id_above_the_counter_is_a_new_security_and_one_below_it_that_never_existed_is_refused(
     stack,
 ):
     r = upload(
@@ -957,7 +961,7 @@ def test_an_id_above_the_counter_is_a_new_loan_and_one_below_it_that_never_exist
     )
 
     p = r.json()["preview"]
-    # 006 is free (the counter stands at 5); a month with no counter is free; 003 names a loan
+    # 006 is free (the counter stands at 5); a month with no counter is free; 003 names a security
     assert (p["total_new"], p["total_replace"], p["total_invalid"]) == (2, 1, 0)
 
 
@@ -971,9 +975,9 @@ def test_the_rule_reads_the_counter_as_it_was_before_the_import_so_file_order_is
     assert counter(stack) == 10
 
 
-def test_a_loan_deleted_between_the_preview_and_the_commit_is_not_brought_back(stack):
+def test_a_security_deleted_between_the_preview_and_the_commit_is_not_brought_back(stack):
     made = preview(stack, row(ref=A, name="new name"), row(name="fresh"))
-    stack.client.delete(f"/api/loans/{A}", headers={**stack.auth(), "If-Match": '"v1"'})
+    stack.client.delete(f"/api/securities/{A}", headers={**stack.auth(), "If-Match": '"v1"'})
 
     r = commit(stack, made["import_id"])
 
@@ -985,55 +989,61 @@ def test_a_loan_deleted_between_the_preview_and_the_commit_is_not_brought_back(s
 
 def test_the_desktops_import_still_brings_a_deleted_id_back(stack):
     """Q51 is for the API: the desktop's import behaves as it always did."""
-    delete_loan(stack, D)
+    delete_security(stack, D)
     source = SpreadsheetSource("loans.csv", csv_file(row(ref=D, name="back again")))
-    importer = stack.container.get_import_loans()
+    importer = stack.container.get_import_securities()
 
     shown = importer.preview(source)
     done = importer.commit(source, approved_overwrites=shown.overwrite_ids)
 
     assert (shown.total_new, shown.total_invalid) == (1, 0)
     assert (done.inserted, done.updated, done.skipped, done.queued) == (1, 0, 0, 0)
-    assert loan_row(stack, D)[2] == "back again"
+    assert security_row(stack, D)[2] == "back again"
 
 
-# ---- Q50: an archived loan is not replaced ----------------------------------------------------
+# ---- Q50: an archived security is not replaced ---------------------------------------------------
 
 
-def test_a_row_naming_an_archived_loan_is_flagged_and_skipped_and_the_loan_stays_as_it_was(stack):
-    before = loan_row(stack, ARCHIVED)
+def test_a_row_naming_an_archived_security_is_flagged_and_skipped_and_the_security_stays_as_it_was(
+    stack,
+):
+    before = security_row(stack, ARCHIVED)
 
     r = upload(stack, csv_file(row(ref=ARCHIVED, name=f"{CANARY}z"), row(ref=A, name="ok")))
 
     p = r.json()["preview"]
-    assert p["problems"] == [{"code": "loan_not_active", "line": 2, "field": "reference_id"}]
+    assert p["problems"] == [{"code": "security_not_active", "line": 2, "field": "reference_id"}]
     assert (p["total_invalid"], p["total_replace"]) == (1, 1) and CANARY not in r.text
     done = commit(stack, r.json()["import_id"])
     assert done.status_code == 202 and done.json()["queued"] == 1 and done.json()["skipped"] == 1
-    assert loan_row(stack, ARCHIVED) == before
+    assert security_row(stack, ARCHIVED) == before
     (report,) = pending_reports(stack)
     assert [rec.reference_id for rec in report.records] == [A]
 
 
-def test_the_desktops_import_still_replaces_an_archived_loan(stack):
+def test_the_desktops_import_still_replaces_an_archived_security(stack):
     source = SpreadsheetSource("loans.csv", csv_file(row(ref=ARCHIVED, name="revived")))
-    importer = stack.container.get_import_loans()
+    importer = stack.container.get_import_securities()
 
     shown = importer.preview(source)
     done = importer.commit(source, approved_overwrites=shown.overwrite_ids)
 
     assert shown.total_overwrite == 1 and shown.total_invalid == 0
     assert (done.updated, done.queued, done.report_id) == (1, 0, None)
-    assert loan_row(stack, ARCHIVED)[2] == "revived"
+    assert security_row(stack, ARCHIVED)[2] == "revived"
 
 
 # ---- the book changes between the preview and the commit --------------------------------------
 
 
-def test_a_loan_created_under_a_new_rows_id_after_the_preview_is_409_and_nothing_is_written(stack):
+def test_a_security_created_under_a_new_rows_id_after_the_preview_is_409_and_nothing_is_written(
+    stack,
+):
     made = preview(stack, row(ref="2026_05_006", name="mine"), row(name="other new"))
     with stack.container.get_uow() as uow:  # someone else took 006 in the meantime
-        uow.loans.add(_loan(("2026_05_006", "theirs", "g", "d", None, 1, date(2026, 5, 1), None)))
+        uow.securities.add(
+            _security(("2026_05_006", "theirs", "g", "d", None, 1, date(2026, 5, 1), None))
+        )
         uow.commit()
     before = ledger(stack)
 
@@ -1044,17 +1054,19 @@ def test_a_loan_created_under_a_new_rows_id_after_the_preview_is_409_and_nothing
     assert len(store(stack)) == 0  # a stale preview is spent: preview the file again
 
 
-def test_a_loan_that_vanished_without_a_counter_hold_is_409_and_is_not_made_again(stack):
-    """An id above the counter (an old import left it lagging) names a loan; the preview calls it
-    a replacement. The loan is removed behind the counter's back, so Q51's counter check cannot see
+def test_a_security_that_vanished_without_a_counter_hold_is_409_and_is_not_made_again(stack):
+    """An id above the counter (an old import left it lagging) names a security; the preview calls it
+    a replacement. The security is removed behind the counter's back, so Q51's counter check cannot see
     it: the commit still refuses, as a changed book, and creates nothing."""
     with stack.container.get_uow() as uow:
-        uow.loans.add(_loan(("2026_05_050", "ghost", "g", "d", None, 1, date(2026, 5, 1), None)))
+        uow.securities.add(
+            _security(("2026_05_050", "ghost", "g", "d", None, 1, date(2026, 5, 1), None))
+        )
         uow.commit()
     made = preview(stack, row(ref="2026_05_050", name="back"), row(name="fresh"))
     assert made["preview"]["total_replace"] == 1
     with stack.container.get_uow() as uow:
-        uow.loans.delete("2026_05_050")  # no hold: the counter stays below 50
+        uow.securities.delete("2026_05_050")  # no hold: the counter stays below 50
         uow.commit()
     before = ledger(stack)
 
@@ -1064,7 +1076,7 @@ def test_a_loan_that_vanished_without_a_counter_hold_is_409_and_is_not_made_agai
     assert ledger(stack) == before and "2026_05_050" not in refs(stack)
 
 
-# ---- values no loan could hold ----------------------------------------------------------------
+# ---- values no security could hold ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1082,7 +1094,7 @@ def test_a_loan_that_vanished_without_a_counter_hold_is_409_and_is_not_made_agai
         (row(ref="1800_05_001"), "reference_id"),
     ],
 )
-def test_a_value_no_loan_could_hold_is_a_row_problem_with_its_field(stack, bad, field):
+def test_a_value_no_security_could_hold_is_a_row_problem_with_its_field(stack, bad, field):
     r = upload(stack, csv_file(bad, row()))
 
     assert r.status_code == 201
@@ -1125,7 +1137,7 @@ def run_every_import_route_with_secrets(stack) -> list[str]:
         row(ref=ARCHIVED, name=NAME, amount=str(AMOUNT)),  # archived
         row(name=NAME, amount=str(10**13)),  # out of range
     ]
-    delete_loan(stack, B)
+    delete_security(stack, B)
     bad_rows.append(row(ref=B, name=NAME, amount=str(AMOUNT)))  # a deleted id
     made = keep(stack.client.post(
         "/api/imports", headers=h,
@@ -1182,12 +1194,12 @@ def test_no_response_of_any_import_route_holds_a_name_group_amount_or_cell_text(
 
 
 def test_an_unhandled_failure_inside_an_import_route_leaks_nothing(stack, monkeypatch, caplog):
-    from loan_manager.application.use_cases.data import import_loans
+    from loan_manager.application.use_cases.data import import_securities
 
     def explode(self, source):
         raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP}")
 
-    monkeypatch.setattr(import_loans.ImportLoans, "preview", explode)
+    monkeypatch.setattr(import_securities.ImportSecurities, "preview", explode)
 
     with caplog.at_level(logging.DEBUG):
         r = upload(stack, csv_file(row(name=NAME)))
@@ -1271,26 +1283,26 @@ def test_an_import_commit_racing_a_delete_never_mints_the_deleted_id(stack, monk
     from loan_manager.infrastructure.repositories import sqlalchemy_meta_repo
 
     with stack.container.get_uow() as uow:
-        uow.loans.delete(ARCHIVED)
-        uow.loan_meta.set_last_order("2026_05", 0)  # the counter lags the loans
+        uow.securities.delete(ARCHIVED)
+        uow.security_meta.set_last_order("2026_05", 0)  # the counter lags the securities
         uow.commit()
     made = preview(stack, row(name="minted by the import"))
     reached, release = threading.Event(), threading.Event()
     _pause_after(
-        monkeypatch, sqlalchemy_meta_repo.SqlAlchemyLoanMetaRepository, "get_last_order",
+        monkeypatch, sqlalchemy_meta_repo.SqlAlchemySecurityMetaRepository, "get_last_order",
         "importer", reached, release, wait=3,
     )
     result: list = []
     importer = threading.Thread(
         target=lambda: result.append(
-            stack.container.get_import_loans().commit(
+            stack.container.get_import_securities().commit(
                 SpreadsheetSource("loans.csv", csv_file(row(name="minted by the import")))
             )
         ),
         name="importer",
     )
     deleter = threading.Thread(
-        target=lambda: DeleteLoan(stack.container.get_uow).execute(D, 1, allow_pending=True),
+        target=lambda: DeleteSecurity(stack.container.get_uow).execute(D, 1, allow_pending=True),
         name="deleter",
     )
     importer.start()
@@ -1303,10 +1315,10 @@ def test_an_import_commit_racing_a_delete_never_mints_the_deleted_id(stack, monk
 
     assert result and result[0].inserted == 1
     assert D not in refs(stack)
-    follow_up = CreateLoan(
+    follow_up = CreateSecurity(
         stack.container.get_uow, ReferenceIdService(), stack.container.event_bus,
         stack.container.clock,
-    ).execute(LoanCreateDTO(
+    ).execute(SecurityCreateDTO(
         borrower_name="next", borrower_group="g", depositor_name="d", amount=1,
         giving_date=date(2026, 5, 10), due_period=6,
     ))
@@ -1314,7 +1326,7 @@ def test_an_import_commit_racing_a_delete_never_mints_the_deleted_id(stack, monk
     assert made["import_id"]
 
 
-def test_import_commits_racing_creates_never_give_a_500_or_two_loans_one_id(stack):
+def test_import_commits_racing_creates_never_give_a_500_or_two_securities_one_id(stack):
     for round_ in range(4):
         made = [
             preview(stack, row(name=f"imp {round_} {i}", ref=f"2026_05_{100 + round_ * 10 + i}"),
@@ -1324,7 +1336,7 @@ def test_import_commits_racing_creates_never_give_a_500_or_two_loans_one_id(stac
         calls = [
             lambda c, h, i=i: c.post(f"/api/imports/{i}/commit", headers=h) for i in made
         ] + [
-            lambda c, h: c.post("/api/loans", headers=h, json={
+            lambda c, h: c.post("/api/securities", headers=h, json={
                 "borrower_name": "racer", "borrower_group": "g", "depositor_name": "d",
                 "amount": 1, "giving_date": "2026-05-10", "due_period": 6,
             })
@@ -1339,14 +1351,19 @@ def test_import_commits_racing_creates_never_give_a_500_or_two_loans_one_id(stac
         assert len(all_refs) == len(set(all_refs))
 
 
-def test_an_import_commit_racing_a_delete_of_the_loan_it_replaces_is_never_a_500(stack):
+def test_an_import_commit_racing_a_delete_of_the_security_it_replaces_is_never_a_500(stack):
     for ref in (A, B, C, D):
         made = preview(stack, row(ref=ref, name="replacement"))["import_id"]
         waiting_before = len(pending_reports(stack))
-        out = race(stack, [
-            lambda c, h, made=made: c.post(f"/api/imports/{made}/commit", headers=h),
-            lambda c, h, ref=ref: c.delete(f"/api/loans/{ref}", headers={**h, "If-Match": '"v1"'}),
-        ])
+        out = race(
+            stack,
+            [
+                lambda c, h, made=made: c.post(f"/api/imports/{made}/commit", headers=h),
+                lambda c, h, ref=ref: c.delete(
+                    f"/api/securities/{ref}", headers={**h, "If-Match": '"v1"'}
+                ),
+            ],
+        )
 
         assert [code for code, _ in out if code >= 500] == [], out
         # A replacement is never applied at commit: it waits in a REPLACE report (the commit won,
@@ -1355,7 +1372,7 @@ def test_an_import_commit_racing_a_delete_of_the_loan_it_replaces_is_never_a_500
         assert queued == (1 if 202 in {code for code, _ in out} else 0), out
         assert (ref in refs(stack)) == (204 not in {code for code, _ in out}), out
         if ref in refs(stack):
-            assert loan_row(stack, ref)[2] != "replacement"
+            assert security_row(stack, ref)[2] != "replacement"
 
 
 # ---- parity: the routes say what the use case says --------------------------------------------
@@ -1365,7 +1382,7 @@ def test_upload_over_http_counts_what_the_use_case_previews(stack):
     data = csv_file(
         row(), row(name="two"), row(ref=A), row(ref="2026_05_012"), row(amount="x"), row(name="")
     )
-    rules_free = stack.container.get_import_loans()
+    rules_free = stack.container.get_import_securities()
     shown = rules_free.preview(SpreadsheetSource("loans.csv", data))
 
     p = upload(stack, data).json()["preview"]
@@ -1381,7 +1398,7 @@ def test_upload_over_http_counts_what_the_use_case_previews(stack):
 
 def test_commit_over_http_does_what_the_use_case_previewed(stack):
     data = csv_file(row(), row(name="two"), row(ref=A, name="changed"), row(amount="x"))
-    shown = stack.container.get_import_loans().preview(SpreadsheetSource("loans.csv", data))
+    shown = stack.container.get_import_securities().preview(SpreadsheetSource("loans.csv", data))
     made = upload(stack, data).json()
 
     r = commit(stack, made["import_id"])
@@ -1391,7 +1408,7 @@ def test_commit_over_http_does_what_the_use_case_previewed(stack):
         shown.total_new, shown.total_overwrite, shown.total_invalid,
     )
     assert {x[2] for x in ledger(stack)} >= {"priya nair", "two"}
-    assert loan_row(stack, A)[2] == "ravi kumar"  # the replacement waits
+    assert security_row(stack, A)[2] == "ravi kumar"  # the replacement waits
 
 
 def test_the_replace_report_is_announced_once_after_it_is_saved(stack):
@@ -1409,13 +1426,13 @@ def test_the_replace_report_is_announced_once_after_it_is_saved(stack):
 
 
 def test_a_commit_that_queues_replacements_needs_an_event_bus(stack):
-    from loan_manager.application.use_cases.data.import_loans import (
+    from loan_manager.application.use_cases.data.import_securities import (
         API_IMPORT_RULES,
-        ImportLoans,
+        ImportSecurities,
     )
 
     with pytest.raises(ValueError):
-        ImportLoans(
+        ImportSecurities(
             stack.container.get_uow, stack.container.get_spreadsheet_reader(),
             rules=API_IMPORT_RULES,
         )
@@ -1580,7 +1597,7 @@ def test_an_xlsx_at_the_column_limit_is_still_read(monkeypatch):
 
 
 def test_the_far_column_xlsx_over_http_is_refused_or_previewed_never_a_500(stack):
-    r = upload(stack, far_column_xlsx(300), name="loans.xlsx")
+    r = upload(stack, far_column_xlsx(300), name="securities.xlsx")
 
     assert r.status_code in (201, 422), r.text
 
@@ -1704,10 +1721,10 @@ def test_api_create_and_patch_refuse_a_control_character_in_a_text_field(stack, 
     before = ledger(stack)
 
     created = stack.client.post(
-        "/api/loans", json=_create_body(**{field: f"zzq{char}zzq"}), headers=stack.auth()
+        "/api/securities", json=_create_body(**{field: f"zzq{char}zzq"}), headers=stack.auth()
     )
     patched = stack.client.patch(
-        f"/api/loans/{A}", json={field: f"zzq{char}zzq"},
+        f"/api/securities/{A}", json={field: f"zzq{char}zzq"},
         headers={**stack.auth(), "If-Match": '"v1"'},
     )
 
@@ -1719,11 +1736,11 @@ def test_api_create_and_patch_refuse_a_control_character_in_a_text_field(stack, 
 
 def test_api_create_and_patch_still_take_a_name_with_other_punctuation(stack):
     created = stack.client.post(
-        "/api/loans", json=_create_body(borrower_name="o'brien & sons, ltd. (1) é中"),
+        "/api/securities", json=_create_body(borrower_name="o'brien & sons, ltd. (1) é中"),
         headers=stack.auth(),
     )
     patched = stack.client.patch(
-        f"/api/loans/{A}", json={"borrower_group": "a\x7fb"},
+        f"/api/securities/{A}", json={"borrower_group": "a\x7fb"},
         headers={**stack.auth(), "If-Match": '"v1"'},
     )
 
@@ -1793,18 +1810,18 @@ def test_a_busy_commit_keeps_the_previews_original_expiry(stack):
 def test_a_create_that_meets_a_long_commit_is_503_not_500_and_the_commit_lands(stack, monkeypatch):
     """Real threads: a commit holds the write lock longer than the (shortened) time-out, and a
     create sent into it waits, gives up and gets 503 `ledger_busy` with `Retry-After`."""
-    from loan_manager.application.use_cases.data.import_loans import ImportLoans
+    from loan_manager.application.use_cases.data.import_securities import ImportSecurities
 
     _short_busy_timeout(300)
     inside, done = threading.Event(), threading.Event()
-    real_save = ImportLoans._save
+    real_save = ImportSecurities._save
 
     def slow_save(self, *args, **kwargs):
         inside.set()
         done.wait(10)  # hold the lock past the create's time-out
         return real_save(self, *args, **kwargs)
 
-    monkeypatch.setattr(ImportLoans, "_save", slow_save)
+    monkeypatch.setattr(ImportSecurities, "_save", slow_save)
     made = preview(stack, row(name="big one"))
     headers = stack.auth()
     outcome: list = []
@@ -1817,7 +1834,7 @@ def test_a_create_that_meets_a_long_commit_is_503_not_500_and_the_commit_lands(s
     thread.start()
     assert inside.wait(10)
     try:
-        created = stack.client.post("/api/loans", json=_create_body(), headers=headers)
+        created = stack.client.post("/api/securities", json=_create_body(), headers=headers)
     finally:
         done.set()
         thread.join(30)
@@ -1833,7 +1850,7 @@ def test_a_raw_database_is_locked_from_another_write_is_503_but_other_database_e
 ):
     import sqlite3
 
-    from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+    from loan_manager.application.use_cases.securities.create_security import CreateSecurity
     from sqlalchemy.exc import OperationalError
 
     def failing(message):
@@ -1844,11 +1861,11 @@ def test_a_raw_database_is_locked_from_another_write_is_503_but_other_database_e
 
         return execute
 
-    monkeypatch.setattr(CreateLoan, "execute", failing("database is locked"))
-    locked = stack.client.post("/api/loans", json=_create_body(), headers=stack.auth())
-    monkeypatch.setattr(CreateLoan, "execute", failing("no such table: secret_table"))
+    monkeypatch.setattr(CreateSecurity, "execute", failing("database is locked"))
+    locked = stack.client.post("/api/securities", json=_create_body(), headers=stack.auth())
+    monkeypatch.setattr(CreateSecurity, "execute", failing("no such table: secret_table"))
     with caplog.at_level(logging.ERROR):
-        broken = stack.client.post("/api/loans", json=_create_body(), headers=stack.auth())
+        broken = stack.client.post("/api/securities", json=_create_body(), headers=stack.auth())
 
     assert locked.status_code == 503 and locked.json()["code"] == "ledger_busy"
     assert locked.headers["retry-after"] == "5"
@@ -1905,7 +1922,7 @@ def test_a_zip_that_holds_no_workbook_is_422_file_unreadable_not_a_500(stack):
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("hello.txt", b"not a workbook")
 
-    r = upload(stack, out.getvalue(), name="loans.xlsx")
+    r = upload(stack, out.getvalue(), name="securities.xlsx")
 
     assert r.status_code == 422
     assert r.json()["errors"] == [{"loc": ["body", "file"], "code": "file_unreadable"}]
@@ -1921,7 +1938,7 @@ def test_a_replace_report_writes_every_field_of_the_row_when_it_is_approved(stac
 
     approver(stack).execute(report_id)
 
-    a = loan_row(stack, A)
+    a = security_row(stack, A)
     assert (a[2], a[3], a[4], a[5], a[6], a[7], a[8]) == (
         "new borrower", "new bgroup", "new depositor", "new dgroup", 777,
         date(2026, 4, 1), date(2026, 12, 31),

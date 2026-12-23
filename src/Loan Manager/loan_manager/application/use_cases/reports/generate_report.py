@@ -23,7 +23,7 @@ class GenerateReport:
     is read and written in one place.
 
     The unit of work takes the write lock before its first read (`IUnitOfWork.lock_for_write`),
-    so the report id and anything the caller read to build the report (a loan, the pending
+    so the report id and anything the caller read to build the report (a security, the pending
     reports) cannot change between the read and the insert. A maker that has reads to do
     passes `execute_locked` a function of the locked unit of work. Where the store has no such
     lock (PostgreSQL's is not run here) two writers can still mint one id: the unique
@@ -68,7 +68,7 @@ class GenerateReport:
         """Write the report on an ALREADY-OPEN unit of work: mint its id, save it and move the
         counter. It does not commit and does not publish (call `announce` after the commit), so
         a caller that writes other rows in the same transaction (the import commit, which adds
-        new loans and queues the replacements together) stays atomic. The caller holds the
+        new securities and queues the replacements together) stays atomic. The caller holds the
         write lock; `attempt` walks past an id a rival took on a store with no such lock."""
         now = datetime.now()
         date_str = now.strftime("%Y%m%d")

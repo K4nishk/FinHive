@@ -64,10 +64,10 @@ def test_gate_drops_a_span_with_a_planted_name_and_counts_it():
     tracer.event(
         "t",
         TraceEvent(
-            TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"note": "rakesh sharma is late"}
+            TraceKind.OBSERVATION, 1, 6, "", "query_securities", {"note": "rakesh sharma is late"}
         ),
     )
-    tracer.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"count": 2}))
+    tracer.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_securities", {"count": 2}))
     assert tracer.counters["spans_dropped_masking"] == 1
     assert [s.name for s in tracer.spans] == ["tool_step"]  # the clean one survived
     assert find_leaks(all_strings(tracer.spans), ledger_names(), ledger_amounts()) == []

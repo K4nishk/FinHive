@@ -19,7 +19,7 @@ THRESHOLD = 0.85
 # [REVIEW REQUIRED] Fixed English stopword-style list. A borrower/depositor
 # group genuinely named "Group Co" or "The Family Trust" loses those words
 # from fuzzy matching. No i18n coverage either. Accepted for MVP1.1 because
-# every fixture group name observed in the loan book is "<surname> group" or
+# every fixture group name observed in the ledger is "<surname> group" or
 # "<surname> family" and the false-negative cost of leaving these in (whole
 # name required to match) was measured worse than the false-positive cost of
 # stripping them.
@@ -307,7 +307,7 @@ class EntityResolver:
 
     Candidates and `entities()` always carry the ORIGINAL stored value, not
     its normalised form: the blind-index filter downstream
-    (finhive/db/blind_index.py, sqlalchemy_loan_repo.py) computes its index
+    (finhive/db/blind_index.py, sqlalchemy_security_repo.py) computes its index
     over `strip().lower()` of the stored plaintext, not this resolver's
     normalisation (which also folds "_"/"-" to space) -- returning "iyer
     chem" for a row stored as "iyer_chem" would never match that index. Two

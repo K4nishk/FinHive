@@ -67,9 +67,10 @@ def test_a_planted_name_drops_the_span_before_export_and_counts_it():
     arize = ArizeTurnTracer(ledger_gate(), exporter=exporter)
     arize.turn_started("t", "c", {})
     arize.event(
-        "t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"who": "Rakesh Sharma"})
+        "t",
+        TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_securities", {"who": "Rakesh Sharma"}),
     )
-    arize.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"count": 1}))
+    arize.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_securities", {"count": 1}))
     arize.flush()
     names = [s.name for s in exporter.get_finished_spans()]
     assert names == ["tool_step"] and arize.counters["spans_dropped_masking"] == 1
@@ -206,7 +207,7 @@ def test_a_planted_name_still_drops_the_span_when_the_instance_id_is_exempt(monk
     exporter = InMemorySpanExporter()
     arize = ArizeTurnTracer(ledger_gate(), exporter=exporter, project="Rakesh Sharma")
     arize.turn_started("t", "c", {})
-    arize.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_loans", {"count": 1}))
+    arize.event("t", TraceEvent(TraceKind.OBSERVATION, 1, 6, "", "query_securities", {"count": 1}))
     assert exporter.get_finished_spans() == ()
     assert arize.counters["spans_dropped_masking"] == 1
 

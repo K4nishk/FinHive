@@ -7,7 +7,7 @@ surface. Uses a fake GetAutocompleteValues (duck-typed, matching the
 from __future__ import annotations
 
 import pytest
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
 from loan_manager.domain.errors import DataUnreadableError

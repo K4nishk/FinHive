@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
 import { getApproval, listApprovals } from "@/api/approvals";
 import { request, setPrototypeRole } from "@/api/client";
-import { listAllLoans } from "@/api/loans";
+import { listAllSecurities } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 import { RoleProvider } from "@/auth/role";
 import { ReportPrintPage } from "./ReportPrintPage";
@@ -30,18 +30,20 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-/** Renames one untouched loan to the hostile text and sends it for extension: a pending report holds it. */
+/** Renames one untouched security to the hostile text and sends it for extension: a pending report holds it. */
 async function hostileReport() {
-  const loan = (await listAllLoans()).find((l) => l.status === "Active" && l.row_version === 1 && l.reference_id)!;
-  await request(`/api/loans/${loan.reference_id}`, {
+  const security = (await listAllSecurities()).find(
+    (l) => l.status === "Active" && l.row_version === 1 && l.reference_id,
+  )!;
+  await request(`/api/securities/${security.reference_id}`, {
     method: "PATCH",
-    ifMatch: `"v${loan.row_version}"`,
+    ifMatch: `"v${security.row_version}"`,
     body: { borrower_name: HOSTILE },
   });
-  const made = await request("/api/loans/extend", {
+  const made = await request("/api/securities/extend", {
     method: "POST",
     body: {
-      reference_ids: [loan.reference_id],
+      reference_ids: [security.reference_id],
       extension_period: 3,
       extension_period_unit: "months",
       interest_rate: "2",
@@ -69,7 +71,7 @@ describe("hostile borrower names stay text", () => {
   it("Approvals: the report's rows show the name as typed and no img element exists", async () => {
     const id = await hostileReport();
     render(wrap(<App />));
-    await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "Approvals" }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(id) }));
     await screen.findByRole("heading", { name: id });
@@ -83,10 +85,10 @@ describe("hostile borrower names stay text", () => {
     noElementFromText();
   });
 
-  it("Reports: the calculator row and its loan list show the name as typed and no img element exists", async () => {
+  it("Reports: the calculator row and its security list show the name as typed and no img element exists", async () => {
     await hostileReport();
     render(wrap(<App />));
-    await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     fireEvent.change(await screen.findByLabelText("Annual Interest Rate (%)"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Annual Commission Rate (%)"), { target: { value: "0" } });

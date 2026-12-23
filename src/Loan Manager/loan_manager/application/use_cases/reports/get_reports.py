@@ -10,7 +10,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.application.interfaces.clock import Clock
-from loan_manager.application.loan_dates import add_to_date
+from loan_manager.application.security_dates import add_to_date
 from loan_manager.application.use_cases.reports.report_errors import (
     RateOutOfRange,
     RecordNotFoundError,
@@ -124,9 +124,9 @@ def recalculate_record(record_model, same_day_keeps_dates: bool = True) -> None:
     routes share).
 
     Commission follows the commission rate whatever TDS says (Q77). A SAME-DAY row (period 0,
-    Q67, Q68, Q79) is a record only: it keeps the loan's amount, its interest, commission, TDS
+    Q67, Q68, Q79) is a record only: it keeps the security's amount, its interest, commission, TDS
     and cheque are 0.00, and its new dates equal its old dates (so approval, which skips a
-    same-day row, leaves the loan alone).
+    same-day row, leaves the security alone).
 
     `same_day_keeps_dates=False` is the desktop's cell edit (it does not pass the API's
     `require_pending`): a typed 0 there still works its dates out as before (new giving date =

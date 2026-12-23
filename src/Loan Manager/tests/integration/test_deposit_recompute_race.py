@@ -14,13 +14,13 @@ import pytest
 from loan_manager import config
 from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-from loan_manager.domain.entities.loan import Loan
-from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
+from loan_manager.domain.entities.security import Security
+from loan_manager.domain.repositories.security_repository import SecurityNotFoundError
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from sqlalchemy.exc import OperationalError
@@ -56,7 +56,7 @@ def uow_factory(request, monkeypatch):
 def test_a_deposit_written_while_the_recompute_runs_is_not_overwritten(uow_factory, monkeypatch):
     with uow_factory() as uow:
         uow.deposits.add(
-            Loan(
+            Security(
                 id=None,
                 reference_id=ReferenceId(REF),
                 borrower_name="made up",
@@ -67,14 +67,14 @@ def test_a_deposit_written_while_the_recompute_runs_is_not_overwritten(uow_facto
                 giving_date=date(2026, 1, 1),
                 due_period=None,
                 due_date=date(2026, 2, 1),
-                status=LoanStatus.ACTIVE,  # past due: the recompute will write Overdue
+                status=SecurityStatus.ACTIVE,  # past due: the recompute will write Overdue
                 is_active=True,
                 created_at=datetime(2026, 1, 1),
                 updated_at=datetime(2026, 1, 1),
             )
         )
         uow.commit()
-    wanted = (LoanStatus.ACTIVE, date(2027, 1, 1))
+    wanted = (SecurityStatus.ACTIVE, date(2027, 1, 1))
 
     def user_writes() -> None:
         deadline = time.monotonic() + 30
@@ -86,7 +86,7 @@ def test_a_deposit_written_while_the_recompute_runs_is_not_overwritten(uow_facto
                     uow.commit()
                 return
             # busy, or "changed by someone else": the person reloads and clicks again
-            except (OperationalError, LedgerBusyError, LoanNotFoundError):
+            except (OperationalError, LedgerBusyError, SecurityNotFoundError):
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.05)

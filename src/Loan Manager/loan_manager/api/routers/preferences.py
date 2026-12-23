@@ -23,7 +23,7 @@ from loan_manager.application.use_cases.preferences.preferences import (
     GetMyPreferences,
     ReplaceMyPreferences,
 )
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 
 router = APIRouter(prefix="/api/me/preferences", tags=["preferences"])
 
@@ -48,26 +48,26 @@ class StatusColour(BaseModel):
 
 
 class StatusColours(BaseModel):
-    """One optional colour for each loan status, under the status's own name ("Active").
+    """One optional colour for each security status, under the status's own name ("Active").
     A fixed set of keys, not a free-form object: a client cannot invent one. A status left out
     uses the theme's own colour."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    active: StatusColour | None = Field(default=None, alias=LoanStatus.ACTIVE.value)
-    overdue: StatusColour | None = Field(default=None, alias=LoanStatus.OVERDUE.value)
-    pending: StatusColour | None = Field(default=None, alias=LoanStatus.PENDING.value)
-    paidoff: StatusColour | None = Field(default=None, alias=LoanStatus.PAIDOFF.value)
+    active: StatusColour | None = Field(default=None, alias=SecurityStatus.ACTIVE.value)
+    overdue: StatusColour | None = Field(default=None, alias=SecurityStatus.OVERDUE.value)
+    pending: StatusColour | None = Field(default=None, alias=SecurityStatus.PENDING.value)
+    paidoff: StatusColour | None = Field(default=None, alias=SecurityStatus.PAIDOFF.value)
 
     def to_stored(self) -> dict[str, dict]:
         """`{"Overdue": {...}}` for the statuses that were set, as the desktop keeps them."""
         return {
             alias: getattr(self, name).model_dump()
             for name, alias in (
-                ("active", LoanStatus.ACTIVE.value),
-                ("overdue", LoanStatus.OVERDUE.value),
-                ("pending", LoanStatus.PENDING.value),
-                ("paidoff", LoanStatus.PAIDOFF.value),
+                ("active", SecurityStatus.ACTIVE.value),
+                ("overdue", SecurityStatus.OVERDUE.value),
+                ("pending", SecurityStatus.PENDING.value),
+                ("paidoff", SecurityStatus.PAIDOFF.value),
             )
             if getattr(self, name) is not None
         }

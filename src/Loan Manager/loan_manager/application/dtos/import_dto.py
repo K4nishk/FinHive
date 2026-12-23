@@ -13,8 +13,8 @@ class ImportPreviewDTO(BaseModel):
     sample_overwrite_ids: list[str]
     file_path: str
     # Every row shown as an overwrite: reference id -> the database id of the
-    # loan the owner saw. Hand it back to `ImportLoans.commit` as
-    # `approved_overwrites`, so the commit replaces those loans and no others.
+    # security the owner saw. Hand it back to `ImportSecurities.commit` as
+    # `approved_overwrites`, so the commit replaces those securities and no others.
     overwrite_ids: dict[str, int] = Field(default_factory=dict)
     # Rows that will be skipped, and why ("Line 4: amount '12.5' has paise ...").
     total_invalid: int = 0
@@ -40,7 +40,7 @@ class ImportResultDTO(BaseModel):
     error_items: list[ImportMessage] = Field(default_factory=list)
     # True when a failed save undid the whole import, so nothing was written.
     rolled_back: bool = False
-    # The API's import (W-I, R6.4): rows that replace a loan are not applied. They wait in ONE
+    # The API's import (W-I, R6.4): rows that replace a security are not applied. They wait in ONE
     # REPLACE report for the owner: `queued` rows, in the report `report_id`.
     queued: int = 0
     report_id: Optional[str] = None

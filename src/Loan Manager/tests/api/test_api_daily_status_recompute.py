@@ -17,13 +17,13 @@ from fastapi.testclient import TestClient
 from loan_manager import config, housekeeping
 from loan_manager.api.app import create_app
 from loan_manager.application.errors import LedgerBusyError
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
 from loan_manager.container import Container
-from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
+from loan_manager.domain.repositories.security_repository import SecurityNotFoundError
 from loan_manager.domain.services.status_engine import StatusEngine
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.database.session import DatabaseSession
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES
 from loan_manager.infrastructure.seed.demo_seed import seed
 from sqlalchemy.exc import OperationalError
 
@@ -43,23 +43,23 @@ class _Clock:
 
 @pytest.fixture
 def ledger():
-    """A real Container with one loan that falls due on `DUE`, the clock on the day before."""
+    """A real Container with one security that falls due on `DUE`, the clock on the day before."""
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()
     container.get_key_ring()
     container.upgrade_ledger()
-    loan = replace(
-        DEMO_LOANS[0],
+    security = replace(
+        DEMO_SECURITIES[0],
         giving_date=DUE - timedelta(days=30),
         due_date=DUE,
         paidoff_date=None,
     )
     container.clock = _Clock(DUE - timedelta(days=1))
-    seed(DatabaseSession.get_session, today=container.clock.today(), loans=[loan])
+    seed(DatabaseSession.get_session, today=container.clock.today(), securities=[security])
 
     def status() -> str:
         with container.get_uow() as uow:
-            return uow.loans.get_all_active()[0].status.value
+            return uow.securities.get_all_active()[0].status.value
 
     yield container, status
     container.shutdown()
@@ -145,12 +145,12 @@ def test_the_hosted_service_is_left_as_it_was(ledger, monkeypatch):
 # ---- a user writes while the recompute runs (review M1) ----------------------------------------
 
 
-def _move_the_due_date(loan):
-    return replace(loan, due_date=date(2041, 1, 1), status=LoanStatus.ACTIVE)
+def _move_the_due_date(security):
+    return replace(security, due_date=date(2041, 1, 1), status=SecurityStatus.ACTIVE)
 
 
-def _pay_it_off(loan):
-    return replace(loan, status=LoanStatus.PAIDOFF, is_active=False)
+def _pay_it_off(security):
+    return replace(security, status=SecurityStatus.PAIDOFF, is_active=False)
 
 
 @pytest.mark.parametrize("edit", [_move_the_due_date, _pay_it_off])
@@ -159,7 +159,7 @@ def test_a_write_made_while_the_recompute_runs_is_not_overwritten(ledger, monkey
     update must be what the ledger holds afterwards."""
     container, _status = ledger
     with container.get_uow() as uow:
-        ref = str(uow.loans.get_all_active()[0].reference_id)
+        ref = str(uow.securities.get_all_active()[0].reference_id)
     wanted = None
 
     def user_writes() -> None:
@@ -168,13 +168,13 @@ def test_a_write_made_while_the_recompute_runs_is_not_overwritten(ledger, monkey
         while True:
             try:
                 with container.get_uow() as uow:
-                    changed = edit(uow.loans.get_by_reference_id(ref))
-                    uow.loans.update(changed)
+                    changed = edit(uow.securities.get_by_reference_id(ref))
+                    uow.securities.update(changed)
                     uow.commit()
                 wanted = (changed.status, changed.due_date, changed.is_active)
                 return
             # busy, or "changed by someone else": the person reloads and clicks again
-            except (OperationalError, LedgerBusyError, LoanNotFoundError):
+            except (OperationalError, LedgerBusyError, SecurityNotFoundError):
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.05)
@@ -183,7 +183,7 @@ def test_a_write_made_while_the_recompute_runs_is_not_overwritten(ledger, monkey
     compute = StatusEngine.compute
 
     def compute_after_the_user_writes(*args):
-        if writer.ident is None:  # once, after the recompute has read the loans
+        if writer.ident is None:  # once, after the recompute has read the securities
             writer.start()
             writer.join(timeout=1.0)  # a locked-out writer is still waiting after this
         return compute(*args)
@@ -195,5 +195,5 @@ def test_a_write_made_while_the_recompute_runs_is_not_overwritten(ledger, monkey
     writer.join(timeout=40)
 
     with container.get_uow() as uow:
-        got = uow.loans.get_by_reference_id(ref)
+        got = uow.securities.get_by_reference_id(ref)
     assert (got.status, got.due_date, got.is_active) == wanted

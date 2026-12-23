@@ -1,6 +1,6 @@
 """Generate a pending report from a calculation (wave 3, lane W-C; R5.4, KCH-122, KCH-125).
 
-The API sends WHICH loans and the rates; the amounts, names and dates are worked out here from
+The API sends WHICH securities and the rates; the amounts, names and dates are worked out here from
 the ledger with `CalculateInterest`, never taken from the caller. A client that posts its own
 interest figure cannot get it into a report an owner then approves.
 """
@@ -10,13 +10,13 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
-from loan_manager.application.dtos.loan_dto import LoanFilterDTO
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportDTO, ReportRecordDTO
+from loan_manager.application.dtos.security_dto import SecurityFilterDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock
 from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
-from loan_manager.application.use_cases.reports.report_errors import UnknownLoansError
+from loan_manager.application.use_cases.reports.report_errors import UnknownSecuritiesError
 from loan_manager.domain.value_objects.status import ReportActor
 
 
@@ -30,14 +30,16 @@ class GenerateCalculatedReport:
     def execute(
         self, request: CalculationRequestDTO, actor: ReportActor = ReportActor.FORM
     ) -> ReportDTO:
-        """`request.reference_ids` names the loans. Raises `UnknownLoansError` when one is
+        """`request.reference_ids` names the securities. Raises `UnknownSecuritiesError` when one is
         missing or inactive, and `ValueError` when none is named."""
         wanted = request.reference_ids or []
         if not wanted or len(set(wanted)) != len(wanted):
-            raise ValueError("Name each loan once.")
-        result = self._calculate.execute(request.model_copy(update={"filters": LoanFilterDTO()}))
+            raise ValueError("Name each security once.")
+        result = self._calculate.execute(
+            request.model_copy(update={"filters": SecurityFilterDTO()})
+        )
         if {line.reference_id for line in result.lines} != set(wanted):
-            raise UnknownLoansError
+            raise UnknownSecuritiesError
         records = [
             ReportRecordDTO(
                 id=None,

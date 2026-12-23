@@ -25,7 +25,7 @@ class StartupError(RuntimeError):
     """The API refused to start. The message names the step and the error TYPE only."""
 
 
-_BUSY_STEP = "another Loan Manager is still upgrading the ledger: start again soon"
+_BUSY_STEP = "another FinHive is still upgrading the ledger: start again soon"
 LEDGER_NOT_OPENED_STEP = (
     "the ledger database could not be opened: check the database address, user and password, "
     "and that the database server is running"
@@ -218,7 +218,7 @@ def _prepare(app: FastAPI, container: Any) -> None:
         needs_migration as needs_encryption_migration,
     )
     from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
-    from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
+    from loan_manager.infrastructure.seed.demo_marker import holds_demo_marker
 
     # The master key must be usable before anything can write (main.py step 3a).
     try:
@@ -235,7 +235,7 @@ def _prepare(app: FastAPI, container: Any) -> None:
     # upgrades, rotates or writes the ledger.
     if config.hosted_mode() and not config.go_live():
         with container.get_uow() as uow:
-            if not is_demo_ledger(uow.loan_meta):
+            if not holds_demo_marker(uow.session):
                 raise _refuse(NOT_DEMO_STEP)
 
     # A ledger that predates encryption or report proposals is migrated by hand, never by the
@@ -275,11 +275,11 @@ def _prepare(app: FastAPI, container: Any) -> None:
     app.state.metrics = container.metrics_store()
 
     # Step 4: statuses follow the dates, not what was stored (CLAUDE.md). A read route must
-    # never serve a loan that went overdue since the last launch.
+    # never serve a security that went overdue since the last launch.
     try:
         recompute_statuses(container)
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
-        raise _refuse("the loan statuses could not be recomputed", exc) from None
+        raise _refuse("the security statuses could not be recomputed", exc) from None
 
 
 def stop_runtime(app: FastAPI, container: Any) -> None:

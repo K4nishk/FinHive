@@ -4,18 +4,18 @@ Wraps `EntityResolver` (KCH-236) for the agent boundary. Names reach this
 tool UNTOKENISED — the projections it returns are the raw stored
 borrower/depositor names and groups a human typed at data-entry time, which
 the model needs verbatim to ask "did you mean X?" or to hand back to
-query_loans. KCH-238 tokenises names on the way OUT to the LLM (egress);
+query_securities. KCH-238 tokenises names on the way OUT to the LLM (egress);
 this tool's own return value is not that boundary.
 
 No amounts appear anywhere in this tool's output — it only ever resolves
-names, never loan values.
+names, never security values.
 """
 from __future__ import annotations
 
 from typing import Any
 
 from loan_manager.application.agent.tools.observations import ok
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
 from loan_manager.domain.services.entity_resolver import GROUP_FIELDS, Candidate
@@ -56,7 +56,7 @@ class ResolveEntityTool:
         # Rebuilt on every call, never cached: a borrower/group added or
         # renamed since the resolver was last built must be resolvable on
         # the very next turn, and this is a bounded read (autocomplete over
-        # active loans), not a hot loop.
+        # active securities), not a hot loop.
         resolver = self._build_resolver.execute()
         resolution = resolver.resolve(args.text)
 

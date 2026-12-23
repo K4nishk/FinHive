@@ -5,14 +5,14 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from loan_manager.domain.repositories.loan_meta_repository import ILoanMetaRepository
+from loan_manager.domain.repositories.security_meta_repository import ISecurityMetaRepository
 from loan_manager.infrastructure.database.blind_index_sync import checked_update
-from loan_manager.infrastructure.database.models import LoanMetaModel, ReportMetaModel
+from loan_manager.infrastructure.database.models import ReportMetaModel, SecurityMetaModel
 
 
-class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
-    def __init__(self, session: Session, model: type = LoanMetaModel) -> None:
-        """`model` is the counter table: the loans' (`loan_meta`) or the deposits'."""
+class SqlAlchemySecurityMetaRepository(ISecurityMetaRepository):
+    def __init__(self, session: Session, model: type = SecurityMetaModel) -> None:
+        """`model` is the counter table: the securities' (`security_meta`) or the deposits'."""
         self._session = session
         self._model = model
 

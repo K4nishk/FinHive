@@ -1,4 +1,4 @@
-# Filter Architecture -- Loan Manager
+# Filter Architecture -- FinHive
 
 ## Overview
 Single source of truth: FilterState (owned by ColumnFilterWidget).

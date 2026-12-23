@@ -1,7 +1,7 @@
 """Review N1 (decision Q157): two start-ups on a data folder with no ledger yet.
 
 `DatabaseSession.initialize` ran `create_all` outside the #111 upgrade lock, so two processes
-starting together on a fresh folder both created the tables and one failed (`table loans already
+starting together on a fresh folder both created the tables and one failed (`table securities already
 exists`, or `database is locked`; 6 of 6 rounds in the review's probe). Now `create_all` takes the
 same lock. Two real interpreters race here, as in `test_startup_upgrade_race.py`; nothing is
 mocked.
@@ -67,4 +67,4 @@ def test_two_start_ups_on_a_fresh_data_folder_both_succeed(tmp_path: Path, round
     with committed_connection(db) as raw:
         assert raw.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"loans", "loan_history", "reports", "alembic_version"} <= tables
+    assert {"securities", "security_history", "reports", "alembic_version"} <= tables

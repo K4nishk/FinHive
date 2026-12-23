@@ -31,11 +31,11 @@ from loan_manager.application.dtos.report_dto import (
     ReportDTO,
     ReportRecordDTO,
 )
-from loan_manager.application.use_cases.loans.get_autocomplete import (
-    GetAutocompleteValues,
-)
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
 from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+from loan_manager.application.use_cases.securities.get_autocomplete import (
+    GetAutocompleteValues,
+)
 from loan_manager.domain.services.entity_resolver import EntityResolver
 from loan_manager.domain.value_objects.status import CalculationMode, ReportActor
 
@@ -94,7 +94,7 @@ def line_to_record(
     `GenerateReport` expects. `CalculationLineDTO` carries no
     depositor_group (`calculator_tab.py` hardcodes None for the FORM path,
     for the same reason -- KCH-242 never added the field there); callers
-    here pass it through explicitly from the underlying `LoanDTO` instead of
+    here pass it through explicitly from the underlying `SecurityDTO` instead of
     losing it the way the FORM path still does (tracked as DEBT in the
     accepted plan, not fixed by this module)."""
     return ReportRecordDTO(

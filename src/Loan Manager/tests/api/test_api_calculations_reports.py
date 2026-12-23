@@ -21,10 +21,10 @@ from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.database.models import ReportModel, ReportRecordModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -43,9 +43,9 @@ WRITERS = [Role.OWNER, Role.BOOKKEEPER]
 ID_PATTERN = re.compile(r"^RPT_\d{8}_\d{3}$")
 
 
-def _loan(ref: str, amount: int, borrower: str = NAME, active: bool = True) -> Loan:
+def _security(ref: str, amount: int, borrower: str = NAME, active: bool = True) -> Security:
     now = datetime(2026, 5, 1)
-    return Loan(
+    return Security(
         id=None,
         reference_id=ReferenceId(ref),
         borrower_name=borrower,
@@ -56,7 +56,7 @@ def _loan(ref: str, amount: int, borrower: str = NAME, active: bool = True) -> L
         giving_date=date(2026, 1, 1),
         due_period=None,
         due_date=date(2026, 8, 1),
-        status=LoanStatus.ACTIVE,
+        status=SecurityStatus.ACTIVE,
         is_active=active,
         created_at=now,
         updated_at=now,
@@ -74,9 +74,9 @@ def stack():
         uid = provider.add_account(email, passwords[role])
         container.memberships().add(Membership(uid, "org-1", "Test Org", role, True))
     with container.get_uow() as uow:
-        uow.loans.add(_loan(REF1, 1_000_000))
-        uow.loans.add(_loan(REF2, 2_000_000, borrower=OTHER))
-        uow.loans.add(_loan(REF3, 500_000, active=False))
+        uow.securities.add(_security(REF1, 1_000_000))
+        uow.securities.add(_security(REF2, 2_000_000, borrower=OTHER))
+        uow.securities.add(_security(REF3, 500_000, active=False))
         uow.commit()
     s = SimpleNamespace(container=container)
     s.client = TestClient(
@@ -120,13 +120,13 @@ def records_of(stack, rid):
 # ---- POST /api/calculations ------------------------------------------------------------
 
 
-def test_monthly_calculation_gives_lines_and_totals_for_the_active_loans(stack):
+def test_monthly_calculation_gives_lines_and_totals_for_the_active_securities(stack):
     r = calc(stack, calc_body())
     assert r.status_code == 200
     body = r.json()
     assert body["mode"] == "Monthly"
     lines = {line["reference_id"]: line for line in body["lines"]}
-    assert set(lines) == {REF1, REF2}  # the inactive loan is left out
+    assert set(lines) == {REF1, REF2}  # the inactive security is left out
     one = lines[REF1]
     assert Decimal(one["interest_amount"]) == Decimal("30000.00")  # 1,000,000 x 12% x 3 / 1200
     assert Decimal(one["commission_amount"]) == Decimal("15000.00")
@@ -196,7 +196,7 @@ def test_a_row_override_changes_only_that_row_and_the_totals_follow(stack):
     assert Decimal(body["totals"]["tds"]) == Decimal("12000.00")
 
 
-def test_a_filter_in_the_body_picks_the_loans(stack):
+def test_a_filter_in_the_body_picks_the_securities(stack):
     body = calc(stack, calc_body(filters={"borrower_name": OTHER})).json()
     assert [x["reference_id"] for x in body["lines"]] == [REF2]
     assert body["totals"]["amount"] == 2_000_000
@@ -368,9 +368,11 @@ def test_generating_with_no_token_is_401(stack):
 @pytest.mark.parametrize(
     "refs",
     [(REF3,), ("2026_05_999",), (REF1, REF1), ()],
-    ids=["inactive loan", "no such loan", "duplicate", "none"],
+    ids=["inactive security", "no such security", "duplicate", "none"],
 )
-def test_an_unknown_inactive_duplicate_or_empty_loan_list_is_422_and_stores_nothing(stack, refs):
+def test_an_unknown_inactive_duplicate_or_empty_security_list_is_422_and_stores_nothing(
+    stack, refs
+):
     r = generate(stack, report_body(refs))
     assert r.status_code == 422 and r.json()["code"] == "validation_failed"
     assert "2026_05_999" not in r.text
@@ -453,7 +455,7 @@ def test_a_record_edit_raises_the_parent_reports_version_so_a_stale_approve_fail
     assert report_version(rid) > after_version
 
 
-def test_a_report_of_one_loan_holds_only_that_loan(stack):
+def test_a_report_of_one_security_holds_only_that_security(stack):
     rid = generate(stack, report_body((REF2,))).json()["report_id"]
     assert [x["reference_id"] for x in records_of(stack, rid)] == [REF2]
 

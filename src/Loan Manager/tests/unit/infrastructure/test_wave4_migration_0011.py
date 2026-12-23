@@ -277,7 +277,7 @@ def test_round_trip_up_down_up_leaves_every_old_row_and_decrypted_value_unchange
     `snapshot()` reads), compared at each step. The new `expires_at` is counted again from the
     second upgrade, as the first one's is gone with the downgrade."""
     before = ledger.snapshot()
-    assert len(before["raw"]["loans"]) > 0 and len(before["raw"]["reports"]) == 1
+    assert len(before["raw"]["securities"]) > 0 and len(before["raw"]["reports"]) == 1
 
     upgrade_to(ledger.engine, R0011)
     _check_untouched(ledger, before)
@@ -320,7 +320,7 @@ def test_first_start_makes_one_backup_before_0010_to_0011_and_the_second_makes_n
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0010 -> 0012, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0010-to-0017-")  # head: 0017
+    assert copy.name.startswith("pre-migration-0010-to-0018-")  # head: 0018
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:

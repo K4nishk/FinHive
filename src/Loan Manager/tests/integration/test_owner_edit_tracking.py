@@ -6,12 +6,12 @@ from decimal import Decimal
 
 import pytest
 from loan_manager.application.agent.metrics import Availability
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO, PaidOffRequestDTO
 from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
+from loan_manager.application.dtos.security_dto import PaidOffRequestDTO, SecurityCreateDTO
 from loan_manager.application.event_bus import EventBus
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.application.use_cases.reports.get_reports import UpdateReportRecord
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
 from loan_manager.domain.entities.report import Report
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.value_objects.status import ReportActor, ReportStatus
@@ -30,8 +30,8 @@ def uow_factory(db_session):
 
 def _report(uow_factory, *, actor: str) -> tuple[str, int]:
     bus = EventBus()
-    loan = CreateLoan(uow_factory, ReferenceIdService(), bus).execute(
-        LoanCreateDTO(
+    security = CreateSecurity(uow_factory, ReferenceIdService(), bus).execute(
+        SecurityCreateDTO(
             borrower_name="B1",
             borrower_group="G1",
             depositor_name="D1",
@@ -41,7 +41,7 @@ def _report(uow_factory, *, actor: str) -> tuple[str, int]:
         )
     )
     dto = MarkPaidOff(uow_factory, bus).execute(
-        loan.reference_id,
+        security.reference_id,
         PaidOffRequestDTO(
             paidoff_date=date(2026, 5, 1),
             interest_rate=Decimal("12"),

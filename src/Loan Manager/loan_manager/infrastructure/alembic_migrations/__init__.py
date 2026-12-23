@@ -35,7 +35,7 @@ class LedgerUpgradeBusyError(RuntimeError):
     path and carries no cause, so it is safe to log and to show."""
 
     def __init__(self) -> None:
-        super().__init__("another Loan Manager is still bringing the ledger up to date")
+        super().__init__("another FinHive is still bringing the ledger up to date")
 
 
 _held = threading.local()  # the lock files THIS thread holds: a nested ask goes straight through
@@ -93,7 +93,7 @@ def ledger_upgrade_lock(engine: Engine, wait_seconds: float | None = None) -> It
                 if not said_waiting:
                     said_waiting = True
                     logger.warning(
-                        "Another Loan Manager is updating the ledger: waiting up to %d s",
+                        "Another FinHive is updating the ledger: waiting up to %d s",
                         int(wait),
                     )
                 time.sleep(_LOCK_POLL_SECONDS)
@@ -139,7 +139,7 @@ def _server_upgrade_lock(engine: Engine, wait_seconds: float | None) -> Iterator
             if not said_waiting:
                 said_waiting = True
                 logger.warning(
-                    "Another Loan Manager is updating the ledger: waiting up to %d s", int(wait)
+                    "Another FinHive is updating the ledger: waiting up to %d s", int(wait)
                 )
             time.sleep(_LOCK_POLL_SECONDS)
         held[key] = 1
@@ -188,7 +188,7 @@ def pending_upgrade(engine: Engine) -> tuple[str, str] | None:
 
 def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
     """`(from, to)` when a SERVER database (not SQLite) has a revision still to run, else None.
-    A brand-new ledger is exempt: no Alembic revision yet, no loan and no deposit, so nothing is
+    A brand-new ledger is exempt: no Alembic revision yet, no security and no deposit, so nothing is
     there to back
     up (`initialize`'s `create_all` has made the tables of a fresh database, which would
     otherwise read as pending from base). Q198: hosted start-up refuses a pending span, and the
@@ -199,7 +199,7 @@ def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
     from loan_manager.infrastructure.database.models import (
         DepositMetaModel,
         DepositModel,
-        LoanModel,
+        SecurityModel,
     )
 
     if engine.dialect.name == "sqlite":
@@ -207,11 +207,15 @@ def pending_upgrade_on_server(engine: Engine) -> tuple[str, str] | None:
     span = pending_upgrade(engine)
     if span is None:
         return None
+    from loan_manager.infrastructure.database.session import tables_waiting_for_rename
+
+    if tables_waiting_for_rename(engine):
+        return span  # tables from before the rename (0018): never a brand-new ledger
     with engine.connect() as connection:
         never_stamped = MigrationContext.configure(connection).get_current_revision() is None
         if never_stamped and all(
             connection.scalar(select(func.count()).select_from(model)) == 0
-            for model in (LoanModel, DepositModel, DepositMetaModel)
+            for model in (SecurityModel, DepositModel, DepositMetaModel)
         ):
             return None
     return span

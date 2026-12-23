@@ -15,9 +15,6 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from loan_manager.infrastructure.database.encrypted_types import (
     EncryptedDecimal,
     EncryptedJSON,
@@ -26,9 +23,9 @@ from loan_manager.infrastructure.database.encrypted_types import (
 )
 from loan_manager.infrastructure.database.models import (
     Base,
-    LoanModel,
     ReportModel,
     ReportRecordModel,
+    SecurityModel,
 )
 from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.security.key_provider import (
@@ -36,6 +33,8 @@ from loan_manager.infrastructure.security.key_provider import (
     active_key_data,
     set_active_key_ring,
 )
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 
 def _missing() -> str | None:
@@ -106,7 +105,7 @@ def session():
     engine.dispose()
 
 
-def _make_loan(**over) -> LoanModel:
+def _make_security(**over) -> SecurityModel:
     now = datetime(2026, 1, 1, 12, 0, 0)
     fields = dict(
         reference_id="2026_01_001",
@@ -124,19 +123,19 @@ def _make_loan(**over) -> LoanModel:
         updated_at=now,
     )
     fields.update(over)
-    return LoanModel(**fields)
+    return SecurityModel(**fields)
 
 
 class TestRoundTrip:
-    def test_loan_model_round_trips_all_encrypted_fields(self, session):
-        loan = _make_loan()
-        session.add(loan)
+    def test_security_model_round_trips_all_encrypted_fields(self, session):
+        security = _make_security()
+        session.add(security)
         session.commit()
 
-        loan_id = loan.id
+        security_id = security.id
         session.expunge_all()
 
-        fetched = session.get(LoanModel, loan_id)
+        fetched = session.get(SecurityModel, security_id)
         assert fetched.borrower_name == "alice cooper"
         assert fetched.borrower_group == "bg-north"
         assert fetched.depositor_name == "bob marley"
@@ -144,25 +143,25 @@ class TestRoundTrip:
         assert fetched.amount == 125000
 
     def test_null_depositor_group_round_trips_as_none(self, session):
-        loan = _make_loan(depositor_group=None)
-        session.add(loan)
+        security = _make_security(depositor_group=None)
+        session.add(security)
         session.commit()
 
-        loan_id = loan.id
+        security_id = security.id
         session.expunge_all()
 
-        fetched = session.get(LoanModel, loan_id)
+        fetched = session.get(SecurityModel, security_id)
         assert fetched.depositor_group is None
 
     def test_amount_round_trips_as_int_not_decimal_or_str(self, session):
-        loan = _make_loan(amount=999999)
-        session.add(loan)
+        security = _make_security(amount=999999)
+        session.add(security)
         session.commit()
 
-        loan_id = loan.id
+        security_id = security.id
         session.expunge_all()
 
-        fetched = session.get(LoanModel, loan_id)
+        fetched = session.get(SecurityModel, security_id)
         assert fetched.amount == 999999
         assert type(fetched.amount) is int
 
@@ -234,14 +233,14 @@ class TestNoPlaintextOnDisk:
         Session = sessionmaker(bind=engine, expire_on_commit=True)
         s = Session()
 
-        loan = _make_loan(
+        security = _make_security(
             borrower_name="zolgratharin quinceberry",
             borrower_group="unmistakably-distinct-group",
             depositor_name="fennimore vashcott",
             depositor_group="another-unique-group",
             amount=7654321,
         )
-        s.add(loan)
+        s.add(security)
         s.commit()
         s.close()
         engine.dispose()
@@ -256,7 +255,7 @@ class TestNoPlaintextOnDisk:
 
         raw = sqlite3.connect(str(db_path))
         try:
-            cursor = raw.execute("SELECT * FROM loans")
+            cursor = raw.execute("SELECT * FROM securities")
             columns = [d[0] for d in cursor.description]
             rows = cursor.fetchall()
         finally:
@@ -265,7 +264,7 @@ class TestNoPlaintextOnDisk:
         assert rows, "expected at least one row written to the file"
 
         # KCH-229: the blind-index columns are the one place a plaintext
-        # equality relationship is deliberately still visible (two loans
+        # equality relationship is deliberately still visible (two securities
         # with the same borrower_group have equal borrower_group_bidx) --
         # but the VALUE itself must not be eyeball-reversible to the
         # plaintext. Check them explicitly, not just as part of the
@@ -277,7 +276,7 @@ class TestNoPlaintextOnDisk:
             "depositor_group_bidx",
         ]
         assert set(bidx_columns).issubset(columns), (
-            "expected blind-index columns on the loans table"
+            "expected blind-index columns on the securities table"
         )
         row = dict(zip(columns, rows[0]))
         for bidx_column in bidx_columns:

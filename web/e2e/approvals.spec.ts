@@ -3,7 +3,7 @@ import {
   createReport,
   detailOf,
   inr,
-  LOANS,
+  SECURITIES,
   openApproval,
   openScreen,
   pdfPageCount,
@@ -15,17 +15,17 @@ import {
 
 // Q97, lane 4b-2: Modify and save, approve, the viewer's read-only view, and the print view. Every
 // spec makes its OWN report (the first through the screens, the others through the API) from a pair
-// of loans of its own (LOANS in support.ts), so no spec depends on another (lane rule 21). Each also
+// of securities of its own (SECURITIES in support.ts), so no spec depends on another (lane rule 21). Each also
 // fails on any CSP violation.
 
 test("the bookkeeper sends a report, modifies one row and saves; the owner approves it", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const [first, second] = LOANS.approve.refs;
+  const [first, second] = SECURITIES.approve.refs;
 
-  // The bookkeeper picks the borrower group: exactly these two loans come back, and both are sent.
+  // The bookkeeper picks the borrower group: exactly these two securities come back, and both are sent.
   await signInAs(page, "bookkeeper");
   await openScreen(page, "Reports");
-  await page.getByLabel("Borrower group").fill(LOANS.approve.group);
+  await page.getByLabel("Borrower group").fill(SECURITIES.approve.group);
   // The rate boxes start empty (Q115): no rows are worked out until both are typed.
   await page.getByLabel("Annual Interest Rate (%)").fill("2");
   await page.getByLabel("Annual Commission Rate (%)").fill("0");
@@ -87,7 +87,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
 
 test("the viewer sees the report and no control", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id } = await createReport(request, LOANS.viewer.refs);
+  const { id } = await createReport(request, SECURITIES.viewer.refs);
   await signInAs(page, "viewer");
   await openApproval(page, id);
   await expect(page.locator("tr[data-record]").first()).toBeVisible();
@@ -102,17 +102,17 @@ test("the viewer sees the report and no control", async ({ page, request }) => {
 
 test("the print view: A4 portrait page, the header and the rows, and no CSP violation", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.print.refs);
+  const { id, refs } = await createReport(request, SECURITIES.print.refs);
   await signInAs(page, "owner");
   await openApproval(page, id);
   await page.getByRole("button", { name: /^Print/ }).click();
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
-  const sheet = page.getByRole("article", { name: "Loan interest report" });
+  const sheet = page.getByRole("article", { name: "Security interest report" });
   await expect(sheet).toBeVisible();
   // Q190: the title, the one total rate, a centred borrower heading, the client's nine columns, a footer.
   await expect(sheet.getByRole("heading", { level: 1 })).toHaveText(`Interest Report ${id}`);
   await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
-  // LOANS.print is two loans of two borrowers (b7, b8) in the e2e ledger: one heading each.
+  // SECURITIES.print is two securities of two borrowers (b7, b8) in the e2e ledger: one heading each.
   const borrowers = sheet.getByTestId("print-borrower");
   await expect(borrowers).toHaveText(["b7", "b8"]);
   for (const heading of await borrowers.all()) await expect(heading).toHaveCSS("text-align", "center");
@@ -160,10 +160,10 @@ test("the print view's page size is A4 portrait, in the PDF Chromium makes from 
   browserName,
 }) => {
   test.skip(browserName !== "chromium", "page.pdf() is Chromium only; WebKit's print is checked by hand (INSIGHTS)");
-  const { id } = await createReport(request, LOANS.pdf.refs);
+  const { id } = await createReport(request, SECURITIES.pdf.refs);
   await signInAs(page, "owner");
   await page.goto(`/reports/${id}/print`);
-  await expect(page.getByRole("article", { name: "Loan interest report" })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Security interest report" })).toBeVisible();
   const pdf = await page.pdf({ preferCSSPageSize: true });
   const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf.toString("latin1"));
   expect(box).not.toBeNull();
@@ -178,7 +178,7 @@ test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commiss
   request,
 }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.rate.refs); // 2 + 1: a total rate of 3
+  const { id, refs } = await createReport(request, SECURITIES.rate.refs); // 2 + 1: a total rate of 3
   const [first, second] = refs;
   const before = await detailOf(request, id);
   const amount = before.records.find((r) => r.reference_id === first)!.amount;
@@ -242,14 +242,14 @@ test("the print view of a three-borrower report: a Borrower heading and subtotal
   browserName,
 }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.sections.refs); // b9, b10, b6: one row each
+  const { id, refs } = await createReport(request, SECURITIES.sections.refs); // b9, b10, b6: one row each
   const detail = await detailOf(request, id);
   const names = detail.records
     .map((r) => r.borrower_name)
     .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
   await signInAs(page, "owner");
   await page.goto(`/reports/${id}/print`);
-  const sheet = page.getByRole("article", { name: "Loan interest report" });
+  const sheet = page.getByRole("article", { name: "Security interest report" });
   await expect(sheet).toBeVisible();
 
   // One section per borrower, A to Z, each under a centred heading of the name alone (Q190, Q191). The one

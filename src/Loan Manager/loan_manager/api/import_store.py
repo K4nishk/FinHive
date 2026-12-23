@@ -35,12 +35,12 @@ logger = logging.getLogger(__name__)
 PREVIEW_TTL_SECONDS = 30 * 60
 MAX_PREVIEWS_PER_USER = 5
 MAX_PREVIEWS = 20
-# What a file may unpack to and how many rows it may hold. A loan book is thousands of rows, not
+# What a file may unpack to and how many rows it may hold. A ledger is thousands of rows, not
 # millions; a zip of a few MiB can unpack to gigabytes, so the unpacked size is checked first.
 MAX_UNPACKED_BYTES = 40 * 1024 * 1024
 MAX_ROWS = 10_000
-# Our loan sheet has 8 columns; a real one adds a few of its own. A file wider than this is not a
-# loan sheet, and a reader pads every row out to the file's width (S1, S2).
+# Our security sheet has 8 columns; a real one adds a few of its own. A file wider than this is not
+# a security sheet, and a reader pads every row out to the file's width (S1, S2).
 MAX_COLUMNS = 64
 MAX_HEADER_LINE_BYTES = 16 * 1024
 

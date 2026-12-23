@@ -1,11 +1,17 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from loan_manager.domain.value_objects.status import ReportActor, ReportStatus, CalculationMode, ExtensionPeriodUnit
 from loan_manager.domain.value_objects.report_id import ReportId
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportActor,
+    ReportStatus,
+)
 
 
 @dataclass
@@ -13,7 +19,7 @@ class ReportRecord:
     id: Optional[int]
     report_id: str
     # Optional (KCH-242): a CREATE-mode proposal names a borrower who has no
-    # loan yet, so there is no reference_id to attach until ApproveReport
+    # security yet, so there is no reference_id to attach until ApproveReport
     # mints one and calls assign_reference_id. Every other mode still
     # requires one -- enforced by Report.__post_init__ below, not by the
     # type here.
@@ -22,7 +28,7 @@ class ReportRecord:
     depositor_name: str
     depositor_group: Optional[str]
     amount: int
-    # Optional for the same reason: a CREATE row has no pre-existing loan,
+    # Optional for the same reason: a CREATE row has no pre-existing security,
     # so there is no current giving_date to show.
     giving_date: Optional[date]
     due_date: Optional[date]
@@ -86,12 +92,12 @@ class Report:
 
     def __post_init__(self) -> None:
         """CREATE row convention (KCH-242 plan): a CREATE-mode record names a
-        prospective loan that does not exist yet, so it carries the OPPOSITE
+        prospective security that does not exist yet, so it carries the OPPOSITE
         set of required fields to every other mode -- proposed dates in
         post_extension_giving_date/post_extension_due_date, borrower_group
-        set, reference_id/giving_date NULL until approval mints a loan.
+        set, reference_id/giving_date NULL until approval mints a security.
         Every other mode is the historical case: a reference_id and a
-        giving_date for an existing loan are mandatory.
+        giving_date for an existing security are mandatory.
         """
         if self.report_mode != CalculationMode.CREATE:
             for record in self.records:

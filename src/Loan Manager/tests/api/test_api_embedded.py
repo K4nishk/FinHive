@@ -77,7 +77,7 @@ def test_the_embedded_api_answers_health_with_the_ledgers_head_revision(api):
     assert health.status_code == 200
     body = health.json()
     assert body["status"] == "ok"
-    assert body["ledger_revision"] == "0017_deposits"
+    assert body["ledger_revision"] == "0018_securities"
 
 
 def test_the_embedded_app_uses_the_given_container_and_metrics_writer(local_container):
@@ -297,7 +297,7 @@ def test_the_api_names_the_busy_upgrade_as_its_refusal(monkeypatch):
         pass  # pragma: no cover
 
     assert str(refused.value) == (
-        "another Loan Manager is still upgrading the ledger: start again soon"
+        "another FinHive is still upgrading the ledger: start again soon"
     )
 
 

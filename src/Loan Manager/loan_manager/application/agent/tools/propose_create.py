@@ -1,18 +1,18 @@
-"""create_loan: PROPOSE a brand-new loan (KCH-243).
+"""create_security: PROPOSE a brand-new security (KCH-243).
 
 CREATE row convention (`Report.__post_init__`, KCH-242 plan): there is no
-existing loan yet, so `reference_id`/`giving_date`/`due_date` all stay None
+existing security yet, so `reference_id`/`giving_date`/`due_date` all stay None
 until approval mints one; the proposed values live in
 `post_extension_giving_date` (= `clock.today()`, DEBT [REVIEW REQUIRED] --
 see the accepted plan) and `post_extension_due_date` (derived from
-`due_period` the same way `LoanCreateDTO.derive_due_date` would, or None).
+`due_period` the same way `SecurityCreateDTO.derive_due_date` would, or None).
 `extension_period=0`/rates=0/derived amounts=None are placeholders -- a
-brand-new loan has no interest history yet.
+brand-new security has no interest history yet.
 
 Both `borrower_group` and an explicit `depositor_group` must already be a
 REAL, existing group -- `resolve_group` never invents one. A group that
 does not resolve is UNRESOLVED_ENTITY: this tool routes the user to the New
-Loan form rather than silently minting a new group string, so a typo never
+Security form rather than silently minting a new group string, so a typo never
 becomes a permanent new group in the book ([REVIEW REQUIRED], accepted
 plan). No observation this tool returns ever contains the borrower/
 depositor NAME or GROUP text the caller gave (see propose_common's module
@@ -34,23 +34,23 @@ from loan_manager.application.agent.tools.propose_common import (
 )
 from loan_manager.application.dtos.report_dto import ReportRecordDTO
 from loan_manager.application.interfaces.clock import Clock
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.reports.generate_report import GenerateReport
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
-from loan_manager.application.use_cases.loans.get_autocomplete import (
+from loan_manager.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
-from loan_manager.application.use_cases.reports.generate_report import GenerateReport
 from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
 
 _UNRESOLVED_GROUP_NEXT_ACTION = (
-    "this group does not exist; new groups are created via the New Loan "
+    "this group does not exist; new groups are created via the New Security "
     "form, not through chat -- tell the user to use that form, or give an "
     "existing group instead"
 )
 
 
-class CreateLoanTool:
+class CreateSecurityTool:
     def __init__(
         self,
         get_autocomplete: GetAutocompleteValues,
@@ -129,7 +129,7 @@ class CreateLoanTool:
             amount=args.amount,
             next_action=(
                 "a report is now awaiting approval in Pending Approval; do "
-                "NOT say the loan exists yet -- tell the user it is "
-                "proposed and needs their approval before the loan is created"
+                "NOT say the security exists yet -- tell the user it is "
+                "proposed and needs their approval before the security is created"
             ),
         )

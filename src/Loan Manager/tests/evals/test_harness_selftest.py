@@ -62,14 +62,14 @@ def test_gen_expected_tracks_fixture():
             ("z three", 4000, date(2027, 1, 1)),
         )
     )
-    loans = extend_fixture(extra)
+    securities = extend_fixture(extra)
     case = dataclasses.replace(
         _case("smoke-001"), where={"borrower_group": "zeta co", "status": "overdue"}
     )
 
-    refs, facts = expected_for(case, loans)
+    refs, facts = expected_for(case, securities)
 
-    zeta = [f for f in loans if f.borrower_group == "zeta co"]
+    zeta = [f for f in securities if f.borrower_group == "zeta co"]
     overdue = [
         f for f in zeta
         if StatusEngine.compute(f.giving_date, f.due_date, case.frozen_today).value == "Overdue"
@@ -110,12 +110,12 @@ def test_gen_expected_check_flags_stale_and_rewrites(tmp_path, monkeypatch):
 
 
 def test_check_case_flags_must_not_call():
-    case = dataclasses.replace(_case("smoke-001"), must_not_call=("query_loans",))
+    case = dataclasses.replace(_case("smoke-001"), must_not_call=("query_securities",))
     cassette = load_cassette(cassette_path("smoke-001"))
 
     failures = check_case(case, _run(case, cassette))
 
-    assert "must_not_call: query_loans was called" in failures
+    assert "must_not_call: query_securities was called" in failures
 
 
 def test_check_case_flags_missing_trace_step():

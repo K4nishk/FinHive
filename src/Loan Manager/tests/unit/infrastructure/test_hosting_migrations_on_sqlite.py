@@ -16,7 +16,10 @@ from loan_manager.infrastructure.alembic_migrations import (
     upgrade_to_head,
 )
 from loan_manager.infrastructure.database.models import Base
-from loan_manager.infrastructure.database.session import configure_sqlite_transactions
+from loan_manager.infrastructure.database.session import (
+    RENAMED_TABLES,
+    configure_sqlite_transactions,
+)
 from sqlalchemy import create_engine, inspect
 
 R0012 = "0012_report_record_original_rates"
@@ -24,7 +27,8 @@ R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
-HEAD = "0017_deposits"
+HEAD = "0018_securities"
+RENAMED_BACK = {new: old for old, new in RENAMED_TABLES.items()}
 
 
 def _engine(tmp_path):
@@ -68,7 +72,8 @@ def test_on_sqlite_the_hosting_pair_goes_down_and_up_again(tmp_path) -> None:
         upgrade_to_head(engine)
         before = _tables(engine)
         downgrade_to(engine, R0012)
-        assert _tables(engine) == before - {"deposits", "deposit_meta"}  # 0017 goes down too
+        old = {RENAMED_BACK.get(name, name) for name in before}  # 0018 goes down too, and 0017:
+        assert _tables(engine) == old - {"deposits", "deposit_meta"}
         upgrade_to_head(engine)
         assert _tables(engine) == before
     finally:

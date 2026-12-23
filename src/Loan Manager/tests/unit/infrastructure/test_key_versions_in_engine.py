@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from loan_manager.infrastructure.database.models import Base, LoanModel
+from loan_manager.infrastructure.database.models import Base, SecurityModel
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.security import key_provider
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
@@ -25,13 +25,13 @@ WHEN = datetime(2026, 12, 18, 9, 0)
 
 
 def _ledger(tmp_path):
-    """A SQLite ledger with one loan written under key 2 but stamped as key version 1."""
+    """A SQLite ledger with one security written under key 2 but stamped as key version 1."""
     engine = create_sqlite_engine(tmp_path / "loans.db")
     Base.metadata.create_all(engine)
     set_active_key_ring(NEW)
     with Session(engine) as s:
         s.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_12_0001", borrower_name="asha rao", borrower_group="g",
                 depositor_name="dev kumar", depositor_group="d", amount=1000,
                 giving_date=date(2026, 12, 1), status="Active", is_active=True,
@@ -40,7 +40,7 @@ def _ledger(tmp_path):
         )
         s.commit()
     with engine.begin() as conn:
-        conn.execute(text("UPDATE loans SET key_version = 1"))
+        conn.execute(text("UPDATE securities SET key_version = 1"))
     return engine
 
 

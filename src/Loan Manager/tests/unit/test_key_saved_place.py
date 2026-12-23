@@ -113,7 +113,7 @@ def _unknown_store(moved):
     "break_it",
     [_unplug, _empty_the_drive, _damage_the_key, _damage_the_location, _unknown_store],
 )
-@pytest.mark.parametrize("ledger_is_empty", [False, True], ids=["with-loans", "empty-ledger"])
+@pytest.mark.parametrize("ledger_is_empty", [False, True], ids=["with-securities", "empty-ledger"])
 def test_a_saved_place_without_the_key_never_makes_a_new_one(
     moved, tmp_path, break_it, ledger_is_empty
 ):

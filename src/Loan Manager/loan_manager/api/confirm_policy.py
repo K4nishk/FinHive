@@ -5,10 +5,10 @@ route. There is no table of roles here: for each kind of proposal this module na
 route and READS the role that route asks for (`require_role` tags its dependency with `minimum`),
 so a change to a route's role changes Ask FinHive's with it.
 
-- a new loan (`Create`): by hand `POST /api/loans`, which writes the loan at once. So whoever may
-  create a loan may confirm.
-- an edit of a loan's names or amount (`Update`): by hand `PATCH /api/loans/{reference_id}`, which
-  writes at once. So whoever may edit a loan may confirm.
+- a new security (`Create`): by hand `POST /api/securities`, which writes the security at once. So whoever may
+  create a security may confirm.
+- an edit of a security's names or amount (`Update`): by hand `PATCH /api/securities/{reference_id}`, which
+  writes at once. So whoever may edit a security may confirm.
 - everything else (an extension, a batch extension, and any kind this module does not know): by
   hand a bookkeeper only PROPOSES, and a report waits for the owner (R4.4, Q74), so applying it is
   the approvals route's own rule: `POST /api/approvals/{report_id}/approve`. A kind that is not
@@ -32,8 +32,8 @@ from loan_manager.domain.value_objects.status import CalculationMode
 
 # The normal route a person would use by hand for the kinds whose by-hand route writes at once.
 _BY_HAND: dict[CalculationMode, tuple[str, str]] = {
-    CalculationMode.CREATE: ("POST", "/api/loans"),
-    CalculationMode.UPDATE: ("PATCH", "/api/loans/{reference_id}"),
+    CalculationMode.CREATE: ("POST", "/api/securities"),
+    CalculationMode.UPDATE: ("PATCH", "/api/securities/{reference_id}"),
 }
 # Where every other kind is decided by hand.
 _DECIDE: tuple[str, str] = ("POST", "/api/approvals/{report_id}/approve")

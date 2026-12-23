@@ -7,9 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
 import { getApproval, listApprovals } from "@/api/approvals";
-import { listAllLoans } from "@/api/loans";
+import { listAllSecurities } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
-import { seedLoans } from "@/api/mockSeed";
+import { seedSecurities } from "@/api/mockSeed";
 import { RoleProvider } from "@/auth/role";
 import { setDemoPace } from "./bus";
 import { DEMO_STEPS } from "./steps";
@@ -47,7 +47,7 @@ const stepNumber = () => within(panel()).getByText(/^Step \d+ of \d+$/).textCont
 
 async function openDemo() {
   renderApp();
-  await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+  await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
   fireEvent.click(screen.getByRole("button", { name: /Demo/ }));
   return await screen.findByRole("complementary", { name: "Guided demo" }); // the panel is loaded on demand
 }
@@ -68,7 +68,7 @@ describe("guided demo panel", () => {
     await openDemo();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByText("Showing 600 of 600 loans")).toBeTruthy(); // the app is still there
+    expect(screen.getByText("Showing 600 of 600 securities")).toBeTruthy(); // the app is still there
     expect(stepNumber()).toBe(`Step 1 of ${DEMO_STEPS.length}`);
     expect((within(panel()).getByRole("button", { name: /Back/ }) as HTMLButtonElement).disabled).toBe(true);
 
@@ -90,16 +90,16 @@ describe("guided demo panel", () => {
 
   it("each Show me lands on the right screen in the right state, and Reset demo restores the seed", async () => {
     await openDemo();
-    const seed = seedLoans(600);
+    const seed = seedSecurities(600);
     const pendingBefore = (await listApprovals("pending")).length;
-    const baseline = await listAllLoans(); // the seed as served, with its approved extend applied
-    const touched = new Set((await listAllLoans()).filter((l) => l.row_version > 1).map((l) => l.reference_id)); // the seed's approved extend
+    const baseline = await listAllSecurities(); // the seed as served, with its approved extend applied
+    const touched = new Set((await listAllSecurities()).filter((l) => l.row_version > 1).map((l) => l.reference_id)); // the seed's approved extend
 
     // 1. The ledger: a filtered grid and one amount saved in the background (+5,000).
     await press(/Show me/);
-    expect(activeScreen()).toBe("Loans");
+    expect(activeScreen()).toBe("Securities");
     expect((screen.getByLabelText("Search all columns") as HTMLInputElement).value).toBe("Active");
-    const edited = (await listAllLoans()).filter((l) => l.row_version > 1 && !touched.has(l.reference_id));
+    const edited = (await listAllSecurities()).filter((l) => l.row_version > 1 && !touched.has(l.reference_id));
     expect(edited).toHaveLength(1);
     expect(edited[0]!.amount).toBe(seed.find((l) => l.reference_id === edited[0]!.reference_id)!.amount + 5000);
     expect(screen.getByText("All changes saved")).toBeTruthy();
@@ -108,27 +108,27 @@ describe("guided demo panel", () => {
     next();
     await press(/Show me/);
     expect(role()).toBe("owner");
-    expect(screen.getByRole("button", { name: /New loan/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /New security/ })).toBeTruthy();
 
-    // 3. Extend one loan (a pending report, Q74) and mark another paid off (a pending report).
+    // 3. Extend one security (a pending report, Q74) and mark another paid off (a pending report).
     next();
     await press(/Show me/);
-    expect(activeScreen()).toBe("Loans");
-    const untouched = (await listAllLoans()).filter(
+    expect(activeScreen()).toBe("Securities");
+    const untouched = (await listAllSecurities()).filter(
       (l) =>
         l.row_version > 1 && !touched.has(l.reference_id) && !edited.some((e) => e.reference_id === l.reference_id),
     );
-    expect(untouched).toHaveLength(0); // an extension waits for approval: no loan changed
+    expect(untouched).toHaveLength(0); // an extension waits for approval: no security changed
     const afterPaidOff = await listApprovals("pending");
     expect(afterPaidOff.filter((r) => r.mode === "Monthly" && r.record_count === 1)).toHaveLength(1);
     expect(afterPaidOff.filter((r) => r.mode === "Paidoff")).toHaveLength(1);
 
-    // 4. Three loans wait for the owner's approval; none is gone yet.
+    // 4. Three securities wait for the owner's approval; none is gone yet.
     next();
     await press(/Show me/);
     const deletes = (await listApprovals("pending")).filter((r) => r.mode === "Delete");
     expect(deletes.some((r) => r.record_count === 3)).toBe(true);
-    expect((await listAllLoans()).length).toBe(600);
+    expect((await listAllSecurities()).length).toBe(600);
     expect(await screen.findByText(/awaiting approval/)).toBeTruthy();
 
     // 5. The owner meets the overlap warning; 6. approves anyway.
@@ -148,7 +148,7 @@ describe("guided demo panel", () => {
     expect(screen.getByText(/5 new · 1 replace · 8 skipped/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Commit 6 rows/ })).toBeTruthy();
     await press(/Commit it/);
-    expect((await listAllLoans()).length).toBe(605);
+    expect((await listAllSecurities()).length).toBe(605);
 
     // 8. Export: the CSV with the formula guard.
     next();
@@ -176,28 +176,28 @@ describe("guided demo panel", () => {
       LONG,
     );
 
-    // Reset demo: the seed is back, as the owner on the loans screen, at step 1.
+    // Reset demo: the seed is back, as the owner on the securities screen, at step 1.
     await act(async () => {
       fireEvent.click(within(panel()).getByRole("button", { name: /Reset demo/ }));
     });
     expect(stepNumber()).toBe(`Step 1 of ${DEMO_STEPS.length}`);
-    expect(activeScreen()).toBe("Loans");
+    expect(activeScreen()).toBe("Securities");
     expect(role()).toBe("owner");
     expect(document.documentElement.style.getPropertyValue("--status-overdue-bg")).toBe("");
-    await screen.findByText("Showing 600 of 600 loans", {}, LONG);
-    expect(await listAllLoans()).toEqual(baseline);
+    await screen.findByText("Showing 600 of 600 securities", {}, LONG);
+    expect(await listAllSecurities()).toEqual(baseline);
     expect((await listApprovals("pending")).length).toBe(pendingBefore);
     expect(await listApprovals("approved")).toHaveLength(1); // the seed's own approved report
   }, 120000);
 });
 
 describe("the report flow in the demo (steps 11 to 13)", () => {
-  it("makes a 7-loan report, modifies three rows, prints it, and approves it with the 0-day loan left alone", async () => {
+  it("makes a 7-security report, modifies three rows, prints it, and approves it with the 0-day security left alone", async () => {
     await openDemo();
-    const baseline = new Map((await listAllLoans()).map((l) => [l.reference_id, l]));
+    const baseline = new Map((await listAllSecurities()).map((l) => [l.reference_id, l]));
     for (let i = 0; i < 10; i += 1) next(); // the ten earlier steps are walked by the test above
 
-    // 11. Reports: seven loans, three months, sent.
+    // 11. Reports: seven securities, three months, sent.
     await press(/Show me/);
     expect(activeScreen()).toBe("Reports");
     const sent = (await listApprovals("pending")).filter((r) => r.record_count === 7);
@@ -223,11 +223,11 @@ describe("the report flow in the demo (steps 11 to 13)", () => {
     await press(/Print view/);
     await waitFor(() => expect(window.location.pathname).toBe("/")); // the print route closes itself again
 
-    // 13. The owner approves; the same-day loan is as it was, and the others moved on.
+    // 13. The owner approves; the same-day security is as it was, and the others moved on.
     next();
     await press(/Show me/);
     expect((await getApproval(sent[0]!.report_id)).status).toBe("approved");
-    const after = new Map((await listAllLoans()).map((l) => [l.reference_id, l]));
+    const after = new Map((await listAllSecurities()).map((l) => [l.reference_id, l]));
     const sameDay = modified.records.find((r) => r.extension_period === 0)!.reference_id!;
     expect(after.get(sameDay)).toEqual(baseline.get(sameDay));
     const moved = modified.records.filter((r) => r.extension_period > 0).map((r) => r.reference_id!);
@@ -239,7 +239,7 @@ describe("the report flow in the demo (steps 11 to 13)", () => {
 describe("presenter notes", () => {
   it("are off by default and show nothing; the owner can switch them on, and they follow the screen", async () => {
     renderApp();
-    await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
     expect(screen.queryByRole("region", { name: "Presenter notes" })).toBeNull();
     const toggle = screen.getByLabelText("Presenter notes") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
@@ -255,7 +255,7 @@ describe("presenter notes", () => {
 
   it("never reach a bookkeeper or a viewer, even when left on", async () => {
     renderApp();
-    await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
     fireEvent.click(screen.getByLabelText("Presenter notes"));
     expect(await screen.findByRole("region", { name: "Presenter notes" })).toBeTruthy();
     for (const next of ["bookkeeper", "viewer"]) {
@@ -269,7 +269,7 @@ describe("presenter notes", () => {
 
   it("have a note for every screen the app opens, saying what is real and what is mocked", async () => {
     const { PRESENTER_NOTES } = await import("./noteText");
-    for (const id of ["loans", "approvals", "reports", "import", "export", "preferences", "admin", "ask"]) {
+    for (const id of ["securities", "approvals", "reports", "import", "export", "preferences", "admin", "ask"]) {
       expect(PRESENTER_NOTES[id]?.real.length).toBeGreaterThan(20);
       expect(PRESENTER_NOTES[id]?.mocked.length).toBeGreaterThan(20);
     }

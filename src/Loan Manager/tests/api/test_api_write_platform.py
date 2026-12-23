@@ -36,17 +36,17 @@ from loan_manager.application.interfaces.identity import (
     VerifiedIdentity,
 )
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.entities.report import Report, ReportRecord
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportActor,
     ReportStatus,
+    SecurityStatus,
 )
 from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -195,29 +195,29 @@ def test_a_stale_version_is_409_edit_conflict_with_the_current_version_only(prob
     assert body["detail"] is None  # nothing about the row but its version
 
 
-def test_a_stale_write_to_a_real_loan_is_409_and_the_body_holds_no_loan_value(stack):
+def test_a_stale_write_to_a_real_security_is_409_and_the_body_holds_no_security_value(stack):
     """End to end: the repository's compare-and-swap raises, the handler answers."""
     router = APIRouter(prefix="/api/_probe")
 
-    @router.put("/loans/{ref}")
-    def put_loan(ref: str, version: IfMatchDep) -> dict:
+    @router.put("/securities/{ref}")
+    def put_security(ref: str, version: IfMatchDep) -> dict:
         with stack.container.get_uow() as uow:
-            loan = uow.loans.get_by_reference_id(ref)
-            loan.amount = Money(1)
-            loan.updated_at = datetime(2026, 5, 2)
-            uow.loans.update(loan, expected_version=version)
+            security = uow.securities.get_by_reference_id(ref)
+            security.amount = Money(1)
+            security.updated_at = datetime(2026, 5, 2)
+            uow.securities.update(security, expected_version=version)
             uow.commit()
         return {"ok": True}
 
     client = TestClient(
         create_app(stack.container, extra_routers=(router,)), raise_server_exceptions=False
     )
-    with stack.container.get_uow() as uow:  # someone else edits first: the loan is at version 2
-        uow.loans.set_inactive(REF)
+    with stack.container.get_uow() as uow:  # someone else edits first: the security is at version 2
+        uow.securities.set_inactive(REF)
         uow.commit()
 
-    stale = client.put(f"/api/_probe/loans/{REF}", headers={"If-Match": '"v1"'})
-    fresh = client.put(f"/api/_probe/loans/{REF}", headers={"If-Match": '"v2"'})
+    stale = client.put(f"/api/_probe/securities/{REF}", headers={"If-Match": '"v1"'})
+    fresh = client.put(f"/api/_probe/securities/{REF}", headers={"If-Match": '"v2"'})
 
     assert stale.status_code == 409 and stale.json()["current_version"] == 2
     for secret in (NAME, DEPOSITOR, str(AMOUNT), REF):
@@ -321,7 +321,7 @@ def test_only_the_import_route_has_the_larger_cap(probe):
     assert middleware.body_cap_for("/api/imports") == IMPORT_CAP
     assert middleware.body_cap_for("/api/imports/") == IMPORT_CAP  # a trailing slash
     assert middleware.body_cap_for("/api/imports/abc/commit") == DEFAULT_CAP
-    assert middleware.body_cap_for("/api/loans/search") == DEFAULT_CAP
+    assert middleware.body_cap_for("/api/securities/search") == DEFAULT_CAP
 
 
 def test_the_default_cap_is_read_when_the_request_arrives(probe, monkeypatch):
@@ -334,9 +334,9 @@ def test_the_default_cap_is_read_when_the_request_arrives(probe, monkeypatch):
 # ---- the version on the read responses -------------------------------------------------
 
 
-def _loan(ref: str, amount: int) -> Loan:
+def _security(ref: str, amount: int) -> Security:
     now = datetime(2026, 5, 1)
-    return Loan(
+    return Security(
         id=None,
         reference_id=ReferenceId(ref),
         borrower_name=NAME,
@@ -347,7 +347,7 @@ def _loan(ref: str, amount: int) -> Loan:
         giving_date=date(2026, 1, 1),
         due_period=None,
         due_date=date(2026, 8, 1),
-        status=LoanStatus.ACTIVE,
+        status=SecurityStatus.ACTIVE,
         is_active=True,
         created_at=now,
         updated_at=now,
@@ -405,8 +405,8 @@ def stack():
         uid = provider.add_account(email, passwords[role])
         container.memberships().add(Membership(uid, "org-1", "Test Org", role, True))
     with container.get_uow() as uow:
-        uow.loans.add(_loan(REF, AMOUNT))
-        uow.loans.add(_loan("2026_05_002", 1234567))
+        uow.securities.add(_security(REF, AMOUNT))
+        uow.securities.add(_security("2026_05_002", 1234567))
         uow.reports.save(_report())
         uow.commit()
 
@@ -422,8 +422,8 @@ def stack():
 
 
 @pytest.mark.parametrize("role", list(Role))
-def test_the_loan_detail_carries_its_version_in_the_body_and_the_etag(stack, role):
-    response = stack.client.get(f"/api/loans/{REF}", headers=stack.auth(role))
+def test_the_security_detail_carries_its_version_in_the_body_and_the_etag(stack, role):
+    response = stack.client.get(f"/api/securities/{REF}", headers=stack.auth(role))
 
     assert response.status_code == 200
     assert response.json()["row_version"] == 1
@@ -432,33 +432,35 @@ def test_the_loan_detail_carries_its_version_in_the_body_and_the_etag(stack, rol
 
 def test_the_etag_follows_the_version_after_a_write(stack):
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive(REF)  # Q43: a write raises the version
+        uow.securities.set_inactive(REF)  # Q43: a write raises the version
         uow.commit()
 
-    response = stack.client.get(f"/api/loans/{REF}", headers=stack.auth())
+    response = stack.client.get(f"/api/securities/{REF}", headers=stack.auth())
 
     assert response.json()["row_version"] == 2
     assert response.headers["etag"] == '"v2"'
     assert require_if_match(response.headers["etag"]) == 2  # what a client sends back
 
 
-def test_every_loan_in_the_list_carries_its_version(stack):
+def test_every_security_in_the_list_carries_its_version(stack):
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive("2026_05_002")  # inactive: leaves the list
+        uow.securities.set_inactive("2026_05_002")  # inactive: leaves the list
         uow.commit()
-        uow.loans.add(_loan("2026_05_003", 5))
+        uow.securities.add(_security("2026_05_003", 5))
         uow.commit()
     with stack.container.get_uow() as uow:
-        uow.loans.bulk_update_status([(REF, LoanStatus.OVERDUE)])
+        uow.securities.bulk_update_status([(REF, SecurityStatus.OVERDUE)])
         uow.commit()
 
-    items = stack.client.get("/api/loans", headers=stack.auth()).json()["items"]
+    items = stack.client.get("/api/securities", headers=stack.auth()).json()["items"]
 
     assert {i["reference_id"]: i["row_version"] for i in items} == {REF: 2, "2026_05_003": 1}
 
 
 def test_the_search_results_carry_their_version(stack):
-    items = stack.client.post("/api/loans/search", json={}, headers=stack.auth()).json()["items"]
+    items = stack.client.post("/api/securities/search", json={}, headers=stack.auth()).json()[
+        "items"
+    ]
 
     assert [i["row_version"] for i in items] == [1, 1]
 

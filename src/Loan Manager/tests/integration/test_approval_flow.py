@@ -5,22 +5,22 @@ from decimal import Decimal
 import pytest
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
 from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
 from loan_manager.domain.entities.report import Report, ReportRecord
-from loan_manager.domain.events.loan_events import LoanCreated
+from loan_manager.domain.entities.security import Security
+from loan_manager.domain.events.security_events import SecurityCreated
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportActor,
     ReportStatus,
+    SecurityStatus,
 )
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.backup_service import BackupService
@@ -31,15 +31,15 @@ def _make_uow(session):
     return SqlAlchemyUnitOfWork(session)
 
 
-def _seed_loan(
+def _seed_security(
     uow,
     ref_id="2026_03_001",
     giving_date=date(2026, 1, 1),
     due_date=date(2026, 4, 1),
-    status=LoanStatus.ACTIVE,
+    status=SecurityStatus.ACTIVE,
 ):
     now = datetime.now()
-    loan = Loan(
+    security = Security(
         id=None,
         reference_id=ReferenceId(ref_id),
         borrower_name="borrower",
@@ -55,8 +55,8 @@ def _seed_loan(
         created_at=now,
         updated_at=now,
     )
-    uow.loans.add(loan)
-    return loan
+    uow.securities.add(security)
+    return security
 
 
 def _seed_report(uow, report_id_str="RPT_20260315_001", mode=CalculationMode.MONTHLY,
@@ -179,9 +179,9 @@ def _seed_create_report(
 
 
 class TestApproveNormalReport:
-    def test_approve_updates_loan_dates(self, db_session):
+    def test_approve_updates_security_dates(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -201,14 +201,14 @@ class TestApproveNormalReport:
 
         assert result.success is True
 
-        # Verify loan dates updated
-        loan = uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.giving_date == date(2026, 4, 1)
-        assert loan.due_date == date(2026, 7, 1)
+        # Verify security dates updated
+        security = uow.securities.get_by_reference_id("2026_03_001")
+        assert security.giving_date == date(2026, 4, 1)
+        assert security.due_date == date(2026, 7, 1)
 
 
 class TestApproveUpdateReport:
-    """KCH-243: an UPDATE-mode report (agent update_loan) applies ONLY
+    """KCH-243: an UPDATE-mode report (agent update_security) applies ONLY
     borrower_name/depositor_name/amount -- groups, dates and status are
     untouched (there is nothing in the record to apply them from; see
     propose_update.py)."""
@@ -254,7 +254,7 @@ class TestApproveUpdateReport:
 
     def test_approve_update_report_applies_fields_only(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_050",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         )
@@ -276,31 +276,31 @@ class TestApproveUpdateReport:
 
         assert result.success is True
 
-        loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_050")
-        assert loan.borrower_name == "renamed borrower"
-        assert loan.depositor_name == "renamed depositor"
-        assert int(loan.amount) == 99999
-        # Groups/dates/status untouched -- update_loan never proposes them.
-        assert loan.borrower_group == "bg1"
-        assert loan.giving_date == date(2026, 1, 1)
-        assert loan.due_date == date(2026, 4, 1)
+        security = _make_uow(db_session).securities.get_by_reference_id("2026_03_050")
+        assert security.borrower_name == "renamed borrower"
+        assert security.depositor_name == "renamed depositor"
+        assert int(security.amount) == 99999
+        # Groups/dates/status untouched -- update_security never proposes them.
+        assert security.borrower_group == "bg1"
+        assert security.giving_date == date(2026, 1, 1)
+        assert security.due_date == date(2026, 4, 1)
 
         report = _make_uow(db_session).reports.get_by_report_id("RPT_20260501_001")
         assert report.status == ReportStatus.APPROVED
 
     def test_approve_update_skips_inactive(self, db_session):
-        """Review cycle 1, MINOR (ORCHESTRATOR RULING): a loan paid off
+        """Review cycle 1, MINOR (ORCHESTRATOR RULING): a security paid off
         (and archived/deactivated) after the UPDATE proposal was made must
         refuse the WHOLE approval -- success=False, naming the ref_id --
-        never a silent skip reported as success (the old behaviour: loan
+        never a silent skip reported as success (the old behaviour: security
         left untouched but the report marked Approved anyway, with nothing
         telling the caller a record was dropped)."""
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_051",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         )
-        uow.loans.set_inactive("2026_03_051")
+        uow.securities.set_inactive("2026_03_051")
         self._seed_update_report(
             uow, report_id_str="RPT_20260501_002", ref_id="2026_03_051",
         )
@@ -324,26 +324,26 @@ class TestApproveUpdateReport:
         assert result.deleted_ref_ids == []  # paid off, not deleted -- separate field
         assert result.requires_confirmation is False
 
-        loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_051")
-        assert loan.is_active is False
-        assert loan.borrower_name == "borrower"  # unchanged, never "renamed borrower"
-        assert int(loan.amount) == 10000
+        security = _make_uow(db_session).securities.get_by_reference_id("2026_03_051")
+        assert security.is_active is False
+        assert security.borrower_name == "borrower"  # unchanged, never "renamed borrower"
+        assert int(security.amount) == 10000
 
         report = _make_uow(db_session).reports.get_by_report_id("RPT_20260501_002")
         assert report.status == ReportStatus.PENDING  # never marked Approved
 
-    def test_approve_update_on_inactive_loan_refused_even_with_force(self, db_session):
+    def test_approve_update_on_inactive_security_refused_even_with_force(self, db_session):
         """Review cycle 2, MAJOR-1 (ORCHESTRATOR RULING): force=True exists
         to push through a duplicate/deleted-ref WARNING after a human looks
         at it -- it must never let an UPDATE apply (or silently skip) stale
-        name/amount data onto a loan that is no longer live. One click on
+        name/amount data onto a security that is no longer live. One click on
         the UI's "Proceed anyway?" must not reach success=True here."""
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_053",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         )
-        uow.loans.set_inactive("2026_03_053")
+        uow.securities.set_inactive("2026_03_053")
         self._seed_update_report(
             uow, report_id_str="RPT_20260501_005", ref_id="2026_03_053",
         )
@@ -366,10 +366,10 @@ class TestApproveUpdateReport:
         assert result.inactive_ref_ids == ["2026_03_053"]
         assert result.requires_confirmation is False
 
-        loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_053")
-        assert loan.is_active is False
-        assert loan.borrower_name == "borrower"  # unchanged, never "renamed borrower"
-        assert int(loan.amount) == 10000
+        security = _make_uow(db_session).securities.get_by_reference_id("2026_03_053")
+        assert security.is_active is False
+        assert security.borrower_name == "borrower"  # unchanged, never "renamed borrower"
+        assert int(security.amount) == 10000
 
         report = _make_uow(db_session).reports.get_by_report_id("RPT_20260501_005")
         assert report.status == ReportStatus.PENDING  # never marked Approved
@@ -378,10 +378,10 @@ class TestApproveUpdateReport:
         """Review cycle 1, MAJOR-1 (defence in depth): even if a proposed
         UPDATE record somehow carried mixed-case names, approve_report.py's
         UPDATE branch normalises before writing -- the same guarantee
-        LoanCreateDTO/LoanUpdateDTO.to_lowercase gives every other write
+        SecurityCreateDTO/SecurityUpdateDTO.to_lowercase gives every other write
         path."""
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_052",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         )
@@ -436,15 +436,15 @@ class TestApproveUpdateReport:
         result = approver.execute(report_id_str)
 
         assert result.success is True
-        loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_052")
-        assert loan.borrower_name == "lakshmi iyer-rao"
-        assert loan.depositor_name == "arjun rao"
+        security = _make_uow(db_session).securities.get_by_reference_id("2026_03_052")
+        assert security.borrower_name == "lakshmi iyer-rao"
+        assert security.depositor_name == "arjun rao"
 
 
 class TestDeclineReport:
-    def test_decline_leaves_loan_unchanged(self, db_session):
+    def test_decline_leaves_security_unchanged(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -456,10 +456,10 @@ class TestDeclineReport:
         decliner = DeclineReport(uow_factory, event_bus)
         decliner.execute("RPT_20260315_001")
 
-        # Verify loan unchanged
-        loan = uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.giving_date == date(2026, 1, 1)
-        assert loan.due_date == date(2026, 4, 1)
+        # Verify security unchanged
+        security = uow.securities.get_by_reference_id("2026_03_001")
+        assert security.giving_date == date(2026, 1, 1)
+        assert security.due_date == date(2026, 4, 1)
 
         # Verify report is declined
         report = uow.reports.get_by_report_id("RPT_20260315_001")
@@ -467,9 +467,9 @@ class TestDeclineReport:
 
 
 class TestApprovePaidoffReport:
-    def test_paidoff_approve_moves_loan_to_history(self, db_session):
+    def test_paidoff_approve_moves_security_to_history(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
 
         paidoff_date = date(2026, 5, 1)
         _seed_report(
@@ -500,18 +500,18 @@ class TestApprovePaidoffReport:
 
         assert result.success is True
 
-        # Verify loan is inactive
-        loan = uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.is_active is False
-        assert loan.status == LoanStatus.PAIDOFF
+        # Verify security is inactive
+        security = uow.securities.get_by_reference_id("2026_03_001")
+        assert security.is_active is False
+        assert security.status == SecurityStatus.PAIDOFF
 
 
 class TestDuplicateRefIdWarning:
     def test_duplicate_warning_when_not_forced(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow, "2026_03_001")
+        _seed_security(uow, "2026_03_001")
 
-        # Two reports referencing the same loan
+        # Two reports referencing the same security
         _seed_report(uow, "RPT_20260315_001", records_data=[{
             "reference_id": "2026_03_001",
             "post_extension_giving_date": date(2026, 4, 1),
@@ -542,11 +542,11 @@ class TestDuplicateRefIdWarning:
         assert "2026_03_001" in result.duplicate_ref_ids
 
 
-class TestDeletedLoanWarning:
-    def test_deleted_loan_warning(self, db_session):
+class TestDeletedSecurityWarning:
+    def test_deleted_security_warning(self, db_session):
         uow = _make_uow(db_session)
 
-        # Create report referencing a loan, but don't create the loan
+        # Create report referencing a security, but don't create the security
         _seed_report(uow, "RPT_20260315_001", records_data=[{
             "reference_id": "2026_03_999",
             "post_extension_giving_date": date(2026, 4, 1),
@@ -573,19 +573,19 @@ class TestDeletedLoanWarning:
 
 
 class TestApproveRecomputesStatus:
-    """KCH-233 regression: an approved extension must recompute the loan's
+    """KCH-233 regression: an approved extension must recompute the security's
     status immediately (against the injected Clock), not leave the
     pre-approval status stale until the next app-launch RecomputeAllStatuses
     sweep.
     """
 
-    def test_approve_extend_report_on_overdue_loan_sets_active_immediately(self, db_session):
+    def test_approve_extend_report_on_overdue_security_sets_active_immediately(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow,
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
         _seed_report(uow, records_data=[{
             "reference_id": "2026_03_001",
@@ -614,16 +614,16 @@ class TestApproveRecomputesStatus:
         # Fresh UoW read -- no RecomputeAllStatuses ran between approval and
         # this read, so ACTIVE can only come from ApproveReport itself.
         fresh_uow = _make_uow(db_session)
-        loan = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.status == LoanStatus.ACTIVE
+        security = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert security.status == SecurityStatus.ACTIVE
 
     def test_approve_extend_report_still_overdue_keeps_overdue(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow,
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
         _seed_report(uow, records_data=[{
             "reference_id": "2026_03_001",
@@ -651,22 +651,22 @@ class TestApproveRecomputesStatus:
         assert result.success is True
 
         fresh_uow = _make_uow(db_session)
-        loan = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.status == LoanStatus.OVERDUE
+        security = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert security.status == SecurityStatus.OVERDUE
 
-    def test_approve_extend_report_on_archived_loan_leaves_status_alone(self, db_session):
-        """Review finding (cycle 1, MAJOR): a loan paid off (and archived via
+    def test_approve_extend_report_on_archived_security_leaves_status_alone(self, db_session):
+        """Review finding (cycle 1, MAJOR): a security paid off (and archived via
         set_inactive) after a normal report was generated must not have its
         status overwritten by that report's approval -- is_active=False rows
         keep whatever MarkPaidOff/history archival set (PAIDOFF), never a
         status recomputed from the extension dates.
         """
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow,
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
         _seed_report(uow, records_data=[{
             "reference_id": "2026_03_001",
@@ -675,11 +675,11 @@ class TestApproveRecomputesStatus:
         }])
         uow.commit()
 
-        # Simulate the loan being paid off and archived after report
+        # Simulate the security being paid off and archived after report
         # generation but before this report's approval -- the same
         # is_active=False/status=PAIDOFF write ApproveReport's own PAIDOFF
         # branch (and MarkPaidOff) performs via set_inactive.
-        uow.loans.set_inactive("2026_03_001")
+        uow.securities.set_inactive("2026_03_001")
         uow.commit()
 
         recovery = RecoveryService()
@@ -702,21 +702,21 @@ class TestApproveRecomputesStatus:
         assert result.success is True
 
         fresh_uow = _make_uow(db_session)
-        loan = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.status == LoanStatus.PAIDOFF
-        assert loan.is_active is False
+        security = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert security.status == SecurityStatus.PAIDOFF
+        assert security.is_active is False
 
     def test_approve_extend_report_before_new_giving_date_sets_pending(self, db_session):
         """Pending branch: the clock can also land before the *new*
-        (post-extension) giving_date, in which case the loan must show
+        (post-extension) giving_date, in which case the security must show
         PENDING immediately, not ACTIVE/OVERDUE computed off the old dates.
         """
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow,
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.ACTIVE,
+            status=SecurityStatus.ACTIVE,
         )
         _seed_report(uow, records_data=[{
             "reference_id": "2026_03_001",
@@ -744,19 +744,19 @@ class TestApproveRecomputesStatus:
         assert result.success is True
 
         fresh_uow = _make_uow(db_session)
-        loan = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert loan.giving_date == date(2026, 4, 1)
-        assert loan.status == LoanStatus.PENDING
+        security = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert security.giving_date == date(2026, 4, 1)
+        assert security.status == SecurityStatus.PENDING
 
 
 class TestApproveCreateReport:
     """KCH-242: approving a CREATE-mode (agent-proposed) report mints a
-    brand-new loan per record on ApproveReport's own uow/transaction, then
+    brand-new security per record on ApproveReport's own uow/transaction, then
     attaches the fresh reference_id back onto the record it came from --
     all in the SAME commit as mark_approved.
     """
 
-    def test_approve_create_report_creates_exactly_one_loan_with_fresh_ref(self, db_session):
+    def test_approve_create_report_creates_exactly_one_security_with_fresh_ref(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -767,8 +767,8 @@ class TestApproveCreateReport:
         backup = BackupService()
         backup.create_backup = lambda: None
         event_bus = EventBus()
-        created_events: list[LoanCreated] = []
-        event_bus.subscribe(LoanCreated, created_events.append)
+        created_events: list[SecurityCreated] = []
+        event_bus.subscribe(SecurityCreated, created_events.append)
 
         def uow_factory():
             return _make_uow(db_session)
@@ -782,32 +782,34 @@ class TestApproveCreateReport:
         assert result.success is True
 
         fresh_uow = _make_uow(db_session)
-        all_loans = fresh_uow.loans.get_all_active()
-        assert len(all_loans) == 1, "exactly one loan must exist after approving one CREATE record"
+        all_securities = fresh_uow.securities.get_all_active()
+        assert len(all_securities) == 1, (
+            "exactly one security must exist after approving one CREATE record"
+        )
 
-        loan = all_loans[0]
-        assert str(loan.reference_id).startswith("2026_04_")
-        assert loan.borrower_name == "new borrower"
-        assert loan.borrower_group == "new-group"
-        assert loan.giving_date == date(2026, 4, 10)
-        assert loan.due_date == date(2026, 7, 10)
+        security = all_securities[0]
+        assert str(security.reference_id).startswith("2026_04_")
+        assert security.borrower_name == "new borrower"
+        assert security.borrower_group == "new-group"
+        assert security.giving_date == date(2026, 4, 10)
+        assert security.due_date == date(2026, 7, 10)
 
-        # LoanCreated published (after the commit), then the record's own
+        # SecurityCreated published (after the commit), then the record's own
         # reference_id assigned, then the report itself moved to Approved.
-        assert [e.reference_id for e in created_events] == [str(loan.reference_id)]
+        assert [e.reference_id for e in created_events] == [str(security.reference_id)]
 
         report = fresh_uow.reports.get_by_report_id("RPT_20260410_001")
         assert report.status == ReportStatus.APPROVED
-        assert report.records[0].reference_id == str(loan.reference_id)
+        assert report.records[0].reference_id == str(security.reference_id)
 
     @pytest.mark.parametrize("actor", [ReportActor.FORM, ReportActor.AGENT])
     def test_approve_create_report_is_atomic_on_failure(self, db_session, monkeypatch, actor):
         """The SECOND of two CREATE records fails to stage -- simulated via
-        a patched `CreateLoan.stage` that raises on its second call, standing
+        a patched `CreateSecurity.stage` that raises on its second call, standing
         in for any real mid-loop staging failure (a DB constraint violation,
         a disk-full error, ...). NOTHING from either record may survive
-        that: not the first record's own loan (already staged/flushed, but
-        never committed), not the loan_meta counter either stage() call
+        that: not the first record's own security (already staged/flushed, but
+        never committed), not the security_meta counter either stage() call
         would have advanced, and the report must still read back exactly
         Pending.
 
@@ -816,7 +818,7 @@ class TestApproveCreateReport:
         `report_records.amount`'s `EncryptedRupees` at `uow.reports.save()`
         time in fixture setup itself (one layer too early -- it never
         reaches ApproveReport at all), and a reference_id collision with an
-        existing loan is now retried by `CreateLoan.stage` (#83: `add` is
+        existing security is now retried by `CreateSecurity.stage` (#83: `add` is
         insert-only, so it raises instead of overwriting), not failed
         outright. Patching
         `stage()` isolates the property actually under test -- ApproveReport
@@ -858,8 +860,8 @@ class TestApproveCreateReport:
         backup = BackupService()
         backup.create_backup = lambda: None
         event_bus = EventBus()
-        created_events: list[LoanCreated] = []
-        event_bus.subscribe(LoanCreated, created_events.append)
+        created_events: list[SecurityCreated] = []
+        event_bus.subscribe(SecurityCreated, created_events.append)
 
         def uow_factory():
             return _make_uow(db_session)
@@ -869,7 +871,7 @@ class TestApproveCreateReport:
             clock=FixedClock(date(2026, 4, 10)),
         )
 
-        original_stage = CreateLoan.stage
+        original_stage = CreateSecurity.stage
         calls = {"n": 0}
 
         def _fail_on_second_call(self, uow_arg, dto):
@@ -878,18 +880,18 @@ class TestApproveCreateReport:
                 raise RuntimeError("simulated staging failure on the second record")
             return original_stage(self, uow_arg, dto)
 
-        monkeypatch.setattr(CreateLoan, "stage", _fail_on_second_call)
+        monkeypatch.setattr(CreateSecurity, "stage", _fail_on_second_call)
 
         with pytest.raises(RuntimeError, match="simulated staging failure"):
             approver.execute("RPT_20260410_001")
 
         fresh_uow = _make_uow(db_session)
-        assert fresh_uow.loans.get_all_active() == [], (
+        assert fresh_uow.securities.get_all_active() == [], (
             "a failure on the SECOND record must roll back the FIRST "
-            "record's loan too -- one transaction, one commit"
+            "record's security too -- one transaction, one commit"
         )
-        assert fresh_uow.loan_meta.get_last_order("2026_04") is None, (
-            "loan_meta must not have advanced for a transaction that never committed"
+        assert fresh_uow.security_meta.get_last_order("2026_04") is None, (
+            "security_meta must not have advanced for a transaction that never committed"
         )
         report = fresh_uow.reports.get_by_report_id("RPT_20260410_001")
         assert report.status == ReportStatus.PENDING
@@ -897,11 +899,11 @@ class TestApproveCreateReport:
         assert report.records[0].reference_id is None
         assert report.records[1].reference_id is None
         # KCH-242 review cycle 2, MINOR-2: a rolled-back approve must never
-        # publish LoanCreated for the loan staged (but never committed)
+        # publish SecurityCreated for the security staged (but never committed)
         # before the failure -- publish happens strictly after `uow.commit()`
         # succeeds, so a failed transaction must leave this list empty.
         assert created_events == [], (
-            "no LoanCreated may be published for a CREATE approval that "
+            "no SecurityCreated may be published for a CREATE approval that "
             "failed before commit"
         )
 
@@ -998,39 +1000,42 @@ class TestApproveCreateReport:
         )
         assert len(set(refs)) == 3
 
-        all_loans = {str(loan.reference_id): loan for loan in fresh_uow.loans.get_all_active()}
-        assert len(all_loans) == 3
-        assert all_loans["2026_04_001"].borrower_name == "borrower one"
-        assert all_loans["2026_04_002"].borrower_name == "borrower two"
-        assert all_loans["2026_04_003"].borrower_name == "borrower three"
+        all_securities = {
+            str(security.reference_id): security
+            for security in fresh_uow.securities.get_all_active()
+        }
+        assert len(all_securities) == 3
+        assert all_securities["2026_04_001"].borrower_name == "borrower one"
+        assert all_securities["2026_04_002"].borrower_name == "borrower two"
+        assert all_securities["2026_04_003"].borrower_name == "borrower three"
 
 
-class TestApproveCreateReportNeverOverwritesAnExistingLoan:
-    """KCH-242 review cycle 1 (BLOCKER): `CreateLoan.stage` mints a
-    reference_id from the `loan_meta` counter, and (before #83) `SqlAlchemyLoanRepository
-    .save()` upserted BY reference_id. `ImportLoans.commit()` never bumps
-    `loan_meta` for a CSV row that already carries its own reference_id, so
-    the counter can lag behind a loan that already exists under the very id
+class TestApproveCreateReportNeverOverwritesAnExistingSecurity:
+    """KCH-242 review cycle 1 (BLOCKER): `CreateSecurity.stage` mints a
+    reference_id from the `security_meta` counter, and (before #83) `SqlAlchemySecurityRepository
+    .save()` upserted BY reference_id. `ImportSecurities.commit()` never bumps
+    `security_meta` for a CSV row that already carries its own reference_id, so
+    the counter can lag behind a security that already exists under the very id
     `stage()` would otherwise mint next -- an approval then silently
-    OVERWRITES that loan instead of creating a new one (success=True, no
+    OVERWRITES that security instead of creating a new one (success=True, no
     error, the original's data is just gone).
     """
 
     def test_create_approval_skips_an_existing_ref_and_leaves_it_untouched(self, db_session):
         uow = _make_uow(db_session)
-        # Simulates ImportLoans writing 2026_03_001 with its own explicit
-        # ref and never bumping loan_meta -- get_last_order("2026_03") stays
+        # Simulates ImportSecurities writing 2026_03_001 with its own explicit
+        # ref and never bumping security_meta -- get_last_order("2026_03") stays
         # None, exactly as if nothing had ever been minted this month.
-        original = _seed_loan(
+        original = _seed_security(
             uow,
             ref_id="2026_03_001",
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.ACTIVE,
+            status=SecurityStatus.ACTIVE,
         )
         _seed_create_report(uow, report_id_str="RPT_20260310_001")
         uow.commit()
-        assert uow.loan_meta.get_last_order("2026_03") is None
+        assert uow.security_meta.get_last_order("2026_03") is None
 
         recovery = RecoveryService()
         recovery.write = lambda op, data: None
@@ -1061,33 +1066,33 @@ class TestApproveCreateReportNeverOverwritesAnExistingLoan:
         )
         assert new_ref.startswith("2026_03_")
 
-        original_reloaded = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert original_reloaded is not None, "the original loan must still exist"
+        original_reloaded = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert original_reloaded is not None, "the original security must still exist"
         assert original_reloaded.borrower_name == original.borrower_name
         assert original_reloaded.borrower_group == original.borrower_group
         assert original_reloaded.amount == original.amount
         assert original_reloaded.giving_date == date(2026, 1, 1)
         assert original_reloaded.due_date == date(2026, 4, 1)
         assert original_reloaded.is_active is True
-        assert original_reloaded.status == LoanStatus.ACTIVE
+        assert original_reloaded.status == SecurityStatus.ACTIVE
 
-        new_loan = fresh_uow.loans.get_by_reference_id(new_ref)
-        assert new_loan is not None
-        assert new_loan.borrower_name == "new borrower"
+        new_security = fresh_uow.securities.get_by_reference_id(new_ref)
+        assert new_security is not None
+        assert new_security.borrower_name == "new borrower"
 
-    def test_create_approval_does_not_resurrect_a_paidoff_loan_at_that_ref(self, db_session):
-        """A paid-off loan stays in `loans` with is_active=False (never
+    def test_create_approval_does_not_resurrect_a_paidoff_security_at_that_ref(self, db_session):
+        """A paid-off security stays in `securities` with is_active=False (never
         deleted) until archival -- its reference_id must be just as
-        off-limits to a fresh CREATE mint as an active loan's."""
+        off-limits to a fresh CREATE mint as an active security's."""
         uow = _make_uow(db_session)
-        original = _seed_loan(
+        original = _seed_security(
             uow,
             ref_id="2026_03_001",
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 4, 1),
-            status=LoanStatus.PAIDOFF,
+            status=SecurityStatus.PAIDOFF,
         )
-        uow.loans.set_inactive("2026_03_001")
+        uow.securities.set_inactive("2026_03_001")
         _seed_create_report(uow, report_id_str="RPT_20260310_001")
         uow.commit()
 
@@ -1113,8 +1118,8 @@ class TestApproveCreateReportNeverOverwritesAnExistingLoan:
         new_ref = report.records[0].reference_id
         assert new_ref != "2026_03_001"
 
-        paidoff_reloaded = fresh_uow.loans.get_by_reference_id("2026_03_001")
-        assert paidoff_reloaded is not None, "the paid-off loan must not be deleted or replaced"
+        paidoff_reloaded = fresh_uow.securities.get_by_reference_id("2026_03_001")
+        assert paidoff_reloaded is not None, "the paid-off security must not be deleted or replaced"
         assert paidoff_reloaded.is_active is False
         assert paidoff_reloaded.borrower_name == original.borrower_name
 
@@ -1123,7 +1128,7 @@ class TestApproveIsIdempotent:
     """KCH-242 review cycle 1 (MAJOR): re-approving an already-Approved
     report must be a no-op failure, never a second mint/update pass."""
 
-    def test_second_approval_of_an_already_approved_create_report_mints_no_extra_loan(
+    def test_second_approval_of_an_already_approved_create_report_mints_no_extra_security(
         self, db_session
     ):
         uow = _make_uow(db_session)
@@ -1151,12 +1156,12 @@ class TestApproveIsIdempotent:
 
         assert second.success is False, (
             "a report that is already Approved must refuse a second "
-            "approval, not mint a duplicate loan"
+            "approval, not mint a duplicate security"
         )
 
         fresh_uow = _make_uow(db_session)
-        assert len(fresh_uow.loans.get_all_active()) == 1, (
-            "only ONE loan may exist no matter how many times execute() is "
+        assert len(fresh_uow.securities.get_all_active()) == 1, (
+            "only ONE security may exist no matter how many times execute() is "
             "called on an already-approved report"
         )
 
@@ -1164,7 +1169,7 @@ class TestApproveIsIdempotent:
         self, db_session
     ):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -1185,7 +1190,7 @@ class TestApproveIsIdempotent:
         second = approver.execute("RPT_20260315_001")
         assert second.success is False
 
-    def test_approving_a_declined_create_report_mints_no_loan(self, db_session):
+    def test_approving_a_declined_create_report_mints_no_security(self, db_session):
         """KCH-242 review cycle 2, MINOR-1: the PENDING-only guard
         (`approve_report.py`, `if report.status != ReportStatus.PENDING`)
         is right, but every existing idempotency test above only exercises
@@ -1225,8 +1230,8 @@ class TestApproveIsIdempotent:
         )
 
         final_uow = _make_uow(db_session)
-        assert final_uow.loans.get_all_active() == [], (
-            "no loan may be minted from a DECLINED CREATE report"
+        assert final_uow.securities.get_all_active() == [], (
+            "no security may be minted from a DECLINED CREATE report"
         )
         assert final_uow.reports.get_by_report_id(
             "RPT_20260410_001"

@@ -56,7 +56,7 @@ export function wholeNumber(text: string, min: number, max: number): number | nu
   return value >= min && value <= max ? value : null;
 }
 
-/** The most a loan amount may be, in whole rupees (the API: 10^12). */
+/** The most a security amount may be, in whole rupees (the API: 10^12). */
 export const MAX_AMOUNT = 10 ** 12;
 export const AMOUNT_PROBLEM = "The amount is whole rupees, from 0 to 1,000,000,000,000.";
 

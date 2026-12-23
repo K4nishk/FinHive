@@ -20,11 +20,17 @@ class ReferenceId:
             REFERENCE_ID_PATTERN.match(self.value)
             or DEPOSIT_REFERENCE_ID_PATTERN.match(self.value)
         ):
-            raise ValueError(f"Invalid reference_id format: {self.value!r}. Expected YYYY_MM_<order>")
+            raise ValueError(
+                f"Invalid reference_id format: {self.value!r}. Expected YYYY_MM_<order>"
+            )
 
     def __str__(self) -> str:
         return self.value
 
     @classmethod
     def build(cls, year: int, month: int, order: int) -> "ReferenceId":
-        return cls(f"{year:04d}_{month:02d}_{order:03d}" if order < 1000 else f"{year:04d}_{month:02d}_{order}")
+        return cls(
+            f"{year:04d}_{month:02d}_{order:03d}"
+            if order < 1000
+            else f"{year:04d}_{month:02d}_{order}"
+        )

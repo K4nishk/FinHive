@@ -17,10 +17,10 @@ rather than by reading the code.
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 from datetime import date, datetime
 from decimal import Decimal
 from importlib.util import find_spec
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
@@ -113,7 +113,7 @@ class TestExistingDatabaseMigration:
 
     def test_migration_encrypts_rows_and_they_read_back_identically(self, tmp_path):
         from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
-        from loan_manager.infrastructure.database.models import LoanModel
+        from loan_manager.infrastructure.database.models import SecurityModel
         from loan_manager.infrastructure.migrations.encrypt_existing_rows import (
             migrate,
         )
@@ -130,10 +130,10 @@ class TestExistingDatabaseMigration:
         set_active_key_ring(ring)
         engine = create_engine(f"sqlite:///{db}")
         # Start-up runs Alembic (main.py Step 3d) before anything reads through the ORM; the
-        # wave 3 `row_version` column of `loans` comes from it (0005), not from this migration.
+        # wave 3 `row_version` column of `securities` comes from it (0005), not from this migration.
         upgrade_to_head(engine)
         session = sessionmaker(bind=engine)()
-        rows = {r.reference_id: r for r in session.query(LoanModel).all()}
+        rows = {r.reference_id: r for r in session.query(SecurityModel).all()}
         assert rows["2026_01_1"].borrower_name == "ravindra"
         assert rows["2026_01_1"].amount == 10000
         assert rows["2026_01_2"].depositor_group is None  # NULL stays NULL
@@ -184,7 +184,7 @@ class TestExistingDatabaseMigration:
 
 class TestKeyRotation:
     def _write_under_v1(self, db):
-        from loan_manager.infrastructure.database.models import Base, LoanModel
+        from loan_manager.infrastructure.database.models import Base, SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
@@ -194,7 +194,7 @@ class TestKeyRotation:
         Base.metadata.create_all(engine)
         session = sessionmaker(bind=engine)()
         session.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_01_1", borrower_name="ravindra",
                 borrower_group="bg1", depositor_name="anita", depositor_group="dg1",
                 amount=10000, giving_date=date(2026, 1, 1),
@@ -209,7 +209,7 @@ class TestKeyRotation:
     def test_key_version_records_the_ring_not_a_literal(self, tmp_path):
         """It was a hardcoded `default=1`, so a row written under version 2 was
         stamped 1 -- an authoritative-looking value that was simply false."""
-        from loan_manager.infrastructure.database.models import Base, LoanModel
+        from loan_manager.infrastructure.database.models import Base, SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
@@ -220,7 +220,7 @@ class TestKeyRotation:
         Base.metadata.create_all(engine)
         session = sessionmaker(bind=engine)()
         session.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_01_9", borrower_name="x", borrower_group="bg1",
                 depositor_name="y", depositor_group=None, amount=1,
                 giving_date=date(2026, 1, 1), created_at=datetime(2026, 1, 1),
@@ -229,11 +229,11 @@ class TestKeyRotation:
         )
         session.commit()
 
-        stored = sqlite3.connect(db).execute("SELECT key_version FROM loans").fetchone()
+        stored = sqlite3.connect(db).execute("SELECT key_version FROM securities").fetchone()
         assert stored[0] == 2
 
     def test_a_row_written_under_the_old_key_still_reads_after_rotation(self, tmp_path):
-        from loan_manager.infrastructure.database.models import LoanModel
+        from loan_manager.infrastructure.database.models import SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
@@ -243,14 +243,14 @@ class TestKeyRotation:
 
         set_active_key_ring(_ring(2, v1=M1, v2=M2))
         session = sessionmaker(bind=engine)()
-        assert session.query(LoanModel).one().borrower_name == "ravindra"
+        assert session.query(SecurityModel).one().borrower_name == "ravindra"
 
     def test_filters_still_match_after_rotation(self, tmp_path):
         """The nastiest half: decryption can survive a rotation while the blind
         index silently does not, so every filter returns zero rows against a
-        loan book that is completely intact. Silent, not an error."""
-        from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
-            SqlAlchemyLoanRepository,
+        ledger that is completely intact. Silent, not an error."""
+        from loan_manager.infrastructure.repositories.sqlalchemy_security_repo import (
+            SqlAlchemySecurityRepository,
         )
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
@@ -260,7 +260,7 @@ class TestKeyRotation:
         engine = self._write_under_v1(db)
 
         set_active_key_ring(_ring(2, v1=M1, v2=M2))
-        repo = SqlAlchemyLoanRepository(sessionmaker(bind=engine)())
+        repo = SqlAlchemySecurityRepository(sessionmaker(bind=engine)())
         assert len(repo.get_all_active({"borrower_group": "bg1"})) == 1
         assert len(repo.get_all_active({"borrower_group": "bg99"})) == 0
 
@@ -268,11 +268,12 @@ class TestKeyRotation:
         """Rotation tolerance must not become "decrypts with anything". Once
         v1's master is gone the row is genuinely unreadable, and that must
         raise rather than return None or empty."""
-        from finhive.db.encryption import DecryptionError
-        from loan_manager.infrastructure.database.models import LoanModel
+        from loan_manager.infrastructure.database.models import SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
+
+        from finhive.db.encryption import DecryptionError
 
         db = tmp_path / "rot.db"
         engine = self._write_under_v1(db)
@@ -280,7 +281,7 @@ class TestKeyRotation:
         set_active_key_ring(_ring(2, v2=M2))
         session = sessionmaker(bind=engine)()
         with pytest.raises(DecryptionError):
-            _ = session.query(LoanModel).one().borrower_name
+            _ = session.query(SecurityModel).one().borrower_name
 
 
 class TestWholeRupeeGuardOnTheWayIn:
@@ -288,7 +289,7 @@ class TestWholeRupeeGuardOnTheWayIn:
     and then made that row -- and any query loading it -- raise forever."""
 
     def test_a_non_integral_amount_is_refused_before_it_is_stored(self, tmp_path):
-        from loan_manager.infrastructure.database.models import Base, LoanModel
+        from loan_manager.infrastructure.database.models import Base, SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
@@ -298,7 +299,7 @@ class TestWholeRupeeGuardOnTheWayIn:
         Base.metadata.create_all(engine)
         session = sessionmaker(bind=engine)()
         session.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_01_3", borrower_name="x", borrower_group="bg1",
                 depositor_name="y", depositor_group=None,
                 amount=Decimal("100.50"),
@@ -316,12 +317,12 @@ class TestWholeRupeeGuardOnTheWayIn:
         session.rollback()
 
         # and nothing was persisted
-        assert session.query(LoanModel).count() == 0
+        assert session.query(SecurityModel).count() == 0
 
     def test_a_float_amount_is_refused(self, tmp_path):
         """`Decimal(0.1)` is 0.1000000000000000055... -- the exact trap the
         project's no-float-for-money rule exists to prevent."""
-        from loan_manager.infrastructure.database.models import Base, LoanModel
+        from loan_manager.infrastructure.database.models import Base, SecurityModel
         from loan_manager.infrastructure.security.key_provider import (
             set_active_key_ring,
         )
@@ -331,7 +332,7 @@ class TestWholeRupeeGuardOnTheWayIn:
         Base.metadata.create_all(engine)
         session = sessionmaker(bind=engine)()
         session.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_01_4", borrower_name="x", borrower_group="bg1",
                 depositor_name="y", depositor_group=None, amount=100.0,
                 giving_date=date(2026, 1, 1), created_at=datetime(2026, 1, 1),
@@ -380,7 +381,7 @@ class TestBackendSchemaConvergence:
 
     @needs_crypto
     @pytest.mark.parametrize(
-        "model_name", ["LoanModel", "LoanHistoryModel", "ReportRecordModel"]
+        "model_name", ["SecurityModel", "SecurityHistoryModel", "ReportRecordModel"]
     )
     def test_every_encrypted_column_exists_in_the_postgres_migrations(self, model_name):
         from loan_manager.infrastructure.database import models as m
@@ -404,12 +405,12 @@ class TestBackendSchemaConvergence:
         """The `_ct` suffix belongs to the DATABASE column, not the Python
         attribute. If these ever diverge, every repository and mapper function
         has to change with them."""
-        from loan_manager.infrastructure.database.models import LoanModel
+        from loan_manager.infrastructure.database.models import SecurityModel
 
         for attr in ("borrower_name", "borrower_group", "depositor_name", "amount"):
-            assert hasattr(LoanModel, attr)
-            assert LoanModel.__table__.columns[
-                LoanModel.__mapper__.columns[attr].name
+            assert hasattr(SecurityModel, attr)
+            assert SecurityModel.__table__.columns[
+                SecurityModel.__mapper__.columns[attr].name
             ].name == f"{attr}_ct"
 
 

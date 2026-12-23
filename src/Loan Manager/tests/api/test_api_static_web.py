@@ -115,7 +115,7 @@ def test_html_and_svg_carry_the_policy_and_scripts_and_styles_do_not(served):
 
 
 def test_a_client_route_gets_index_html(served):
-    for path in ("/loans", "/loans/42/edit", "/loans/2026_01_001", "/no/such/page"):
+    for path in ("/securities", "/securities/42/edit", "/securities/2026_01_001", "/no/such/page"):
         got = served.get(path)
         assert got.status_code == 200 and got.text == INDEX, path
         assert "content-security-policy" in got.headers
@@ -130,7 +130,7 @@ def test_a_missing_file_is_404_not_index_html(served):
         "/assets/no-extension",
         "/assets",
         "/favicon.ico",
-        "/loans/report.pdf",
+        "/securities/report.pdf",
     ):
         got = served.get(path)
         assert got.status_code == 404, path

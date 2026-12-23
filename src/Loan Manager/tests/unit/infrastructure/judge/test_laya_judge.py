@@ -18,7 +18,9 @@ from loan_manager.infrastructure.tracing import PatternMaskingGate
 OPEN_GATE = PatternMaskingGate()  # test-only: flags raw money, nothing else
 
 
-def _step(tool="query_loans", mode="read", args='{"status":"overdue","borrower_group":"G001"}'):
+def _step(
+    tool="query_securities", mode="read", args='{"status":"overdue","borrower_group":"G001"}'
+):
     return ProposedStep(
         "t1",
         2,
@@ -57,7 +59,7 @@ def test_verdict_carries_calibrated_probability_labels_and_shadow_mode():
 
 def test_propose_steps_get_the_extra_typed_question():
     backend = StubBackend()
-    v = LayaStepJudge(backend, OPEN_GATE).judge(_step("extend_loan", "propose"))
+    v = LayaStepJudge(backend, OPEN_GATE).judge(_step("extend_security", "propose"))
     assert "change_was_requested" in backend.seen[0][1] and v.valid_probability == 0.7
     read_backend = StubBackend()
     LayaStepJudge(read_backend, OPEN_GATE).judge(_step())
@@ -68,8 +70,8 @@ def test_the_judge_asks_about_the_tool_and_the_masked_arguments_only():
     backend = StubBackend()
     LayaStepJudge(backend, OPEN_GATE).judge(_step())
     context, questions = backend.seen[0]
-    assert "query_loans" in context and "G001" in context
-    assert "query_loans" in questions["tool_matches_question"]
+    assert "query_securities" in context and "G001" in context
+    assert "query_securities" in questions["tool_matches_question"]
 
 
 def test_laya_abstain_flag_is_passed_through():

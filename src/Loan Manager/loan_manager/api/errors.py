@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
 from loan_manager.api.models.common import FieldProblem, Problem
-from loan_manager.application.errors import LedgerBusyError, LoanMovedError, StaleVersionError
+from loan_manager.application.errors import LedgerBusyError, SecurityMovedError, StaleVersionError
 from loan_manager.application.interfaces.identity import (
     ForbiddenError,
     IdentityError,
@@ -67,7 +67,7 @@ def problem_response(
     *,
     errors: list[FieldProblem] | None = None,
     current_version: int | None = None,
-    loan_version: int | None = None,
+    security_version: int | None = None,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = Problem(
@@ -77,10 +77,10 @@ def problem_response(
         detail=detail,
         errors=errors,
         current_version=current_version,
-        loan_version=loan_version,
+        security_version=security_version,
     )
     content = body.model_dump()
-    for optional in ("errors", "current_version", "loan_version"):
+    for optional in ("errors", "current_version", "security_version"):
         if content.get(optional) is None:
             content.pop(optional, None)
     return JSONResponse(
@@ -108,16 +108,16 @@ def _stale_version_handler(_request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-def _loan_moved_handler(_request: Request, exc: Exception) -> JSONResponse:
-    """409 `edit_conflict` for an Ask FinHive edit whose loan moved on (C3 N8): `current_version`
-    is the REPORT's (what `If-Match` names), `loan_version` is the loan's. Numbers only."""
-    assert isinstance(exc, LoanMovedError)
+def _security_moved_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """409 `edit_conflict` for an Ask FinHive edit whose security moved on (C3 N8): `current_version`
+    is the REPORT's (what `If-Match` names), `security_version` is the security's. Numbers only."""
+    assert isinstance(exc, SecurityMovedError)
     return problem_response(
         409,
         "edit_conflict",
-        "The loan changed after this proposal was drafted",
+        "The security changed after this proposal was drafted",
         current_version=exc.current_version,
-        loan_version=exc.loan_version,
+        security_version=exc.security_version,
     )
 
 
@@ -125,12 +125,12 @@ BUSY_RETRY_AFTER_SECONDS = "5"
 
 
 def ledger_busy_problem() -> JSONResponse:
-    """503 `ledger_busy` (S5): another writer holds the loan book's write lock. Nothing was
+    """503 `ledger_busy` (S5): another writer holds the ledger's write lock. Nothing was
     written, so the client may send the same request again after `Retry-After` seconds."""
     return problem_response(
         503,
         "ledger_busy",
-        "The loan book is busy. Try again in a moment",
+        "The ledger is busy. Try again in a moment",
         headers={"Retry-After": BUSY_RETRY_AFTER_SECONDS},
     )
 
@@ -247,7 +247,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IdentityError, _identity_handler)
     app.add_exception_handler(InvalidCursorError, _cursor_handler)
     app.add_exception_handler(StaleVersionError, _stale_version_handler)
-    app.add_exception_handler(LoanMovedError, _loan_moved_handler)
+    app.add_exception_handler(SecurityMovedError, _security_moved_handler)
     app.add_exception_handler(LedgerBusyError, _ledger_busy_handler)
     app.add_exception_handler(OperationalError, _database_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_handler)

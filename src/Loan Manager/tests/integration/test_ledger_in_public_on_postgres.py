@@ -2,7 +2,7 @@
 
 Lane PG's first layout kept every table in `public`. A database that ever ran that code holds its
 rows there, with row-level security off and the Supabase Data API pointing at them. The service
-used to make a fresh, empty ledger in `finhive` beside them and serve no loans. Now
+used to make a fresh, empty ledger in `finhive` beside them and serve no securities. Now
 `DatabaseSession.initialize` refuses, with a sentence that says how to move the tables. Each test
 gets a database of its own on the server `FINHIVE_TEST_POSTGRES_URL` names, and skips when unset.
 """
@@ -62,14 +62,14 @@ def _tables_in(url: URL, schema: str) -> list[str]:
 
 
 def test_a_ledger_in_public_refuses_and_makes_no_finhive_table(pg_ledger: URL) -> None:
-    _put_in_public(pg_ledger, "loans", "loan_history", "alembic_version")
+    _put_in_public(pg_ledger, "securities", "security_history", "alembic_version")
     with pytest.raises(LedgerInPublicSchemaError) as refused:
         DatabaseSession.initialize()
     text = str(refused.value)
     assert "ALTER TABLE public.<table> SET SCHEMA finhive" in text
-    assert "alembic_version, loan_history, loans" in text  # table names only
+    assert "alembic_version, security_history, securities" in text  # table names only
     assert _tables_in(pg_ledger, "finhive") == []  # nothing was made beside them
-    assert _tables_in(pg_ledger, "public") == ["alembic_version", "loan_history", "loans"]
+    assert _tables_in(pg_ledger, "public") == ["alembic_version", "security_history", "securities"]
 
 
 def test_the_hosted_start_refuses_with_that_sentence_not_the_could_not_open_one(
@@ -78,7 +78,7 @@ def test_the_hosted_start_refuses_with_that_sentence_not_the_could_not_open_one(
     monkeypatch.setenv(config.HOSTED_ENV, "1")
     monkeypatch.setenv(config.ALLOWED_HOSTS_ENV, "testserver")
     monkeypatch.setenv(config.PROXY_KEY_ENV, "k" * 20)
-    _put_in_public(pg_ledger, "loans")
+    _put_in_public(pg_ledger, "securities")
     with pytest.raises(StartupError) as refused, TestClient(create_app()):
         pass
     assert "SET SCHEMA finhive" in str(refused.value)
@@ -88,7 +88,7 @@ def test_the_hosted_start_refuses_with_that_sentence_not_the_could_not_open_one(
 def test_a_public_schema_with_no_finhive_table_starts(pg_ledger: URL) -> None:
     _put_in_public(pg_ledger, "somebody_elses_table")
     DatabaseSession.initialize()  # does not raise
-    assert "loans" in _tables_in(pg_ledger, "finhive")
+    assert "securities" in _tables_in(pg_ledger, "finhive")
     assert _tables_in(pg_ledger, "public") == ["somebody_elses_table"]
 
 
@@ -101,7 +101,7 @@ def test_the_upgrade_command_and_the_seeder_say_the_same_thing(pg_ledger: URL, c
     from loan_manager.infrastructure.seed import demo_seed
     from loan_manager.tools import upgrade_ledger
 
-    _put_in_public(pg_ledger, "loans")
+    _put_in_public(pg_ledger, "securities")
     assert upgrade_ledger.main(["--backup-confirmed"]) == 1
     assert "SET SCHEMA finhive" in capsys.readouterr().err
     assert demo_seed.main([]) == 1

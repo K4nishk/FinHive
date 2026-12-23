@@ -16,21 +16,21 @@ from loan_manager.application.agent.trace import TraceKind
 from loan_manager.application.interfaces.tracing import TurnTracer
 from loan_manager.infrastructure.tracing.masking import PatternMaskingGate
 
-from tests.evals.fixture import ALL_LOANS
+from tests.evals.fixture import ALL_SECURITIES
 from tests.evals.harness import CaseRun, cassette_path, load_cassette, replay_llm, run_case
 from tests.evals.schema import load_cases
 
 
 def ledger_names() -> tuple[str, ...]:
     out: set[str] = set()
-    for loan in ALL_LOANS:
+    for security in ALL_SECURITIES:
         out.update(
             v
             for v in (
-                loan.borrower_name,
-                loan.borrower_group,
-                loan.depositor_name,
-                loan.depositor_group,
+                security.borrower_name,
+                security.borrower_group,
+                security.depositor_name,
+                security.depositor_group,
             )
             if v
         )
@@ -38,7 +38,7 @@ def ledger_names() -> tuple[str, ...]:
 
 
 def ledger_amounts() -> tuple[int, ...]:
-    return tuple(sorted({int(loan.amount) for loan in ALL_LOANS}))
+    return tuple(sorted({int(security.amount) for security in ALL_SECURITIES}))
 
 
 def ledger_gate() -> PatternMaskingGate:

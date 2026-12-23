@@ -30,15 +30,15 @@ from loan_manager.application.agent.tool_registry import parse_args
 from loan_manager.application.agent.tools.args import (
     FormatInr,
     GetPortfolioSummary,
-    QueryLoans,
+    QuerySecurities,
     ResolveEntity,
-    UpdateLoan,
+    UpdateSecurity,
 )
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.domain.services.entity_resolver import EntityResolver
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 TODAY = date(2026, 9, 25)
 
@@ -95,9 +95,9 @@ def test_token_for_amount_quantises_half_up_not_half_even() -> None:
 def test_ingress_exact_group_substituted_rest_passes_through() -> None:
     tm = TokenMap(_resolver(borrower_group=["sharma group"]))
 
-    result = tm.tokenise_prompt("loans in sharma group please")
+    result = tm.tokenise_prompt("securities in sharma group please")
 
-    assert result == "loans in G001 please"
+    assert result == "securities in G001 please"
 
 
 def test_ingress_exact_three_word_group_name_still_matches() -> None:
@@ -106,9 +106,9 @@ def test_ingress_exact_three_word_group_name_still_matches() -> None:
     group name ('gupta & sons') must still resolve exactly."""
     tm = TokenMap(_resolver(borrower_group=["gupta & sons"]))
 
-    result = tm.tokenise_prompt("loans for gupta & sons please")
+    result = tm.tokenise_prompt("securities for gupta & sons please")
 
-    assert result == "loans for G001 please"
+    assert result == "securities for G001 please"
 
 
 def test_ingress_pure_punctuation_window_has_no_core_and_is_skipped() -> None:
@@ -165,9 +165,9 @@ def test_ingress_curly_quote_possessive_preserved_around_exact_name() -> None:
     """B1 reproducer 2: the curly-quote 'S form, upper-cased."""
     tm = TokenMap(_resolver(depositor_name=["meera iyer"]))
 
-    result = tm.tokenise_prompt("MEERA IYER’S loans")
+    result = tm.tokenise_prompt("MEERA IYER’S securities")
 
-    assert result == "D001’S loans"
+    assert result == "D001’S securities"
 
 
 def test_ingress_possessive_on_ambiguous_mention_preserved() -> None:
@@ -179,7 +179,7 @@ def test_ingress_possessive_on_ambiguous_mention_preserved() -> None:
         _resolver(borrower_name=["suresh iyer", "lakshmi iyer"], depositor_name=["meera iyer"])
     )
 
-    result = tm.tokenise_prompt("Meera's loans")
+    result = tm.tokenise_prompt("Meera's securities")
 
     assert result.startswith("Q001's ")
     assert tm.value_of("Q001") == "Meera"
@@ -282,14 +282,14 @@ def test_ingress_amount_keeps_trailing_sentence_punctuation(prompt: str, expecte
 @pytest.mark.parametrize(
     "text",
     [
-        "ref 2026_03_004 is the loan",
+        "ref 2026_03_004 is the security",
         "due on 2026-09-26",
         "due 26 Sep 2026",
         "in 2026 we started",
         "rate is 12%",
         "extend for 3 months",
         "overdue by 45 days",
-        "across 10 loans",
+        "across 10 securities",
         "show top 10 borrowers",
         # >=4-digit forms, so these actually reach the candidate regex and
         # exercise `_is_excluded_amount`'s %/following-word/"top" branches
@@ -298,12 +298,12 @@ def test_ingress_amount_keeps_trailing_sentence_punctuation(prompt: str, expecte
         "extend for 3000 months",
         "overdue by 4500 days",
         "show top 5000 borrowers",
-        # ORCH ruling (B2, review1): "loan(s)" no longer excludes a
+        # ORCH ruling (B2, review1): "securities" no longer excludes a
         # currency-/unit-marked OR a >=4-digit bare number -- only a bare
-        # number BELOW 1000 before "loan(s)" would be a count, and that can
+        # number BELOW 1000 before "securities" would be a count, and that can
         # never reach this regex at all (needs 4+ digits to match). So the
-        # only true non-amount case above is "across 10 loans" (a 2-digit
-        # count); see test_ingress_bare_amount_before_loans_is_tokenised for
+        # only true non-amount case above is "across 10 securities" (a 2-digit
+        # count); see test_ingress_bare_amount_before_securities_is_tokenised for
         # the >=4-digit cases, which now DO tokenise.
     ],
 )
@@ -319,14 +319,14 @@ def test_ingress_non_amounts_pass_through(text: str) -> None:
 @pytest.mark.parametrize(
     "prompt",
     [
-        "gave a 5000 loan to him",
-        "across 1000 loans",
+        "gave a 5000 security to him",
+        "across 1000 securities",
     ],
 )
-def test_ingress_bare_amount_before_loans_is_tokenised(prompt: str) -> None:
+def test_ingress_bare_amount_before_securities_is_tokenised(prompt: str) -> None:
     """B2 ORCH ruling: currency/unit-marked numbers are ALWAYS amounts, and
-    a bare number >= 1000 is an amount even directly before 'loan(s)' -- the
-    old exclusion of every number before 'loan(s)' is gone."""
+    a bare number >= 1000 is an amount even directly before 'securities' -- the
+    old exclusion of every number before 'securities' is gone."""
     tm = TokenMap(_resolver())
 
     result = tm.tokenise_prompt(prompt)
@@ -378,7 +378,7 @@ def test_amount_candidate_and_parse_amount_regexes_stay_in_lockstep() -> None:
         "1,85,000 paid",
         "185,000 paid",
         "1.5 lakh given",
-        "2 crore loan",
+        "2 crore security",
         "50k transferred",
         "45000/- received",
         "45,000/- received",
@@ -388,8 +388,8 @@ def test_amount_candidate_and_parse_amount_regexes_stay_in_lockstep() -> None:
         "1.5l given",
         "lend him 45000.",
         "lend 50000, then stop",
-        "gave a 5000 loan to him",
-        "across 1000 loans",
+        "gave a 5000 security to him",
+        "across 1000 securities",
     ]
     for text in corpus:
         for match in _AMOUNT_CANDIDATE_RE.finditer(text):
@@ -407,7 +407,7 @@ def test_user_typed_token_shaped_literal_is_rejected_at_ingress() -> None:
     tm = TokenMap(_resolver(borrower_name=["rakesh sharma"]))
 
     with pytest.raises(UnknownTokenError, match="token codes cannot be typed"):
-        tm.tokenise_prompt("what about B001's loan")
+        tm.tokenise_prompt("what about B001's security")
 
 
 def test_user_typed_token_shaped_literal_rejected_even_after_issuance() -> None:
@@ -415,7 +415,7 @@ def test_user_typed_token_shaped_literal_rejected_even_after_issuance() -> None:
     b_token = tm.token_for(TokenKind.BORROWER, "rakesh sharma")  # B001, now real
 
     with pytest.raises(UnknownTokenError, match="token codes cannot be typed"):
-        tm.tokenise_prompt(f"what about {b_token}'s loan")
+        tm.tokenise_prompt(f"what about {b_token}'s security")
 
 
 def test_four_digit_q_mention_is_not_token_shaped() -> None:
@@ -488,7 +488,7 @@ def test_principal_and_interest_are_classified_amount_keys() -> None:
 def test_depositor_group_shares_group_namespace_with_borrower_group() -> None:
     """Mutant M5 (review1 M5 table): `depositor_group` must share ONE `G`
     namespace with `borrower_group` -- a group is a group regardless of
-    which side of the loan it names (module docstring)."""
+    which side of the security it names (module docstring)."""
     tm = TokenMap(
         _resolver(borrower_group=["sharma group"], depositor_group=["chennai circle"])
     )
@@ -529,7 +529,7 @@ def test_unclassified_numeric_key_fails_closed() -> None:
     test_egress_falsy_and_unparseable_fields_pass_through's "code" case)."""
     tm = TokenMap(_resolver())
 
-    # KCH-238R: "amount" itself is now classified (create_loan echoes it,
+    # KCH-238R: "amount" itself is now classified (create_security echoes it,
     # KCH-243), so an unclassified sibling stands in for the M3 case.
     with pytest.raises(PlaintextLeakError):
         tm.tokenise_observation({"paid_amount": 250000})
@@ -556,8 +556,8 @@ def test_every_read_tool_key_classified() -> None:
     paths, including the nested `candidates`/`top`/`error`/`notes`
     structures -- is accounted for by the egress classification tables.
     KCH-243 extending the tool surface must extend these tables too."""
-    loans = [
-        make_loan(
+    securities = [
+        make_security(
             borrower_name="rakesh sharma",
             borrower_group="sharma group",
             depositor_name="meera iyer",
@@ -566,7 +566,7 @@ def test_every_read_tool_key_classified() -> None:
             giving_date=date(2026, 4, 10),
             due_date=TODAY - timedelta(days=10),
         ),
-        make_loan(
+        make_security(
             borrower_name="deepak menon",
             borrower_group="menon traders",
             depositor_name="arjun rao",
@@ -576,7 +576,7 @@ def test_every_read_tool_key_classified() -> None:
             due_date=None,  # overdue, undated -> "notes"
         ),
     ]
-    uow_factory = uow_factory_for(loans)
+    uow_factory = uow_factory_for(securities)
     clock = FixedClock(TODAY)
     registry = build_read_registry(uow_factory, clock)
 
@@ -586,11 +586,11 @@ def test_every_read_tool_key_classified() -> None:
         registry.handler("resolve_entity")(ResolveEntity.model_validate({"text": "sharma"}))
     )
     observations.append(
-        registry.handler("query_loans")(QueryLoans.model_validate({"status": "overdue"}))
+        registry.handler("query_securities")(QuerySecurities.model_validate({"status": "overdue"}))
     )
     observations.append(
-        registry.handler("query_loans")(
-            QueryLoans.model_validate({"status": "paidoff"})
+        registry.handler("query_securities")(
+            QuerySecurities.model_validate({"status": "paidoff"})
         )  # error path
     )
     observations.append(
@@ -651,7 +651,7 @@ def test_detokenised_amount_passes_parse_args() -> None:
     assert parsed_format.amount == Decimal("200000.00")
 
     update_args = tm.detokenise_args('{"ref_id": "2026_03_004", "amount": "AMOUNT_1"}')
-    parsed_update = UpdateLoan.model_validate(update_args)
+    parsed_update = UpdateSecurity.model_validate(update_args)
     assert parsed_update.amount == 200000
     assert isinstance(parsed_update.amount, int)
 
@@ -673,7 +673,7 @@ def test_detokenise_args_rejects_borrower_token_in_group_field() -> None:
     a BORROWER token used where borrower_group is expected round-trips to
     the wrong kind of value (a person's name where a group slug belongs),
     which downstream validation only catches by accident (review1 m6:
-    'query_loans then rejects it, safe today because the rejected value is
+    'query_securities then rejects it, safe today because the rejected value is
     scrubbed'). Reject it here instead, loudly."""
     tm = TokenMap(_resolver(borrower_name=["rakesh sharma"]))
     b_token = tm.token_for(TokenKind.BORROWER, "rakesh sharma")
@@ -829,7 +829,7 @@ def test_guard_does_not_scan_tool_schemas_for_names() -> None:
     single-word name that also happens to be an ordinary word in a tool
     schema description must never brick the whole conversation."""
     tm = TokenMap(_resolver(borrower_name=["amount"]))
-    body = {"messages": [], "tools": [{"description": "the loan amount in rupees"}]}
+    body = {"messages": [], "tools": [{"description": "the security amount in rupees"}]}
 
     assert_no_plaintext(body, tm)  # must not raise
 
@@ -1173,9 +1173,9 @@ def test_nb2_hyphenated_compact_code_still_normalises_via_resolver() -> None:
     2-word window's raw text ("rohit-sharma") still resolves exact."""
     tm = TokenMap(_resolver(borrower_name=["rohit sharma"]))
 
-    result = tm.tokenise_prompt("loan for rohit-sharma please")
+    result = tm.tokenise_prompt("security for rohit-sharma please")
 
-    assert result == "loan for B001 please"
+    assert result == "security for B001 please"
 
 
 def test_nb2_group_name_containing_ampersand_still_matches() -> None:
@@ -1184,9 +1184,9 @@ def test_nb2_group_name_containing_ampersand_still_matches() -> None:
     between two DIFFERENT names must not break this."""
     tm = TokenMap(_resolver(borrower_group=["gupta & sons"]))
 
-    result = tm.tokenise_prompt("loans for gupta & sons please")
+    result = tm.tokenise_prompt("securities for gupta & sons please")
 
-    assert result == "loans for G001 please"
+    assert result == "securities for G001 please"
 
 
 # ── NM4: combining marks stay in the word ───────────────────────────────────
@@ -1226,7 +1226,7 @@ def test_curly_apostrophe_in_stored_name_resolves_exact() -> None:
 @pytest.mark.parametrize(
     "prompt",
     [
-        "a loan of 2000 rupees",
+        "a security of 2000 rupees",
         "of 2000/-",
         "of 2000rs",
         "by 2000 inr",
@@ -1296,9 +1296,9 @@ def test_m1_of_no_longer_excludes_a_bare_year_shaped_amount() -> None:
     is safe. Also kills mutant N4 (re-adding 'of' to the set)."""
     tm = TokenMap(_resolver())
 
-    result = tm.tokenise_prompt("a loan of 2000")
+    result = tm.tokenise_prompt("a security of 2000")
 
-    assert result == "a loan of AMOUNT_1"
+    assert result == "a security of AMOUNT_1"
 
 
 # ── NM1: fail-closed walks lists/nested containers, and free-text keys ─────
@@ -1567,9 +1567,9 @@ def test_n19_dynamic_window_cap_covers_a_four_word_entity() -> None:
     This one needs a real 4-word window."""
     tm = TokenMap(_resolver(borrower_name=["rakesh kumar singh yadav"]))
 
-    result = tm.tokenise_prompt("loan for rakesh kumar singh yadav please")
+    result = tm.tokenise_prompt("security for rakesh kumar singh yadav please")
 
-    assert result == "loan for B001 please"
+    assert result == "security for B001 please"
 
 
 def test_n20_year_exclusion_covers_the_1900s_not_only_2000s() -> None:
@@ -1668,11 +1668,11 @@ def test_m5_small_known_amount_as_a_numeric_leaf_is_not_money() -> None:
 
 
 def test_m5_calculate_interest_success_keys_classified_and_basis_passes_through() -> None:
-    loan = make_loan(amount=250000, due_date=TODAY - timedelta(days=10))
-    registry = build_read_registry(uow_factory_for([loan]), FixedClock(TODAY))
+    security = make_security(amount=250000, due_date=TODAY - timedelta(days=10))
+    registry = build_read_registry(uow_factory_for([security]), FixedClock(TODAY))
     obs = registry.handler("calculate_interest")(
         parse_args(
-            "calculate_interest", {"ref_id": str(loan.reference_id), "rate": 12, "months": 3}
+            "calculate_interest", {"ref_id": str(security.reference_id), "rate": 12, "months": 3}
         )
     )
     assert obs["ok"] is True

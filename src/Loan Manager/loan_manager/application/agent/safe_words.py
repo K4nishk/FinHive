@@ -1018,7 +1018,7 @@ _WORDS = """
     scroll scrolled scrolling scrolls scum se sea seal sealed sealing seals search searched
     searches searching season seat seats second secondary seconded seconding secondly seconds
     secret secretaries secretary secretly secrets sect section sections sector sects secular
-    secure security see seed seeing seek seeking seeks seem seemed seeming seemingly seems seen
+    secure securities security see seed seeing seek seeking seeks seem seemed seeming seemingly seems seen
     sees segment segments seldom select selected selecting selection selective selectively
     selects self selfish sell selling sells semantic semantics seminar seminars send sender
     sending sends senior sensation sense senses sensible sensibly sensitive sensitivity sent

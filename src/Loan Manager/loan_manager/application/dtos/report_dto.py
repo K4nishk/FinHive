@@ -1,23 +1,30 @@
 from __future__ import annotations
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
+
 from pydantic import BaseModel
 
-from loan_manager.domain.value_objects.status import ReportActor, ReportStatus, CalculationMode, ExtensionPeriodUnit
+from loan_manager.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportActor,
+    ReportStatus,
+)
 
 
 class ReportRecordDTO(BaseModel):
     id: Optional[int]
     report_id: str
     # Optional (KCH-242): NULL on a CREATE-mode record until approval mints
-    # a loan and assigns one -- see Report.__post_init__.
+    # a security and assigns one -- see Report.__post_init__.
     reference_id: Optional[str]
     borrower_name: str
     depositor_name: str
     depositor_group: Optional[str]
     amount: int
-    # Optional (KCH-242): a CREATE-mode record has no existing loan, so no
+    # Optional (KCH-242): a CREATE-mode record has no existing security, so no
     # current giving_date -- the proposed one is post_extension_giving_date.
     giving_date: Optional[date]
     due_date: Optional[date]
@@ -108,8 +115,8 @@ class ApprovalResultDTO(BaseModel):
     duplicate_ref_ids: list[str] = []
     deleted_ref_ids: list[str] = []
     # Review cycle 2, MAJOR-1 (ORCHESTRATOR RULING): an UPDATE-mode ref
-    # whose loan is inactive (paid off/archived) since the proposal was
-    # made -- deliberately kept OUT of `deleted_ref_ids` (the loan still
+    # whose security is inactive (paid off/archived) since the proposal was
+    # made -- deliberately kept OUT of `deleted_ref_ids` (the security still
     # exists, it just isn't live) and refused regardless of `force`, so the
     # UI's "records have been deleted -- proceed anyway?" prompt never
     # covers it, and a future message for this field can say "paid off"

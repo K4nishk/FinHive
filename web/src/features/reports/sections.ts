@@ -34,7 +34,7 @@ export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 
 /**
  * The Period as the client reads it (Q196): `3M` for months, `10D` for days; a 0-day row keeps "Same day"; a
- * Paid-off row has no period, so it shows a dash. A negative stored period (a loan paid before its due
+ * Paid-off row has no period, so it shows a dash. A negative stored period (a security paid before its due
  * date) reads as its size, never with a minus sign. Screen and print both call this one function.
  */
 export const periodShort = (period: number, unit: ReportUnit, paidOff = false): string => {

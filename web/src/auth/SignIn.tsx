@@ -30,7 +30,7 @@ export function SignIn({ notice }: { notice: string | null }) {
       >
         <div>
           <h1 className="text-lg font-semibold tracking-tight">FinHive</h1>
-          <p className="text-sm text-muted-foreground">Sign in to the loan ledger.</p>
+          <p className="text-sm text-muted-foreground">Sign in to the ledger.</p>
         </div>
         <label className="grid gap-1 text-sm">
           <span className="text-muted-foreground">Email</span>

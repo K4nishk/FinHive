@@ -1,6 +1,6 @@
-# Loan Manager — macOS User Guide
+# FinHive — macOS User Guide
 
-> **Out of date.** This guide describes the old desktop window, which was removed. The tabs are now in the browser: Loans, Approvals, Import, Export, Reports and Account settings. To start FinHive, follow `docs/LOCAL_SETUP_MACOS.md` in the repository.
+> **Out of date.** This guide describes the old desktop window, which was removed. The tabs are now in the browser: Securities, Approvals, Import, Export, Reports and Account settings. To start FinHive, follow `docs/LOCAL_SETUP_MACOS.md` in the repository.
 
 ## Prerequisites
 
@@ -44,8 +44,8 @@ The application has 5 tabs:
 
 | Tab | Purpose |
 |---|---|
-| Entry | Add new loan records |
-| View | Browse, sort, filter, and edit all loans |
+| Entry | Add new security records |
+| View | Browse, sort, filter, and edit all securities |
 | Calculator | Calculate interest and generate reports |
 | Pending Approval | Review and approve/decline interest reports |
 | Settings | Theme, colours, import/export |
@@ -55,12 +55,12 @@ The application has 5 tabs:
 ## Entry Tab
 
 1. Fill in borrower and depositor details (names autocomplete from existing records)
-2. Enter the loan amount (INR, whole numbers only)
+2. Enter the security amount (INR, whole numbers only)
 3. Select the Giving Date using the calendar picker (press Tab into the field or double-click)
 4. Optionally enter Due Period (months) — Due Date is calculated automatically
 5. Or enter Due Date directly
-6. Click **Save Loan**
-7. The status bar shows: `Loan saved successfully. Reference ID: YYYY_MM_NNN`
+6. Click **Save Security**
+7. The status bar shows: `Security saved successfully. Reference ID: YYYY_MM_NNN`
 
 ---
 
@@ -74,7 +74,7 @@ The application has 5 tabs:
   - Date cells: calendar picker opens automatically
   - Status cells: dropdown with colour-coded options
 - **Right-click** a row for options:
-  - **Extend** — extend the loan's due date
+  - **Extend** — extend the security's due date
   - **Mark Paidoff** — generate a paidoff report (sends to Pending Approval)
   - **Delete** — remove the record permanently
 
@@ -108,9 +108,9 @@ Each generated report appears here.
 1. Select a report from the list
 2. Review the record details in the bottom panel
 3. Edit any parameters inline — amounts recalculate automatically
-4. Click **Approve** to apply the changes to loan records
-   - If the report shares loans with another pending report: a warning is shown — choose Proceed or Cancel
-   - If loans in the report were deleted: choose Ignore (skip deleted) or Decline
+4. Click **Approve** to apply the changes to security records
+   - If the report shares securities with another pending report: a warning is shown — choose Proceed or Cancel
+   - If securities in the report were deleted: choose Ignore (skip deleted) or Decline
 5. Click **Decline** to discard the report without any changes
 6. Click **Print/PDF** to print the report via the system print dialog
 
@@ -123,7 +123,7 @@ Each generated report appears here.
 - **Import Legacy Data**: import a CSV or XLSX file
   - A preview shows how many records are new and how many will be overwritten
   - Imported data takes priority over existing records with the same reference ID
-- **Export All Loans**: save all active loans to CSV or XLSX
+- **Export All Securities**: save all active securities to CSV or XLSX
 
 ---
 
@@ -133,7 +133,7 @@ All data is stored in the `data/` folder next to the application:
 
 ```
 data/
-  loans.db              ← All loan data (SQLite)
+  loans.db              ← All security data (SQLite)
   logs/app.log          ← Application log
   backups/              ← Auto-backups before destructive operations
   exports/              ← Exported CSV/XLSX files
@@ -146,7 +146,7 @@ Do not delete `loans.db` unless you want to start fresh.
 
 ## Sharing Data with Windows User
 
-1. In Settings → Export All Loans → CSV
+1. In Settings → Export All Securities → CSV
 2. Commit the exported CSV to git
 3. The Windows user imports it via Settings → Import Legacy Data
 
@@ -161,7 +161,7 @@ bash run_mac.sh    # Re-run to reinstall packages
 ```
 
 ### "approval_recovery.tmp" warning on startup
-A previous approval was interrupted. Check the Pending Approval queue — approve or decline any pending reports, then verify that the affected loan records are correct.
+A previous approval was interrupted. Check the Pending Approval queue — approve or decline any pending reports, then verify that the affected security records are correct.
 
 ### Calendar picker doesn't open
 Click directly on the date field and press Tab, or double-click the date value.

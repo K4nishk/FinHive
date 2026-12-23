@@ -344,7 +344,7 @@ def _stamp_one_row_with_version_2(db) -> None:
     """What a rotation that was cut off leaves: rows added under the new key."""
     with committed_connection(db) as conn:
         changed = conn.execute(
-            "UPDATE loans SET key_version = 2 WHERE rowid = (SELECT min(rowid) FROM loans)"
+            "UPDATE securities SET key_version = 2 WHERE rowid = (SELECT min(rowid) FROM securities)"
         ).rowcount
     assert changed == 1
 

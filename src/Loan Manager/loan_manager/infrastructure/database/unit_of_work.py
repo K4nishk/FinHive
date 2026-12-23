@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from types import TracebackType
 from typing import Optional, Type
 
@@ -10,12 +11,21 @@ from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
 from loan_manager.infrastructure.database.models import DepositMetaModel, DepositModel
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK, is_lock_timeout
-from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
-from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
-from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import SqlAlchemyLoanMetaRepository, SqlAlchemyReportMetaRepository
-from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import SqlAlchemyLoanHistoryRepository
+from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import (
+    SqlAlchemySecurityHistoryRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import (
+    SqlAlchemyReportMetaRepository,
+    SqlAlchemySecurityMetaRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import (
+    SqlAlchemyReportRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_security_repo import (
+    SqlAlchemySecurityRepository,
+)
 
-# One advisory-lock key for the loan and report counters (the spend ledger has its own).
+# One advisory-lock key for the security and report counters (the spend ledger has its own).
 _LEDGER_WRITE_LOCK_KEY = 0x46_48_4C_57  # "FHLW"
 # How long a Postgres writer waits for that lock before the ledger counts as busy: SQLite's
 # default busy timeout (5 s), so both answer 503 `ledger_busy` after the same wait (lane PG).
@@ -25,13 +35,13 @@ POSTGRES_LOCK_WAIT_MS = 5000
 class SqlAlchemyUnitOfWork(IUnitOfWork):
     def __init__(self, session: Session) -> None:
         self._session = session
-        self.loans = SqlAlchemyLoanRepository(session)
+        self.securities = SqlAlchemySecurityRepository(session)
         self.reports = SqlAlchemyReportRepository(session)
-        self.loan_meta = SqlAlchemyLoanMetaRepository(session)
-        self.history = SqlAlchemyLoanHistoryRepository(session)
+        self.security_meta = SqlAlchemySecurityMetaRepository(session)
+        self.history = SqlAlchemySecurityHistoryRepository(session)
         # The Deposits list (Q209): the same repositories over its own two tables.
-        self.deposits = SqlAlchemyLoanRepository(session, DepositModel)
-        self.deposit_meta = SqlAlchemyLoanMetaRepository(session, DepositMetaModel)
+        self.deposits = SqlAlchemySecurityRepository(session, DepositModel)
+        self.deposit_meta = SqlAlchemySecurityMetaRepository(session, DepositMetaModel)
         self.report_meta = SqlAlchemyReportMetaRepository(session)
 
     def __enter__(self) -> "SqlAlchemyUnitOfWork":

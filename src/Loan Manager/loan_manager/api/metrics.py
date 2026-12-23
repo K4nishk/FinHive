@@ -1,7 +1,7 @@
 """Per-endpoint numbers read back from lane I's metrics store (wave 2, lane P).
 
 `ApiPlatformMiddleware` writes one `use_case` event per request, named by the route template
-(`GET /api/loans/{ref}`). This module turns those events into one `EndpointStats` per endpoint:
+(`GET /api/securities/{ref}`). This module turns those events into one `EndpointStats` per endpoint:
 
 - latency p50, p95 and p99 in milliseconds (the same nearest-rank maths as the Health view);
 - requests per minute over the window, and the busiest single minute;

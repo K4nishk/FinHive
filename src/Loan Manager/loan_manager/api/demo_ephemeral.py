@@ -145,7 +145,7 @@ def _seed(passwords: dict[str, str]) -> None:
     try:
         Base.metadata.create_all(engine)
         sessions = sessionmaker(bind=engine, expire_on_commit=False)
-        # 31 loans, one Pending report, the demo marker (T12)
+        # 31 securities, one Pending report, the demo marker (T12)
         seed_demo_book(sessions, today=FIXTURE_TODAY)
         upgrade_to_head(engine)
         accounts.seed(

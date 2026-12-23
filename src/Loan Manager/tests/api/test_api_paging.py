@@ -36,46 +36,51 @@ def _tamper(token: str, part: int, new: bytes | None = None) -> str:
 
 def test_a_cursor_round_trips_its_position():
     codec = CursorCodec(KEY)
-    token = codec.encode("loans", {"ref": "L-0042", "n": 7, "flag": True, "gone": None})
-    assert codec.decode("loans", token) == {"ref": "L-0042", "n": 7, "flag": True, "gone": None}
+    token = codec.encode("securities", {"ref": "L-0042", "n": 7, "flag": True, "gone": None})
+    assert codec.decode("securities", token) == {
+        "ref": "L-0042",
+        "n": 7,
+        "flag": True,
+        "gone": None,
+    }
 
 
 def test_no_cursor_means_page_one():
-    assert CursorCodec(KEY).decode("loans", None) is None
+    assert CursorCodec(KEY).decode("securities", None) is None
 
 
 def test_a_cursor_is_url_safe_and_short():
-    token = CursorCodec(KEY).encode("loans", {"ref": "L-0042"})
+    token = CursorCodec(KEY).encode("securities", {"ref": "L-0042"})
     assert len(token) < 120 and all(c.isalnum() or c in "._-" for c in token)
 
 
 def test_a_cursor_made_with_another_key_is_refused():
-    token = CursorCodec(KEY).encode("loans", {"ref": "L-1"})
+    token = CursorCodec(KEY).encode("securities", {"ref": "L-1"})
     with pytest.raises(InvalidCursorError):
-        CursorCodec(b"x" * 32).decode("loans", token)
+        CursorCodec(b"x" * 32).decode("securities", token)
 
 
 def test_a_cursor_for_one_list_is_refused_on_another():
     codec = CursorCodec(KEY)
-    token = codec.encode("loans", {"ref": "L-1"})
+    token = codec.encode("securities", {"ref": "L-1"})
     with pytest.raises(InvalidCursorError):
         codec.decode("reports", token)
 
 
 def test_an_edited_position_is_refused():
     codec = CursorCodec(KEY)
-    token = codec.encode("loans", {"ref": "L-1"})
+    token = codec.encode("securities", {"ref": "L-1"})
     forged = _tamper(
         token, 1, json.dumps({"ref": "L-2"}, separators=(",", ":"), sort_keys=True).encode()
     )
     with pytest.raises(InvalidCursorError):
-        codec.decode("loans", forged)
+        codec.decode("securities", forged)
 
 
 def test_an_edited_signature_is_refused():
     codec = CursorCodec(KEY)
     with pytest.raises(InvalidCursorError):
-        codec.decode("loans", _tamper(codec.encode("loans", {"ref": "L-1"}), 2))
+        codec.decode("securities", _tamper(codec.encode("securities", {"ref": "L-1"}), 2))
 
 
 @pytest.mark.parametrize(
@@ -95,26 +100,26 @@ def test_an_edited_signature_is_refused():
 )
 def test_a_malformed_cursor_is_refused(token):
     with pytest.raises(InvalidCursorError):
-        CursorCodec(KEY).decode("loans", token)
+        CursorCodec(KEY).decode("securities", token)
 
 
 def test_a_signed_position_that_is_not_an_object_is_refused():
     codec = CursorCodec(KEY)
     payload = b"[1,2]"
-    mac = base64.urlsafe_b64encode(codec._mac("loans", payload)).rstrip(b"=").decode()
+    mac = base64.urlsafe_b64encode(codec._mac("securities", payload)).rstrip(b"=").decode()
     body = base64.urlsafe_b64encode(payload).rstrip(b"=").decode()
     with pytest.raises(InvalidCursorError):
-        codec.decode("loans", f"c1.{body}.{mac}")
+        codec.decode("securities", f"c1.{body}.{mac}")
 
 
 def test_a_position_must_hold_scalars_and_stay_small():
     codec = CursorCodec(KEY)
     with pytest.raises(TypeError):
-        codec.encode("loans", {"ref": ["a"]})  # type: ignore[dict-item]
+        codec.encode("securities", {"ref": ["a"]})  # type: ignore[dict-item]
     with pytest.raises(TypeError):
-        codec.encode("loans", {"price": 1.5})  # type: ignore[dict-item]
+        codec.encode("securities", {"price": 1.5})  # type: ignore[dict-item]
     with pytest.raises(ValueError):
-        codec.encode("loans", {"ref": "x" * 600})
+        codec.encode("securities", {"ref": "x" * 600})
 
 
 @pytest.mark.parametrize("key", [b"", b"short", b"k" * 31])
@@ -130,7 +135,7 @@ def test_the_app_refuses_to_start_with_an_empty_cursor_key():
 
 def test_a_cursor_respelled_in_another_base64_form_is_refused():
     codec = CursorCodec(KEY)
-    token = codec.encode("loans", {"ref": "L-0042", "x": ">>>???"})  # bytes that use - and _
+    token = codec.encode("securities", {"ref": "L-0042", "x": ">>>???"})  # bytes that use - and _
     version, payload, signature = token.split(".")
     assert "-" in payload + signature or "_" in payload + signature
     plus_slash = ".".join(
@@ -144,20 +149,20 @@ def test_a_cursor_respelled_in_another_base64_form_is_refused():
     for respelled in (plus_slash, padded):
         assert respelled != token
         with pytest.raises(InvalidCursorError):
-            codec.decode("loans", respelled)
-    assert codec.decode("loans", token)["ref"] == "L-0042"
+            codec.decode("securities", respelled)
+    assert codec.decode("securities", token)["ref"] == "L-0042"
 
 
 def test_each_codec_gets_its_own_key_by_default():
-    token = CursorCodec().encode("loans", {"ref": "L-1"})
+    token = CursorCodec().encode("securities", {"ref": "L-1"})
     with pytest.raises(InvalidCursorError):
-        CursorCodec().decode("loans", token)
+        CursorCodec().decode("securities", token)
 
 
 # ---- each part of the binding, one at a time ---------------------------------------------------
 
 
-def _cursors(org="org-a", user="u-1", route="/api/loans") -> RequestCursors:
+def _cursors(org="org-a", user="u-1", route="/api/securities") -> RequestCursors:
     principal = Principal(
         user_id=user, email="x@example.test", org_id=org, org_name=org, role=Role.OWNER
     )

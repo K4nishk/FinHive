@@ -12,12 +12,12 @@ from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.use_cases.agent.start_agent_conversation import (
     StartAgentConversation,
 )
-from loan_manager.application.use_cases.loans.build_entity_resolver import BuildEntityResolver
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
-from loan_manager.application.use_cases.loans.get_protected_names import GetProtectedNames
 from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+from loan_manager.application.use_cases.securities.build_entity_resolver import BuildEntityResolver
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.get_protected_names import GetProtectedNames
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 
 def _start(uf) -> StartAgentConversation:
@@ -30,15 +30,15 @@ def _start(uf) -> StartAgentConversation:
 
 
 def test_inactive_and_pending_report_names_are_masked() -> None:
-    active = make_loan(borrower_name="anil sharma", borrower_group="sharma group",
+    active = make_security(borrower_name="anil sharma", borrower_group="sharma group",
                        depositor_name="meera iyer", depositor_group="dg1")
-    inactive = make_loan(borrower_name="old kumar", borrower_group="kumar family",
+    inactive = make_security(borrower_name="old kumar", borrower_group="kumar family",
                          depositor_name="gone mehra", depositor_group="dg2", is_active=False)
     reports: list = []
     uf = uow_factory_for([active, inactive], reports)
     create = build_propose_registry(uf, FixedClock(date(2026, 6, 1)), EventBus(),
-                                    user_request="new loan").handler("create_loan")
-    assert create(parse_args("create_loan", {
+                                    user_request="new security").handler("create_security")
+    assert create(parse_args("create_security", {
         "borrower_name": "Pending Pandit", "borrower_group": "sharma group",
         "depositor_name": "meera iyer", "amount": 150000,
     }))["ok"] is True
@@ -53,7 +53,7 @@ def test_inactive_and_pending_report_names_are_masked() -> None:
 
 
 def test_each_conversation_has_its_own_id_token_map_and_empty_state() -> None:
-    uf = uow_factory_for([make_loan(borrower_name="anil sharma", borrower_group="sharma group",
+    uf = uow_factory_for([make_security(borrower_name="anil sharma", borrower_group="sharma group",
                                     depositor_name="meera iyer", depositor_group="dg1")])
     start = _start(uf)
 

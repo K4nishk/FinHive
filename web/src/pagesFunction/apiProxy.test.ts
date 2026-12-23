@@ -26,11 +26,11 @@ function call(path: string, init: RequestInit & { duplex?: "half" } = {}, env: P
 
 describe("what is forwarded", () => {
   it("sends method, path and query to API_ORIGIN, and does not follow a redirect itself", async () => {
-    await call("/api/loans?status=Active&limit=5", { headers: { Host: "finhive.pages.dev" } });
+    await call("/api/securities?status=Active&limit=5", { headers: { Host: "finhive.pages.dev" } });
     const out = seen[0]!;
     expect(out.method).toBe("GET");
     expect(out.redirect).toBe("manual");
-    expect(out.url).toBe("https://finhive-api-abc-el.a.run.app/api/loans?status=Active&limit=5");
+    expect(out.url).toBe("https://finhive-api-abc-el.a.run.app/api/securities?status=Active&limit=5");
   });
 
   it("does not forward the browser's Host: the upstream request takes the host of API_ORIGIN", async () => {
@@ -68,7 +68,7 @@ describe("what is forwarded", () => {
   });
 
   it("passes If-Match, the cookie, the Origin and the body on", async () => {
-    await call("/api/loans/L-1", {
+    await call("/api/securities/L-1", {
       method: "PATCH",
       headers: {
         "If-Match": '"v3"',
@@ -108,7 +108,7 @@ describe("what comes back", () => {
 
   it("passes an error status and a redirect as they are", async () => {
     answer = () => new Response("", { status: 412 });
-    expect((await call("/api/loans/L-1", { method: "PATCH", body: "{}", duplex: "half" })).status).toBe(412);
+    expect((await call("/api/securities/L-1", { method: "PATCH", body: "{}", duplex: "half" })).status).toBe(412);
     answer = () => new Response(null, { status: 302, headers: { Location: "/somewhere" } });
     const redirect = await call("/api/x");
     expect(redirect.status).toBe(302);
@@ -118,7 +118,7 @@ describe("what comes back", () => {
 
 describe("what it does not do", () => {
   it("does not handle a path outside /api", async () => {
-    for (const path of ["/", "/loans", "/apix", "/api-docs", "/assets/app.js"]) {
+    for (const path of ["/", "/securities", "/apix", "/api-docs", "/assets/app.js"]) {
       expect((await call(path)).status).toBe(404);
     }
     expect(seen).toHaveLength(0);

@@ -15,7 +15,7 @@ from loan_manager.application.use_cases.reports.get_reports import UpdateReportR
 from loan_manager.infrastructure.database.models import ReportRecordModel
 
 from . import test_api_approval_actions as base
-from .test_api_modify_report import put, row, two_loan_report
+from .test_api_modify_report import put, row, two_security_report
 
 stack = base.stack  # the fixture of the approval tests: same ledger, same three sign-ins
 
@@ -41,7 +41,7 @@ def _detail(stack, rid) -> list[dict]:
 
 
 def test_a_new_report_row_keeps_the_rate_pair_it_was_made_with_as_its_original(stack):
-    rid, _first, _second = two_loan_report(stack)
+    rid, _first, _second = two_security_report(stack)
 
     one, two = _detail(stack, rid)
 
@@ -51,7 +51,7 @@ def test_a_new_report_row_keeps_the_rate_pair_it_was_made_with_as_its_original(s
 
 
 def test_a_rate_change_in_modify_keeps_the_original_pair_next_to_the_new_split(stack):
-    rid, first, _second = two_loan_report(stack)
+    rid, first, _second = two_security_report(stack)
 
     saved = put(stack, rid, [row(first, interest_rate="13.5")])
 
@@ -67,7 +67,7 @@ def test_a_rate_change_in_modify_keeps_the_original_pair_next_to_the_new_split(s
 
 
 def test_a_second_rate_change_never_replaces_the_original_pair(stack):
-    rid, first, _second = two_loan_report(stack)
+    rid, first, _second = two_security_report(stack)
     put(stack, rid, [row(first, interest_rate="13.5")])
 
     again = put(stack, rid, [row(first, interest_rate="9")]).json()["records"]
@@ -78,7 +78,7 @@ def test_a_second_rate_change_never_replaces_the_original_pair(stack):
 
 
 def test_a_rate_put_back_to_the_original_shows_original_equal_to_current(stack):
-    rid, first, _second = two_loan_report(stack)
+    rid, first, _second = two_security_report(stack)
     put(stack, rid, [row(first, interest_rate="13.5")])
 
     records = put(stack, rid, [row(first, interest_rate="12")]).json()["records"]
@@ -88,7 +88,7 @@ def test_a_rate_put_back_to_the_original_shows_original_equal_to_current(stack):
 
 
 def test_a_period_change_leaves_the_original_rates_equal_to_the_current_ones(stack):
-    rid, first, _second = two_loan_report(stack)
+    rid, first, _second = two_security_report(stack)
 
     records = put(stack, rid, [row(first, period=10, unit="days")]).json()["records"]
     one = min(records, key=lambda r: r["id"])
@@ -99,7 +99,7 @@ def test_a_period_change_leaves_the_original_rates_equal_to_the_current_ones(sta
 def test_the_desktop_record_edit_changes_the_rates_and_never_the_originals(stack):
     """The desktop grid saves Rate % or Comm % on its own (Q132, unchanged). The originals stay
     what the row was made with; the desktop shows none of them."""
-    rid, first, _second = two_loan_report(stack)
+    rid, first, _second = two_security_report(stack)
 
     updated = UpdateReportRecord(stack.container.get_uow).execute(
         rid, first.id, ReportRecordUpdateDTO(commission_rate=Decimal("2"))

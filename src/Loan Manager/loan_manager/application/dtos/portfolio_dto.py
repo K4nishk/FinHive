@@ -16,7 +16,7 @@ class PortfolioSummaryDTO(BaseModel):
 
     `total_outstanding` and `borrower_count` are the numbers the agent's
     `get_portfolio_summary` tool calls `total_exposure` and `borrower_count`: ACTIVE and
-    OVERDUE loans, status derived at `as_of`, never the stored column.
+    OVERDUE securities, status derived at `as_of`, never the stored column.
     """
 
     as_of: date

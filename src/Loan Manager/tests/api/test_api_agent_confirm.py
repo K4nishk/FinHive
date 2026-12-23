@@ -1,10 +1,10 @@
 """Lane ASK-WEB (Q197), slice 2: a change Ask FinHive drafts is a PROPOSAL the person confirms.
 
 `POST /api/agent/turns` drafts the change as a PENDING report (the desktop's own PROPOSE tools)
-and says so; nothing in the loan book moves. `POST /api/agent/turns/{id}/confirm` applies it
+and says so; nothing in the ledger moves. `POST /api/agent/turns/{id}/confirm` applies it
 through the same use case as `POST /api/approvals/{id}/approve` (`If-Match`, still pending, no
 conflict, an audit line), and `.../cancel` rejects it. These tests use an EXTENSION, which by hand
-only the owner applies; a new loan or an edit a bookkeeper may confirm too
+only the owner applies; a new security or an edit a bookkeeper may confirm too
 (test_api_agent_confirm_by_hand.py). Real app, real Container, real turn graph; only the model is
 faked.
 """
@@ -17,7 +17,7 @@ from datetime import date
 
 import pytest
 from loan_manager.application.interfaces.identity import Role
-from loan_manager.infrastructure.database.models import LoanModel, ReportModel
+from loan_manager.infrastructure.database.models import ReportModel, SecurityModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 
 from .test_api_agent_ask import (  # noqa: F401 - `stack` is a fixture
@@ -37,7 +37,7 @@ EXTENDED_DUE = date(2026, 7, 1)  # three months on
 
 def due_date(ref: str = REF) -> date:
     with DatabaseSession.get_session() as session:
-        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().due_date
+        return session.query(SecurityModel).filter(SecurityModel.reference_id == ref).one().due_date
 
 
 def report_row(report_id: str) -> tuple[str, str | None]:
@@ -63,7 +63,7 @@ def decide(stack, action: str, turn_id: str, version: int | str | None, role=Rol
 # ---- a proposal changes nothing until it is confirmed --------------------------------------
 
 
-def test_a_drafted_change_is_pending_and_the_loan_has_not_moved(stack):
+def test_a_drafted_change_is_pending_and_the_security_has_not_moved(stack):
     body = draft(stack)
 
     proposal = body["proposal"]
@@ -89,7 +89,7 @@ def test_confirm_applies_the_change_through_the_approval_and_records_who_decided
     assert (status, decided_by) == ("Approved", stack.user_ids[Role.OWNER])  # the audit line
 
 
-def test_cancel_rejects_the_proposal_and_the_loan_never_moves(stack):
+def test_cancel_rejects_the_proposal_and_the_security_never_moves(stack):
     body = draft(stack)
 
     got = decide(stack, "cancel", body["turn_id"], body["proposal"]["row_version"])
@@ -137,8 +137,8 @@ def test_the_owner_cannot_confirm_a_turn_someone_else_asked_and_it_looks_like_no
 
 
 def test_a_question_that_drafted_nothing_has_nothing_to_confirm(stack):
-    stack.use(fake(rec("There is one loan.")))
-    body = stack.ask("How many loans are there?").json()
+    stack.use(fake(rec("There is one security.")))
+    body = stack.ask("How many securities are there?").json()
 
     assert decide(stack, "confirm", body["turn_id"], 1).status_code == 404
 
@@ -193,11 +193,13 @@ def test_a_proposal_the_queue_already_decided_cannot_be_confirmed_from_the_card(
     assert due_date() == ORIGINAL_DUE
 
 
-def test_a_second_change_to_a_loan_that_already_has_a_pending_one_is_not_drafted(stack):
+def test_a_second_change_to_a_security_that_already_has_a_pending_one_is_not_drafted(stack):
     first, second = draft(stack), draft(stack)
 
     assert first["proposal"] is not None
-    assert second["proposal"] is None  # the propose tool refuses it: the loan is already pending
+    assert (
+        second["proposal"] is None
+    )  # the propose tool refuses it: the security is already pending
     assert [s for _, s in stack.reports()] == ["Pending"]
     confirmed = decide(stack, "confirm", first["turn_id"], first["proposal"]["row_version"])
     assert confirmed.status_code == 200

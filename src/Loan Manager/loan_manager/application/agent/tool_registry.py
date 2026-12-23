@@ -26,16 +26,16 @@ from typing import Any
 
 from loan_manager.application.agent.tools.args import (
     CalculateInterestArgs,
-    CreateLoan,
-    ExtendLoan,
+    CreateSecurity,
     ExtendOverdueBatch,
+    ExtendSecurity,
     FormatInr,
     GetCurrentContext,
     GetPortfolioSummary,
-    QueryLoans,
+    QuerySecurities,
     ResolveEntity,
     ToolArgs,
-    UpdateLoan,
+    UpdateSecurity,
 )
 
 
@@ -85,16 +85,16 @@ TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType(
             mode=ToolMode.READ,
             args_model=ResolveEntity,
         ),
-        "query_loans": ToolSpec(
-            name="query_loans",
+        "query_securities": ToolSpec(
+            name="query_securities",
             description=(
-                "Filtered aggregate query over loans. Returns counts and totals, "
+                "Filtered aggregate query over securities. Returns counts and totals, "
                 "never rows. Filter by borrower_name/depositor_name for one person, "
                 "borrower_group/depositor_group for a group; every filter value "
                 "must be one returned by resolve_entity for that same field."
             ),
             mode=ToolMode.READ,
-            args_model=QueryLoans,
+            args_model=QuerySecurities,
         ),
         "get_portfolio_summary": ToolSpec(
             name="get_portfolio_summary",
@@ -114,44 +114,44 @@ TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType(
             mode=ToolMode.READ,
             args_model=FormatInr,
         ),
-        "extend_loan": ToolSpec(
-            name="extend_loan",
+        "extend_security": ToolSpec(
+            name="extend_security",
             description=(
-                "PROPOSE extending a loan's due date by `months`. If the loan "
+                "PROPOSE extending a security's due date by `months`. If the security "
                 "already has a due date, omit new_due_date -- it extends from "
-                "the existing one. If the loan has NO due date, new_due_date is "
+                "the existing one. If the security has NO due date, new_due_date is "
                 "REQUIRED (the agreed new due date). Creates a proposal for "
                 "human approval; never writes."
             ),
             mode=ToolMode.PROPOSE,
-            args_model=ExtendLoan,
+            args_model=ExtendSecurity,
         ),
-        "create_loan": ToolSpec(
-            name="create_loan",
+        "create_security": ToolSpec(
+            name="create_security",
             description=(
-                "PROPOSE a new loan. Creates a proposal for human approval; never writes."
+                "PROPOSE a new security. Creates a proposal for human approval; never writes."
             ),
             mode=ToolMode.PROPOSE,
-            args_model=CreateLoan,
+            args_model=CreateSecurity,
         ),
-        "update_loan": ToolSpec(
-            name="update_loan",
+        "update_security": ToolSpec(
+            name="update_security",
             description=(
-                "PROPOSE changing an existing loan's borrower_name, "
+                "PROPOSE changing an existing security's borrower_name, "
                 "depositor_name and/or amount. borrower_group/depositor_group, "
                 "if given, are membership checks only -- they must match the "
-                "loan's existing group and are never changed by this tool. "
+                "security's existing group and are never changed by this tool. "
                 "Creates a proposal for human approval; never writes."
             ),
             mode=ToolMode.PROPOSE,
-            args_model=UpdateLoan,
+            args_model=UpdateSecurity,
         ),
         "extend_overdue_batch": ToolSpec(
             name="extend_overdue_batch",
             description=(
-                "PROPOSE extending every loan CURRENTLY OVERDUE in one EXACT, "
+                "PROPOSE extending every security CURRENTLY OVERDUE in one EXACT, "
                 "existing borrower group, as ONE proposal covering the whole "
-                "group -- never one loan at a time. borrower_group must be an "
+                "group -- never one security at a time. borrower_group must be an "
                 "exact match. Creates a proposal for human approval; never writes."
             ),
             mode=ToolMode.PROPOSE,

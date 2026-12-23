@@ -37,7 +37,7 @@ encryption key's use").
 source for a KMS-backed one at M3 changes only what gets passed in, not any
 caller.
 
-## FinHive Loan Manager: where the key file is kept
+## FinHive: where the key file is kept
 
 This section applies to FinHive Web on a PC (lane KEY, decisions Q212 to Q214). A hosted
 FinHive and a key set in `.env` are not changed: they have no set-up step and no locked screen.
@@ -166,12 +166,12 @@ Rotation is incremental -- never a big-bang re-encrypt of every row:
    new_blob, new_bidx = rotate_identity_field(
        row.borrower_name_ct, from_version=1, to_version=2, ring=ring, column="borrower_name",
    )
-   # UPDATE loans SET borrower_name_ct = new_blob, borrower_name_bidx = new_bidx,
+   # UPDATE securities SET borrower_name_ct = new_blob, borrower_name_bidx = new_bidx,
    #                  key_version = 2 WHERE id = row.id
    ```
    Reads are unaffected while this runs: a row's own `key_version` says which
    master decrypts it, and both masters are loaded throughout the migration.
-4. Once no row references `key_version = 1` (`SELECT 1 FROM loans WHERE
+4. Once no row references `key_version = 1` (`SELECT 1 FROM securities WHERE
    key_version = 1 LIMIT 1` returns nothing, checked across every table with a
    `key_version` column) **and** every cold archive, audit snapshot, or
    backup that could contain `key_version = 1` ciphertext has also been
@@ -195,7 +195,7 @@ master up **before** it encrypts any real data, not after:
 1. Generate and store the master's base64 value in a secrets manager or
    offline vault separate from `ops/.env.local` (e.g. a password manager
    entry, a hardware-backed secret store, or printed and stored physically)
-   before running the app against real loan data with it.
+   before running the app against real security data with it.
 2. Label the backup with its `FINHIVE_KEY_VERSION` number -- restoring the
    wrong version's master silently fails every `DecryptionError` check
    instead of restoring anything.

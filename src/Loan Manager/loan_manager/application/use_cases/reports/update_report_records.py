@@ -5,7 +5,7 @@ the row's Interest %. A report has one total rate (interest + commission) that n
 here: a new Interest % moves the commission to the row's total less it (Q113, which reverses
 Q78's lock on both rates). Each changed row is worked out again with `recalculate_record`
 (interest, commission from the commission rate whatever TDS says, TDS amount, cheque, new
-dates; a same-day row keeps the loan's amount and every new figure is 0.00).
+dates; a same-day row keeps the security's amount and every new figure is 0.00).
 
 All or nothing. The unit of work takes the ledger's write lock first, then the report is read
 and claimed with a compare-and-swap on the version the caller read, so a save that races an
@@ -51,7 +51,7 @@ from loan_manager.domain.value_objects.status import (
 # Paid-off (a Paid-off row's period is a result of its paid-off date, not an input).
 MODIFIABLE_MODES = frozenset({CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH})
 # A period is 0 to 999 when a row is CHANGED to it. A row sent back as it already is may keep a
-# period outside that (a one-loan extend allows up to 3650 days, N3).
+# period outside that (a one-security extend allows up to 3650 days, N3).
 MIN_PERIOD, MAX_PERIOD = SAME_DAY, 999
 
 

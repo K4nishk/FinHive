@@ -84,7 +84,7 @@ def test_the_owner_moves_the_key_and_finhive_opens_for_use(setup, new_place, cap
         "old_copy_left": False,
     }
     assert not config.KEY_FILE.exists() and (new_place / "master_key.key").exists()
-    assert setup.client.get("/api/loans", headers=setup.owner).status_code == 200
+    assert setup.client.get("/api/securities", headers=setup.owner).status_code == 200
     after = _status(setup)
     assert (after["setup_required"], after["saved_place"]) == (False, str(new_place))
     assert [m["action"] for m in after["moves"]] == ["set"]
@@ -276,7 +276,7 @@ def test_a_restore_opens_finhive_with_the_key_at_the_new_place(lost, caplog, tmp
 
     assert got.status_code == 200, got.text
     assert got.json() == {"state": "open", "reason": None, "saved_place": None}
-    assert lost["client"].get("/api/loans").status_code == 401  # the real app now
+    assert lost["client"].get("/api/securities").status_code == 401  # the real app now
     assert (lost["new"] / "master_key.key").exists()
     from loan_manager.infrastructure.security import key_log
 
@@ -300,7 +300,7 @@ def test_a_restore_that_is_refused_stays_locked(lost, over, code, tmp_path):
 
     assert got.status_code == 400 and got.json()["code"] == code
     assert str(tmp_path) not in got.text
-    assert lost["client"].get("/api/loans").status_code == 423
+    assert lost["client"].get("/api/securities").status_code == 423
     assert not lost["new"].exists()
 
 

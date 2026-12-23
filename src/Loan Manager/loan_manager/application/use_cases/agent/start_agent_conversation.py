@@ -1,7 +1,7 @@
 """StartAgentConversation -- opens one Ask FinHive session (KCH-239).
 
 One `TokenMap` for the session's whole life, built over the active-only
-entity resolver plus the protected set (every name on every loan, inactive
+entity resolver plus the protected set (every name on every security, inactive
 included, and every name in a pending report -- KCH-238R owner decision D3),
 so a name that is not in the live book still never leaves in clear.
 """
@@ -11,10 +11,10 @@ from collections.abc import Callable
 
 from loan_manager.application.agent.tokeniser import TokenMap
 from loan_manager.application.use_cases.agent.run_agent_turn import Conversation
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
-from loan_manager.application.use_cases.loans.get_protected_names import (
+from loan_manager.application.use_cases.securities.get_protected_names import (
     GetProtectedNames,
 )
 

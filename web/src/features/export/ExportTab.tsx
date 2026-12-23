@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Copy, Download } from "lucide-react";
 import { useRef } from "react";
 import { toast } from "sonner";
-import { fetchLoansExport } from "@/api/loans";
-import { SECURITIES, type Ledger } from "@/features/loans/ledger";
+import { fetchSecuritiesExport } from "@/api/securities";
+import { SECURITIES, type Ledger } from "@/features/securities/ledger";
 import { Button } from "@/components/ui/button";
 import { canDownload, countGuardedInCsv } from "@/lib/csv";
 
@@ -14,7 +14,7 @@ export function ExportTab({ ledger = SECURITIES }: { ledger?: Ledger }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const exported = useQuery({
     queryKey: ["export", ledger.list],
-    queryFn: () => fetchLoansExport(ledger.base),
+    queryFn: () => fetchSecuritiesExport(ledger.base),
     gcTime: 0,
   });
   const csv = exported.data;

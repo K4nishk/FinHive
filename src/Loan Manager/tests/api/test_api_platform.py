@@ -72,7 +72,7 @@ def _probe_router() -> APIRouter:
 
     @router.get("/refused")
     def refused() -> dict:
-        raise HTTPException(status_code=404, detail=f"loan for {SECRET} not found")
+        raise HTTPException(status_code=404, detail=f"security for {SECRET} not found")
 
     @router.get("/boom/{ref}")
     def boom(ref: str) -> dict:
@@ -103,7 +103,7 @@ def _is_problem(response, status: int, code: str) -> dict:
 
 
 def test_an_unknown_route_is_a_404_problem_that_does_not_echo_the_path(client):
-    response = client.get("/api/loans/ravi-sharma-100000")
+    response = client.get("/api/securities/ravi-sharma-100000")
     body = _is_problem(response, 404, "not_found")
     assert "ravi" not in response.text.lower() and "100000" not in response.text
     assert body["title"] == "Not found"

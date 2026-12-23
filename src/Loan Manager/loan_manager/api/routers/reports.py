@@ -57,7 +57,7 @@ from loan_manager.application.dtos.report_dto import (
     ReportRecordUpdateDTO,
 )
 from loan_manager.application.interfaces.identity import Role
-from loan_manager.application.loan_errors import DateOutOfRange
+from loan_manager.application.security_errors import DateOutOfRange
 from loan_manager.application.use_cases.reports.delete_report import DeleteReport
 from loan_manager.application.use_cases.reports.generate_calculated_report import (
     GenerateCalculatedReport,
@@ -76,7 +76,7 @@ from loan_manager.application.use_cases.reports.report_errors import (
     ReportNotModifiableError,
     ReportNotPendingError,
     ReportStillPendingError,
-    UnknownLoansError,
+    UnknownSecuritiesError,
 )
 from loan_manager.application.use_cases.reports.update_report_records import (
     RecordChange,
@@ -222,7 +222,10 @@ _WRITE_AUTH: dict[int | str, dict[str, Any]] = {
     response_model=ReportCreated,
     responses={
         **_WRITE_AUTH,
-        422: {"model": Problem, "description": "The request is not valid, or a loan is unknown"},
+        422: {
+            "model": Problem,
+            "description": "The request is not valid, or a security is unknown",
+        },
     },
 )
 def generate_report(
@@ -239,7 +242,7 @@ def generate_report(
         report = GenerateCalculatedReport(
             container.get_uow, container.event_bus, container.clock
         ).execute(request)
-    except UnknownLoansError:
+    except UnknownSecuritiesError:
         raise HTTPException(status_code=422) from None
     response.headers["Location"] = f"/api/approvals/{report.report_id}"
     return ReportCreated(report_id=report.report_id)
@@ -390,7 +393,7 @@ def save_report_records(
     except ReportNotModifiableError:
         return refusal_response(MODE_NOT_MODIFIABLE)
     # The answer is the report as the approval read gives it, with the other pending reports'
-    # shared loans (`conflict_ref_ids`, S1) and the version that read gives.
+    # shared securities (`conflict_ref_ids`, S1) and the version that read gives.
     report = GetReportById(container.get_uow).execute(report_id) or saved
     response.headers["ETag"] = etag_for(report.row_version)
     return approval_response(report, role_lookup(container))
@@ -421,7 +424,7 @@ def delete_report(
 ) -> Response:
     """Delete an approved, rejected or reverted report for good, with its records (Q117). The
     owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
-    report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+    report's version. A pending report is 409 `reject_first`. The securities are not changed: an
     approved report's new dates stay, and its Revert goes with it, here and on the desktop
     (Q119). One security log line names the report and the role, never a name or an amount."""
     try:

@@ -1,5 +1,5 @@
-"""The one writer behind every loan export: the desktop's `ExportLoans`, the API's
-`GET /api/loans/export` and the report export all go through it.
+"""The one writer behind every security export: the desktop's `ExportSecurities`, the API's
+`GET /api/securities/export` and the report export all go through it.
 
 CWE-1236 (formula injection): a spreadsheet program treats a cell that starts with `=`, `+`,
 `-`, `@`, a tab or a carriage return as a formula, so a borrower named `=HYPERLINK(...)` would run
@@ -48,7 +48,7 @@ def guard_cell(value: str) -> str:
 
 
 def _text(value: Any) -> str:
-    """One cell's text: an enum shows its value (`Active`, not `LoanStatus.ACTIVE`), None is
+    """One cell's text: an enum shows its value (`Active`, not `SecurityStatus.ACTIVE`), None is
     blank, and the characters a file cannot hold are removed."""
     if value is None:
         return ""
@@ -61,7 +61,7 @@ def _cell(value: Any) -> str:
 
 
 class CsvExportService:
-    LOAN_FIELDS = [
+    SECURITY_FIELDS = [
         "reference_id", "borrower_name", "borrower_group",
         "depositor_name", "depositor_group", "amount",
         "giving_date", "due_date", "status", "is_active",
@@ -76,17 +76,17 @@ class CsvExportService:
         "post_extension_giving_date", "post_extension_due_date", "paidoff_date",
     ]
 
-    def loans_csv(self, loans: list) -> bytes:
-        """The loans as a UTF-8 CSV, in memory: nothing is written to disk."""
+    def securities_csv(self, securities: list) -> bytes:
+        """The securities as a UTF-8 CSV, in memory: nothing is written to disk."""
         buffer = io.StringIO(newline="")
-        writer = csv.DictWriter(buffer, fieldnames=self.LOAN_FIELDS, quoting=csv.QUOTE_ALL)
+        writer = csv.DictWriter(buffer, fieldnames=self.SECURITY_FIELDS, quoting=csv.QUOTE_ALL)
         writer.writeheader()
-        for loan in loans:
-            writer.writerow({f: _cell(getattr(loan, f, None)) for f in self.LOAN_FIELDS})
+        for security in securities:
+            writer.writerow({f: _cell(getattr(security, f, None)) for f in self.SECURITY_FIELDS})
         return buffer.getvalue().encode("utf-8")
 
-    def loans_xlsx(self, loans: list, sheet: str = "Loans") -> bytes:
-        """The loans as an XLSX workbook, in memory (openpyxl)."""
+    def securities_xlsx(self, securities: list, sheet: str = "Securities") -> bytes:
+        """The securities as an XLSX workbook, in memory (openpyxl)."""
         try:
             from openpyxl import Workbook
         except ImportError:
@@ -95,9 +95,9 @@ class CsvExportService:
         wb = Workbook()
         ws = wb.active
         ws.title = sheet
-        ws.append(self.LOAN_FIELDS)
-        for loan in loans:
-            ws.append([_text(getattr(loan, f, None)) for f in self.LOAN_FIELDS])
+        ws.append(self.SECURITY_FIELDS)
+        for security in securities:
+            ws.append([_text(getattr(security, f, None)) for f in self.SECURITY_FIELDS])
         for row in ws.iter_rows():
             for cell in row:
                 if cell.value is not None:
@@ -108,13 +108,13 @@ class CsvExportService:
         wb.save(buffer)
         return buffer.getvalue()
 
-    def write_loans(self, loans: list, path: str) -> None:
-        """Write LoanDTO list to CSV."""
-        self._save(path, self.loans_csv(loans))
+    def write_securities(self, securities: list, path: str) -> None:
+        """Write SecurityDTO list to CSV."""
+        self._save(path, self.securities_csv(securities))
 
-    def write_loans_xlsx(self, loans: list, path: str) -> None:
-        """Write LoanDTO list to XLSX using openpyxl."""
-        self._save(path, self.loans_xlsx(loans))
+    def write_securities_xlsx(self, securities: list, path: str) -> None:
+        """Write SecurityDTO list to XLSX using openpyxl."""
+        self._save(path, self.securities_xlsx(securities))
 
     @staticmethod
     def _save(path: str, data: bytes) -> None:

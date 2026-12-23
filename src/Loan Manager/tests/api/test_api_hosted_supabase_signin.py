@@ -152,13 +152,16 @@ def test_the_routes_are_gated_by_the_role_in_memberships(hosted_supabase) -> Non
     owner, book, view = (
         _auth(client, e) for e in ("owner@pilot.test", "book@pilot.test", "view@pilot.test")
     )
-    # viewer and up read loans
+    # viewer and up read securities
     for headers in (owner, book, view):
-        assert client.get("/api/loans", headers=headers).status_code == 200
-    # bookkeeper and up write a loan: a viewer is refused before the (empty) body is looked at
-    assert client.post("/api/loans", json={}, headers=view).status_code == 403
+        assert client.get("/api/securities", headers=headers).status_code == 200
+    # bookkeeper and up write a security: a viewer is refused before the (empty) body is looked at
+    assert client.post("/api/securities", json={}, headers=view).status_code == 403
     for headers in (owner, book):
-        assert client.post("/api/loans", json={}, headers=headers).status_code not in (401, 403)
+        assert client.post("/api/securities", json={}, headers=headers).status_code not in (
+            401,
+            403,
+        )
     # the owner alone reads the key status
     assert client.get("/api/account/key", headers=owner).status_code not in (401, 403)
     for headers in (book, view):
@@ -169,7 +172,7 @@ def test_the_routes_are_gated_by_the_role_in_memberships(hosted_supabase) -> Non
 def test_a_user_with_no_membership_gets_403_no_membership(hosted_supabase) -> None:
     client = hosted_supabase
     headers = _auth(client, "nobody@pilot.test")  # Supabase knows them: the sign-in works
-    for path in ("/api/me", "/api/loans", "/api/account/key"):
+    for path in ("/api/me", "/api/securities", "/api/account/key"):
         answer = client.get(path, headers=headers)
         assert answer.status_code == 403 and answer.json()["code"] == "no_membership", path
         assert (
@@ -181,9 +184,9 @@ def test_a_user_with_no_membership_gets_403_no_membership(hosted_supabase) -> No
 def test_a_removed_member_is_refused_on_the_next_call(hosted_supabase) -> None:
     client = hosted_supabase
     headers = _auth(client, "view@pilot.test")
-    assert client.get("/api/loans", headers=headers).status_code == 200
+    assert client.get("/api/securities", headers=headers).status_code == 200
     assert add_member.main(["--remove", "--user-id", PEOPLE["view@pilot.test"][0]]) == 0
-    answer = client.get("/api/loans", headers=headers)  # the same, still valid token
+    answer = client.get("/api/securities", headers=headers)  # the same, still valid token
     assert answer.status_code == 403 and answer.json()["code"] == "no_membership"
 
 

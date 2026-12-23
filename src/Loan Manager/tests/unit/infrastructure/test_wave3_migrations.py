@@ -1,7 +1,7 @@
 """Wave 3, lane W0: Alembic 0005 to 0008, each with an upgrade, a downgrade and a round trip on a
 seeded copy of the demo ledger.
 
-The ledger under test is built the way a real one at revision 0004 is: the demo loans through the
+The ledger under test is built the way a real one at revision 0004 is: the demo securities through the
 encrypting repository, a report with records and an agent turn, then the wave 3 columns and table
 taken away and Alembic run up to 0004. Every step then checks that no row and no decrypted value
 moved, and that no old ciphertext byte was rewritten (the migrations add in place; none rebuilds a
@@ -35,20 +35,20 @@ from loan_manager.infrastructure.alembic_migrations import (
 from loan_manager.infrastructure.database.models import (
     AgentTurnModel,
     Base,
-    LoanHistoryModel,
-    LoanMetaModel,
-    LoanModel,
     ReportModel,
     ReportRecordModel,
+    SecurityHistoryModel,
+    SecurityMetaModel,
+    SecurityModel,
     SpendBase,
     SpendLedgerModel,
     UserPreferencesModel,
 )
-from loan_manager.infrastructure.database.session import create_sqlite_engine
+from loan_manager.infrastructure.database.session import RENAMED_TABLES, create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.seed import demo_seed
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
-from sqlalchemy import inspect, select
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
+from sqlalchemy import MetaData, inspect, select
 from sqlalchemy.orm import sessionmaker
 
 from tests.sqlite_support import committed_connection
@@ -67,13 +67,14 @@ R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
 R0017 = "0017_deposits"
-HEAD = R0017  # the head; the later migration tests compare with it
+R0018 = "0018_securities"
+HEAD = R0018  # the head; the later migration tests compare with it
 
-VERSIONED = ("loans", "reports", "report_records")
+VERSIONED = ("securities", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
 # others.
 NEW_COLUMNS = {
-    "loans": {"row_version"},
+    "securities": {"row_version"},
     "reports": {
         "row_version", "modified_by", "modified_at", "decided_by", "decided_at", "expires_at"
     },
@@ -88,9 +89,9 @@ NEW_COLUMNS = {
     "agent_turns": {"feedback_note_ct", "asked_by"},
 }
 OLD_MODELS = (
-    LoanModel,
-    LoanHistoryModel,
-    LoanMetaModel,
+    SecurityModel,
+    SecurityHistoryModel,
+    SecurityMetaModel,
     ReportModel,
     ReportRecordModel,
     AgentTurnModel,
@@ -100,17 +101,17 @@ NOTE = "the cashflow view is missing"  # a fake feedback note: plain text that m
 
 def _seed_report_and_turn(factory) -> None:
     now = datetime.combine(FIXTURE_TODAY, datetime.min.time())
-    ref = DEMO_LOANS[0].ref
+    ref = DEMO_SECURITIES[0].ref
     record = ReportRecord(
         id=None,
         report_id="RPT_20260301_001",
         reference_id=ref,
-        borrower_name=DEMO_LOANS[0].borrower_name,
-        depositor_name=DEMO_LOANS[0].depositor_name,
-        depositor_group=DEMO_LOANS[0].depositor_group,
-        amount=DEMO_LOANS[0].amount,
-        giving_date=DEMO_LOANS[0].giving_date,
-        due_date=DEMO_LOANS[0].due_date,
+        borrower_name=DEMO_SECURITIES[0].borrower_name,
+        depositor_name=DEMO_SECURITIES[0].depositor_name,
+        depositor_group=DEMO_SECURITIES[0].depositor_group,
+        amount=DEMO_SECURITIES[0].amount,
+        giving_date=DEMO_SECURITIES[0].giving_date,
+        due_date=DEMO_SECURITIES[0].due_date,
         extension_period=3,
         extension_period_unit=ExtensionPeriodUnit.MONTHS,
         interest_rate=Decimal("12"),
@@ -133,7 +134,7 @@ def _seed_report_and_turn(factory) -> None:
         created_at=now,
         updated_at=now + timedelta(minutes=1),
         actor=ReportActor.AGENT,
-        user_request="extend ravi's loan by three months",
+        user_request="extend ravi's security by three months",
     )
     with factory() as session:
         uow = SqlAlchemyUnitOfWork(session)
@@ -142,8 +143,8 @@ def _seed_report_and_turn(factory) -> None:
             AgentTurnModel(
                 id="turn-0001",
                 conversation_id="conv-0001",
-                user_message="which loans are overdue for ravi kumar",
-                react_trace={"events": [{"kind": "FINAL", "text": "two loans"}]},
+                user_message="which securities are overdue for ravi kumar",
+                react_trace={"events": [{"kind": "FINAL", "text": "two securities"}]},
                 prompt_tokens=10,
                 completion_tokens=5,
                 cost_usd="0.000015",
@@ -179,6 +180,17 @@ def _strip_wave3(path: Path) -> None:
             raw.execute(f"ALTER TABLE report_records DROP COLUMN {column}")
         for table in VERSIONED:
             raw.execute(f"ALTER TABLE {table} DROP COLUMN row_version")
+        for old, new in RENAMED_TABLES.items():  # 0018 (Q207): a ledger this old says "loans"
+            for (index,) in raw.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql NOT NULL",
+                (new,),
+            ).fetchall():
+                (made_by,) = raw.execute(
+                    "SELECT sql FROM sqlite_master WHERE name=?", (index,)
+                ).fetchone()
+                raw.execute(f"DROP INDEX {index}")
+                raw.execute(made_by.replace(f"_{new}_", f"_{old}_"))
+            raw.execute(f"ALTER TABLE {new} RENAME TO {old}")
         raw.execute("ALTER TABLE agent_turns DROP COLUMN feedback_note_ct")
         raw.execute("DROP TABLE user_preferences")
         raw.commit()
@@ -191,7 +203,7 @@ def ledger(tmp_path):
     engine = create_sqlite_engine(path)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
-    assert demo_seed.seed(factory, today=FIXTURE_TODAY) == len(DEMO_LOANS)
+    assert demo_seed.seed(factory, today=FIXTURE_TODAY) == len(DEMO_SECURITIES)
     _seed_report_and_turn(factory)
     engine.dispose()
     _strip_wave3(path)
@@ -206,9 +218,15 @@ class SimpleLedger:
     def __init__(self, engine, factory, path: Path) -> None:
         self.engine, self.factory, self.path = engine, factory, path
 
+    def stored(self, table: str) -> str:
+        """The name `table` has in this ledger: the old one until 0018 has run."""
+        old = {new: old for old, new in RENAMED_TABLES.items()}.get(table, table)
+        return old if old in self.tables() else table
+
     def columns(self, table: str) -> dict[str, tuple]:
+        name = self.stored(table)
         with committed_connection(self.path) as raw:
-            return {r[1]: tuple(r) for r in raw.execute(f"PRAGMA table_info({table})")}
+            return {r[1]: tuple(r) for r in raw.execute(f"PRAGMA table_info({name})")}
 
     def tables(self) -> set[str]:
         return set(inspect(self.engine).get_table_names())
@@ -224,15 +242,16 @@ class SimpleLedger:
                 order = ", ".join(c.name for c in model.__table__.primary_key.columns)
                 columns = ", ".join(old)  # names from the model and PRAGMA, never from input
                 raw_rows[table] = raw.execute(
-                    f"SELECT {columns} FROM {table} ORDER BY {order}"  # noqa: S608
+                    f"SELECT {columns} FROM {self.stored(table)} ORDER BY {order}"  # noqa: S608
                 ).fetchall()
         decrypted: dict[str, list] = {}
         with self.factory() as session:
             for model in OLD_MODELS:
                 table = model.__table__
-                cols = [c for c in table.columns if c.name not in NEW_COLUMNS.get(table.name, ())]
+                here = table.to_metadata(MetaData(), name=self.stored(table.name))
+                cols = [c for c in here.columns if c.name not in NEW_COLUMNS.get(table.name, ())]
                 decrypted[table.name] = session.execute(
-                    select(*cols).order_by(*table.primary_key.columns)
+                    select(*cols).order_by(*here.primary_key.columns)
                 ).all()
         return {"raw": raw_rows, "decrypted": decrypted}
 
@@ -264,14 +283,14 @@ def _same_shape(ledger: SimpleLedger, tmp_path: Path, table: str, names) -> None
 
 
 def test_the_seeded_ledger_is_a_real_pre_wave_3_ledger(ledger):
-    assert "row_version" not in ledger.columns("loans")
+    assert "row_version" not in ledger.columns("securities")
     assert "feedback_note_ct" not in ledger.columns("agent_turns")
     assert "user_preferences" not in ledger.tables()
     assert "spend_ledger" in ledger.tables()
     snap = ledger.snapshot()
-    assert len(snap["raw"]["loans"]) == len(DEMO_LOANS)
+    assert len(snap["raw"]["securities"]) == len(DEMO_SECURITIES)
     assert len(snap["raw"]["report_records"]) == 1 and len(snap["raw"]["agent_turns"]) == 1
-    assert isinstance(snap["raw"]["loans"][0][2], bytes)  # a `_ct` column, as stored
+    assert isinstance(snap["raw"]["securities"][0][2], bytes)  # a `_ct` column, as stored
 
 
 def test_there_is_one_alembic_head_and_the_chain_below_it_is_unbroken():
@@ -279,10 +298,10 @@ def test_there_is_one_alembic_head_and_the_chain_below_it_is_unbroken():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0017]
+    assert script.get_heads() == [R0018]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:14] == [
-        R0017, R0016, R0015, R0014, R0013, R0012, R0011, R0010, R0009, R0008, R0007, R0006,
+    assert chain[:15] == [
+        R0018, R0017, R0016, R0015, R0014, R0013, R0012, R0011, R0010, R0009, R0008, R0007, R0006,
         R0005, R0004,
     ]
 
@@ -298,7 +317,7 @@ def test_0005_gives_every_existing_row_version_1_and_touches_no_stored_byte(ledg
     for table in VERSIONED:
         assert "row_version" in ledger.columns(table)
         with committed_connection(ledger.path) as raw:
-            rows = raw.execute(f"SELECT row_version FROM {table}")  # noqa: S608 - fixed names
+            rows = raw.execute(f"SELECT row_version FROM {ledger.stored(table)}")  # noqa: S608 - fixed names
             versions = {v for (v,) in rows}
         assert versions == {1}
         _same_shape(ledger, tmp_path, table, ["row_version"])
@@ -323,7 +342,7 @@ def test_0005_is_a_no_op_on_a_ledger_that_create_all_already_gave_the_column(tmp
     upgrade_to(engine, R0005)
 
     with committed_connection(tmp_path / "new.db") as raw:
-        names = [r[1] for r in raw.execute("PRAGMA table_info(loans)")]
+        names = [r[1] for r in raw.execute("PRAGMA table_info(securities)")]
     assert names.count("row_version") == 1
     engine.dispose()
 
@@ -334,7 +353,7 @@ def test_0005_skips_a_ledger_that_has_no_tables_yet(tmp_path):
     upgrade_to(engine, R0005)
     downgrade_to(engine, R0004)
 
-    assert "loans" not in inspect(engine).get_table_names()
+    assert "securities" not in inspect(engine).get_table_names()
     engine.dispose()
 
 
@@ -540,7 +559,7 @@ def test_round_trip_up_down_up_leaves_every_row_and_decrypted_value_unchanged(le
     _check_untouched(ledger, before)
     for table in VERSIONED:
         with committed_connection(ledger.path) as raw:
-            rows = raw.execute(f"SELECT row_version FROM {table}")  # noqa: S608 - fixed names
+            rows = raw.execute(f"SELECT row_version FROM {ledger.stored(table)}")  # noqa: S608 - fixed names
             assert {v for (v,) in rows} == {1}
 
 

@@ -19,7 +19,7 @@
     }
   },
   {
-    "content": "Found 2 loans for that group.",
+    "content": "Found 2 securities for that group.",
     "tool_calls": [],
     "finish_reason": "stop",
     "model": "qwen/qwen-2.5-72b-instruct",

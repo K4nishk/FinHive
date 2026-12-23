@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 
 
 class StatusEngine:
     @staticmethod
-    def compute(giving_date: date, due_date: date | None, today: date) -> LoanStatus:
-        """Compute loan status based on giving_date, due_date, and today.
+    def compute(giving_date: date, due_date: date | None, today: date) -> SecurityStatus:
+        """Compute security status based on giving_date, due_date, and today.
 
         Rules (evaluated in order):
         1. giving_date > today -> Pending
@@ -17,12 +17,12 @@ class StatusEngine:
         4. due_date <= today -> Overdue
         """
         if giving_date > today:
-            return LoanStatus.PENDING
+            return SecurityStatus.PENDING
 
         if due_date is None:
-            return LoanStatus.OVERDUE
+            return SecurityStatus.OVERDUE
 
         if today < due_date:
-            return LoanStatus.ACTIVE
+            return SecurityStatus.ACTIVE
 
-        return LoanStatus.OVERDUE
+        return SecurityStatus.OVERDUE

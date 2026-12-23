@@ -84,7 +84,7 @@ function defaultRecords() {
 
 const sheet = (report: ReportDetail) => {
   render(<ReportSheet report={report} />);
-  return screen.getByRole("article", { name: "Loan interest report" });
+  return screen.getByRole("article", { name: "Security interest report" });
 };
 
 describe("the interest report on paper (Q190)", () => {

@@ -8,9 +8,9 @@ import { ACTIONS, can, outcomeFor, WRITE_TABLE, type Action } from "./permission
 
 // "Who may write what" (WAVE_3_PLAN.md), written out again so a change to the table shows up here.
 const PLAN: Record<Action, [owner: string, bookkeeper: string, viewer: string]> = {
-  "loan.write": ["yes", "yes", "403"],
-  "loan.delete": ["yes", "yes", "403"], // Q44
-  "loan.bulk": ["202", "202", "403"],
+  "security.write": ["yes", "yes", "403"],
+  "security.delete": ["yes", "yes", "403"], // Q44
+  "security.bulk": ["202", "202", "403"],
   import: ["yes", "yes", "403"],
   "report.write": ["yes", "yes", "403"],
   "approval.decide": ["yes", "403", "403"],
@@ -46,7 +46,7 @@ describe("the role table", () => {
   });
 
   it("a 202 counts as allowed", () => {
-    expect(can("bookkeeper", "loan.bulk")).toBe(true);
+    expect(can("bookkeeper", "security.bulk")).toBe(true);
   });
 });
 
@@ -74,12 +74,12 @@ describe("the stand-in server refuses with 403 where the table says so", () => {
 
   it("a viewer is refused on every write route", async () => {
     const results = await Promise.all([
-      status("viewer", "/api/loans", "POST", {}),
-      status("viewer", "/api/loans/2025_01_001", "PATCH", {}, '"v1"'),
-      status("viewer", "/api/loans/2025_01_001", "DELETE", undefined, '"v1"'),
-      status("viewer", "/api/loans/bulk-delete", "POST", { reference_ids: ["x"] }),
-      status("viewer", "/api/loans/extend", "POST", { reference_ids: ["x"], extension_period: 1 }),
-      status("viewer", "/api/loans/2025_01_001/paid-off", "POST", {}),
+      status("viewer", "/api/securities", "POST", {}),
+      status("viewer", "/api/securities/2025_01_001", "PATCH", {}, '"v1"'),
+      status("viewer", "/api/securities/2025_01_001", "DELETE", undefined, '"v1"'),
+      status("viewer", "/api/securities/bulk-delete", "POST", { reference_ids: ["x"] }),
+      status("viewer", "/api/securities/extend", "POST", { reference_ids: ["x"], extension_period: 1 }),
+      status("viewer", "/api/securities/2025_01_001/paid-off", "POST", {}),
       status("viewer", "/api/imports", "POST", { csv: "" }),
       status("viewer", "/api/approvals/RPT_1/approve", "POST"),
       status("viewer", "/api/admin/statuses/recompute", "POST"),
@@ -88,7 +88,7 @@ describe("the stand-in server refuses with 403 where the table says so", () => {
   });
 
   it("a bookkeeper may delete and send bulk work, but not approve or recompute", async () => {
-    expect(await status("bookkeeper", "/api/loans/bulk-delete", "POST", { reference_ids: [] })).toBe(422); // allowed, then invalid
+    expect(await status("bookkeeper", "/api/securities/bulk-delete", "POST", { reference_ids: [] })).toBe(422); // allowed, then invalid
     expect(await status("bookkeeper", "/api/approvals/RPT_1/approve", "POST", undefined, '"v1"')).toBe(403);
     expect(await status("bookkeeper", "/api/admin/statuses/recompute", "POST")).toBe(403);
   });

@@ -2,7 +2,7 @@
 
 test_schema_names_match_probe obtains the probe's tool names by AST-parsing
 ops/probe_openrouter.py directly (ORCH ruling) — never by importing `ops` or
-touching sys.path, since `ops/` sits outside the Loan Manager package and the
+touching sys.path, since `ops/` sits outside the FinHive package and the
 probe script is not import-safe from here (it calls sys.exit(main()) at
 module scope only under __main__, but pulling it onto sys.path is still the
 wrong direction of dependency for a unit test).
@@ -49,15 +49,22 @@ def _probe_full_tools() -> list[tuple[str, str, dict, list[str]]]:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "FULL_TOOLS" for t in node.targets
         ):
-            return ast.literal_eval(node.value)
+            # The probe is a record of a run from before the rename (Q207): read its names as today's.
+            renamed = ast.unparse(node.value).replace("loan", "security")
+            return ast.literal_eval(renamed.replace("query_securitys'", "query_securities'"))
     raise AssertionError("FULL_TOOLS assignment not found in probe_openrouter.py")
 
 
-_KNOWN_PROPOSE_NAMES = {"extend_loan", "create_loan", "update_loan", "extend_overdue_batch"}
+_KNOWN_PROPOSE_NAMES = {
+    "extend_security",
+    "create_security",
+    "update_security",
+    "extend_overdue_batch",
+}
 _KNOWN_READ_NAMES = {
     "get_current_context",
     "resolve_entity",
-    "query_loans",
+    "query_securities",
     "get_portfolio_summary",
     "calculate_interest",
     "format_inr",
@@ -88,7 +95,7 @@ def test_schema_names_match_probe() -> None:
     probe_tools = _probe_full_tools()
     probe_names = {t[0] for t in probe_tools}
     # Every tool the probe exercises must exist in our registry under the
-    # same name (our set is a superset: format_inr, update_loan and
+    # same name (our set is a superset: format_inr, update_security and
     # extend_overdue_batch are not part of the D-4a probe).
     assert probe_names <= set(TOOL_SPECS)
 
@@ -151,12 +158,12 @@ def test_flatten_schema_falls_back_for_multi_variant_anyof() -> None:
 
 
 def test_optional_fields_keep_constraints_after_flattening() -> None:
-    update_loan = next(s for s in tool_schemas() if s["function"]["name"] == "update_loan")
-    amount = update_loan["function"]["parameters"]["properties"]["amount"]
+    update_security = next(s for s in tool_schemas() if s["function"]["name"] == "update_security")
+    amount = update_security["function"]["parameters"]["properties"]["amount"]
     assert amount["type"] == "integer"
     assert amount["minimum"] == 1
     assert "description" in amount
-    assert "amount" not in update_loan["function"]["parameters"].get("required", [])
+    assert "amount" not in update_security["function"]["parameters"].get("required", [])
 
 
 def test_unknown_handler_name_rejected() -> None:
@@ -176,17 +183,17 @@ def test_registry_handler_returns_the_registered_callable() -> None:
     def resolve_entity_handler(a):
         return {"tool": "resolve_entity"}
 
-    def query_loans_handler(a):
-        return {"tool": "query_loans"}
+    def query_securities_handler(a):
+        return {"tool": "query_securities"}
 
     registry = ToolRegistry(
-        {"resolve_entity": resolve_entity_handler, "query_loans": query_loans_handler}
+        {"resolve_entity": resolve_entity_handler, "query_securities": query_securities_handler}
     )
     # Identity, not just "returns something callable" — a registry that
     # returned the WRONG handler for a valid name would still pass a test
     # that only checked callable-ness.
     assert registry.handler("resolve_entity") is resolve_entity_handler
-    assert registry.handler("query_loans") is query_loans_handler
+    assert registry.handler("query_securities") is query_securities_handler
     assert registry.handler("resolve_entity")(None) == {"tool": "resolve_entity"}
 
 
@@ -250,7 +257,7 @@ def test_parse_args_long_decimal_rate_rejected() -> None:
 @pytest.mark.parametrize(
     ("tool", "fields"),
     [
-        ("extend_loan", '"ref_id": "2026_03_004", "months": 3'),
+        ("extend_security", '"ref_id": "2026_03_004", "months": 3'),
         ("extend_overdue_batch", '"borrower_group": "bg1", "months": 3'),
     ],
 )

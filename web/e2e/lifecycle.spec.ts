@@ -3,8 +3,8 @@ import { openScreen, signInAs, tokenFor, watchCsp } from "./support";
 
 // Lane DEL (Q117 to Q123): the owner deletes a rejected report it made itself; the bookkeeper sees
 // the countdown and no Delete. Each spec makes and rejects its OWN report, through the API, from
-// loans no other spec uses, and waits for each response before it checks (lane rule 21).
-const LOANS = { owner: ["2026_02_007", "2026_02_008"], bookkeeper: ["2026_02_009"] } as const;
+// securities no other spec uses, and waits for each response before it checks (lane rule 21).
+const SECURITIES = { owner: ["2026_02_007", "2026_02_008"], bookkeeper: ["2026_02_009"] } as const;
 
 /** A pending Monthly report of `refs`, made by `role` through the API, then rejected by the owner. */
 async function rejectedReport(
@@ -45,7 +45,7 @@ test("the owner deletes a rejected report it made itself, and it leaves the list
   request,
 }) => {
   const csp = await watchCsp(page);
-  const id = await rejectedReport(request, "owner", LOANS.owner);
+  const id = await rejectedReport(request, "owner", SECURITIES.owner);
   await signInAs(page, "owner");
   await openRejected(page, id);
 
@@ -72,7 +72,7 @@ test("the bookkeeper sees the countdown and no Delete; the server refuses its de
   request,
 }) => {
   const csp = await watchCsp(page);
-  const id = await rejectedReport(request, "bookkeeper", LOANS.bookkeeper);
+  const id = await rejectedReport(request, "bookkeeper", SECURITIES.bookkeeper);
   await signInAs(page, "bookkeeper");
   await openRejected(page, id);
 

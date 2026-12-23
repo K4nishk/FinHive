@@ -251,7 +251,7 @@ describe("one layout for screen and paper (Q191)", () => {
     expect(screen.getAllByRole("columnheader", { name: "TDS" })).toHaveLength(1);
   });
 
-  // A Paid-off row has no new dates (the loan is closed), and a loan paid before its due date stores a
+  // A Paid-off row has no new dates (the security is closed), and a security paid before its due date stores a
   // negative period (review N2). Both views show a dash for the dates and the size of the period.
   const paidOff = {
     ...row(1, "asha traders"),

@@ -1,10 +1,10 @@
-"""The eval book: `DEMO_LOANS` plus the boundary rows the agent evals need
+"""The eval book: `DEMO_SECURITIES` plus the boundary rows the agent evals need
 (KCH-248). Seeded ONLY through the encrypting repository (`demo_seed.seed`),
 into a throwaway in-memory database, and never the ledger under `data/`.
 
 `EVAL_RAW` rows are appended after the 27 demo rows (`extend_fixture`), so a
 demo edit cannot desync the eval book and the eval book cannot change
-`DEMO_LOANS`. The group `kumar logistics` is the date-boundary pair: one loan
+`DEMO_SECURITIES`. The group `kumar logistics` is the date-boundary pair: one security
 whose due date IS the frozen "today" (`today < due_date` is false -> Overdue)
 and one whose giving date IS today (`giving_date > today` is false -> Active).
 KCH-249 appends further rows here.
@@ -26,7 +26,7 @@ from loan_manager.infrastructure.database.session import (
 )
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
 from loan_manager.infrastructure.seed import demo_seed
-from loan_manager.infrastructure.seed.demo_fixture import FixtureLoan, extend_fixture
+from loan_manager.infrastructure.seed.demo_fixture import FixtureSecurity, extend_fixture
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -44,7 +44,7 @@ EVAL_RAW: tuple[dict, ...] = (
     ),
 )
 
-ALL_LOANS: tuple[FixtureLoan, ...] = extend_fixture(EVAL_RAW)
+ALL_SECURITIES: tuple[FixtureSecurity, ...] = extend_fixture(EVAL_RAW)
 
 
 def use_ephemeral_key_ring() -> None:
@@ -57,9 +57,9 @@ def use_ephemeral_key_ring() -> None:
 
 @contextmanager
 def seeded_container(
-    today: date, loans: tuple[FixtureLoan, ...] = ALL_LOANS
+    today: date, securities: tuple[FixtureSecurity, ...] = ALL_SECURITIES
 ) -> Iterator[Container]:
-    """A `Container` over a fresh `:memory:` database holding `loans`, its
+    """A `Container` over a fresh `:memory:` database holding `securities`, its
     clock pinned to `today`. `DatabaseSession` is process-wide state, so it is
     saved and restored around the block."""
     engine = create_engine(
@@ -70,7 +70,7 @@ def seeded_container(
     configure_sqlite_transactions(engine)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
-    demo_seed.seed(lambda: factory(), today=today, loans=loans)
+    demo_seed.seed(lambda: factory(), today=today, securities=securities)
 
     saved = (DatabaseSession._engine, DatabaseSession._SessionLocal)
     DatabaseSession._engine, DatabaseSession._SessionLocal = engine, factory

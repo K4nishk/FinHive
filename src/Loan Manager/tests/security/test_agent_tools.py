@@ -66,12 +66,19 @@ def test_no_registered_tool_executes_code_a_shell_a_query_or_an_install():
 def test_the_name_filter_would_catch_an_exec_tool():
     for bad in ("run_shell", "exec_python", "evaluate_expression", "sql_runner", "pip_install"):
         assert CODE_WORDS.search(bad)
-    assert not any(CODE_WORDS.search(n) for n in ("query_loans", "resolve_entity", "format_inr"))
+    assert not any(
+        CODE_WORDS.search(n) for n in ("query_securities", "resolve_entity", "format_inr")
+    )
 
 
 def test_no_tool_can_approve_reject_revert_or_write_outside_the_proposal_queue():
     propose = {n for n, s in TOOL_SPECS.items() if s.mode is ToolMode.PROPOSE}
-    assert propose == {"extend_loan", "create_loan", "update_loan", "extend_overdue_batch"}
+    assert propose == {
+        "extend_security",
+        "create_security",
+        "update_security",
+        "extend_overdue_batch",
+    }
     for name in TOOL_SPECS:
         assert not APPROVAL_WORDS.search(name), f"tool '{name}' can finish a change by itself"
     # Only PROPOSE tools draft a change, and READ tools are the others.
@@ -107,4 +114,4 @@ def test_a_registry_refuses_a_handler_for_a_tool_the_code_does_not_declare():
     with pytest.raises(UnknownToolError):
         ToolRegistry({"run_shell": lambda args: {}})
     with pytest.raises(UnknownToolError):
-        ToolRegistry({"query_loans": lambda args: {}}).handler("extend_loan")
+        ToolRegistry({"query_securities": lambda args: {}}).handler("extend_security")

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from loan_manager import config
 from loan_manager.api.app import create_app, service_routers
 
-SLASH_PATHS = ("/api/admin/health/", "/api/loans/", "/api/me/")
+SLASH_PATHS = ("/api/admin/health/", "/api/securities/", "/api/me/")
 
 
 @pytest.fixture

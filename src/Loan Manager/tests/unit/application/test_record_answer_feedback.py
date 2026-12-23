@@ -69,10 +69,10 @@ def test_the_note_is_trimmed_and_a_blank_note_is_no_note() -> None:
     store = FakeStore()
     use_case = RecordAnswerFeedback(store)
 
-    use_case.execute("t1", Rating.DOWN, "  missing the Q2 loans \n", _principal())
+    use_case.execute("t1", Rating.DOWN, "  missing the Q2 securities \n", _principal())
     use_case.execute("t2", Rating.DOWN, "   \n ", _principal())
 
-    assert [c[3] for c in store.calls] == ["missing the Q2 loans", None]
+    assert [c[3] for c in store.calls] == ["missing the Q2 securities", None]
 
 
 def test_a_note_of_exactly_the_limit_is_kept() -> None:

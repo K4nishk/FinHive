@@ -15,7 +15,7 @@ What each proxy measures
   rendering is a LEAK (`raw_money_leak`), reported separately. A
   fact-free answer scores 1 (0/0 -> 1, vacuously faithful).
 - `context_precision_proxy` / `context_recall`: set overlap of the reference
-  ids a `query_loans` call returned against ground truth. Both are exposed;
+  ids a `query_securities` call returned against ground truth. Both are exposed;
   KCH-249 gates on both (R4).
 - `trace_relevancy_proxy`: did the tool calls target the asked entity,
   metric and period; did the agent touch an entity it should have asked
@@ -114,7 +114,7 @@ _MONTH_FIRST_DATE_RE = re.compile(
 # A day and month with NO year ("1 July", "1st of July", "July 1", "Jul 1st"): a DATE fact
 # whose value is "--MM-DD" (ISO 8601's year-less form). Matched after every dated form, after
 # the money and rate passes and before the count pass, so its digits are never read as a count
-# (Q42). Review fix B2: "In September 30 loans" holds a COUNT next to a month word, so a bare
+# (Q42). Review fix B2: "In September 30 securities" holds a COUNT next to a month word, so a bare
 # day is a date only where the date ENDS (end of text, punctuation, a dash, or a function word);
 # an ordinal ("1st", "30th") marks a date by itself, and "of" is allowed only after one. Any
 # other phrasing reads as a count, which the ground step checks: it fails closed.
@@ -142,9 +142,9 @@ _GAP = "\x00"
 # A span of time ("12 months", "30 days", "2 weeks", "5 years", "12-month", "a 3-month
 # extension") is consumed after the money, rate and date passes and before the count pass, so
 # "Rs 5 months" is still money, "12 % for 3 months" still a rate and "1 July for 3 months" still
-# a date. Only the number glued to the unit is consumed: "12 loans in the next 12 months" keeps
-# its "12 loans", and "In 12 months 5 loans" keeps its "5 loans". A longer word ("5 yearly
-# reports") is not a unit, and neither is a hyphen compound ("12 month-end reports", "30
+# a date. Only the number glued to the unit is consumed: "12 securities in the next 12 months" keeps
+# its "12 securities", and "In 12 months 5 securities" keeps its "5 securities". A longer word ("5
+# yearly reports") is not a unit, and neither is a hyphen compound ("12 month-end reports", "30
 # day-old drafts"): its number stays a count (review 2, S2). Owner decision Q54: a duration is
 # supported ONLY when it is a standard calendar span (`_STANDARD_SPANS`) and then it is no
 # fact; any other duration ("5 days left", "17 months") becomes a COUNT fact, so it is
@@ -438,11 +438,11 @@ def average_precision_at_k(ranked: Sequence[str], relevant: Iterable[str], k: in
 # --- trace helpers ----------------------------------------------------------
 
 
-def query_loans_ref_ids(events: Iterable[TraceEvent]) -> tuple[str, ...]:
-    """Reference ids every `query_loans` observation returned, in order, unique."""
+def query_securities_ref_ids(events: Iterable[TraceEvent]) -> tuple[str, ...]:
+    """Reference ids every `query_securities` observation returned, in order, unique."""
     out: list[str] = []
     for e in events:
-        if e.kind is TraceKind.OBSERVATION and e.tool == "query_loans" and e.payload:
+        if e.kind is TraceKind.OBSERVATION and e.tool == "query_securities" and e.payload:
             ids = e.payload.get("ref_ids")
             if isinstance(ids, list):
                 out.extend(i for i in ids if isinstance(i, str))

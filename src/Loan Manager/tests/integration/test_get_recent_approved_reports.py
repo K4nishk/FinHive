@@ -129,7 +129,7 @@ class TestMapsActorAndUserRequest:
         uow = _make_uow(db_session)
         _seed(
             uow, "RPT_20260401_001", ReportStatus.APPROVED, datetime(2026, 4, 1),
-            actor=ReportActor.AGENT, user_request="extend ravi's loan", turn_id="turn-9",
+            actor=ReportActor.AGENT, user_request="extend ravi's security", turn_id="turn-9",
         )
         uow.commit()
 
@@ -140,5 +140,5 @@ class TestMapsActorAndUserRequest:
 
         assert len(result) == 1
         assert result[0].actor == ReportActor.AGENT
-        assert result[0].user_request == "extend ravi's loan"
+        assert result[0].user_request == "extend ravi's security"
         assert result[0].turn_id == "turn-9"

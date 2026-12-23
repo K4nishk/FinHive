@@ -9,7 +9,7 @@ The note goes to `agent_turns.feedback_note_ct` (Alembic 0006), encrypted like t
 Nothing here logs the note, the question or the answer; an error carries its class name only
 (the caller's rule), and this module raises none of its own.
 
-Its own session, like the recorder: a thumbs is not part of any loan or report transaction.
+Its own session, like the recorder: a thumbs is not part of any security or report transaction.
 """
 
 from __future__ import annotations

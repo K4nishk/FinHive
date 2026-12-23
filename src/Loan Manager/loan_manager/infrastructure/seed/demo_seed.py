@@ -1,8 +1,8 @@
-"""Seed a demo SQLite database with synthetic loan data (KCH-231).
+"""Seed a demo SQLite database with synthetic security data (KCH-231).
 
 Goes through the encrypting repository like any other write path -- there is
 no raw `INSERT` here, so the produced file is exactly what the app itself
-would have written via `CreateLoan`/`MarkPaidoff`, encryption included (ARB
+would have written via `CreateSecurity`/`MarkPaidoff`, encryption included (ARB
 D-15). `assert_seed_target` is what keeps this from ever touching the live
 `data/loans.db`.
 
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from loan_manager import config
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
@@ -42,10 +42,10 @@ from loan_manager.infrastructure.logging.logger import get_logger
 from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
 from loan_manager.infrastructure.seed.demo_fixture import (
     DEMO_BOOK,
-    DEMO_LOANS,
     DEMO_REPORT_REFS,
+    DEMO_SECURITIES,
     FIXTURE_TODAY,
-    FixtureLoan,
+    FixtureSecurity,
 )
 from loan_manager.infrastructure.seed.demo_marker import mark_demo_ledger
 
@@ -189,19 +189,19 @@ def seed(
     session_factory: Callable[[], Session],
     *,
     today: date,
-    loans: Sequence[FixtureLoan] = DEMO_LOANS,
+    securities: Sequence[FixtureSecurity] = DEMO_SECURITIES,
 ) -> int:
-    """Write every row of `loans` (default `DEMO_LOANS`) through the encrypting
+    """Write every row of `securities` (default `DEMO_SECURITIES`) through the encrypting
     repository, in one `SqlAlchemyUnitOfWork` / one commit.
 
     `today` pins `StatusEngine.compute` and `created_at` -- never
     `date.today()`, so the seeded statuses are reproducible regardless of
     when this actually runs (ARB: seeded data is synthetic-only). A row with
-    a `paidoff_date` is archived to `loan_history` and marked inactive, same
+    a `paidoff_date` is archived to `security_history` and marked inactive, same
     as the real approve-report path (`approve_report.py`), then excluded
-    from `get_all_active` like any other paid-off loan.
+    from `get_all_active` like any other paid-off security.
 
-    Returns the number of `loans` rows written (27 for `DEMO_LOANS` today;
+    Returns the number of `securities` rows written (27 for `DEMO_SECURITIES` today;
     the archived-but-paidoff row is included in the count, not the active
     total).
     """
@@ -212,7 +212,7 @@ def seed(
     count = 0
 
     try:
-        for fixture in loans:
+        for fixture in securities:
             year, month, order = ReferenceIdService.parse(fixture.ref)
             year_month = ReferenceIdService.year_month_key(year, month)
             last_order_by_year_month[year_month] = max(
@@ -220,7 +220,7 @@ def seed(
             )
 
             status = StatusEngine.compute(fixture.giving_date, fixture.due_date, today)
-            loan = Loan(
+            security = Security(
                 id=None,
                 reference_id=ReferenceId(fixture.ref),
                 borrower_name=fixture.borrower_name,
@@ -236,16 +236,18 @@ def seed(
                 created_at=created_at,
                 updated_at=created_at,
             )
-            saved = uow.loans.add(loan)
+            saved = uow.securities.add(security)
             count += 1
 
             if fixture.paidoff_date is not None:
                 uow.history.archive(saved, fixture.paidoff_date)
-                uow.loans.set_inactive(fixture.ref)
+                uow.securities.set_inactive(fixture.ref)
 
         for year_month, last_order in last_order_by_year_month.items():
-            uow.loan_meta.set_last_order(year_month, last_order)
-        mark_demo_ledger(uow.loan_meta)  # the hosted service starts only on a marked ledger (T12)
+            uow.security_meta.set_last_order(year_month, last_order)
+        mark_demo_ledger(
+            uow.security_meta
+        )  # the hosted service starts only on a marked ledger (T12)
 
         uow.commit()
     except Exception:
@@ -259,10 +261,10 @@ def seed(
 
 def make_demo_report(session_factory: Callable[[], Session]) -> str:
     """Write the demo's one Pending report, through the same use case the Reports screen uses
-    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` loans, 3 months at 12% interest and 3%
+    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` securities, 3 months at 12% interest and 3%
     commission, so one borrower shows a Total over several rows (Q196). Returns its report id."""
     from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
-    from loan_manager.application.dtos.loan_dto import LoanFilterDTO
+    from loan_manager.application.dtos.security_dto import SecurityFilterDTO
     from loan_manager.application.event_bus import EventBus
     from loan_manager.application.use_cases.reports.generate_calculated_report import (
         GenerateCalculatedReport,
@@ -271,7 +273,7 @@ def make_demo_report(session_factory: Callable[[], Session]) -> str:
 
     request = CalculationRequestDTO(
         mode=CalculationMode.MONTHLY,
-        filters=LoanFilterDTO(),
+        filters=SecurityFilterDTO(),
         interest_rate=Decimal("12"),
         commission_rate=Decimal("3"),
         extension_period=3,
@@ -285,30 +287,30 @@ def make_demo_report(session_factory: Callable[[], Session]) -> str:
 
 
 def seed_demo_book(session_factory: Callable[[], Session], *, today: date) -> int:
-    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo loans and the demo report's four)
-    and the Pending report made of those four. Returns the number of loans."""
-    count = seed(session_factory, today=today, loans=DEMO_BOOK)
+    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo securities and the demo report's four)
+    and the Pending report made of those four. Returns the number of securities."""
+    count = seed(session_factory, today=today, securities=DEMO_BOOK)
     make_demo_report(session_factory)
     return count
 
 
 SERVER_LEDGER_NOT_EMPTY = (
-    "Refusing to seed: the database in {env} already holds loans or a demo mark. "
+    "Refusing to seed: the database in {env} already holds securities or a demo mark. "
     "Seeding writes the same references again, so it only runs on an empty ledger."
 )
 
 
 def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
-    """True when the server ledger holds no loan, no archived loan, no deposit and no demo
+    """True when the server ledger holds no security, no archived security, no deposit and no demo
     mark: an unseeded ledger is the only one this may write to."""
     from sqlalchemy import func, select
 
     from loan_manager.infrastructure.database.models import (
         DepositMetaModel,
         DepositModel,
-        LoanHistoryModel,
-        LoanMetaModel,
-        LoanModel,
+        SecurityHistoryModel,
+        SecurityMetaModel,
+        SecurityModel,
     )
 
     session = session_factory()
@@ -316,9 +318,9 @@ def _server_ledger_is_empty(session_factory: Callable[[], Session]) -> bool:
         return all(
             session.scalar(select(func.count()).select_from(model)) == 0
             for model in (
-                LoanModel,
-                LoanHistoryModel,
-                LoanMetaModel,
+                SecurityModel,
+                SecurityHistoryModel,
+                SecurityMetaModel,
                 DepositModel,
                 DepositMetaModel,
             )
@@ -372,7 +374,8 @@ def _seed_server_ledger(args: argparse.Namespace) -> int:
             return 1
         count = seed_demo_book(DatabaseSession.get_session, today=today)
         _log_cli(
-            logging.INFO, f"Seeded {count} demo loans into the {config.DATABASE_URL_ENV} database"
+            logging.INFO,
+            f"Seeded {count} demo securities into the {config.DATABASE_URL_ENV} database",
         )
         return 0
     finally:
@@ -385,7 +388,7 @@ def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m loan_manager.infrastructure.seed",
         description=(
-            "Seed a demo SQLite database with synthetic loan data. "
+            "Seed a demo SQLite database with synthetic security data. "
             "Never runs against the live database -- see assert_seed_target."
         ),
     )
@@ -482,7 +485,7 @@ def main(argv: list | None = None) -> int:
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
         count = seed_demo_book(session_factory, today=today)
         write_memberships(session_factory, kept)
-        _log_cli(logging.INFO, f"Seeded {count} demo loans into {db_path}")
+        _log_cli(logging.INFO, f"Seeded {count} demo securities into {db_path}")
     finally:
         engine.dispose()
 

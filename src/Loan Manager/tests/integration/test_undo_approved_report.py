@@ -1,6 +1,6 @@
 """Integration tests for UndoApprovedReport (KCH-244).
 
-Reuses `_make_uow`/`_seed_loan`/`_seed_report`/`_seed_create_report` from
+Reuses `_make_uow`/`_seed_security`/`_seed_report`/`_seed_create_report` from
 test_approval_flow.py (Ponytail rung 2 -- this is the same seeding shape
 ApproveReport's own tests already use, and undo's fixtures are approval's
 fixtures plus one extra step).
@@ -11,33 +11,33 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
-from loan_manager.application.dtos.loan_dto import LoanUpdateDTO
+from loan_manager.application.dtos.security_dto import SecurityUpdateDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
 from loan_manager.application.use_cases.reports.undo_approved_report import (
     UndoApprovedReport,
 )
+from loan_manager.application.use_cases.securities.update_security import UpdateSecurity
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.events.report_events import ReportReverted
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportStatus,
+    SecurityStatus,
 )
-from loan_manager.infrastructure.database.models import LoanHistoryModel
+from loan_manager.infrastructure.database.models import SecurityHistoryModel
 from loan_manager.infrastructure.recovery.backup_service import BackupService
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 
 from tests.integration.test_approval_flow import (
     _make_uow,
     _seed_create_report,
-    _seed_loan,
     _seed_report,
+    _seed_security,
 )
 
 _CLOCK = FixedClock(date(2026, 5, 15))
@@ -64,27 +64,27 @@ def _undoer(uow_factory, event_bus=None, clock=_CLOCK) -> UndoApprovedReport:
 
 class TestUndoThreeItemExtendBatch:
     """ACCEPTANCE (KCH-244 plan §3.1): a three-record MONTHLY report,
-    approved, then undone -- every loan's dates AND recomputed status must
+    approved, then undone -- every security's dates AND recomputed status must
     both come back to their pre-approval values."""
 
     def test_undo_three_item_extend_batch_restores_prior_dates_and_statuses(
         self, db_session
     ):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_01_001",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_02_001",
             giving_date=date(2026, 2, 1), due_date=date(2026, 6, 1),
-            status=LoanStatus.ACTIVE,
+            status=SecurityStatus.ACTIVE,
         )
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_01_002",
             giving_date=date(2026, 1, 15), due_date=None,
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
         _seed_report(
             uow,
@@ -121,17 +121,17 @@ class TestUndoThreeItemExtendBatch:
         assert result.success is True
 
         fresh = _make_uow(db_session)
-        a = fresh.loans.get_by_reference_id("2026_01_001")
-        b = fresh.loans.get_by_reference_id("2026_02_001")
-        c = fresh.loans.get_by_reference_id("2026_01_002")
+        a = fresh.securities.get_by_reference_id("2026_01_001")
+        b = fresh.securities.get_by_reference_id("2026_02_001")
+        c = fresh.securities.get_by_reference_id("2026_01_002")
         assert (a.giving_date, a.due_date, a.status) == (
-            date(2026, 4, 1), date(2026, 7, 1), LoanStatus.ACTIVE,
+            date(2026, 4, 1), date(2026, 7, 1), SecurityStatus.ACTIVE,
         )
         assert (b.giving_date, b.due_date, b.status) == (
-            date(2026, 6, 1), date(2026, 9, 1), LoanStatus.PENDING,
+            date(2026, 6, 1), date(2026, 9, 1), SecurityStatus.PENDING,
         )
         assert (c.giving_date, c.due_date, c.status) == (
-            date(2026, 5, 1), date(2026, 8, 1), LoanStatus.ACTIVE,
+            date(2026, 5, 1), date(2026, 8, 1), SecurityStatus.ACTIVE,
         )
 
         undoer = _undoer(uow_factory)
@@ -139,17 +139,17 @@ class TestUndoThreeItemExtendBatch:
         assert undo_result.success is True
 
         fresh2 = _make_uow(db_session)
-        a2 = fresh2.loans.get_by_reference_id("2026_01_001")
-        b2 = fresh2.loans.get_by_reference_id("2026_02_001")
-        c2 = fresh2.loans.get_by_reference_id("2026_01_002")
+        a2 = fresh2.securities.get_by_reference_id("2026_01_001")
+        b2 = fresh2.securities.get_by_reference_id("2026_02_001")
+        c2 = fresh2.securities.get_by_reference_id("2026_01_002")
         assert (a2.giving_date, a2.due_date, a2.status) == (
-            date(2026, 1, 1), date(2026, 4, 1), LoanStatus.OVERDUE,
+            date(2026, 1, 1), date(2026, 4, 1), SecurityStatus.OVERDUE,
         )
         assert (b2.giving_date, b2.due_date, b2.status) == (
-            date(2026, 2, 1), date(2026, 6, 1), LoanStatus.ACTIVE,
+            date(2026, 2, 1), date(2026, 6, 1), SecurityStatus.ACTIVE,
         )
         assert (c2.giving_date, c2.due_date, c2.status) == (
-            date(2026, 1, 15), None, LoanStatus.OVERDUE,
+            date(2026, 1, 15), None, SecurityStatus.OVERDUE,
         )
 
         report = fresh2.reports.get_by_report_id("RPT_20260315_900")
@@ -159,7 +159,7 @@ class TestUndoThreeItemExtendBatch:
 class TestSecondUndoIsRefused:
     def test_second_undo_is_refused_and_changes_nothing(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -175,10 +175,10 @@ class TestSecondUndoIsRefused:
         assert second.reason == "not_approved"
 
         fresh = _make_uow(db_session)
-        loan = fresh.loans.get_by_reference_id("2026_03_001")
+        security = fresh.securities.get_by_reference_id("2026_03_001")
         # Still reverted -- the second (refused) call touched nothing further.
-        assert loan.giving_date == date(2026, 1, 1)
-        assert loan.due_date == date(2026, 4, 1)
+        assert security.giving_date == date(2026, 1, 1)
+        assert security.due_date == date(2026, 4, 1)
         report = fresh.reports.get_by_report_id("RPT_20260315_001")
         assert report.status == ReportStatus.REVERTED
 
@@ -187,7 +187,7 @@ class TestUndoOfPendingOrDeclinedReportIsRefused:
     @pytest.mark.parametrize("decline", [False, True])
     def test_undo_of_pending_or_declined_report_is_refused(self, db_session, decline):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -205,13 +205,13 @@ class TestUndoOfPendingOrDeclinedReportIsRefused:
 
 
 class TestUndoRefusesWholeBatchOnConflict:
-    def test_undo_refuses_whole_batch_when_one_loan_changed_since_approval(
+    def test_undo_refuses_whole_batch_when_one_security_changed_since_approval(
         self, db_session
     ):
         uow = _make_uow(db_session)
-        _seed_loan(uow, ref_id="2026_03_001")
-        _seed_loan(uow, ref_id="2026_03_002")
-        _seed_loan(uow, ref_id="2026_03_003")
+        _seed_security(uow, ref_id="2026_03_001")
+        _seed_security(uow, ref_id="2026_03_002")
+        _seed_security(uow, ref_id="2026_03_003")
         _seed_report(
             uow,
             "RPT_20260315_910",
@@ -239,11 +239,11 @@ class TestUndoRefusesWholeBatchOnConflict:
         result = approver.execute("RPT_20260315_910")
         assert result.success is True
 
-        # Simulate an UpdateLoan edit on B after approval, moving its due_date.
+        # Simulate an UpdateSecurity edit on B after approval, moving its due_date.
         mid_uow = _make_uow(db_session)
-        b_loan = mid_uow.loans.get_by_reference_id("2026_03_002")
-        b_loan.due_date = date(2026, 12, 1)
-        mid_uow.loans.update(b_loan)
+        b_security = mid_uow.securities.get_by_reference_id("2026_03_002")
+        b_security.due_date = date(2026, 12, 1)
+        mid_uow.securities.update(b_security)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory)
@@ -254,18 +254,18 @@ class TestUndoRefusesWholeBatchOnConflict:
         assert undo_result.conflict_ref_ids == ["2026_03_002"]
 
         fresh = _make_uow(db_session)
-        a = fresh.loans.get_by_reference_id("2026_03_001")
-        c = fresh.loans.get_by_reference_id("2026_03_003")
+        a = fresh.securities.get_by_reference_id("2026_03_001")
+        c = fresh.securities.get_by_reference_id("2026_03_003")
         assert a.giving_date == date(2026, 4, 1) and a.due_date == date(2026, 7, 1)
         assert c.giving_date == date(2026, 4, 1) and c.due_date == date(2026, 7, 1)
         report = fresh.reports.get_by_report_id("RPT_20260315_910")
         assert report.status == ReportStatus.APPROVED
 
 
-class TestUndoRefusesWhenLoanPaidOffSinceApproval:
-    def test_undo_refuses_when_loan_paid_off_since_approval(self, db_session):
+class TestUndoRefusesWhenSecurityPaidOffSinceApproval:
+    def test_undo_refuses_when_security_paid_off_since_approval(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -273,7 +273,7 @@ class TestUndoRefusesWhenLoanPaidOffSinceApproval:
         approver.execute("RPT_20260315_001")
 
         mid_uow = _make_uow(db_session)
-        mid_uow.loans.set_inactive("2026_03_001")
+        mid_uow.securities.set_inactive("2026_03_001")
         mid_uow.commit()
 
         undoer = _undoer(uow_factory)
@@ -287,10 +287,10 @@ class TestUndoRefusesWhenLoanPaidOffSinceApproval:
         assert report.status == ReportStatus.APPROVED
 
 
-class TestUndoRefusesWhenLoanDeletedSinceApproval:
-    def test_undo_refuses_when_loan_deleted_since_approval(self, db_session):
+class TestUndoRefusesWhenSecurityDeletedSinceApproval:
+    def test_undo_refuses_when_security_deleted_since_approval(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -298,7 +298,7 @@ class TestUndoRefusesWhenLoanDeletedSinceApproval:
         approver.execute("RPT_20260315_001")
 
         mid_uow = _make_uow(db_session)
-        mid_uow.loans.delete("2026_03_001")
+        mid_uow.securities.delete("2026_03_001")
         mid_uow.commit()
 
         undoer = _undoer(uow_factory)
@@ -312,10 +312,10 @@ class TestUndoRefusesWhenLoanDeletedSinceApproval:
         assert report.status == ReportStatus.APPROVED
 
 
-class TestUndoRefusesWhenLoanIsInANewerPendingReport:
-    def test_undo_refuses_when_loan_is_in_a_newer_pending_report(self, db_session):
+class TestUndoRefusesWhenSecurityIsInANewerPendingReport:
+    def test_undo_refuses_when_security_is_in_a_newer_pending_report(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         _seed_report(uow)
         uow.commit()
 
@@ -344,8 +344,8 @@ class TestUndoRefusesWhenLoanIsInANewerPendingReport:
         assert result.conflict_ref_ids == ["2026_03_001"]
 
 
-class TestUndoCreateReportDeactivatesMintedLoans:
-    def test_undo_create_report_deactivates_the_minted_loans(self, db_session):
+class TestUndoCreateReportDeactivatesMintedSecurities:
+    def test_undo_create_report_deactivates_the_minted_securities(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -358,22 +358,22 @@ class TestUndoCreateReportDeactivatesMintedLoans:
         fresh = _make_uow(db_session)
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
-        loan = fresh.loans.get_by_reference_id(minted_ref)
-        assert loan.is_active is True
+        security = fresh.securities.get_by_reference_id(minted_ref)
+        assert security.is_active is True
 
         undoer = _undoer(uow_factory, clock=create_clock)
         undo_result = undoer.execute("RPT_20260410_001")
         assert undo_result.success is True
 
         fresh2 = _make_uow(db_session)
-        loan2 = fresh2.loans.get_by_reference_id(minted_ref)
-        assert loan2.is_active is False
+        security2 = fresh2.securities.get_by_reference_id(minted_ref)
+        assert security2.is_active is False
         report2 = fresh2.reports.get_by_report_id("RPT_20260410_001")
         assert report2.status == ReportStatus.REVERTED
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanEditedSince:
-    def test_undo_create_report_refused_when_minted_loan_edited_since(self, db_session):
+class TestUndoCreateReportRefusedWhenMintedSecurityEditedSince:
+    def test_undo_create_report_refused_when_minted_security_edited_since(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -387,9 +387,9 @@ class TestUndoCreateReportRefusedWhenMintedLoanEditedSince:
         minted_ref = report.records[0].reference_id
 
         mid_uow = _make_uow(db_session)
-        loan = mid_uow.loans.get_by_reference_id(minted_ref)
-        loan.giving_date = date(2026, 4, 20)
-        mid_uow.loans.update(loan)
+        security = mid_uow.securities.get_by_reference_id(minted_ref)
+        security.giving_date = date(2026, 4, 20)
+        mid_uow.securities.update(security)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory, clock=create_clock)
@@ -400,9 +400,9 @@ class TestUndoCreateReportRefusedWhenMintedLoanEditedSince:
         assert result.conflict_ref_ids == [minted_ref]
 
         final = _make_uow(db_session)
-        loan_final = final.loans.get_by_reference_id(minted_ref)
-        assert loan_final.is_active is True
-        assert loan_final.giving_date == date(2026, 4, 20)
+        security_final = final.securities.get_by_reference_id(minted_ref)
+        assert security_final.is_active is True
+        assert security_final.giving_date == date(2026, 4, 20)
 
 
 class TestUndoCreateDuePeriodDerivedDueDateIsNotAFalseConflict:
@@ -433,22 +433,22 @@ class TestUndoCreateDuePeriodDerivedDueDateIsNotAFalseConflict:
         fresh = _make_uow(db_session)
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
-        loan = fresh.loans.get_by_reference_id(minted_ref)
-        # Derived by LoanCreateDTO.derive_due_date: giving_date + 3 months.
-        assert loan.due_date == date(2026, 7, 10)
+        security = fresh.securities.get_by_reference_id(minted_ref)
+        # Derived by SecurityCreateDTO.derive_due_date: giving_date + 3 months.
+        assert security.due_date == date(2026, 7, 10)
 
         undoer = _undoer(uow_factory, clock=create_clock)
         undo_result = undoer.execute("RPT_20260410_001")
 
         assert undo_result.success is True
         final = _make_uow(db_session)
-        assert final.loans.get_by_reference_id(minted_ref).is_active is False
+        assert final.securities.get_by_reference_id(minted_ref).is_active is False
 
 
 class TestUndoPaidoffReportIsRefused:
     def test_undo_paidoff_report_is_refused_and_touches_nothing(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow)
+        _seed_security(uow)
         paidoff_date = date(2026, 5, 1)
         _seed_report(
             uow,
@@ -469,7 +469,7 @@ class TestUndoPaidoffReportIsRefused:
         result = approver.execute("RPT_20260501_001")
         assert result.success is True
 
-        history_before = db_session.query(LoanHistoryModel).count()
+        history_before = db_session.query(SecurityHistoryModel).count()
 
         undoer = _undoer(uow_factory)
         undo_result = undoer.execute("RPT_20260501_001")
@@ -477,13 +477,13 @@ class TestUndoPaidoffReportIsRefused:
         assert undo_result.success is False
         assert undo_result.reason == "paidoff_not_undoable"
 
-        history_after = db_session.query(LoanHistoryModel).count()
+        history_after = db_session.query(SecurityHistoryModel).count()
         assert history_after == history_before
 
         fresh = _make_uow(db_session)
-        loan = fresh.loans.get_by_reference_id("2026_03_001")
-        assert loan.is_active is False
-        assert loan.status == LoanStatus.PAIDOFF
+        security = fresh.securities.get_by_reference_id("2026_03_001")
+        assert security.is_active is False
+        assert security.status == SecurityStatus.PAIDOFF
         report = fresh.reports.get_by_report_id("RPT_20260501_001")
         assert report.status == ReportStatus.APPROVED
 
@@ -491,7 +491,7 @@ class TestUndoPaidoffReportIsRefused:
 class TestUndoPublishesReportRevertedOnlyOnSuccess:
     def test_undo_publishes_report_reverted_only_on_success(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow, ref_id="2026_03_001")
+        _seed_security(uow, ref_id="2026_03_001")
         _seed_report(uow, "RPT_20260315_920")  # left PENDING -- never approved
         uow.commit()
 
@@ -509,7 +509,7 @@ class TestUndoPublishesReportRevertedOnlyOnSuccess:
         assert reverted_events == []
 
         uow2 = _make_uow(db_session)
-        _seed_loan(uow2, ref_id="2026_03_778")
+        _seed_security(uow2, ref_id="2026_03_778")
         _seed_report(
             uow2,
             "RPT_20260315_921",
@@ -547,13 +547,13 @@ class TestUndoUnknownReportRaises:
             undoer.execute("RPT_DOES_NOT_EXIST")
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanDeletedSince:
-    """CREATE's own version of TestUndoRefusesWhenLoanDeletedSinceApproval --
-    covers `_create_conflicts`' `loan is None or not loan.is_active` branch,
+class TestUndoCreateReportRefusedWhenMintedSecurityDeletedSince:
+    """CREATE's own version of TestUndoRefusesWhenSecurityDeletedSinceApproval --
+    covers `_create_conflicts`' `security is None or not security.is_active` branch,
     which the "edited since" test above never reaches (that one always finds
-    the loan, just with different dates)."""
+    the security, just with different dates)."""
 
-    def test_undo_create_report_refused_when_minted_loan_deleted_since(self, db_session):
+    def test_undo_create_report_refused_when_minted_security_deleted_since(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -567,7 +567,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanDeletedSince:
         minted_ref = report.records[0].reference_id
 
         mid_uow = _make_uow(db_session)
-        mid_uow.loans.delete(minted_ref)
+        mid_uow.securities.delete(minted_ref)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory, clock=create_clock)
@@ -578,11 +578,11 @@ class TestUndoCreateReportRefusedWhenMintedLoanDeletedSince:
         assert result.conflict_ref_ids == [minted_ref]
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanInNewerPendingReport:
-    """CREATE's own version of TestUndoRefusesWhenLoanIsInANewerPendingReport
+class TestUndoCreateReportRefusedWhenMintedSecurityInNewerPendingReport:
+    """CREATE's own version of TestUndoRefusesWhenSecurityIsInANewerPendingReport
     -- covers `_create_conflicts`' `ref in pending_refs` branch."""
 
-    def test_undo_create_report_refused_when_minted_loan_is_in_a_newer_pending_report(
+    def test_undo_create_report_refused_when_minted_security_is_in_a_newer_pending_report(
         self, db_session
     ):
         uow = _make_uow(db_session)
@@ -692,7 +692,7 @@ class TestUndoRefusesUnrecognizedReportMode:
 
 class TestUndoRefusesApprovedUpdateReport:
     """Binding orchestrator ruling (KCH-243): CalculationMode.UPDATE (an
-    agent update_loan proposal) is exactly a report_mode UndoApprovedReport
+    agent update_security proposal) is exactly a report_mode UndoApprovedReport
     does not recognise -- neither CREATE nor PAIDOFF nor one of
     _EXTEND_MODES (MONTHLY/DAILY/BOTH). Undoing an APPROVED UPDATE report
     must be refused with "unrecognized_report_mode" and change nothing --
@@ -704,7 +704,7 @@ class TestUndoRefusesApprovedUpdateReport:
         self, db_session
     ):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_050",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         )
@@ -749,12 +749,12 @@ class TestUndoRefusesApprovedUpdateReport:
         approval = approver.execute(report_id_str)
         assert approval.success is True
 
-        approved_loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_050")
-        assert approved_loan.borrower_name == "renamed borrower"
-        assert approved_loan.depositor_name == "renamed depositor"
-        assert int(approved_loan.amount) == 99999
-        assert approved_loan.giving_date == date(2026, 1, 1)
-        assert approved_loan.due_date == date(2026, 4, 1)
+        approved_security = _make_uow(db_session).securities.get_by_reference_id("2026_03_050")
+        assert approved_security.borrower_name == "renamed borrower"
+        assert approved_security.depositor_name == "renamed depositor"
+        assert int(approved_security.amount) == 99999
+        assert approved_security.giving_date == date(2026, 1, 1)
+        assert approved_security.due_date == date(2026, 4, 1)
 
         undoer = _undoer(uow_factory)
         result = undoer.execute(report_id_str)
@@ -762,10 +762,10 @@ class TestUndoRefusesApprovedUpdateReport:
         assert result.success is False
         assert result.reason == "unrecognized_report_mode"
 
-        unchanged_loan = _make_uow(db_session).loans.get_by_reference_id("2026_03_050")
-        assert unchanged_loan.borrower_name == "renamed borrower"
-        assert unchanged_loan.depositor_name == "renamed depositor"
-        assert int(unchanged_loan.amount) == 99999
+        unchanged_security = _make_uow(db_session).securities.get_by_reference_id("2026_03_050")
+        assert unchanged_security.borrower_name == "renamed borrower"
+        assert unchanged_security.depositor_name == "renamed depositor"
+        assert int(unchanged_security.amount) == 99999
 
         unchanged_report = _make_uow(db_session).reports.get_by_report_id(report_id_str)
         assert unchanged_report.status == ReportStatus.APPROVED
@@ -776,18 +776,18 @@ class TestUndoRefusesApprovedUpdateReport:
 # approval wrote -- not just giving_date/due_date. `_create_conflicts`
 # previously compared dates only, so `set_inactive` silently threw away a
 # name/group/amount/due_period edit make since approval, along with the
-# loan's dates. Each of these 3 tests edits exactly ONE non-date field and
+# security's dates. Each of these 3 tests edits exactly ONE non-date field and
 # leaves the dates untouched, isolating the fixed comparison from the
 # pre-existing date compare.
 # ---------------------------------------------------------------------------
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanFieldEditedSince:
+class TestUndoCreateReportRefusedWhenMintedSecurityFieldEditedSince:
     """Review cycle 2, MINOR-1: parametrised over every CREATE-compared
     field that isn't already covered by its own dedicated test (amount:
-    TestUndoCreateReportRefusedWhenMintedLoanAmountEditedSince; due_date:
-    TestUndoCreateReportRefusedWhenMintedLoanDueDateOnlyEditedSince;
-    giving_date: TestUndoCreateReportRefusedWhenMintedLoanEditedSince) --
+    TestUndoCreateReportRefusedWhenMintedSecurityAmountEditedSince; due_date:
+    TestUndoCreateReportRefusedWhenMintedSecurityDueDateOnlyEditedSince;
+    giving_date: TestUndoCreateReportRefusedWhenMintedSecurityEditedSince) --
     borrower_name (kept from cycle 1), borrower_group, depositor_name,
     depositor_group, due_period. Each kills the mutant that drops that one
     field's compare in `_create_conflicts`
@@ -817,7 +817,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanFieldEditedSince:
             pytest.param({"due_period": 6}, "due_period", 6, id="due_period"),
         ],
     )
-    def test_undo_create_report_refused_when_minted_loan_field_edited_since(
+    def test_undo_create_report_refused_when_minted_security_field_edited_since(
         self, db_session, update_kwargs, changed_attr, changed_value
     ):
         uow = _make_uow(db_session)
@@ -832,7 +832,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanFieldEditedSince:
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
 
-        UpdateLoan(uow_factory).execute(minted_ref, LoanUpdateDTO(**update_kwargs))
+        UpdateSecurity(uow_factory).execute(minted_ref, SecurityUpdateDTO(**update_kwargs))
 
         undoer = _undoer(uow_factory, clock=create_clock)
         result = undoer.execute("RPT_20260410_001")
@@ -842,15 +842,15 @@ class TestUndoCreateReportRefusedWhenMintedLoanFieldEditedSince:
         assert result.conflict_ref_ids == [minted_ref]
 
         final = _make_uow(db_session)
-        loan = final.loans.get_by_reference_id(minted_ref)
-        assert loan.is_active is True
-        assert getattr(loan, changed_attr) == changed_value
+        security = final.securities.get_by_reference_id(minted_ref)
+        assert security.is_active is True
+        assert getattr(security, changed_attr) == changed_value
 
 
 class TestUndoCreateWithMixedCaseRecordNamesIsNotAFalseConflict:
-    """Review cycle 2, MINOR-2: `_create_conflicts` must compare the loan
-    against `record_to_loan_create_dto(rec)` -- the SAME normalised
-    (lowercase/stripped) DTO `stage()` built the loan from -- never against
+    """Review cycle 2, MINOR-2: `_create_conflicts` must compare the security
+    against `record_to_security_create_dto(rec)` -- the SAME normalised
+    (lowercase/stripped) DTO `stage()` built the security from -- never against
     the report record's raw fields. A record carrying un-normalised casing
     or padding (e.g. a future agent/form producer that doesn't pre-lowercase)
     is not a real difference once both sides go through the same DTO, and
@@ -884,24 +884,24 @@ class TestUndoCreateWithMixedCaseRecordNamesIsNotAFalseConflict:
         fresh = _make_uow(db_session)
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
-        loan = fresh.loans.get_by_reference_id(minted_ref)
-        # CreateLoan.stage() normalised the record through the same
-        # LoanCreateDTO validators -- already lowercase/stripped.
-        assert loan.borrower_name == "alice smith"
-        assert loan.borrower_group == "bg one"
-        assert loan.depositor_name == "bob jones"
-        assert loan.depositor_group == "dg"
+        security = fresh.securities.get_by_reference_id(minted_ref)
+        # CreateSecurity.stage() normalised the record through the same
+        # SecurityCreateDTO validators -- already lowercase/stripped.
+        assert security.borrower_name == "alice smith"
+        assert security.borrower_group == "bg one"
+        assert security.depositor_name == "bob jones"
+        assert security.depositor_group == "dg"
 
         undoer = _undoer(uow_factory, clock=create_clock)
         undo_result = undoer.execute("RPT_20260410_001")
 
         assert undo_result.success is True
         final = _make_uow(db_session)
-        assert final.loans.get_by_reference_id(minted_ref).is_active is False
+        assert final.securities.get_by_reference_id(minted_ref).is_active is False
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanAmountEditedSince:
-    def test_undo_create_report_refused_when_minted_loan_amount_edited_since(self, db_session):
+class TestUndoCreateReportRefusedWhenMintedSecurityAmountEditedSince:
+    def test_undo_create_report_refused_when_minted_security_amount_edited_since(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -914,7 +914,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanAmountEditedSince:
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
 
-        UpdateLoan(uow_factory).execute(minted_ref, LoanUpdateDTO(amount=99999))
+        UpdateSecurity(uow_factory).execute(minted_ref, SecurityUpdateDTO(amount=99999))
 
         undoer = _undoer(uow_factory, clock=create_clock)
         result = undoer.execute("RPT_20260410_001")
@@ -924,17 +924,19 @@ class TestUndoCreateReportRefusedWhenMintedLoanAmountEditedSince:
         assert result.conflict_ref_ids == [minted_ref]
 
         final = _make_uow(db_session)
-        loan = final.loans.get_by_reference_id(minted_ref)
-        assert loan.is_active is True
-        assert int(loan.amount) == 99999
+        security = final.securities.get_by_reference_id(minted_ref)
+        assert security.is_active is True
+        assert int(security.amount) == 99999
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanDueDateOnlyEditedSince:
+class TestUndoCreateReportRefusedWhenMintedSecurityDueDateOnlyEditedSince:
     """Also the dedicated kill-test for mutant M8 (`_create_conflicts`
     reduced to comparing `giving_date` only): giving_date is left untouched
     here, so only a due_date-aware compare can catch this edit."""
 
-    def test_undo_create_report_refused_when_minted_loan_due_date_edited_since(self, db_session):
+    def test_undo_create_report_refused_when_minted_security_due_date_edited_since(
+        self, db_session
+    ):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -946,11 +948,11 @@ class TestUndoCreateReportRefusedWhenMintedLoanDueDateOnlyEditedSince:
         fresh = _make_uow(db_session)
         report = fresh.reports.get_by_report_id("RPT_20260410_001")
         minted_ref = report.records[0].reference_id
-        original = fresh.loans.get_by_reference_id(minted_ref)
+        original = fresh.securities.get_by_reference_id(minted_ref)
         assert original.giving_date == date(2026, 4, 10)
 
-        UpdateLoan(uow_factory).execute(
-            minted_ref, LoanUpdateDTO(due_date=date(2026, 12, 1))
+        UpdateSecurity(uow_factory).execute(
+            minted_ref, SecurityUpdateDTO(due_date=date(2026, 12, 1))
         )
 
         undoer = _undoer(uow_factory, clock=create_clock)
@@ -961,10 +963,10 @@ class TestUndoCreateReportRefusedWhenMintedLoanDueDateOnlyEditedSince:
         assert result.conflict_ref_ids == [minted_ref]
 
         final = _make_uow(db_session)
-        loan = final.loans.get_by_reference_id(minted_ref)
-        assert loan.is_active is True
-        assert loan.giving_date == date(2026, 4, 10)
-        assert loan.due_date == date(2026, 12, 1)
+        security = final.securities.get_by_reference_id(minted_ref)
+        assert security.is_active is True
+        assert security.giving_date == date(2026, 4, 10)
+        assert security.due_date == date(2026, 12, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -973,26 +975,26 @@ class TestUndoCreateReportRefusedWhenMintedLoanDueDateOnlyEditedSince:
 # ---------------------------------------------------------------------------
 
 
-class TestUndoLeavesLoanOfRecordSkippedAtApprovalUntouched:
+class TestUndoLeavesSecurityOfRecordSkippedAtApprovalUntouched:
     """MAJOR-2 primary test -- kills M4 (restore loop iterates
     `report.records` instead of `_applied_extend_records`). A 2-record
     MONTHLY report where the second record's `post_extension_due_date` is
     None is skipped by approval (never gets its dates written); undo must
-    apply the SAME skip, or it clobbers the loan's true CURRENT dates
+    apply the SAME skip, or it clobbers the security's true CURRENT dates
     (edited after approval, unrelated to this report) with the stale
     generation snapshot."""
 
-    def test_undo_leaves_loan_of_record_skipped_at_approval_untouched(self, db_session):
+    def test_undo_leaves_security_of_record_skipped_at_approval_untouched(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_101",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
-        _seed_loan(
+        _seed_security(
             uow, ref_id="2026_03_102",
             giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
-            status=LoanStatus.OVERDUE,
+            status=SecurityStatus.OVERDUE,
         )
         _seed_report(
             uow,
@@ -1022,16 +1024,16 @@ class TestUndoLeavesLoanOfRecordSkippedAtApprovalUntouched:
         assert result.success is True
 
         fresh = _make_uow(db_session)
-        applied = fresh.loans.get_by_reference_id("2026_03_101")
-        skipped = fresh.loans.get_by_reference_id("2026_03_102")
+        applied = fresh.securities.get_by_reference_id("2026_03_101")
+        skipped = fresh.securities.get_by_reference_id("2026_03_102")
         assert (applied.giving_date, applied.due_date) == (date(2026, 4, 1), date(2026, 7, 1))
         # Untouched by approval (skipped) -- still its original dates.
         assert (skipped.giving_date, skipped.due_date) == (date(2026, 1, 1), date(2026, 4, 1))
 
-        # An UNRELATED edit to the skipped loan, made any time after
+        # An UNRELATED edit to the skipped security, made any time after
         # approval -- undo must never see or overwrite this.
-        UpdateLoan(uow_factory).execute(
-            "2026_03_102", LoanUpdateDTO(giving_date=date(2026, 2, 1))
+        UpdateSecurity(uow_factory).execute(
+            "2026_03_102", SecurityUpdateDTO(giving_date=date(2026, 2, 1))
         )
 
         undoer = _undoer(uow_factory)
@@ -1039,24 +1041,24 @@ class TestUndoLeavesLoanOfRecordSkippedAtApprovalUntouched:
         assert undo_result.success is True
 
         final = _make_uow(db_session)
-        applied2 = final.loans.get_by_reference_id("2026_03_101")
-        skipped2 = final.loans.get_by_reference_id("2026_03_102")
+        applied2 = final.securities.get_by_reference_id("2026_03_101")
+        skipped2 = final.securities.get_by_reference_id("2026_03_102")
         assert (applied2.giving_date, applied2.due_date) == (date(2026, 1, 1), date(2026, 4, 1))
-        # The skipped loan keeps the edit -- undo must never have touched it.
+        # The skipped security keeps the edit -- undo must never have touched it.
         assert skipped2.giving_date == date(2026, 2, 1)
         assert skipped2.due_date == date(2026, 4, 1)
 
 
-class TestUndoRefusesWholeBatchWithTwoConflictingLoans:
+class TestUndoRefusesWholeBatchWithTwoConflictingSecurities:
     """Kills M6 (extend conflict loop `break`s at the first conflict instead
     of checking every record) -- also doubles as the dedicated M14 test
     (`sorted(conflicts, reverse=True)`): the expected list is asserted in
     ascending order, so a reversed result fails the same assertion."""
 
-    def test_undo_refuses_whole_batch_with_two_conflicting_loans_lists_both(self, db_session):
+    def test_undo_refuses_whole_batch_with_two_conflicting_securities_lists_both(self, db_session):
         uow = _make_uow(db_session)
-        _seed_loan(uow, ref_id="2026_03_201")
-        _seed_loan(uow, ref_id="2026_03_202")
+        _seed_security(uow, ref_id="2026_03_201")
+        _seed_security(uow, ref_id="2026_03_202")
         _seed_report(
             uow,
             "RPT_20260315_940",
@@ -1079,12 +1081,12 @@ class TestUndoRefusesWholeBatchWithTwoConflictingLoans:
         result = approver.execute("RPT_20260315_940")
         assert result.success is True
 
-        # Both loans edited after approval -- both must conflict.
-        UpdateLoan(uow_factory).execute(
-            "2026_03_201", LoanUpdateDTO(due_date=date(2026, 12, 1))
+        # Both securities edited after approval -- both must conflict.
+        UpdateSecurity(uow_factory).execute(
+            "2026_03_201", SecurityUpdateDTO(due_date=date(2026, 12, 1))
         )
-        UpdateLoan(uow_factory).execute(
-            "2026_03_202", LoanUpdateDTO(due_date=date(2026, 12, 2))
+        UpdateSecurity(uow_factory).execute(
+            "2026_03_202", SecurityUpdateDTO(due_date=date(2026, 12, 2))
         )
 
         undoer = _undoer(uow_factory)
@@ -1095,12 +1097,12 @@ class TestUndoRefusesWholeBatchWithTwoConflictingLoans:
         assert undo_result.conflict_ref_ids == ["2026_03_201", "2026_03_202"]
 
 
-class TestUndoCreateReportRefusedWhenMintedLoanPaidOffSince:
-    """Kills M7 (`_create_conflicts` drops the `not loan.is_active` check) --
-    the CREATE-mode sibling of TestUndoRefusesWhenLoanPaidOffSinceApproval,
+class TestUndoCreateReportRefusedWhenMintedSecurityPaidOffSince:
+    """Kills M7 (`_create_conflicts` drops the `not security.is_active` check) --
+    the CREATE-mode sibling of TestUndoRefusesWhenSecurityPaidOffSinceApproval,
     which only exercises the EXTEND branch."""
 
-    def test_undo_create_report_refused_when_minted_loan_paid_off_since(self, db_session):
+    def test_undo_create_report_refused_when_minted_security_paid_off_since(self, db_session):
         uow = _make_uow(db_session)
         _seed_create_report(uow)
         uow.commit()
@@ -1114,7 +1116,7 @@ class TestUndoCreateReportRefusedWhenMintedLoanPaidOffSince:
         minted_ref = report.records[0].reference_id
 
         mid_uow = _make_uow(db_session)
-        mid_uow.loans.set_inactive(minted_ref)
+        mid_uow.securities.set_inactive(minted_ref)
         mid_uow.commit()
 
         undoer = _undoer(uow_factory, clock=create_clock)
@@ -1177,5 +1179,5 @@ class TestUndoCreateReportWithMultipleRecordsDeactivatesAll:
 
         final = _make_uow(db_session)
         for ref in minted_refs:
-            loan = final.loans.get_by_reference_id(ref)
-            assert loan.is_active is False, f"{ref} must be deactivated by undo"
+            security = final.securities.get_by_reference_id(ref)
+            assert security.is_active is False, f"{ref} must be deactivated by undo"

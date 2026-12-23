@@ -192,7 +192,7 @@ class StaticWebMiddleware:
         if _looks_like_file(parts):
             # A stale asset name after a rebuild, a favicon: a 404, not an HTML page in its place.
             return problem_response(404, "not_found", "Not found", headers=dict(STATIC_HEADERS))
-        # A client route (`/loans`, `/loans/2026_01_001`): the single-page app's fallback.
+        # A client route (`/securities`, `/securities/2026_01_001`): the single-page app's fallback.
         return _file_response(index, CONTENT_TYPES[".html"], with_csp=True)
 
 

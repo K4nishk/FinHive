@@ -305,7 +305,7 @@ def test_domain_staying_pure_passes(tmp_path: Path) -> None:
         {
             "domain.entity": (
                 "from dataclasses import dataclass\n\n\n"
-                "@dataclass\nclass Loan:\n    pass\n"
+                "@dataclass\nclass Security:\n    pass\n"
             ),
             "db": "",
         },

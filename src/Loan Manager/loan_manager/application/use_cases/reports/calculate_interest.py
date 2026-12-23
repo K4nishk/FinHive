@@ -12,29 +12,29 @@ from loan_manager.application.dtos.calculation_dto import (
     CalculationResultDTO,
     RowOverrideDTO,
 )
-from loan_manager.application.dtos.loan_dto import LoanFilterDTO
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
+from loan_manager.application.dtos.security_dto import SecurityFilterDTO
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
 from loan_manager.domain.services.interest_calculator import InterestCalculator
 from loan_manager.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
 
 
 class CalculateInterest:
     def __init__(self, uow_factory: Callable) -> None:
-        self._get_loans = GetAllLoans(uow_factory)
+        self._get_securities = GetAllSecurities(uow_factory)
 
     def execute(self, dto: CalculationRequestDTO) -> CalculationResultDTO:
-        # Get loans with filters
-        loans = self._get_loans.execute(dto.filters)
+        # Get securities with filters
+        securities = self._get_securities.execute(dto.filters)
         if dto.reference_ids is not None:
             wanted = set(dto.reference_ids)
-            loans = [loan for loan in loans if loan.reference_id in wanted]
+            securities = [security for security in securities if security.reference_id in wanted]
 
         # Exclude Paidoff records (is_active=False already excluded by get_all_active)
 
         lines: list[CalculationLineDTO] = []
 
-        for loan in loans:
-            row = dto.overrides.get(loan.reference_id) or RowOverrideDTO()
+        for security in securities:
+            row = dto.overrides.get(security.reference_id) or RowOverrideDTO()
             period = (
                 row.extension_period
                 if row.extension_period is not None
@@ -58,10 +58,10 @@ class CalculateInterest:
                 unit = dto.extension_period_unit
 
             interest_amount = InterestCalculator.calculate(
-                loan.amount, interest_rate, period, unit
+                security.amount, interest_rate, period, unit
             )
             commission_amount = InterestCalculator.calculate(
-                loan.amount, commission_rate, period, unit
+                security.amount, commission_rate, period, unit
             )
             tds_amount = (
                 InterestCalculator.calculate_tds(interest_amount) if tds_flag else Decimal("0.00")
@@ -71,21 +71,21 @@ class CalculateInterest:
             # Compute post_extension dates
             post_extension_giving_date = None
             post_extension_due_date = None
-            if loan.due_date is not None:
-                post_extension_giving_date = loan.due_date
+            if security.due_date is not None:
+                post_extension_giving_date = security.due_date
                 if unit == ExtensionPeriodUnit.MONTHS:
-                    post_extension_due_date = loan.due_date + relativedelta(months=period)
+                    post_extension_due_date = security.due_date + relativedelta(months=period)
                 else:
-                    post_extension_due_date = loan.due_date + timedelta(days=period)
+                    post_extension_due_date = security.due_date + timedelta(days=period)
 
             lines.append(
                 CalculationLineDTO(
-                    reference_id=loan.reference_id,
-                    borrower_name=loan.borrower_name,
-                    depositor_name=loan.depositor_name,
-                    amount=loan.amount,
-                    giving_date=loan.giving_date,
-                    due_date=loan.due_date,
+                    reference_id=security.reference_id,
+                    borrower_name=security.borrower_name,
+                    depositor_name=security.depositor_name,
+                    amount=security.amount,
+                    giving_date=security.giving_date,
+                    due_date=security.due_date,
                     extension_period=period,
                     extension_period_unit=unit,
                     interest_rate=interest_rate,
@@ -97,9 +97,9 @@ class CalculateInterest:
                     chq_amount=chq_amount,
                     post_extension_giving_date=post_extension_giving_date,
                     post_extension_due_date=post_extension_due_date,
-                    depositor_group=loan.depositor_group,
-                    borrower_group=loan.borrower_group,
-                    due_period=loan.due_period,
+                    depositor_group=security.depositor_group,
+                    borrower_group=security.borrower_group,
+                    due_period=security.due_period,
                 )
             )
 

@@ -25,10 +25,10 @@ from loan_manager.application.agent.tokeniser import TokenMap
 from loan_manager.application.agent.trace import TraceEvent, TraceKind, TurnOutcome
 from loan_manager.application.interfaces.identity import Principal, Role
 from loan_manager.application.use_cases.agent.run_agent_turn import TurnResult
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
-from loan_manager.application.use_cases.loans.get_autocomplete import (
+from loan_manager.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
 from loan_manager.infrastructure.llm.fake import RecordedFakeLLM
@@ -152,14 +152,14 @@ def _query_observations(events: Sequence[TraceEvent]) -> list[dict[str, Any]]:
         e.payload
         for e in events
         if e.kind is TraceKind.OBSERVATION
-        and e.tool == "query_loans"
+        and e.tool == "query_securities"
         and e.payload
         and e.payload.get("ok") is True
     ]
 
 
 def _facts(query: Mapping[str, Any], token_map: TokenMap) -> dict[str, Any]:
-    """The last `query_loans` observation as `expected_facts` shape. Its
+    """The last `query_securities` observation as `expected_facts` shape. Its
     `total_amount` reaches the trace as an AMOUNT_n token; the token map
     (the run's own) turns it back into the figure."""
     total = query.get("total_amount")

@@ -36,7 +36,7 @@ from loan_manager.application.agent.llm_router import (
 )
 from loan_manager.application.agent.tokeniser import TokenMap
 
-from .conftest import demo_loans, uow_factory_for
+from .conftest import demo_securities, uow_factory_for
 
 
 class TableEstimator:
@@ -247,11 +247,13 @@ def test_token_map_gate_refuses_a_protected_name_without_echoing_it() -> None:
 
 
 def _resolver():
-    from loan_manager.application.use_cases.loans.build_entity_resolver import BuildEntityResolver
-    from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
+    from loan_manager.application.use_cases.securities.build_entity_resolver import (
+        BuildEntityResolver,
+    )
+    from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
 
     return BuildEntityResolver(
-        GetAutocompleteValues(uow_factory_for(demo_loans(), []))
+        GetAutocompleteValues(uow_factory_for(demo_securities(), []))
     ).execute()
 
 

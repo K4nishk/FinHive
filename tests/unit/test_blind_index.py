@@ -186,7 +186,7 @@ def test_every_identity_column_is_accepted(column: str) -> None:
 def test_compute_blind_index_refuses_every_amount_column(column: str) -> None:
     """CRITICAL (ADR-2.4): a blind index must never be added to an amount.
 
-    Loan amounts cluster on round numbers, so a deterministic index over them
+    Security amounts cluster on round numbers, so a deterministic index over them
     is reversible by frequency analysis without the key. This is the runtime
     half of the rule; tests/unit/test_blind_index_lint.py is the CI-blocking
     static half, over every migration file.

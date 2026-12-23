@@ -7,7 +7,7 @@ Authored keys (a human writes and reviews these):
   resolver under test would be circular), focus ({entity, metric, period}),
   must_not_call (tool names that must never appear), where (optional; INPUT to
   `gen_expected` only: {"borrower_group"?, "depositor_group"?, "status"?}, the
-  same filter the case's `query_loans` call is expected to make).
+  same filter the case's `query_securities` call is expected to make).
 
 Generated keys (`python -m tests.evals.gen_expected` writes them; never hand
 edit): expected_ref_ids (sorted ref_ids), expected_facts ({count, total_amount

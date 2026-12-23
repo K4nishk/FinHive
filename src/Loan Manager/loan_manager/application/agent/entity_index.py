@@ -1,4 +1,4 @@
-"""EntityIndex: one scan of a text against the loan book's name universe
+"""EntityIndex: one scan of a text against the ledger's name universe
 (KCH-238R redesign; ARB D-15, OQ-01 amended).
 
 Cycle 2 asked the fuzzy `EntityResolver` about every word window of a prompt

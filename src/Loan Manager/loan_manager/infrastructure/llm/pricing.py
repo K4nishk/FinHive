@@ -18,7 +18,7 @@ PRICES_FILE = Path(__file__).parent / "prices.json"
 # by 1e6 is routinely a fraction of a cent (data/settings.json's own measured
 # figure is $0.00037 for a whole call) — two-place cents rounding would floor
 # every real cost to $0.00, which is the exact failure ARB:298-304 warns
-# against. This is LLM-spend accounting, not loan money; CLAUDE.md's 2dp rule
+# against. This is LLM-spend accounting, not security money; CLAUDE.md's 2dp rule
 # governs domain amounts, not this table.
 _COST_PLACES = Decimal("0.000001")
 

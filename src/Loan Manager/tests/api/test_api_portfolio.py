@@ -1,6 +1,6 @@
 """GET /api/portfolio/summary and the extended GET /api/admin/health (lane R3, KCH-119).
 
-The real Container on a throwaway ledger seeded with the demo loans, driven through TestClient.
+The real Container on a throwaway ledger seeded with the demo securities, driven through TestClient.
 """
 
 from __future__ import annotations
@@ -18,14 +18,14 @@ from loan_manager.api.app import API_VERSION, create_app, service_routers
 from loan_manager.application.agent.tools.read_portfolio import GetPortfolioSummaryTool
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
 from loan_manager.application.use_cases.portfolio.get_portfolio_summary import (
     GetPortfolioSummary,
 )
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
 from loan_manager.container import Container
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.seed import demo_seed
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 
 EMAILS = {
     Role.OWNER: "owner@finhive.local",
@@ -74,7 +74,7 @@ def test_no_token_is_401(stack):
 
 def test_the_summary_matches_the_agents_get_portfolio_summary_tool_on_the_demo_ledger(stack):
     clock = FixedClock(FIXTURE_TODAY)
-    tool = GetPortfolioSummaryTool(GetAllLoans(stack.container.get_uow, clock), clock)
+    tool = GetPortfolioSummaryTool(GetAllSecurities(stack.container.get_uow, clock), clock)
     result = tool.execute(SimpleNamespace(limit=5))
     body = stack.client.get("/api/portfolio/summary", headers=stack.auth(Role.VIEWER)).json()
     assert Decimal(body["total_outstanding"]) == Decimal(str(result["total_exposure"]))
@@ -99,19 +99,19 @@ def test_the_server_log_holds_no_name_group_or_amount(stack, caplog):
         .execute()
         .total_outstanding
     )
-    secrets_ = {v for d in DEMO_LOANS for v in (d.borrower_name, d.borrower_group)} | {total}
+    secrets_ = {v for d in DEMO_SECURITIES for v in (d.borrower_name, d.borrower_group)} | {total}
     log = caplog.text.lower()
     assert [s for s in secrets_ if s and s.lower() in log] == []
 
 
-def test_the_summary_runs_one_read_of_the_loans(stack):
+def test_the_summary_runs_one_read_of_the_securities(stack):
     from sqlalchemy import event
 
     statements: list[str] = []
     engine = DatabaseSession.get_engine()
 
     def count(conn, cursor, statement, *a):
-        if statement.lstrip().upper().startswith("SELECT") and " loans" in statement.lower():
+        if statement.lstrip().upper().startswith("SELECT") and " securities" in statement.lower():
             statements.append(statement)
 
     event.listen(engine, "before_cursor_execute", count)

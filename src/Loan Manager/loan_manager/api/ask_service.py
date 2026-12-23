@@ -8,7 +8,7 @@ may do:
 
 - a viewer is offered READ tools only (`TOOL_MIN_ROLE`), so a viewer gets answers and no proposal;
 - a change is a PROPOSAL: the PROPOSE tools write a PENDING report (actor AGENT) and nothing in
-  the loan book moves until a role that could make that change by hand confirms it (the same
+  the ledger moves until a role that could make that change by hand confirms it (the same
   approval the desktop's Pending Approval tab uses, here `POST /api/agent/turns/{id}/confirm`);
 - the web has no conversation: every question opens a fresh one (a new token map over the
   current book), so the service holds no state of a person's between requests.
@@ -32,7 +32,7 @@ from loan_manager.application.agent.llm_port import LLMConfigError
 from loan_manager.application.agent.llm_router import ist_day_window_utc
 from loan_manager.application.agent.trace import TurnOutcome
 from loan_manager.application.dtos.report_dto import ReportDTO
-from loan_manager.application.errors import LoanMovedError
+from loan_manager.application.errors import SecurityMovedError
 from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.use_cases.agent.run_agent_turn import (
     OUTCOME_TEXT,
@@ -168,15 +168,15 @@ class AskService:
             raise AskNotSetUp
         run_turn = self._turn_runner()
         conversation = self._container.get_start_agent_conversation().execute()
-        # The loans' versions are read BEFORE the turn runs (C3 S1): an edit proposal reads the
-        # loan while the turn runs, and a hand edit at any moment after this line, the rest of
+        # The securities' versions are read BEFORE the turn runs (C3 S1): an edit proposal reads the
+        # security while the turn runs, and a hand edit at any moment after this line, the rest of
         # the turn included, must make the confirm refuse. Read after the turn, a hand edit made
         # during it would be taken as the base and the confirm would overwrite it.
-        versions_before = loan_versions_snapshot(self._container)
+        versions_before = security_versions_snapshot(self._container)
         turn = run_turn.execute(conversation, question, principal)
         proposal = self.proposal_of(turn.turn_id)
         if proposal is not None and proposal.report_mode is CalculationMode.UPDATE:
-            record_loan_versions(self._container, turn.turn_id, proposal, versions_before)
+            record_security_versions(self._container, turn.turn_id, proposal, versions_before)
         return AskResult(
             turn=turn,
             text=text_for(turn, proposal is not None),
@@ -211,33 +211,38 @@ def drafted_report_of_turn(
         return None if row is None else (row[0], CalculationMode(row[1]))
 
 
-# ---- an edit is only confirmed if its loan has not moved (Q197a) --------------------------------
+# ---- an edit is only confirmed if its security has not moved (Q197a) -----------------------------
 
-LOAN_VERSIONS_KEY = "loan_versions"  # in the turn's encrypted trace: {reference_id: row_version}
+# In the turn's encrypted trace: {reference_id: row_version}. A turn asked before the rename
+# (Q207) holds it under the old key, and its draft must still be checked.
+SECURITY_VERSIONS_KEY = "security_versions"
+OLD_VERSIONS_KEY = "loan_versions"
 
 
 def _refs_of(proposal: ReportDTO) -> list[str]:
     return sorted({r.reference_id for r in proposal.records if r.reference_id})
 
 
-def loan_versions_snapshot(container: Any) -> dict[str, int]:
-    """`{reference_id: row_version}` of every loan, as it is now. One query of two columns: no row
+def security_versions_snapshot(container: Any) -> dict[str, int]:
+    """`{reference_id: row_version}` of every security, as it is now. One query of two columns: no row
     is loaded, so no name or amount is decrypted."""
-    from loan_manager.infrastructure.database.models import LoanModel
+    from loan_manager.infrastructure.database.models import SecurityModel
 
     with container.get_uow() as uow:
         return {
             ref: version
-            for ref, version in uow.session.query(LoanModel.reference_id, LoanModel.row_version)
+            for ref, version in uow.session.query(
+                SecurityModel.reference_id, SecurityModel.row_version
+            )
         }
 
 
-def record_loan_versions(
+def record_security_versions(
     container: Any, turn_id: str, proposal: ReportDTO, versions_before: dict[str, int]
 ) -> None:
-    """Remember, with the turn, the version of each loan an edit proposal is about, as it was
-    BEFORE the turn started (`versions_before`, C3 S1). The confirm compares it with the loan's
-    version then, so any hand edit since the question was asked refuses the confirm. A loan that
+    """Remember, with the turn, the version of each security an edit proposal is about, as it was
+    BEFORE the turn started (`versions_before`, C3 S1). The confirm compares it with the security's
+    version then, so any hand edit since the question was asked refuses the confirm. A security that
     was not in the snapshot (made during the turn) is recorded with no version, which counts as
     moved. It lives in the turn's own encrypted trace (reference ids and integers only), so no
     schema changes, and only the web path writes it: the desktop's turns and approvals are
@@ -250,40 +255,41 @@ def record_loan_versions(
         if turn is None or not refs:
             return
         versions = {ref: versions_before[ref] for ref in refs if ref in versions_before}
-        turn.react_trace = {**turn.react_trace, LOAN_VERSIONS_KEY: versions}
+        turn.react_trace = {**turn.react_trace, SECURITY_VERSIONS_KEY: versions}
         uow.commit()
 
 
-def loan_version_check(turn_id: str, report_id: str, report_version: int) -> Any:
-    """A check for the start of the approval's transaction: every loan this edit names must still
-    be at the version recorded before the question ran, else `LoanMovedError` (409
-    `edit_conflict`, with the report's version as `current_version` and the loan's as
-    `loan_version`) and nothing changes. `report_version` is the `If-Match` the caller sent; the
-    claim is rolled back, so it is still the report's current version. A loan that is gone is left
+def security_version_check(turn_id: str, report_id: str, report_version: int) -> Any:
+    """A check for the start of the approval's transaction: every security this edit names must still
+    be at the version recorded before the question ran, else `SecurityMovedError` (409
+    `edit_conflict`, with the report's version as `current_version` and the security's as
+    `security_version`) and nothing changes. `report_version` is the `If-Match` the caller sent; the
+    claim is rolled back, so it is still the report's current version. A security that is gone is left
     to the approval's own conflict answer; a version that was never recorded counts as moved (fail
     closed: ask again)."""
 
     def check(uow: Any) -> None:
         from loan_manager.infrastructure.database.models import (
             AgentTurnModel,
-            LoanModel,
             ReportRecordModel,
+            SecurityModel,
         )
 
         trace = uow.session.query(AgentTurnModel.react_trace).filter(
             AgentTurnModel.id == turn_id
         ).scalar()
-        seen = (trace or {}).get(LOAN_VERSIONS_KEY, {})
+        trace = trace or {}
+        seen = trace.get(SECURITY_VERSIONS_KEY, trace.get(OLD_VERSIONS_KEY, {}))
         refs = [
             ref
             for (ref,) in uow.session.query(ReportRecordModel.reference_id).filter(
                 ReportRecordModel.report_id == report_id, ReportRecordModel.reference_id.isnot(None)
             )
         ]
-        for ref, now in uow.session.query(LoanModel.reference_id, LoanModel.row_version).filter(
-            LoanModel.reference_id.in_(refs)
-        ):
+        for ref, now in uow.session.query(
+            SecurityModel.reference_id, SecurityModel.row_version
+        ).filter(SecurityModel.reference_id.in_(refs)):
             if seen.get(ref) != now:
-                raise LoanMovedError(report_version, now)
+                raise SecurityMovedError(report_version, now)
 
     return check

@@ -48,11 +48,11 @@ export async function tokenFor(request: APIRequestContext, role: RoleName): Prom
 }
 
 /**
- * Loans of the demo ledger (`infrastructure/seed/demo_fixture.py`), by reference id. Each spec has
- * its own pair, so no two reports share a loan (an approval would then be a 409) and no spec depends
+ * Securities of the demo ledger (`infrastructure/seed/demo_fixture.py`), by reference id. Each spec has
+ * its own pair, so no two reports share a security (an approval would then be a 409) and no spec depends
  * on another (lane rule 21). The first row of the grid is the smokes'; none of these pairs touches it.
  */
-export const LOANS = {
+export const SECURITIES = {
   approve: { group: "bg7", refs: ["2026_03_001", "2026_03_002"] }, // the UI makes this report
   viewer: { refs: ["2026_01_002", "2026_02_003"] },
   print: { refs: ["2026_02_005", "2026_02_006"] },
@@ -93,7 +93,7 @@ export const toPaise = (money: string): bigint => {
   return BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0").slice(0, 2));
 };
 
-/** Makes a pending Monthly report of the given loans, as the bookkeeper, through the API. */
+/** Makes a pending Monthly report of the given securities, as the bookkeeper, through the API. */
 export async function createReport(
   request: APIRequestContext,
   refs: readonly string[],

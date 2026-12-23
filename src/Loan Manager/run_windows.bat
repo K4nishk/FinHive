@@ -197,7 +197,7 @@ if not defined FINHIVE_KEY_VERSION echo Back up your encryption key, master_key.
 if not defined OPENROUTER_API_KEY echo Note: OPENROUTER_API_KEY is not set, so Ask FinHive will say it is not configured. Put it in .env next to this launcher.
 
 REM ---- Step 9: demo ledger --------------------------------------------------
-REM "demo" seeds a synthetic 27-loan ledger outside data\ on first use; "demo-reset"
+REM "demo" seeds a synthetic 27-ledger outside data\ on first use; "demo-reset"
 REM reseeds it. Override the location with FINHIVE_DEMO_DB. Without an argument the
 REM app opens your real ledger.
 if "%MODE%"=="" goto :run_app

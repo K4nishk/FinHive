@@ -1,6 +1,6 @@
 ---
 name: loan-manager-conventions
-description: How to write code that fits the FinHive Loan Manager codebase, and where things live. Load before writing, moving or reviewing code under src/Loan Manager (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching presentation/ (tables, column filters, date pickers, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
+description: How to write code that fits the FinHive codebase, and where things live. Load before writing, moving or reviewing code under src/Loan Manager (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching presentation/ (tables, column filters, date pickers, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
 ---
 
 # Loan Manager conventions
@@ -109,7 +109,7 @@ framework, and no service locator beyond `Container`.
 - **Theme**: every colour comes from `ThemeManager` + `dark_config.json` /
   `light_config.json`. Never hardcode hex in UI code.
 - **Storage errors**: wrap reads in `presentation.errors.surfacing_storage_errors`, never
-  `except Exception: pass`. An unreadable loan book and an empty one must not look alike.
+  `except Exception: pass`. An unreadable security book and an empty one must not look alike.
 
 ---
 

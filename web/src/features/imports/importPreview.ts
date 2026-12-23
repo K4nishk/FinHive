@@ -1,7 +1,7 @@
 // The import preview's rules, as W-I's route answers them (lane-wi 2a8a36a): COUNTS and a list of
 // problems (code, line, field), never a verdict per row and never cell text. The mock server runs
 // this; the real check runs on the server (R6.3). Which row gets which code is read from W-I's
-// import_loans.py; the exact wording of rules the notes do not pin down (paise, ranges) is a guess.
+// import_securities.py; the exact wording of rules the notes do not pin down (paise, ranges) is a guess.
 import type { ImportItem, ImportMessageCode, ImportPreview } from "@/api/types";
 import { isIsoDate } from "@/lib/dates";
 
@@ -40,7 +40,7 @@ export interface LedgerView {
   active: ReadonlySet<string>;
   /** Paid off, so archived: it refuses every write (Q50). */
   archived: ReadonlySet<string>;
-  /** Ids that once belonged to a loan that was deleted: never reused (Q51). */
+  /** Ids that once belonged to a security that was deleted: never reused (Q51). */
   deleted: ReadonlySet<string>;
 }
 
@@ -96,7 +96,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
       if (cell(row, "borrower_name").length > MAX_TEXT_LENGTH || Number(amount) > MAX_AMOUNT) {
         bad = refuse("value_out_of_range", Number(amount) > MAX_AMOUNT ? "amount" : "borrower_name");
       } else if (reference !== null) {
-        if (ledger.archived.has(reference)) bad = refuse("loan_not_active", "reference_id");
+        if (ledger.archived.has(reference)) bad = refuse("security_not_active", "reference_id");
         else if (ledger.deleted.has(reference)) bad = refuse("reference_id_retired", "reference_id");
       }
     }
@@ -131,12 +131,12 @@ export const MESSAGE_TEXT: Record<string, string> = {
   amount_has_paise: "The amount has paise; whole rupees only.",
   date_unreadable: "A date could not be read (use YYYY-MM-DD).",
   reference_id_repeated: "The file names this reference id twice.",
-  reference_id_retired: "This id belonged to a deleted loan and is never reused.",
-  loan_not_active: "This loan is paid off (archived) and refuses changes.",
+  reference_id_retired: "This id belonged to a deleted security and is never reused.",
+  security_not_active: "This security is paid off (archived) and refuses changes.",
   reference_id_other_list: "This reference id belongs to the other list. Is this the right file for this list?",
   replacement_not_supported: "This deposit exists. Replacing by import is not available yet: edit it in Deposits.",
-  value_out_of_range: "A value is longer or larger than any loan could hold.",
-  giving_date_blank: "No giving date; the loan is added without one.",
+  value_out_of_range: "A value is longer or larger than any security could hold.",
+  giving_date_blank: "No giving date; the security is added without one.",
   legacy_reference_id: "The id is not in the form YYYY_MM_NNN; a new one is assigned.",
   file_empty: "The file has no rows.",
   header_missing_required: "The file lacks a required column (borrower_name and amount).",

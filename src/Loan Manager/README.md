@@ -1,6 +1,6 @@
-# Loan Manager — MVP1
+# FinHive — MVP1
 
-An application for managing informal personal loans. It runs on your computer and you use it in the browser. Built with Python (FastAPI, SQLite) and React.
+An application for managing informal personal securities. It runs on your computer and you use it in the browser. Built with Python (FastAPI, SQLite) and React.
 
 ---
 
@@ -22,10 +22,10 @@ Both scripts handle virtual environment creation, dependency installation, and s
 
 ## Features
 
-- **Loans**: add, sort, filter and edit loans in the browser.
+- **Securities**: add, sort, filter and edit securities in the browser.
 - **Status**: Active, Overdue, Pending, Paidoff; computed at start-up and when the date changes.
 - **Reports**: monthly, daily and combined interest calculator, print view.
-- **Approvals**: interest reports are reviewed and approved before loan records change.
+- **Approvals**: interest reports are reviewed and approved before security records change.
 - **Import / Export**: import CSV, export the ledger.
 - **Accounts**: owner, bookkeeper and viewer; key backup and rotation.
 
@@ -60,15 +60,15 @@ data/
 
 ## Reference ID Format
 
-Each loan is assigned a unique reference ID: `YYYY_MM_<order>`
+Each security is assigned a unique reference ID: `YYYY_MM_<order>`
 
-Example: `2026_03_001` — first loan entered in March 2026.
+Example: `2026_03_001` — first security entered in March 2026.
 
 ---
 
 ## Interest Calculation
 
-Calculations use the **extension period only** — the original loan term is not included.
+Calculations use the **extension period only** — the original security term is not included.
 
 - **Monthly**: `Interest = (Amount × Rate × Months) / 1200`
 - **Daily**: `Interest = (Amount × Rate × Days) / 36000` (the client's rule: a day is 1/30 of a month, so 30 days earn what one month earns)
@@ -79,13 +79,13 @@ Calculations use the **extension period only** — the original loan term is not
 
 ## Crash Recovery
 
-If the application crashes during a report approval, an `approval_recovery.tmp` file is written. On next launch, a non-blocking warning is shown. Check the Pending Approval queue and verify loan records before proceeding.
+If the application crashes during a report approval, an `approval_recovery.tmp` file is written. On next launch, a non-blocking warning is shown. Check the Pending Approval queue and verify security records before proceeding.
 
 ---
 
 ## Cross-Platform Data Sharing
 
-The Windows end-user and macOS tester share data via git. Export loans to CSV, commit, and import on the other machine using the Import tab.
+The Windows end-user and macOS tester share data via git. Export securities to CSV, commit, and import on the other machine using the Import tab.
 
 ---
 

@@ -1,6 +1,5 @@
 """Container and event bus tests."""
 import pytest
-
 from loan_manager.application.event_bus import EventBus
 
 
@@ -70,12 +69,12 @@ class TestAgentWiring:
         assert turn._llm is llm
         registry = turn._propose_registry_for(user_request="lend", turn_id="t-1")
         assert isinstance(registry, ToolRegistry)
-        assert registry.mode("create_loan").value == "propose"
+        assert registry.mode("create_security").value == "propose"
 
     def test_default_llm_is_the_openrouter_client_built_from_settings(self, monkeypatch):
+        from loan_manager.application.agent.llm_router import RoutingLLM
         from loan_manager.container import Container
         from loan_manager.infrastructure.llm import settings as llm_settings
-        from loan_manager.application.agent.llm_router import RoutingLLM
         from loan_manager.infrastructure.llm.openai_compat_client import OpenAICompatClient
 
         fake_settings = llm_settings.LLMSettings(

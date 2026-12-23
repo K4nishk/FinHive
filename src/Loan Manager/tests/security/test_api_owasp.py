@@ -1,7 +1,7 @@
 """OWASP API Security Top 10 (2023) against the FastAPI app (ARB D-19 item 23, lane K).
 
 The app today has two routes: GET /api/me and GET /api/admin/health. Routes for
-loans, imports, approvals and the agent arrive in waves 2 and 3. So most tests
+securities, imports, approvals and the agent arrive in waves 2 and 3. So most tests
 here come in two parts:
 
 * a check on the real app and the real Container (temp data dir, TestClient);
@@ -87,7 +87,7 @@ def test_the_guard_flags_a_route_with_an_org_id_and_no_principal(stack):
         org_id: str
 
     def build(router: APIRouter):
-        @router.get("/orgs/{org_id}/loans")
+        @router.get("/orgs/{org_id}/securities")
         def no_principal(org_id: str) -> dict:
             return {}
 
@@ -105,7 +105,7 @@ def test_the_guard_flags_a_route_with_an_org_id_and_no_principal(stack):
 
     found = g.identity_override_violations(stack.client(_probe(build)).app)
     text = "\n".join(found)
-    assert "/orgs/{org_id}/loans: path id 'org_id' but no principal dependency" in text
+    assert "/orgs/{org_id}/securities: path id 'org_id' but no principal dependency" in text
     assert "query field 'user_id'" in text
     assert "body field 'org_id'" in text
     assert "/orgs/{org_id}/safe" not in text  # a path id behind the principal is allowed
@@ -323,23 +323,23 @@ def test_the_path_id_guard_flags_a_route_that_trusts_the_path_org(stack):
     from fastapi import HTTPException
 
     def build(router: APIRouter):
-        @router.get("/orgs/{org_id}/loans")
+        @router.get("/orgs/{org_id}/securities")
         def trusting(org_id: str, p: _principal(Role.VIEWER)) -> dict:
-            return {"org": org_id, "loans": []}  # behind the principal, but uses the path org
+            return {"org": org_id, "securities": []}  # behind the principal, but uses the path org
 
-        @router.get("/tenants/{tenantId}/loans")
+        @router.get("/tenants/{tenantId}/securities")
         def trusting_camel(tenantId: str, p: _principal(Role.VIEWER)) -> dict:  # noqa: N803
             return {"org": tenantId}
 
-        @router.get("/safe/orgs/{org_id}/loans")
+        @router.get("/safe/orgs/{org_id}/securities")
         def safe(org_id: str, p: _principal(Role.VIEWER)) -> dict:
             if org_id != p.org_id:
                 raise HTTPException(status_code=404)
             return {"org": p.org_id}
 
     found = "\n".join(_path_id_violations(stack, _probe(build)))
-    assert "/orgs/{org_id}/loans: org B's owner got 200" in found
-    assert "/tenants/{tenantId}/loans: org B's owner got 200" in found
+    assert "/orgs/{org_id}/securities: org B's owner got 200" in found
+    assert "/tenants/{tenantId}/securities: org B's owner got 200" in found
     assert "/safe/" not in found
 
 
@@ -750,22 +750,22 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     # The name and group filters go in a body, never a URL (Q36). Wave 3: W-C adds the
     # calculator, report generation and the record edit; W-P adds PUT /api/me/preferences (a
     # body) and POST /api/admin/statuses/recompute (changes state, no body); W-A adds the
-    # owner's three approval actions; W-L adds the loan writes; W-I adds the import upload, its
+    # owner's three approval actions; W-L adds the security writes; W-I adds the import upload, its
     # commit and its discard; W-F adds the thumbs note, a body, never a URL (AF4: it is NPI).
     # Wave 4: W-S adds the three sign-in routes (email and password, refresh token), which take
     # no bearer token, so the size and rate limits are all that stand in front of them. W-M adds
     # the Modify save, PUT /api/reports/{report_id}/records (a body of rows, with If-Match). DEL
     # adds the owner's report delete, DELETE /api/reports/{report_id} (changes state, no body).
     # Every one was sent the 8 MB body and the burst. Wave 5 (lane DEPOSITS): the four writes of
-    # the Deposits list, which run the loan writes' use cases under the loan writes' limits.
+    # the Deposits list, which run the security writes' use cases under the security writes' limits.
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/deposits/{reference_id}",
         "DELETE /api/imports/{import_id}",
-        "DELETE /api/loans/{reference_id}",
         "DELETE /api/reports/{report_id}",
+        "DELETE /api/securities/{reference_id}",
         "PATCH /api/deposits/{reference_id}",
-        "PATCH /api/loans/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
+        "PATCH /api/securities/{reference_id}",
         # Lane W-ACCT: the owner's key backup and "Rotate now" (no body), my password change
         # (current password + kind, 4 KiB cap), "I saved it", and the owner's reset (a kind).
         # Fix cycle: "I wrote down the 6 words" (no body; review N4).
@@ -798,12 +798,12 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # check of a typed folder, both 4 KiB. The restore is served only while locked.
         "POST /api/key/move",
         "POST /api/key/place-check",
-        "POST /api/loans",
-        "POST /api/loans/bulk-delete",
-        "POST /api/loans/extend",
-        "POST /api/loans/search",
-        "POST /api/loans/{reference_id}/paid-off",
         "POST /api/reports",
+        "POST /api/securities",
+        "POST /api/securities/bulk-delete",
+        "POST /api/securities/extend",
+        "POST /api/securities/search",
+        "POST /api/securities/{reference_id}/paid-off",
         # Lane KEYDUE (Q199): the owner's reminder address list (a body of at most 5 addresses).
         # Lane ASKFIX (Q203): confirm (the code) and resend (one address) sit beside it, above.
         "PUT /api/account/key/reminders",
@@ -916,8 +916,10 @@ def test_admin_and_approval_routes_refuse_lower_roles(stack):
     assert _lower_role_violations(stack, *g.extra_routers_from_package()) == []
 
     def build(router: APIRouter):
-        @router.post("/loans/{loan_id}/approve")
-        def approve(loan_id: str, p: _principal(Role.BOOKKEEPER)) -> dict:  # wrong: must be owner
+        @router.post("/securities/{security_id}/approve")
+        def approve(
+            security_id: str, p: _principal(Role.BOOKKEEPER)
+        ) -> dict:  # wrong: must be owner
             return {}
 
     found = _lower_role_violations(stack, _probe(build))

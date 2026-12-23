@@ -1,26 +1,26 @@
-// Made-up loans for the stand-in server. No real name or amount.
-import type { Loan, LoanStatus } from "./types";
-import { LOAN_STATUSES } from "./types";
+// Made-up securities for the stand-in server. No real name or amount.
+import type { Security, SecurityStatus } from "./types";
+import { SECURITY_STATUSES } from "./types";
 import { addToDate } from "@/lib/dates";
 
-/** A loan with the detail-only fields the list does not carry. */
-export interface Stored extends Loan {
+/** A security with the detail-only fields the list does not carry. */
+export interface Stored extends Security {
   created_at: string;
   updated_at: string;
 }
 
-/** An id that once belonged to a deleted loan: the import refuses it (Q51). */
+/** An id that once belonged to a deleted security: the import refuses it (Q51). */
 export const DEMO_DELETED_ID = "2025_01_900";
 
 /** Cells that start with a formula character, so the export guard has something to show (CWE-1236). */
 const FORMULA_NAMES: Record<number, string> = {
   7: "=sum(1+1)",
   8: "-anil rao",
-  9: "@home loans",
+  9: "@home securities",
   10: "+91 meera nair",
 };
 
-export function seedLoans(count: number): Stored[] {
+export function seedSecurities(count: number): Stored[] {
   const first = ["anil", "deepak", "kavita", "lakshmi", "meera", "pooja", "ravi", "sunita", "suresh", "vikram"];
   const last = ["iyer", "kumar", "menon", "nair", "rao", "sharma", "verma"];
   const rows: Stored[] = [];
@@ -44,7 +44,7 @@ export function seedLoans(count: number): Stored[] {
       giving_date: giving,
       due_period: period,
       due_date: addToDate(giving, period, "months"),
-      status: LOAN_STATUSES[i % LOAN_STATUSES.length] as LoanStatus,
+      status: SECURITY_STATUSES[i % SECURITY_STATUSES.length] as SecurityStatus,
       row_version: 1,
       created_at: `${giving}T09:00:00Z`,
       updated_at: `${giving}T09:00:00Z`,

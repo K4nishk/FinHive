@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { onSignedOut } from "@/auth/session";
 
-// In memory only: no persister, so no loan data is written to the browser's storage (Q36).
+// In memory only: no persister, so no security data is written to the browser's storage (Q36).
 export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });

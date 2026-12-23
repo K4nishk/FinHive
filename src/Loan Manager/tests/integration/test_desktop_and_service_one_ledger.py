@@ -4,7 +4,7 @@ Two real interpreters, one ledger file and one data folder, released together fr
 in #111 and the spend-cap proofs); nothing is mocked. Each child runs the code both apps run:
 the desktop's start-up steps and use cases, or the service's own start-up.
 
-- Both open the ledger in WAL with a 5 s busy timeout, and loans written by both at the same
+- Both open the ledger in WAL with a 5 s busy timeout, and securities written by both at the same
   moment all land, each with its own reference id (the busy timeout, the write lock and the
   #83 reference-id retry).
 - Starting the service and the desktop together upgrades the ledger once, with one backup (#111).
@@ -28,7 +28,7 @@ from .test_startup_upgrade_race import R0008, _ledger_at_0008, _revision
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_one_ledger_child.py")
 UPGRADE_CHILD = Path(__file__).with_name("_upgrade_race_child.py")
-HEAD = "0017_deposits"
+HEAD = "0018_securities"
 
 
 def _env(tmp_path: Path, db: Path) -> dict[str, str]:
@@ -101,7 +101,7 @@ def _count(db: Path, sql: str) -> int:
 # ---- writes from both at once ----------------------------------------------------------------
 
 
-def test_both_processes_run_wal_with_a_busy_timeout_and_every_loan_written_at_once_lands(
+def test_both_processes_run_wal_with_a_busy_timeout_and_every_security_written_at_once_lands(
     tmp_path,
 ):
     db = tmp_path / "data" / "loans.db"
@@ -113,8 +113,8 @@ def test_both_processes_run_wal_with_a_busy_timeout_and_every_loan_written_at_on
         assert (result["code"], result["ok"]) == (0, True), result
         assert (result["journal_mode"], result["busy_timeout"]) == ("wal", 5000)
     made = desktop["created"] + service["created"]
-    assert len(made) == len(set(made)) == 50  # every loan, each with its own reference id
-    assert _count(db, "SELECT count(*) FROM loans") == 50
+    assert len(made) == len(set(made)) == 50  # every security, each with its own reference id
+    assert _count(db, "SELECT count(*) FROM securities") == 50
     assert _count(db, "PRAGMA integrity_check") == "ok"
 
 
@@ -141,7 +141,7 @@ def test_the_service_and_the_desktop_starting_together_upgrade_the_ledger_once(t
         assert (desktop["code"], desktop["ok"]) == (0, True), (round_, desktop)
         assert _revision(db) == HEAD
         backups = sorted((folder / "data" / "backups").glob("pre-migration-*"))
-        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0017"]]  # one
+        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0018"]]  # one
 
 
 # ---- the purge -------------------------------------------------------------------------------

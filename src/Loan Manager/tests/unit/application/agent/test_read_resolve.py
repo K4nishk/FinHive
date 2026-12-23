@@ -5,15 +5,15 @@ import json
 from dataclasses import dataclass
 
 from loan_manager.application.agent.tools.read_resolve import ResolveEntityTool
-from loan_manager.application.use_cases.loans.build_entity_resolver import (
+from loan_manager.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
 )
-from loan_manager.application.use_cases.loans.get_autocomplete import (
+from loan_manager.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
 from loan_manager.domain.services.entity_resolver import Candidate, Resolution
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 
 @dataclass(frozen=True)
@@ -22,17 +22,17 @@ class _Args:
 
 
 def _build_tool():
-    loans = [
-        make_loan(
+    securities = [
+        make_security(
             borrower_name="rohit sharma", borrower_group="sharma group",
             depositor_name="d1", depositor_group="dg1",
         ),
-        make_loan(
+        make_security(
             borrower_name="amit shah", borrower_group="shah group",
             depositor_name="d2", depositor_group="dg2",
         ),
     ]
-    resolver_builder = BuildEntityResolver(GetAutocompleteValues(uow_factory_for(loans)))
+    resolver_builder = BuildEntityResolver(GetAutocompleteValues(uow_factory_for(securities)))
     return ResolveEntityTool(resolver_builder)
 
 

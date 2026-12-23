@@ -52,7 +52,7 @@ export interface paths {
         put?: never;
         /**
          * Recompute Statuses
-         * @description Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a
+         * @description Recompute every active security's status from its dates (owner only, R3.7). Idempotent: a
          *     second call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3).
          */
         post: operations["recompute_statuses_api_admin_statuses_recompute_post"];
@@ -427,7 +427,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans": {
+    "/api/securities": {
         parameters: {
             query?: never;
             header?: never;
@@ -435,23 +435,23 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Loans
-         * @description Active loans, one page. Only non-NPI filters; names and groups: `POST /api/loans/search`.
+         * List Securities
+         * @description Active securities, one page. Only non-NPI filters; names and groups: `POST /api/securities/search`.
          */
-        get: operations["list_loans_api_loans_get"];
+        get: operations["list_securities_api_securities_get"];
         put?: never;
         /**
-         * Create Loan
-         * @description Record a loan (R1.1). The server mints the reference id (R4.1).
+         * Create Security
+         * @description Record a security (R1.1). The server mints the reference id (R4.1).
          */
-        post: operations["create_loan_api_loans_post"];
+        post: operations["create_security_api_securities_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/search": {
+    "/api/securities/search": {
         parameters: {
             query?: never;
             header?: never;
@@ -461,17 +461,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search Loans
+         * Search Securities
          * @description The list with name and group filters in the JSON body (Q36). It reads; it changes nothing.
          */
-        post: operations["search_loans_api_loans_search_post"];
+        post: operations["search_securities_api_securities_search_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/facets": {
+    "/api/securities/facets": {
         parameters: {
             query?: never;
             header?: never;
@@ -479,10 +479,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Loan Facets
-         * @description Distinct values of one column of the active loans, for the grid's column filters.
+         * Security Facets
+         * @description Distinct values of one column of the active securities, for the grid's column filters.
          */
-        get: operations["loan_facets_api_loans_facets_get"];
+        get: operations["security_facets_api_securities_facets_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -491,7 +491,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans/export": {
+    "/api/securities/export": {
         parameters: {
             query?: never;
             header?: never;
@@ -499,13 +499,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Export Loans
-         * @description Every active loan as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a
+         * Export Securities
+         * @description Every active security as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a
          *     viewer too, as every role may read. A text cell that starts with `=`, `+`, `-`, `@`, a tab or
          *     a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula (CWE-1236).
          *     The same writer serves the desktop's export.
          */
-        get: operations["export_loans_api_loans_export_get"];
+        get: operations["export_securities_api_securities_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -514,7 +514,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans/bulk-delete": {
+    "/api/securities/bulk-delete": {
         parameters: {
             query?: never;
             header?: never;
@@ -524,18 +524,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bulk Delete Loans
-         * @description Delete several loans: nothing is deleted yet, a report waits for the owner (Q33). An
-         *     archived loan cannot be named (409).
+         * Bulk Delete Securities
+         * @description Delete several securities: nothing is deleted yet, a report waits for the owner (Q33). An
+         *     archived security cannot be named (409).
          */
-        post: operations["bulk_delete_loans_api_loans_bulk_delete_post"];
+        post: operations["bulk_delete_securities_api_securities_bulk_delete_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/extend": {
+    "/api/securities/extend": {
         parameters: {
             query?: never;
             header?: never;
@@ -545,46 +545,46 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Extend Loans
-         * @description Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
+         * Extend Securities
+         * @description Extend one security or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
          *     the one the agent's batch extend writes. Nothing is extended until the owner approves.
          */
-        post: operations["extend_loans_api_loans_extend_post"];
+        post: operations["extend_securities_api_securities_extend_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/{reference_id}": {
+    "/api/securities/{reference_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Read Loan */
-        get: operations["read_loan_api_loans__reference_id__get"];
+        /** Read Security */
+        get: operations["read_security_api_securities__reference_id__get"];
         put?: never;
         post?: never;
         /**
-         * Delete Loan
-         * @description Delete one loan (R4.3, Q44). A loan in a pending report can still be deleted; the
-         *     approval warns later (R5.10). An archived loan is refused (409 `loan_not_active`).
-         *     Deleting several loans: `POST /api/loans/bulk-delete`.
+         * Delete Security
+         * @description Delete one security (R4.3, Q44). A security in a pending report can still be deleted; the
+         *     approval warns later (R5.10). An archived security is refused (409 `security_not_active`).
+         *     Deleting several securities: `POST /api/securities/bulk-delete`.
          */
-        delete: operations["delete_loan_api_loans__reference_id__delete"];
+        delete: operations["delete_security_api_securities__reference_id__delete"];
         options?: never;
         head?: never;
         /**
-         * Patch Loan
-         * @description Edit fields of one loan (R2.3, R3.1, R3.2, R3.6, R4.2). The server enforces the allowed
+         * Patch Security
+         * @description Edit fields of one security (R2.3, R3.1, R3.2, R3.6, R4.2). The server enforces the allowed
          *     status changes; the reference id is read-only.
          */
-        patch: operations["patch_loan_api_loans__reference_id__patch"];
+        patch: operations["patch_security_api_securities__reference_id__patch"];
         trace?: never;
     };
-    "/api/loans/{reference_id}/paid-off": {
+    "/api/securities/{reference_id}/paid-off": {
         parameters: {
             query?: never;
             header?: never;
@@ -595,10 +595,10 @@ export interface paths {
         put?: never;
         /**
          * Mark Paid Off
-         * @description Mark a loan Paidoff (R3.3): a Daily report goes to approval, and the loan is archived
+         * @description Mark a security Paidoff (R3.3): a Daily report goes to approval, and the security is archived
          *     only when the owner approves. 422 with no due date; 409 when one is already waiting.
          */
-        post: operations["mark_paid_off_api_loans__reference_id__paid_off_post"];
+        post: operations["mark_paid_off_api_securities__reference_id__paid_off_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -614,7 +614,7 @@ export interface paths {
         };
         /**
          * List Deposits
-         * @description The deposits, one page. Only non-NPI filters, as the loan list.
+         * @description The deposits, one page. Only non-NPI filters, as the security list.
          */
         get: operations["list_deposits_api_deposits_get"];
         put?: never;
@@ -676,7 +676,7 @@ export interface paths {
         };
         /**
          * Export Deposits
-         * @description Every deposit as a CSV or XLSX file, written by the loan export's own writer, with its
+         * @description Every deposit as a CSV or XLSX file, written by the security export's own writer, with its
          *     formula guard (CWE-1236).
          */
         get: operations["export_deposits_api_deposits_export_get"];
@@ -708,7 +708,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Deposit
-         * @description Edit fields of one deposit, with the loan edit's rules.
+         * @description Edit fields of one deposit, with the security edit's rules.
          */
         patch: operations["patch_deposit_api_deposits__reference_id__patch"];
         trace?: never;
@@ -745,8 +745,8 @@ export interface paths {
         /**
          * Upload Import
          * @description Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.
-         *     A row that names a loan that exists will wait for the owner; a row naming a deleted loan's
-         *     id, or an archived loan, is refused. Every message is a code, a line and a field.
+         *     A row that names a security that exists will wait for the owner; a row naming a deleted security's
+         *     id, or an archived security, is refused. Every message is a code, a line and a field.
          */
         post: operations["upload_import_api_imports_post"];
         delete?: never;
@@ -767,8 +767,8 @@ export interface paths {
         /**
          * Commit Import
          * @description Apply what the preview showed (R6.4, R6.6). New rows are added at once; rows that replace
-         *     a loan are queued for the owner, together, in one report (202). The whole import is one
-         *     transaction: if the loan book no longer matches the preview, or a row cannot be saved, nothing
+         *     a security are queued for the owner, together, in one report (202). The whole import is one
+         *     transaction: if the ledger no longer matches the preview, or a row cannot be saved, nothing
          *     is written (409). A preview commits once.
          */
         post: operations["commit_import_api_imports__import_id__commit_post"];
@@ -933,7 +933,7 @@ export interface paths {
          * Delete Report
          * @description Delete an approved, rejected or reverted report for good, with its records (Q117). The
          *     owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
-         *     report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+         *     report's version. A pending report is 409 `reject_first`. The securities are not changed: an
          *     approved report's new dates stay, and its Revert goes with it, here and on the desktop
          *     (Q119). One security log line names the report and the role, never a name or an amount.
          */
@@ -988,8 +988,8 @@ export interface paths {
         put?: never;
         /**
          * Approve
-         * @description Approve a pending report: the loans change as the report says (R5.10). Another pending
-         *     report that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`
+         * @description Approve a pending report: the securities change as the report says (R5.10). Another pending
+         *     report that shares a security, or a security that was deleted, is a 409 with the conflicts; `force`
          *     approves anyway.
          */
         post: operations["approve_api_approvals__report_id__approve_post"];
@@ -1010,7 +1010,7 @@ export interface paths {
         put?: never;
         /**
          * Reject
-         * @description Reject a pending report: its status becomes `rejected` and the loans do not change
+         * @description Reject a pending report: its status becomes `rejected` and the securities do not change
          *     (R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word
          *     `Declined`; the API says `rejected` (Q3).
          */
@@ -1032,8 +1032,8 @@ export interface paths {
         put?: never;
         /**
          * Revert
-         * @description Revert an approved report: the loans go back as they were (R5.12). A report that cannot
-         *     be undone (not approved, paid off, a kind that has no undo, or a loan changed since) is a
+         * @description Revert an approved report: the securities go back as they were (R5.12). A report that cannot
+         *     be undone (not approved, paid off, a kind that has no undo, or a security changed since) is a
          *     409 whose `code` is the reason.
          */
         post: operations["revert_api_approvals__report_id__revert_post"];
@@ -1127,10 +1127,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm Proposal
-         * @description Confirm the change this question drafted: the loans change as the report says. The same
+         * @description Confirm the change this question drafted: the securities change as the report says. The same
          *     checks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no
          *     conflict with another pending report; it never forces), and the role a person would need to
-         *     make the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything
+         *     make the same change by hand: a bookkeeper confirms a new security or an edit, the owner anything
          *     else.
          */
         post: operations["confirm_proposal_api_agent_turns__turn_id__confirm_post"];
@@ -1151,7 +1151,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel Proposal
-         * @description Cancel the change this question drafted: the report is rejected and the loans do not
+         * @description Cancel the change this question drafted: the report is rejected and the securities do not
          *     change (the same use case as `POST /api/approvals/{id}/reject`).
          */
         post: operations["cancel_proposal_api_agent_turns__turn_id__cancel_post"];
@@ -1202,7 +1202,7 @@ export interface components {
          */
         ApprovalConflicts: {
             /** Shared With Pending */
-            shared_with_pending?: components["schemas"]["SharedLoan"][];
+            shared_with_pending?: components["schemas"]["SharedSecurity"][];
             /** Deleted Reference Ids */
             deleted_reference_ids?: string[];
             /** Inactive Reference Ids */
@@ -1233,8 +1233,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
-            /** Loan Version */
-            loan_version?: number | null;
+            /** Security Version */
+            security_version?: number | null;
             conflicts?: components["schemas"]["ApprovalConflicts"] | null;
         };
         /**
@@ -1315,7 +1315,7 @@ export interface components {
         ApproveRequest: {
             /**
              * Force
-             * @description Approve although another pending report shares a loan or a loan in the report was deleted
+             * @description Approve although another pending report shares a security or a security in the report was deleted
              * @default false
              */
             force: boolean;
@@ -1368,7 +1368,7 @@ export interface components {
         };
         /**
          * CalculationFilters
-         * @description Which active loans to calculate. Names and groups are exact matches (lower-cased) and
+         * @description Which active securities to calculate. Names and groups are exact matches (lower-cased) and
          *     travel in the body, never in a URL (decision Q36).
          */
         CalculationFilters: {
@@ -1507,10 +1507,10 @@ export interface components {
         };
         /**
          * ExtendRequest
-         * @description `POST /api/loans/extend`. One loan or several, the same way (Q74): nothing is extended
-         *     yet, a report goes to the approval queue (202) with each loan's interest, commission, TDS and
+         * @description `POST /api/securities/extend`. One security or several, the same way (Q74): nothing is extended
+         *     yet, a report goes to the approval queue (202) with each security's interest, commission, TDS and
          *     cheque amount worked out, and the owner approves it. `interest_rate` is required, and each
-         *     loan needs a due date (a loan with none cannot be extended in a report).
+         *     security needs a due date (a security with none cannot be extended in a report).
          */
         ExtendRequest: {
             /** Reference Ids */
@@ -1588,7 +1588,7 @@ export interface components {
         };
         /**
          * GenerateReportRequest
-         * @description The loans to put in the report (each with its own overrides, if any), and the inputs
+         * @description The securities to put in the report (each with its own overrides, if any), and the inputs
          *     that apply to all. The report is Pending until an owner decides (Q45: no submit step).
          */
         GenerateReportRequest: {
@@ -1641,7 +1641,7 @@ export interface components {
         };
         /**
          * ImportCommitAccepted
-         * @description The new rows were added; the rows that replace a loan wait in the approval queue.
+         * @description The new rows were added; the rows that replace a security wait in the approval queue.
          */
         ImportCommitAccepted: {
             /** Report Id */
@@ -1723,7 +1723,7 @@ export interface components {
          * ImportMessageCode
          * @enum {string}
          */
-        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "loan_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "replacement_not_supported" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
+        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "replacement_not_supported" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
         /**
          * ImportPreview
          * @description What the file would do. Nothing has been written.
@@ -1731,12 +1731,12 @@ export interface components {
         ImportPreview: {
             /**
              * Total New
-             * @description Rows that add a loan; applied at once on commit
+             * @description Rows that add a security; applied at once on commit
              */
             total_new: number;
             /**
              * Total Replace
-             * @description Rows that name a loan that exists; on commit they wait for the owner
+             * @description Rows that name a security that exists; on commit they wait for the owner
              */
             total_replace: number;
             /**
@@ -1932,12 +1932,12 @@ export interface components {
             days_left?: number | null;
         };
         /**
-         * LoanCreateRequest
-         * @description `POST /api/loans`. Give `due_date`, or `due_period` (months: the due date is the giving
-         *     date plus the period), or neither (the loan is then Overdue until a due date is set). Both
+         * SecurityCreateRequest
+         * @description `POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving
+         *     date plus the period), or neither (the security is then Overdue until a due date is set). Both
          *     must agree. `depositor_name` is required.
          */
-        LoanCreateRequest: {
+        SecurityCreateRequest: {
             /** Borrower Name */
             borrower_name: string;
             /** Borrower Group */
@@ -1958,8 +1958,8 @@ export interface components {
             /** Due Date */
             due_date?: string | null;
         };
-        /** LoanDetail */
-        LoanDetail: {
+        /** SecurityDetail */
+        SecurityDetail: {
             /** Reference Id */
             reference_id: string;
             /** Borrower Name */
@@ -1981,7 +1981,7 @@ export interface components {
             due_period: number | null;
             /** Due Date */
             due_date: string | null;
-            status: components["schemas"]["LoanStatus"];
+            status: components["schemas"]["SecurityStatus"];
             /** Row Version */
             row_version: number;
             /** Is Active */
@@ -2000,13 +2000,13 @@ export interface components {
             paidoff_pending: boolean;
         };
         /**
-         * LoanPatchRequest
-         * @description `PATCH /api/loans/{reference_id}`: the fields to change. A field left out, or null, is
+         * SecurityPatchRequest
+         * @description `PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is
          *     left as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be
-         *     set here (use `POST .../paid-off`), and `Active` on an overdue loan needs a due date in
+         *     set here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in
          *     the future in the same request.
          */
-        LoanPatchRequest: {
+        SecurityPatchRequest: {
             /** Borrower Name */
             borrower_name?: string | null;
             /** Borrower Group */
@@ -2023,14 +2023,14 @@ export interface components {
             due_period?: number | null;
             /** Due Date */
             due_date?: string | null;
-            status?: components["schemas"]["LoanStatus"] | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
         };
         /**
-         * LoanSearchRequest
-         * @description The filters of `POST /api/loans/search`. Names and groups are exact matches (lower-cased);
+         * SecuritySearchRequest
+         * @description The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);
          *     they travel in this body, never in a URL (decision Q36).
          */
-        LoanSearchRequest: {
+        SecuritySearchRequest: {
             /** Borrower Name */
             borrower_name?: string | null;
             /** Borrower Group */
@@ -2039,7 +2039,7 @@ export interface components {
             depositor_name?: string | null;
             /** Depositor Group */
             depositor_group?: string | null;
-            status?: components["schemas"]["LoanStatus"] | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
             /** Due From */
             due_from?: string | null;
             /** Due To */
@@ -2064,12 +2064,12 @@ export interface components {
             order: "asc" | "desc";
         };
         /**
-         * LoanStatus
+         * SecurityStatus
          * @enum {string}
          */
-        LoanStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
-        /** LoanSummary */
-        LoanSummary: {
+        SecurityStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
+        /** SecuritySummary */
+        SecuritySummary: {
             /** Reference Id */
             reference_id: string;
             /** Borrower Name */
@@ -2091,7 +2091,7 @@ export interface components {
             due_period: number | null;
             /** Due Date */
             due_date: string | null;
-            status: components["schemas"]["LoanStatus"];
+            status: components["schemas"]["SecurityStatus"];
             /** Row Version */
             row_version: number;
         };
@@ -2164,10 +2164,10 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
-        /** Page[LoanSummary] */
-        Page_LoanSummary_: {
+        /** Page[SecuritySummary] */
+        Page_SecuritySummary_: {
             /** Items */
-            items: components["schemas"]["LoanSummary"][];
+            items: components["schemas"]["SecuritySummary"][];
             /** Total */
             total?: number | null;
             /** Next Cursor */
@@ -2373,8 +2373,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
-            /** Loan Version */
-            loan_version?: number | null;
+            /** Security Version */
+            security_version?: number | null;
         };
         /**
          * Rating
@@ -2627,7 +2627,7 @@ export interface components {
         Role: "viewer" | "bookkeeper" | "owner";
         /**
          * RowOverride
-         * @description One loan's own rates, period, unit or TDS flag. A field left out keeps the request's
+         * @description One security's own rates, period, unit or TDS flag. A field left out keeps the request's
          *     value. A unit counts in Both mode only (Monthly and Daily fix the unit).
          */
         RowOverride: {
@@ -2664,11 +2664,11 @@ export interface components {
             demo: boolean;
         };
         /**
-         * SharedLoan
-         * @description A loan this report shares with other pending reports (approving one makes the others
+         * SharedSecurity
+         * @description A security this report shares with other pending reports (approving one makes the others
          *     stale).
          */
-        SharedLoan: {
+        SharedSecurity: {
             /** Reference Id */
             reference_id: string;
             /** Report Ids */
@@ -2703,7 +2703,7 @@ export interface components {
         };
         /**
          * StatusColours
-         * @description One optional colour for each loan status, under the status's own name ("Active").
+         * @description One optional colour for each security status, under the status's own name ("Active").
          *     A fixed set of keys, not a free-form object: a client cannot invent one. A status left out
          *     uses the theme's own colour.
          */
@@ -2715,7 +2715,7 @@ export interface components {
         };
         /**
          * StatusRecomputeResponse
-         * @description How many loans changed. Never a name, a reference id or an amount.
+         * @description How many securities changed. Never a name, a reference id or an amount.
          */
         StatusRecomputeResponse: {
             /** Changed */
@@ -4309,10 +4309,10 @@ export interface operations {
             };
         };
     };
-    list_loans_api_loans_get: {
+    list_securities_api_securities_get: {
         parameters: {
             query?: {
-                status?: components["schemas"]["LoanStatus"] | null;
+                status?: components["schemas"]["SecurityStatus"] | null;
                 due_from?: string | null;
                 due_to?: string | null;
                 giving_from?: string | null;
@@ -4337,7 +4337,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_LoanSummary_"];
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
                 };
             };
             /** @description The cursor is not valid for this request */
@@ -4378,7 +4378,7 @@ export interface operations {
             };
         };
     };
-    create_loan_api_loans_post: {
+    create_security_api_securities_post: {
         parameters: {
             query?: never;
             header?: {
@@ -4389,21 +4389,21 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanCreateRequest"];
+                "application/json": components["schemas"]["SecurityCreateRequest"];
             };
         };
         responses: {
-            /** @description The new loan; `reference_id` names it, `ETag` is its version */
+            /** @description The new security; `reference_id` names it, `ETag` is its version */
             201: {
                 headers: {
-                    /** @description The loan's `"v<n>"` */
+                    /** @description The security's `"v<n>"` */
                     ETag?: string;
-                    /** @description /api/loans/{ref} */
+                    /** @description /api/securities/{ref} */
                     Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -4444,7 +4444,7 @@ export interface operations {
             };
         };
     };
-    search_loans_api_loans_search_post: {
+    search_securities_api_securities_search_post: {
         parameters: {
             query?: {
                 limit?: number;
@@ -4458,7 +4458,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanSearchRequest"];
+                "application/json": components["schemas"]["SecuritySearchRequest"];
             };
         };
         responses: {
@@ -4468,7 +4468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_LoanSummary_"];
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
                 };
             };
             /** @description The cursor is not valid for this request */
@@ -4509,7 +4509,7 @@ export interface operations {
             };
         };
     };
-    loan_facets_api_loans_facets_get: {
+    security_facets_api_securities_facets_get: {
         parameters: {
             query: {
                 field: "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group" | "amount" | "giving_date" | "due_date";
@@ -4560,7 +4560,7 @@ export interface operations {
             };
         };
     };
-    export_loans_api_loans_export_get: {
+    export_securities_api_securities_export_get: {
         parameters: {
             query?: {
                 format?: "csv" | "xlsx";
@@ -4573,10 +4573,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A file of the active loans, as an attachment */
+            /** @description A file of the active securities, as an attachment */
             200: {
                 headers: {
-                    /** @description attachment; filename="loans_export_<time>.<csv|xlsx>" */
+                    /** @description attachment; filename="securities_export_<time>.<csv|xlsx>" */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
                 };
@@ -4614,7 +4614,7 @@ export interface operations {
             };
         };
     };
-    bulk_delete_loans_api_loans_bulk_delete_post: {
+    bulk_delete_securities_api_securities_bulk_delete_post: {
         parameters: {
             query?: never;
             header?: {
@@ -4658,7 +4658,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4667,7 +4667,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A loan is archived (paid off) */
+            /** @description A security is archived (paid off) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4687,7 +4687,7 @@ export interface operations {
             };
         };
     };
-    extend_loans_api_loans_extend_post: {
+    extend_securities_api_securities_extend_post: {
         parameters: {
             query?: never;
             header?: {
@@ -4731,7 +4731,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4740,7 +4740,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4749,7 +4749,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4760,7 +4760,7 @@ export interface operations {
             };
         };
     };
-    read_loan_api_loans__reference_id__get: {
+    read_security_api_securities__reference_id__get: {
         parameters: {
             query?: never;
             header?: {
@@ -4773,15 +4773,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The loan */
+            /** @description The security */
             200: {
                 headers: {
-                    /** @description The loan's version as `"v<n>"`: the `If-Match` of a later write */
+                    /** @description The security's version as `"v<n>"`: the `If-Match` of a later write */
                     ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -4802,7 +4802,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4822,7 +4822,7 @@ export interface operations {
             };
         };
     };
-    delete_loan_api_loans__reference_id__delete: {
+    delete_security_api_securities__reference_id__delete: {
         parameters: {
             query?: never;
             header?: {
@@ -4862,7 +4862,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4900,7 +4900,7 @@ export interface operations {
             };
         };
     };
-    patch_loan_api_loans__reference_id__patch: {
+    patch_security_api_securities__reference_id__patch: {
         parameters: {
             query?: never;
             header?: {
@@ -4915,7 +4915,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanPatchRequest"];
+                "application/json": components["schemas"]["SecurityPatchRequest"];
             };
         };
         responses: {
@@ -4925,7 +4925,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -4946,7 +4946,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4955,7 +4955,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4964,7 +4964,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4984,7 +4984,7 @@ export interface operations {
             };
         };
     };
-    mark_paid_off_api_loans__reference_id__paid_off_post: {
+    mark_paid_off_api_securities__reference_id__paid_off_post: {
         parameters: {
             query?: never;
             header?: {
@@ -5030,7 +5030,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5039,7 +5039,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5048,7 +5048,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5062,7 +5062,7 @@ export interface operations {
     list_deposits_api_deposits_get: {
         parameters: {
             query?: {
-                status?: components["schemas"]["LoanStatus"] | null;
+                status?: components["schemas"]["SecurityStatus"] | null;
                 due_from?: string | null;
                 due_to?: string | null;
                 giving_from?: string | null;
@@ -5087,7 +5087,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_LoanSummary_"];
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
                 };
             };
             /** @description The cursor is not valid for this request */
@@ -5139,7 +5139,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanCreateRequest"];
+                "application/json": components["schemas"]["SecurityCreateRequest"];
             };
         };
         responses: {
@@ -5153,7 +5153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -5361,15 +5361,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The loan */
+            /** @description The security */
             200: {
                 headers: {
-                    /** @description The loan's version as `"v<n>"`: the `If-Match` of a later write */
+                    /** @description The security's version as `"v<n>"`: the `If-Match` of a later write */
                     ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -5503,7 +5503,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanPatchRequest"];
+                "application/json": components["schemas"]["SecurityPatchRequest"];
             };
         };
         responses: {
@@ -5513,7 +5513,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -5597,7 +5597,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -5770,7 +5770,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportCommitApplied"];
                 };
             };
-            /** @description New rows were added; the rows that replace a loan wait for the owner. `Location` is the approval's URL */
+            /** @description New rows were added; the rows that replace a security wait for the owner. `Location` is the approval's URL */
             202: {
                 headers: {
                     /** @description /api/approvals/{id} */
@@ -5808,7 +5808,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Nothing was written: the loan book changed since the preview (`ledger_changed`), or `target` is not the preview's (`import_target_mismatch`; the preview is kept) */
+            /** @description Nothing was written: the ledger changed since the preview (`ledger_changed`), or `target` is not the preview's (`import_target_mismatch`; the preview is kept) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5835,7 +5835,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan book is busy (`ledger_busy`): nothing was written and the preview is kept. Try again after `Retry-After` seconds */
+            /** @description The ledger is busy (`ledger_busy`): nothing was written and the preview is kept. Try again after `Retry-After` seconds */
             503: {
                 headers: {
                     "Retry-After"?: string;
@@ -6097,7 +6097,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is not valid, or a loan is unknown */
+            /** @description The request is not valid, or a security is unknown */
             422: {
                 headers: {
                     [name: string]: unknown;

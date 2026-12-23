@@ -223,7 +223,7 @@ def candidate_key_index() -> list[bytes]:
     under v1 stops matching any filter the moment the ring advances to v2.
 
     That failure is SILENT -- the query is valid, it simply returns zero
-    rows, so the user sees "no loans matched" for a loan book that is fully
+    rows, so the user sees "no securities matched" for a ledger that is fully
     intact and still decryptable. A filter must therefore match a row
     indexed under ANY loaded version, which is an `IN` over these values.
     Unlike `candidate_key_data`, there is no authentication tag to tell a
@@ -248,7 +248,7 @@ _VERSION_NAME = "FINHIVE_KEY_VERSION"
 _MASTER_PREFIX = "FINHIVE_MASTER_KEY_V"
 
 _KEY_FILE_HEADER = """\
-# FinHive Loan Manager master encryption key.
+# FinHive master encryption key.
 # Created automatically on first launch. The app reads it on every start.
 #
 # BACK THIS FILE UP somewhere other than this computer (USB drive, password
@@ -405,7 +405,7 @@ def replace_key_file(path: Path, values: Mapping[str, str]) -> None:
 
 
 _ACCESS_HELP = (
-    "Run Loan Manager from a folder inside your user profile on an NTFS drive (a drive "
+    "Run FinHive from a folder inside your user profile on an NTFS drive (a drive "
     "that cannot hold access rules, such as FAT or exFAT, cannot be used), or give your own "
     "account full control of the data folder, then start it again."
 )
@@ -617,7 +617,7 @@ def _announce_new_key(path: Path) -> None:
     rule = "=" * 72
     print(
         f"\n{rule}\n"
-        "  A new encryption key was created for Loan Manager:\n\n"
+        "  A new encryption key was created for FinHive:\n\n"
         f"      {path}\n\n"
         "  BACK THIS FILE UP NOW (USB drive or password manager), apart from\n"
         "  your database backups. Without it your encrypted ledger can never\n"

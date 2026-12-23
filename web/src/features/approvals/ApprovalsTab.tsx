@@ -15,7 +15,7 @@ import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { loansKey } from "@/features/loans/useLoans";
+import { securitiesKey } from "@/features/securities/useSecurities";
 import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
@@ -54,19 +54,19 @@ interface Asking {
 const COPY: Record<ApprovalAction, { title: string; text: string; label: string; destructive: boolean }> = {
   approve: {
     title: "Approve this report?",
-    text: "The loans change as the rows say. A deleted loan is gone for good.",
+    text: "The securities change as the rows say. A deleted security is gone for good.",
     label: "Approve",
     destructive: false,
   },
   reject: {
     title: "Reject this report?",
-    text: "No loan changes. The rows stay on this page for reference.",
+    text: "No security changes. The rows stay on this page for reference.",
     label: "Reject",
     destructive: true,
   },
   revert: {
     title: "Revert this report?",
-    text: "The loans go back to how they were before the approval.",
+    text: "The securities go back to how they were before the approval.",
     label: "Revert",
     destructive: true,
   },
@@ -155,7 +155,7 @@ export function ApprovalsTab() {
       setBusy(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: approvalsKey }),
-        client.invalidateQueries({ queryKey: loansKey }),
+        client.invalidateQueries({ queryKey: securitiesKey }),
       ]);
     }
   }
@@ -166,7 +166,7 @@ export function ApprovalsTab() {
 
   async function openConflicting() {
     setStatus("pending");
-    // The extension that shares a loan with a pending deletion is the story; any overlap will do after it.
+    // The extension that shares a security with a pending deletion is the story; any overlap will do after it.
     const item = await until(() => {
       const overlapping = live.current.list?.filter(
         (r) => r.status === "pending" && (r.conflict_ref_ids?.length ?? 0) > 0,
@@ -177,12 +177,12 @@ export function ApprovalsTab() {
     return until(() => (live.current.report?.report_id === item.report_id ? live.current.report : null), "The request");
   }
 
-  /** Opens the seven-loan report the Reports step sent (pending, seven rows). */
-  async function openSevenLoanReport() {
+  /** Opens the seven-security report the Reports step sent (pending, seven rows). */
+  async function openSevenSecurityReport() {
     setStatus("pending");
     const item = await until(
       () => live.current.list?.find((r) => r.status === "pending" && r.record_count === 7),
-      "The seven-loan report",
+      "The seven-security report",
     );
     if (live.current.report?.report_id !== item.report_id) live.current.select(item.report_id);
     return until(() => (live.current.report?.report_id === item.report_id ? live.current.report : null), "The report");
@@ -194,7 +194,7 @@ export function ApprovalsTab() {
       ? async (command) => {
           if (command === "modifySeven") {
             // Modify three rows: 10 days, 0 days (same day), and TDS ticked (commission stays as entered). Then Save.
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             await hold(1200);
             if (!live.current.draft) setDraft(startDraft(target.records));
             await until(() => live.current.draft, "The Modify draft");
@@ -218,14 +218,14 @@ export function ApprovalsTab() {
             return;
           }
           if (command === "printModified") {
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             navigate(printPathOf(target.report_id));
             await hold(4000);
             window.history.back();
             return;
           }
           if (command === "approveModified") {
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             setAsking({ action: "approve", force: false });
             await hold(2400);
             await live.current.decide(target, { action: "approve", force: false });
@@ -295,7 +295,7 @@ export function ApprovalsTab() {
                 </span>
                 <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
-                    {MODE_LABEL[item.mode]} · {item.record_count} {item.record_count === 1 ? "loan" : "loans"}
+                    {MODE_LABEL[item.mode]} · {item.record_count} {item.record_count === 1 ? "security" : "securities"}
                   </span>
                   {item.conflict_ref_ids?.length ? (
                     <span className="flex items-center gap-1 text-destructive">
@@ -436,7 +436,7 @@ export function ApprovalsTab() {
               </div>
             ) : null}
             {report.status === "rejected" ? (
-              <p className="text-sm text-muted-foreground">Rejected: no loan changed. The rows are kept (Q49).</p>
+              <p className="text-sm text-muted-foreground">Rejected: no security changed. The rows are kept (Q49).</p>
             ) : null}
 
             {conflict ? (
@@ -461,7 +461,7 @@ export function ApprovalsTab() {
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    A paid-off loan blocks this report. Approving anyway does not help.
+                    A paid-off security blocks this report. Approving anyway does not help.
                   </p>
                 )}
               </div>
@@ -511,7 +511,7 @@ export function ApprovalsTab() {
         title={asking?.force ? "Approve anyway?" : COPY[asking?.action ?? "approve"].title}
         description={
           asking?.force
-            ? "The conflicts above are overridden. A loan that was deleted is skipped; the others change as the rows say."
+            ? "The conflicts above are overridden. A security that was deleted is skipped; the others change as the rows say."
             : COPY[asking?.action ?? "approve"].text
         }
         confirmLabel={asking?.force ? "Approve anyway" : COPY[asking?.action ?? "approve"].label}

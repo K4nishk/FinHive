@@ -13,7 +13,7 @@ app would die the first time it tried to read or write a report:
 This module is the missing step, deliberately NOT run automatically at
 startup (`main.py` Step 3c refuses and prints the command below instead):
 `report_records` is rebuilt in place (see WHY THE REBUILD below), which is a
-one-way schema change on the operator's only copy of the loan book.
+one-way schema change on the operator's only copy of the ledger.
 
 MUST RUN AFTER encrypt_existing_rows
 `report_records.borrower_name_ct` etc. only exist once KCH-227's migration
@@ -27,7 +27,7 @@ WHY THE REBUILD, NOT A PLAIN ALTER
 column here only because `actor` also carries a `DEFAULT 'FORM'`).
 `report_records` is different: `reference_id` and `giving_date` go from
 NOT NULL to nullable (a CREATE-mode proposal has neither until approval
-mints a loan -- see `domain/entities/report.py`), and SQLite's `ALTER TABLE`
+mints a security -- see `domain/entities/report.py`), and SQLite's `ALTER TABLE`
 cannot drop a `NOT NULL` constraint. The documented workaround is SQLite's
 own 12-step procedure ("Making Other Kinds Of Table Schema Changes" in the
 ALTER TABLE docs): build a new table with the target schema, copy every row

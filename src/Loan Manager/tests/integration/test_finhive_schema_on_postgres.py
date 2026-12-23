@@ -116,7 +116,7 @@ def test_the_inspector_sees_the_finhive_tables_without_a_schema_argument(
     pg_engine: Engine,
 ) -> None:
     build_like_the_app(pg_engine)
-    assert "loans" in inspect(pg_engine).get_table_names()
+    assert "securities" in inspect(pg_engine).get_table_names()
 
 
 def test_sqlite_has_no_schema_and_the_upgrade_is_unchanged(tmp_path) -> None:

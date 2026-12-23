@@ -1,4 +1,4 @@
-# Loan Manager -- Platform and Python Compatibility
+# FinHive -- Platform and Python Compatibility
 
 ## Python Version Compatibility
 

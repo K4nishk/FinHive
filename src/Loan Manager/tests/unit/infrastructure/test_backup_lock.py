@@ -48,7 +48,7 @@ def test_a_backup_waits_for_the_lock_then_gives_up_with_a_fixed_sentence(ledger,
     with pytest.raises(BackupBusyError) as caught:
         BackupService().create_backup(ledger, name="never")
     assert 0.1 <= time.monotonic() - began < 2
-    assert str(caught.value) == "another Loan Manager is still making a backup"
+    assert str(caught.value) == "another FinHive is still making a backup"
     assert not (backups.BACKUP_DIR / "never.db").exists()
 
 

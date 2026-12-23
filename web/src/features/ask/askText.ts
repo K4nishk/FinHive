@@ -52,8 +52,8 @@ export function decisionFailure(error: unknown): string {
       case "not_pending":
         return "This proposal was already decided. Open Approvals to see it.";
       case "approval_conflicts":
-      case "loans_not_active":
-        return "Another change or a closed loan stands in the way. Open Approvals to review it.";
+      case "securities_not_active":
+        return "Another change or a closed security stands in the way. Open Approvals to review it.";
       case "forbidden":
         return "Your role cannot confirm or cancel this change.";
       case "not_found":

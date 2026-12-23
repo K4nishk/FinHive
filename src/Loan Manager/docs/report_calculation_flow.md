@@ -1,13 +1,13 @@
 # Report Calculation and Approval Flow
 
 ```
-Source Loan Data
+Source Security Data
       |
       v
 CalculateInterest (use case)
   - Applies interest formula (monthly/daily/both)
-  - Computes post_extension_giving_date = loan.due_date
-  - Computes post_extension_due_date = loan.due_date + extension_period (in unit)
+  - Computes post_extension_giving_date = security.due_date
+  - Computes post_extension_due_date = security.due_date + extension_period (in unit)
   - Returns CalculationResultDTO with CalculationLineDTO per record
       |
       v
@@ -30,10 +30,10 @@ PendingApprovalTab (UI)
       |
       v
 ApproveReport (use case)
-  - Persists post_extension_giving_date -> loan.giving_date
-  - Persists post_extension_due_date -> loan.due_date
+  - Persists post_extension_giving_date -> security.giving_date
+  - Persists post_extension_due_date -> security.due_date
   - Approved values MATCH exactly what was previewed in the tab
-  - For Paidoff reports: archives loan to history instead
+  - For Paidoff reports: archives security to history instead
 ```
 
 ## Date Field Semantics

@@ -27,8 +27,8 @@ from loan_manager.application.interfaces.identity import Role
 from .test_api_agent_ask import NAME, REF, fake, rec, routed, stack  # noqa: F401
 from .test_api_agent_confirm import decide
 
-DRAFT = rec(calls=[("c1", "update_loan", {"ref_id": REF, "borrower_name": "N001"})])
-QUESTION = f"Rename the borrower on loan {REF} to Rohan Kapadia"
+DRAFT = rec(calls=[("c1", "update_security", {"ref_id": REF, "borrower_name": "N001"})])
+QUESTION = f"Rename the borrower on security {REF} to Rohan Kapadia"
 
 
 def pending_reports(stack) -> list[str]:
@@ -78,7 +78,7 @@ def test_a_draft_made_before_the_daily_cap_is_shown_not_hidden_behind_a_429(stac
     assert "daily limit" in body["answer"]
     assert pending_reports(stack) == ["Pending"]
     # the NEXT question meets the cap's own 429
-    again = stack.ask("How many loans are there?", Role.OWNER)
+    again = stack.ask("How many securities are there?", Role.OWNER)
     assert again.status_code == 429 and again.json()["code"] == "daily_limit_reached"
 
 
@@ -196,8 +196,8 @@ def test_one_person_at_their_share_is_refused_while_another_person_still_asks(st
     port = fake(*[rec("ok") for _ in range(10)])
     stack.use(routed(port, daily=50))
 
-    owner = [stack.ask("How many loans?", Role.OWNER) for _ in range(3)]
-    other = stack.ask("How many loans?", Role.BOOKKEEPER)
+    owner = [stack.ask("How many securities?", Role.OWNER) for _ in range(3)]
+    other = stack.ask("How many securities?", Role.BOOKKEEPER)
 
     assert [r.status_code for r in owner] == [200, 200, 429]
     assert owner[2].json()["code"] == "personal_limit_reached"
@@ -210,9 +210,9 @@ def test_the_deployments_total_still_caps_everyone_and_says_so(stack, monkeypatc
     hosted(monkeypatch, person_cap="5")
     stack.use(routed(fake(*[rec("ok") for _ in range(10)]), daily=2))
 
-    first = stack.ask("How many loans?", Role.OWNER)
-    second = stack.ask("How many loans?", Role.BOOKKEEPER)
-    third = stack.ask("How many loans?", Role.VIEWER)
+    first = stack.ask("How many securities?", Role.OWNER)
+    second = stack.ask("How many securities?", Role.BOOKKEEPER)
+    third = stack.ask("How many securities?", Role.VIEWER)
 
     assert (first.status_code, second.status_code) == (200, 200)
     assert third.status_code == 429 and third.json()["code"] == "daily_limit_reached"
@@ -224,7 +224,7 @@ def test_the_default_share_is_20_calls_and_the_setting_is_named(stack, monkeypat
     stack.use(routed(fake(*[rec("ok") for _ in range(30)]), daily=50))
     stack.app.state.ask_throttle = AskThrottle(per_user=100, per_client=100)  # not what is tested
 
-    codes = [stack.ask("How many loans?", Role.OWNER).status_code for _ in range(21)]
+    codes = [stack.ask("How many securities?", Role.OWNER).status_code for _ in range(21)]
 
     assert codes == [200] * 20 + [429]
 
@@ -245,4 +245,4 @@ def test_a_person_whose_share_ends_mid_turn_still_sees_the_draft_with_their_own_
 
 def test_outside_hosted_mode_there_is_no_personal_share(stack):
     stack.use(routed(fake(*[rec("ok") for _ in range(30)]), daily=50))
-    assert [stack.ask("How many loans?").status_code for _ in range(25)] == [200] * 25
+    assert [stack.ask("How many securities?").status_code for _ in range(25)] == [200] * 25

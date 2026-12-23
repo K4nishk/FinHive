@@ -5,7 +5,7 @@ as the key of the last row returned (a reference id, a row id), never as a name 
 a cursor travels in a URL, and URLs reach logs.
 
 A cursor is signed, and the signature covers WHO and WHAT it was made for: the caller's
-organisation and user, the route template (`/api/loans`), and the values of the list's filter
+organisation and user, the route template (`/api/securities`), and the values of the list's filter
 and sort parameters. A cursor replayed by another user, another organisation, on another
 endpoint, or with another filter is refused with `400 invalid_cursor`. A cursor never carries
 anything that grants access: the route still checks the principal and applies the filters on
@@ -17,8 +17,8 @@ signed-in principal and the matched route::
     from loan_manager.api.deps import CursorsDep, PrincipalDep
     from loan_manager.api.models.common import Page
 
-    @router.get("", response_model=Page[LoanSummary])
-    def list_loans(cursors: CursorsDep, principal: PrincipalDep, status: str | None = None,
+    @router.get("", response_model=Page[SecuritySummary])
+    def list_securities(cursors: CursorsDep, principal: PrincipalDep, status: str | None = None,
                    sort: str = "reference", cursor: str | None = None,
                    limit: Annotated[int, Query(ge=1, le=100)] = 50):
         after = cursors.decode(cursor, status=status, sort=sort)   # None on page one

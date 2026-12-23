@@ -36,24 +36,24 @@ from loan_manager.application.agent.tools.propose_tools import build_propose_reg
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.build_entity_resolver import BuildEntityResolver
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.build_entity_resolver import BuildEntityResolver
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
 from loan_manager.domain.services.entity_resolver import NAME_FIELDS, EntityResolver
 from loan_manager.infrastructure.llm.request_body import build_request_body
 from loan_manager.infrastructure.llm.settings import LLMSettings
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 
 from . import tokeniser_reproducers as rp
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 # ── universes ──────────────────────────────────────────────────────────────
 
 
 def _demo_values() -> dict[str, list[str]]:
-    """Every DEMO loan, paid-off included -- the universe the review probes
+    """Every DEMO security, paid-off included -- the universe the review probes
     (`common.py`) ran the ingress reproducers against."""
     values: dict[str, list[str]] = {f: [] for f in NAME_FIELDS}
-    for fl in DEMO_LOANS:
+    for fl in DEMO_SECURITIES:
         for f in NAME_FIELDS:
             v = getattr(fl, f)
             if v:
@@ -309,8 +309,8 @@ def test_a_typed_token_literal_is_rejected(prompt: str) -> None:
 
 def test_a_novel_name_is_an_n_token_that_detokenises_to_the_typed_text() -> None:
     tm = tk.TokenMap(_resolver("DEMO"))
-    out = tm.tokenise_prompt("create a loan for Rohan Kapadia, 2 lakh")
-    assert out == "create a loan for N001, AMOUNT_1"
+    out = tm.tokenise_prompt("create a security for Rohan Kapadia, 2 lakh")
+    assert out == "create a security for N001, AMOUNT_1"
     assert tm.value_of("N001") == "Rohan Kapadia"
     args = tm.detokenise_args(json.dumps({"borrower_name": "N001", "amount": "AMOUNT_1"}))
     assert args == {"borrower_name": "Rohan Kapadia", "amount": 200000}
@@ -334,26 +334,29 @@ def test_a_year_shaped_amount_does_not_corrupt_dates_in_egress_text() -> None:
     tm = tk.TokenMap(_resolver("DEMO"))
     tm.tokenise_prompt("Q2 2026")
     out = tm.tokenise_observation(
-        {"message": "no loans due after 2026-09-25", "next_action": "retry in FY2026-27"}
+        {"message": "no securities due after 2026-09-25", "next_action": "retry in FY2026-27"}
     )
-    assert out == {"message": "no loans due after 2026-09-25", "next_action": "retry in FY2026-27"}
+    assert out == {
+        "message": "no securities due after 2026-09-25",
+        "next_action": "retry in FY2026-27",
+    }
 
 
 def test_a_protected_set_covers_inactive_and_pending_report_names() -> None:
-    """D3: names of inactive loans and of pending reports are protected
+    """D3: names of inactive securities and of pending reports are protected
     (tokenised, guarded) though the resolver stays active-only."""
-    from loan_manager.application.use_cases.loans.get_protected_names import GetProtectedNames
     from loan_manager.application.use_cases.reports.get_reports import GetPendingReports
+    from loan_manager.application.use_cases.securities.get_protected_names import GetProtectedNames
 
-    active = make_loan(borrower_name="anil sharma", borrower_group="sharma group",
+    active = make_security(borrower_name="anil sharma", borrower_group="sharma group",
                        depositor_name="meera iyer", depositor_group="dg1")
-    inactive = make_loan(borrower_name="old kumar", borrower_group="kumar family",
+    inactive = make_security(borrower_name="old kumar", borrower_group="kumar family",
                          depositor_name="gone mehra", depositor_group="dg2", is_active=False)
     reports: list = []
     uf = uow_factory_for([active, inactive], reports)
     create = build_propose_registry(uf, FixedClock(date(2026, 6, 1)), EventBus(),
-                                    user_request="new loan").handler("create_loan")
-    obs = create(parse_args("create_loan", {
+                                    user_request="new security").handler("create_security")
+    obs = create(parse_args("create_security", {
         "borrower_name": "Pending Pandit", "borrower_group": "sharma group",
         "depositor_name": "meera iyer", "amount": 150000,
     }))
@@ -387,15 +390,15 @@ _VARIANTS: list[tuple[str, Callable[[str], str]]] = [
     ("as-is", lambda v: v),
     ("upper", str.upper),
     ("title", str.title),
-    ("possessive", lambda v: v + "'s loan"),
-    ("curly-possessive", lambda v: v + "’s loan"),
-    ("modifier-apostrophe", lambda v: v + "ʼs loan"),
+    ("possessive", lambda v: v + "'s security"),
+    ("curly-possessive", lambda v: v + "’s security"),
+    ("modifier-apostrophe", lambda v: v + "ʼs security"),
     ("fullwidth", _fullwidth),
     ("zwsp-in-word", lambda v: v[:1] + "​" + v[1:]),
     ("nbsp", lambda v: v.replace(" ", " ")),
     ("glued", lambda v: v.replace(" ", "")),
     ("hyphen", lambda v: v.replace(" ", "-")),
-    ("underscore", lambda v: v.replace(" ", "_") + "_loans"),
+    ("underscore", lambda v: v.replace(" ", "_") + "_securities"),
     ("dot", lambda v: v.replace(" ", ".")),
     ("quoted", lambda v: f'"{v}"'),
     ("parens", lambda v: f"({v})?!"),
@@ -428,14 +431,14 @@ def test_b_every_stored_value_variant_leaves_nothing_in_clear(
 # ── C. egress ──────────────────────────────────────────────────────────────
 
 
-def _demo_loans() -> list:
+def _demo_securities() -> list:
     return [
-        make_loan(
+        make_security(
             borrower_name=f.borrower_name, borrower_group=f.borrower_group,
             depositor_name=f.depositor_name, depositor_group=f.depositor_group,
             amount=f.amount, giving_date=f.giving_date, due_date=f.due_date,
         )
-        for f in DEMO_LOANS
+        for f in DEMO_SECURITIES
         if f.paidoff_date is None
     ]
 
@@ -484,35 +487,35 @@ def _egress_leaks(oracle: Oracle, raw_obs, tokenised) -> list[str]:
 
 
 def _read_setup():
-    loans = _demo_loans()
-    undated = make_loan(borrower_name="undated guy", borrower_group="nodate grp",
+    securities = _demo_securities()
+    undated = make_security(borrower_name="undated guy", borrower_group="nodate grp",
                         depositor_name="dx", depositor_group="dg", amount=40000,
                         giving_date=date(2026, 1, 1), due_date=None)
-    loans.append(undated)
-    uf = uow_factory_for(loans)
+    securities.append(undated)
+    uf = uow_factory_for(securities)
     reg = build_read_registry(uf, FixedClock(FIXTURE_TODAY))
     resolver = BuildEntityResolver(GetAutocompleteValues(uf)).execute()
     oracle = Oracle([(f, v) for f, v in resolver.entities()])
-    return loans, reg, resolver, oracle
+    return securities, reg, resolver, oracle
 
 
-def _sweep_calls(loans) -> list[tuple[str, dict]]:
+def _sweep_calls(securities) -> list[tuple[str, dict]]:
     calls: list[tuple[str, dict]] = [
         ("resolve_entity", {"text": t}) for t in rp.SWEEP_RESOLVE_TEXTS
     ]
-    calls += [("query_loans", {"status": s}) for s in rp.SWEEP_STATUSES]
-    calls += [("query_loans", {"status": "overdue", "borrower_group": g})
+    calls += [("query_securities", {"status": s}) for s in rp.SWEEP_STATUSES]
+    calls += [("query_securities", {"status": "overdue", "borrower_group": g})
               for g in rp.SWEEP_GROUP_FILTERS]
     calls += [("get_portfolio_summary", {"limit": 50}), ("format_inr", {"amount": "250000"})]
-    refs = sorted(str(loan.reference_id) for loan in loans)
+    refs = sorted(str(security.reference_id) for security in securities)
     calls += [("calculate_interest", {"ref_id": r, "rate": 12, "months": 3}) for r in refs[:40]]
     return calls
 
 
 @pytest.mark.parametrize("mode", ["fresh", "shared"])
 def test_c_read_sweep_has_no_leak_and_no_guard_raise(mode: str) -> None:
-    loans, reg, resolver, oracle = _read_setup()
-    calls = _sweep_calls(loans)
+    securities, reg, resolver, oracle = _read_setup()
+    calls = _sweep_calls(securities)
     # probe2's list (every active DEMO ref, not 40) plus the 10 p7 error calls
     assert len(calls) + len(rp.P7_CALLS) >= 53
     tm = tk.TokenMap(resolver)
@@ -531,12 +534,12 @@ def test_c_read_sweep_has_no_leak_and_no_guard_raise(mode: str) -> None:
 
 @pytest.mark.parametrize("query", rp.R4_F1_RESOLVE_QUERIES)
 def test_r1_resolve_entity_candidates_in_next_action_are_tokenised(query: str) -> None:
-    loans = [
-        make_loan(borrower_name=b, borrower_group=bg, depositor_name=d, depositor_group=dg,
+    securities = [
+        make_security(borrower_name=b, borrower_group=bg, depositor_name=d, depositor_group=dg,
                   amount=50000 + i * 1000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1))
         for i, (b, bg, d, dg) in enumerate(rp.R4_F1_ROWS)
     ]
-    uf = uow_factory_for(loans)
+    uf = uow_factory_for(securities)
     reg = build_read_registry(uf, FixedClock(date(2026, 9, 25)))
     resolver = BuildEntityResolver(GetAutocompleteValues(uf)).execute()
     tm = tk.TokenMap(resolver)
@@ -549,33 +552,33 @@ def test_r1_resolve_entity_candidates_in_next_action_are_tokenised(query: str) -
 
 
 def _propose_sweep():
-    loans = _demo_loans()
-    undated = make_loan(borrower_name="undated guy", borrower_group="sharma group",
+    securities = _demo_securities()
+    undated = make_security(borrower_name="undated guy", borrower_group="sharma group",
                         depositor_name="dx", depositor_group="dg1", amount=40000,
                         giving_date=date(2026, 1, 1), due_date=None)
-    loans.append(undated)
+    securities.append(undated)
     reports: list = []
-    uf = uow_factory_for(loans, reports)
+    uf = uow_factory_for(securities, reports)
     reg = build_propose_registry(uf, FixedClock(FIXTURE_TODAY), EventBus(),
                                  user_request="sweep")
-    dated = sorted((x for x in loans if x.due_date is not None and x.due_date < FIXTURE_TODAY),
+    dated = sorted((x for x in securities if x.due_date is not None and x.due_date < FIXTURE_TODAY),
                    key=lambda x: str(x.reference_id))
     a, b, c, d = (str(x.reference_id) for x in dated[:4])
     other_group = next(g for g in ("iyer chem", "gupta & sons") if g != dated[3].borrower_group)
     calls: list[tuple[str, dict]] = [
-        ("extend_loan", {"ref_id": a, "months": 3, "rate": 12, "tds_flag": True}),
-        ("extend_loan", {"ref_id": a, "months": 3, "rate": 12}),  # ALREADY_PENDING
-        ("extend_loan", {"ref_id": "2099_01_001", "months": 3, "rate": 12}),  # REF_ID_NOT_FOUND
-        ("extend_loan", {"ref_id": str(undated.reference_id), "months": 3, "rate": 12}),
-        ("extend_loan", {"ref_id": str(undated.reference_id), "months": 3, "rate": 12,
+        ("extend_security", {"ref_id": a, "months": 3, "rate": 12, "tds_flag": True}),
+        ("extend_security", {"ref_id": a, "months": 3, "rate": 12}),  # ALREADY_PENDING
+        ("extend_security", {"ref_id": "2099_01_001", "months": 3, "rate": 12}),  # REF_ID_NOT_FOUND
+        ("extend_security", {"ref_id": str(undated.reference_id), "months": 3, "rate": 12}),
+        ("extend_security", {"ref_id": str(undated.reference_id), "months": 3, "rate": 12,
                          "new_due_date": "2020-01-01"}),  # NEW_DUE_DATE_INVALID
-        ("extend_loan", {"ref_id": b, "months": 3, "rate": 12,
+        ("extend_security", {"ref_id": b, "months": 3, "rate": 12,
                          "new_due_date": "2030-01-01"}),  # NEW_DUE_DATE_INVALID
-        ("update_loan", {"ref_id": c, "amount": 175500}),
-        ("update_loan", {"ref_id": d, "borrower_name": "sunita sharma",
+        ("update_security", {"ref_id": c, "amount": 175500}),
+        ("update_security", {"ref_id": d, "borrower_name": "sunita sharma",
                          "borrower_group": other_group}),  # GROUP_MISMATCH
-        ("update_loan", {"ref_id": b, "borrower_name": dated[1].borrower_name.title()}),
-        ("create_loan", {"borrower_name": "Rohan Kapadia", "borrower_group": "iyer chem",
+        ("update_security", {"ref_id": b, "borrower_name": dated[1].borrower_name.title()}),
+        ("create_security", {"borrower_name": "Rohan Kapadia", "borrower_group": "iyer chem",
                          "depositor_name": "meera iyer", "amount": 150000, "due_period": 6}),
         ("extend_overdue_batch", {"borrower_group": "sharma group", "months": 3, "rate": 12}),
         ("extend_overdue_batch", {"borrower_group": "sharma group", "months": 3, "rate": 12}),
@@ -607,7 +610,7 @@ def test_c_propose_sweep_covers_every_error_code_with_no_leak() -> None:
     }
     assert seen == {c.value for c in ErrorCode} - not_swept
     tm = tk.TokenMap(resolver)
-    tm.tokenise_prompt("create a loan for Rohan Kapadia")
+    tm.tokenise_prompt("create a security for Rohan Kapadia")
     oracle = Oracle(list(resolver.entities()))
     for name, args, obs in observations:
         tok = tm.tokenise_observation(obs)
@@ -653,8 +656,8 @@ def _issued(tm, prefix: str) -> list[str]:
 
 
 def _replay(turn5: str, protected=None, *, guard_each: bool = True):
-    loans = _demo_loans()
-    uf = uow_factory_for(loans)
+    securities = _demo_securities()
+    uf = uow_factory_for(securities)
     reg = build_read_registry(uf, FixedClock(FIXTURE_TODAY))
     resolver = BuildEntityResolver(GetAutocompleteValues(uf)).execute()
     tm = tk.TokenMap(resolver, protected=protected) if protected else tk.TokenMap(resolver)
@@ -700,7 +703,7 @@ def _replay(turn5: str, protected=None, *, guard_each: bool = True):
         msgs.append({"role": "assistant", "content": text})
         check()
 
-    refs = sorted(str(x.reference_id) for x in loans)
+    refs = sorted(str(x.reference_id) for x in securities)
     turns = list(rp.A9_USER_TURNS)
     turns[3] = turns[3].format(ref3=refs[3], ref7=refs[7])
     turns[4] = turn5
@@ -710,7 +713,7 @@ def _replay(turn5: str, protected=None, *, guard_each: bool = True):
     say(texts[0])
     user(turns[1])
     group = _issued(tm, "G")[0]
-    tool("query_loans", {"status": "overdue", "borrower_group": group})
+    tool("query_securities", {"status": "overdue", "borrower_group": group})
     say(texts[1].format(group=group, amount="AMOUNT_1"))
     user(turns[2])
     tool("get_portfolio_summary", {"limit": 5})
@@ -726,7 +729,7 @@ def _replay(turn5: str, protected=None, *, guard_each: bool = True):
     say(texts[4].format(mention=mention))
     user(turns[5])
     for status in ("overdue", "active", "pending"):
-        tool("query_loans", {"status": status})
+        tool("query_securities", {"status": status})
     say(texts[5])
     for t in ("Q001", "G001", "B001", "D001"):
         if t in _issued(tm, t[0]):

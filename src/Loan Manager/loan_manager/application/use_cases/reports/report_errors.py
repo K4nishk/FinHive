@@ -1,7 +1,7 @@
 """Errors the report write use cases raise (wave 3, lane W-C).
 
 A fixed message each: no name, group, amount or reference id ever goes in one (rule 9).
-`RecordNotFoundError` and `UnknownLoansError` are `ValueError`s, as the desktop already
+`RecordNotFoundError` and `UnknownSecuritiesError` are `ValueError`s, as the desktop already
 catches `ValueError` from these use cases.
 """
 
@@ -22,11 +22,11 @@ class ReportNotPendingError(Exception):
         super().__init__("Only a pending report can be changed.")
 
 
-class UnknownLoansError(ValueError):
-    """A report named a loan that does not exist or is no longer active."""
+class UnknownSecuritiesError(ValueError):
+    """A report named a security that does not exist or is no longer active."""
 
     def __init__(self) -> None:
-        super().__init__("A loan in the request does not exist or is not active.")
+        super().__init__("A security in the request does not exist or is not active.")
 
 
 class ReportNotFoundError(Exception):

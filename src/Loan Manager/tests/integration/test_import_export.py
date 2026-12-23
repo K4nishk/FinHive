@@ -4,13 +4,12 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
-
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
+from loan_manager.application.use_cases.data.export_securities import ExportSecurities
+from loan_manager.application.use_cases.data.import_securities import ImportSecurities
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
 from loan_manager.infrastructure.csv.import_service import CsvImportService
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.application.use_cases.data.export_loans import ExportLoans
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 
 
@@ -25,7 +24,7 @@ def uow_factory(db_session):
     return factory
 
 
-class TestImportLoans:
+class TestImportSecurities:
     def test_preview(self, uow_factory, tmp_path):
         csv_file = tmp_path / "import.csv"
         csv_file.write_text(
@@ -34,7 +33,7 @@ class TestImportLoans:
             "bob,bg2,20000,2026-02-01,eve,dg2,2026-05-01,\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService())
+        uc = ImportSecurities(uow_factory, CsvImportService())
         preview = uc.preview(_source(csv_file))
         assert preview.total_new == 2
         assert preview.total_overwrite == 0
@@ -47,15 +46,15 @@ class TestImportLoans:
             "bob,bg2,20000,2026-02-01,eve,dg2,2026-05-01,\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService())
+        uc = ImportSecurities(uow_factory, CsvImportService())
         result = uc.commit(_source(csv_file))
         assert result.inserted == 2
         assert result.updated == 0
         assert result.skipped == 0
 
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert len(loans) == 2
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert len(securities) == 2
 
     def test_commit_with_existing_ref_id_updates(self, uow_factory, tmp_path):
         csv_file = tmp_path / "import.csv"
@@ -64,7 +63,7 @@ class TestImportLoans:
             "alice,bg1,10000,2026-01-15,dan,dg1,2026-04-15,\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService())
+        uc = ImportSecurities(uow_factory, CsvImportService())
         uc.commit(_source(csv_file))
 
         # Import again with same auto-assigned ref_id should update
@@ -80,7 +79,7 @@ class TestImportLoans:
             ",bg1,,2026-01-15,dan,dg1,2026-04-15,\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService())
+        uc = ImportSecurities(uow_factory, CsvImportService())
         result = uc.commit(_source(csv_file))
         assert result.skipped == 1
         assert len(result.errors) == 1
@@ -92,7 +91,7 @@ class TestImportLoans:
             "alice,bg1,10000,2026-01-15,dan,dg1,2026-04-15,2026_01_001\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService())
+        uc = ImportSecurities(uow_factory, CsvImportService())
         uc.commit(_source(csv_file), overwrite_existing=True)
 
         # Second import with overwrite=False
@@ -111,26 +110,26 @@ class TestImportLoans:
             "alice,bg1,10000,2020-01-15,dan,dg1,2020-04-15,\n"
         )
 
-        uc = ImportLoans(uow_factory, CsvImportService(), clock=FixedClock(date(2020, 1, 20)))
+        uc = ImportSecurities(uow_factory, CsvImportService(), clock=FixedClock(date(2020, 1, 20)))
         result = uc.commit(_source(csv_file))
         assert result.inserted == 1
 
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert loans[0].reference_id.startswith("2020_01_")
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert securities[0].reference_id.startswith("2020_01_")
 
 
-class TestExportLoans:
+class TestExportSecurities:
     def test_export_csv(self, uow_factory, tmp_path):
-        # First import some loans
+        # First import some securities
         csv_file = tmp_path / "import.csv"
         csv_file.write_text(
             "borrower_name,borrower_group,amount,giving_date,depositor_name,depositor_group,due_date,reference_id\n"
             "alice,bg1,10000,2026-01-15,dan,dg1,2026-04-15,\n"
         )
-        ImportLoans(uow_factory, CsvImportService()).commit(_source(csv_file))
+        ImportSecurities(uow_factory, CsvImportService()).commit(_source(csv_file))
 
-        export_uc = ExportLoans(uow_factory)
+        export_uc = ExportSecurities(uow_factory)
         result = export_uc.execute(format="csv")
 
         assert result.file_name.endswith(".csv")

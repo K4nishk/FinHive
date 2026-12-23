@@ -34,9 +34,9 @@ def to_items(messages: list[ImportMessage]) -> list[ImportItem]:
 class ImportPreview(BaseModel):
     """What the file would do. Nothing has been written."""
 
-    total_new: int = Field(description="Rows that add a loan; applied at once on commit")
+    total_new: int = Field(description="Rows that add a security; applied at once on commit")
     total_replace: int = Field(
-        description="Rows that name a loan that exists; on commit they wait for the owner"
+        description="Rows that name a security that exists; on commit they wait for the owner"
     )
     replace_sample: list[str] = Field(description="Up to 10 reference ids the file would replace")
     total_invalid: int = Field(
@@ -70,7 +70,7 @@ class ImportCommitApplied(BaseModel):
 
 
 class ImportCommitAccepted(PendingApproval):
-    """The new rows were added; the rows that replace a loan wait in the approval queue."""
+    """The new rows were added; the rows that replace a security wait in the approval queue."""
 
     inserted: int
     queued: int

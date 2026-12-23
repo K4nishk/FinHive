@@ -285,7 +285,7 @@ class SqlAlchemyReportRepository(IReportRepository):
         """Move the report to `status` and start that status's clock (Q121): `decided_at` is
         `at` (default now, UTC) and `expires_at` follows from it. The report must still be
         there: a report the expiry purge deleted a moment ago raises `ReportGoneError`, so the
-        caller's whole transaction (an approval's loan writes included) rolls back. It is
+        caller's whole transaction (an approval's security writes included) rolls back. It is
         approved with a new clock, or deleted, never half of each (lane DEL, A04)."""
         decided_at = at or _utc_now()
         # Through the guard like every other bulk update, though ReportModel
@@ -314,7 +314,7 @@ class SqlAlchemyReportRepository(IReportRepository):
 
     def mark_declined(self, report_id: str, at: datetime | None = None) -> None:
         # Wave 3 (W-C, R2 debt): the records stay, so a declined report can still be read.
-        # They never reach a loan: ApproveReport refuses a report that is not Pending.
+        # They never reach a security: ApproveReport refuses a report that is not Pending.
         self._decide(report_id, ReportStatus.DECLINED, at)
 
     def mark_reverted(self, report_id: str, at: datetime | None = None) -> None:
@@ -328,7 +328,7 @@ class SqlAlchemyReportRepository(IReportRepository):
     def delete(self, report_id: str, expected_version: int) -> bool:
         """Delete the report and its records for good (lane DEL, Q117), only when its stored
         version is `expected_version` (else `StaleVersionError`). False when there is no such
-        report. Loans are not touched (Q119)."""
+        report. Securities are not touched (Q119)."""
         model = self._session.query(ReportModel).filter(ReportModel.report_id == report_id).first()
         if model is None:
             return False
@@ -376,8 +376,8 @@ class SqlAlchemyReportRepository(IReportRepository):
 
         Filters out NULL: a CREATE-mode record (KCH-242) has no reference_id
         until its proposal is approved, and a `None` in this set would make
-        DeleteLoan's `reference_id in pending_refs` membership check
-        meaningless noise rather than a real "loan is in a pending report"
+        DeleteSecurity's `reference_id in pending_refs` membership check
+        meaningless noise rather than a real "security is in a pending report"
         signal.
         """
         models = (
@@ -391,7 +391,7 @@ class SqlAlchemyReportRepository(IReportRepository):
 
     def assign_reference_id(self, record_id: int, ref_id: str) -> None:
         """Attach a freshly minted reference_id to a CREATE-mode record
-        (KCH-242), once ApproveReport has staged the loan it names.
+        (KCH-242), once ApproveReport has staged the security it names.
 
         Goes through the ORM attribute, not a bulk `Query.update()`:
         `reference_id` is not an identity column (no `_bidx` companion), so

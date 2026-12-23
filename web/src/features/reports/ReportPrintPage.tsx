@@ -100,7 +100,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
   return (
     <article
-      aria-label="Loan interest report"
+      aria-label="Security interest report"
       className="print-sheet mx-auto my-4 w-full max-w-[794px] bg-white p-6 text-black shadow-sm"
     >
       <h1 className="text-lg font-semibold">Interest Report {report.report_id}</h1>

@@ -4,27 +4,27 @@ Target path: src/Loan Manager/loan_manager/application/interfaces/spreadsheet.py
 Built by: lane D. Used by: the import and export endpoints (wave 3), the desktop.
 
 API-S1: the import takes the file's bytes, not a path, through a reader port.
-  ImportLoans(uow_factory, reader: SpreadsheetReader, clock=None)
-  ImportLoans.preview(source: SpreadsheetSource) -> ImportPreviewDTO
-  ImportLoans.commit(source, overwrite_existing=True, approved_overwrites=None) -> ImportResultDTO
+  ImportSecurities(uow_factory, reader: SpreadsheetReader, clock=None)
+  ImportSecurities.preview(source: SpreadsheetSource) -> ImportPreviewDTO
+  ImportSecurities.commit(source, overwrite_existing=True, approved_overwrites=None) -> ImportResultDTO
   approved_overwrites is the preview's overwrite_ids ({reference_id: database id}). The
-  commit replaces exactly those loans and adds the other rows; if the loan book no longer
+  commit replaces exactly those securities and adds the other rows; if the ledger no longer
   matches (a "new" row's id now exists, or an approved id changed), nothing is written.
   The desktop builds a SpreadsheetSource from the picked file. CsvImportService
   becomes the infrastructure implementation of SpreadsheetReader. This removes
-  the application-to-infrastructure import (DEBT at import_loans.py:15).
+  the application-to-infrastructure import (DEBT at import_securities.py:15).
 
 API-S2: the export returns bytes.
-  ExportLoans.execute(format: str = "csv") -> ExportFile
+  ExportSecurities.execute(format: str = "csv") -> ExportFile
   The desktop writes ExportFile.data to the path the person picks.
 
 API-S4: each import message carries a code (see ImportMessageCode). The DTOs
   keep their strings for the desktop, and gain parallel structured lists.
 
 API-S5: two writers can never get the same reference id.
-  ILoanRepository.add (insert only) raises DuplicateReferenceIdError when the
-  reference_id is taken. CreateLoan and ImportLoans catch it, mint the next free
-  id and try again, at most MAX_MINT_ATTEMPTS times. CreateLoan then raises
+  ISecurityRepository.add (insert only) raises DuplicateReferenceIdError when the
+  reference_id is taken. CreateSecurity and ImportSecurities catch it, mint the next free
+  id and try again, at most MAX_MINT_ATTEMPTS times. CreateSecurity then raises
   ReferenceIdUnavailableError.
 """
 from __future__ import annotations
@@ -33,8 +33,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Protocol
 
-# Defined in the domain so ILoanRepository.add can name it; re-exported here.
-from loan_manager.domain.repositories.loan_repository import (  # noqa: F401
+# Defined in the domain so ISecurityRepository.add can name it; re-exported here.
+from loan_manager.domain.repositories.security_repository import (  # noqa: F401
     DuplicateReferenceIdError,
 )
 
@@ -65,7 +65,9 @@ class SpreadsheetReader(Protocol):
 @dataclass(frozen=True)
 class ExportFile:
     file_name: str
-    content_type: str  # text/csv or application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    content_type: (
+        str  # text/csv or application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    )
     data: bytes
 
 
@@ -87,7 +89,7 @@ class ImportMessageCode(str, Enum):
     ROW_SAVE_FAILED = "row_save_failed"
     # the import could not start: another writer holds the ledger's write lock (nothing written)
     LEDGER_BUSY = "ledger_busy"
-    # the whole import was undone because the loan book changed after the preview
+    # the whole import was undone because the ledger changed after the preview
     LEDGER_CHANGED = "ledger_changed"
     # per row
     ROW_EXTRA_CELLS = "row_extra_cells"
@@ -98,9 +100,9 @@ class ImportMessageCode(str, Enum):
     DATE_UNREADABLE = "date_unreadable"
     REFERENCE_ID_REPEATED = "reference_id_repeated"
     # the HTTP API's import rules (Q51, Q50): a row is refused, with no cell text in the reason
-    REFERENCE_ID_RETIRED = "reference_id_retired"  # the id belonged to a loan that is gone
-    LOAN_NOT_ACTIVE = "loan_not_active"  # the id names an archived (paid-off) loan
-    VALUE_OUT_OF_RANGE = "value_out_of_range"  # a value no loan could hold (length, size, date)
+    REFERENCE_ID_RETIRED = "reference_id_retired"  # the id belonged to a security that is gone
+    SECURITY_NOT_ACTIVE = "security_not_active"  # the id names an archived (paid-off) security
+    VALUE_OUT_OF_RANGE = "value_out_of_range"  # a value no security could hold (length, size, date)
     VALUE_HAS_CONTROL_CHARACTER = "value_has_control_character"  # a name with a C0 control char
     # the two lists (Q209): a row whose id belongs to the other list; a deposit that exists
     REFERENCE_ID_OTHER_LIST = "reference_id_other_list"

@@ -29,20 +29,20 @@ class ErrorCode(str, Enum):
     # A group value resolved to a candidate, but not exactly (ambiguous, or
     # only a fuzzy match) -- the caller must ask the user before acting.
     CONFIRM_REQUIRED = "CONFIRM_REQUIRED"
-    # extend_loan on a loan with no due_date, called without new_due_date.
-    UNDATED_LOAN = "UNDATED_LOAN"
-    # extend_loan's new_due_date is not after today, or was given for a
-    # loan that already has a due_date (it must be omitted there).
+    # extend_security on a security with no due_date, called without new_due_date.
+    UNDATED_SECURITY = "UNDATED_SECURITY"
+    # extend_security's new_due_date is not after today, or was given for a
+    # security that already has a due_date (it must be omitted there).
     NEW_DUE_DATE_INVALID = "NEW_DUE_DATE_INVALID"
-    # update_loan's given borrower_group/depositor_group resolves to a real
-    # group, but not the loan's own -- a membership check failure, never an
-    # instruction to move the loan.
+    # update_security's given borrower_group/depositor_group resolves to a real
+    # group, but not the security's own -- a membership check failure, never an
+    # instruction to move the security.
     GROUP_MISMATCH = "GROUP_MISMATCH"
     # The ref_id is already named by another PENDING report.
     ALREADY_PENDING = "ALREADY_PENDING"
     # Nothing would change: every candidate record was filtered out (all
     # undated, all already pending) or every proposed field already matches
-    # the loan's current value. No report is generated.
+    # the security's current value. No report is generated.
     NOTHING_TO_PROPOSE = "NOTHING_TO_PROPOSE"
     # KCH-239: the model's tool call failed argument validation (bad JSON,
     # unknown tool, a field rule). The message is scrubbed to field names and

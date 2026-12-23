@@ -1,6 +1,6 @@
 # Local Setup — Windows
 
-## FinHive (Loan Manager)
+## FinHive (FinHive)
 
 This is what most people need. FinHive runs on your PC and you use it in the browser. Run the
 launcher from `cmd.exe`, or double-click it:
@@ -106,7 +106,7 @@ The rest of this page covers the paused MVP2 web app only.
 One command brings up the FinHive web app locally: backend, frontend, and a
 local database.
 
-> **Without `--web` this script starts FinHive (the Loan Manager)**, as described at the top of this page. The rest of this page covers the paused MVP2 cloud prototype only.
+> **Without `--web` this script starts FinHive (the FinHive)**, as described at the top of this page. The rest of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites
 

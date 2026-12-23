@@ -70,7 +70,7 @@ def test_every_table_in_finhive_has_row_level_security_after_upgrade_head(
 ) -> None:
     build_like_the_app(pg_engine)
     flags = rls_flags(pg_engine)
-    assert "loans" in flags and "alembic_version" in flags
+    assert "securities" in flags and "alembic_version" in flags
     assert [name for name, (on, _) in flags.items() if not on] == []
 
 
@@ -85,8 +85,8 @@ def test_the_check_names_a_table_whose_rls_is_off(pg_engine: Engine) -> None:
     build_like_the_app(pg_engine)
     assert check_rls.findings(pg_engine) == []
     with pg_engine.begin() as conn:
-        conn.execute(text("ALTER TABLE finhive.loans DISABLE ROW LEVEL SECURITY"))
-    assert check_rls.findings(pg_engine) == ["finhive.loans: row-level security is OFF"]
+        conn.execute(text("ALTER TABLE finhive.securities DISABLE ROW LEVEL SECURITY"))
+    assert check_rls.findings(pg_engine) == ["finhive.securities: row-level security is OFF"]
 
 
 def test_the_check_command_exits_1_when_a_table_has_rls_off_and_0_when_all_are_on(
@@ -112,9 +112,9 @@ def test_the_check_fails_on_a_schema_with_no_table(pg_engine: Engine) -> None:
 def test_the_check_fails_on_a_finhive_table_in_public(pg_engine: Engine) -> None:
     build_like_the_app(pg_engine)
     with pg_engine.begin() as conn:
-        conn.execute(text("CREATE TABLE public.loans (id integer)"))
+        conn.execute(text("CREATE TABLE public.securities (id integer)"))
     assert check_rls.findings(pg_engine) == [
-        "public.loans: a FinHive table is in the public schema"
+        "public.securities: a FinHive table is in the public schema"
     ]
 
 

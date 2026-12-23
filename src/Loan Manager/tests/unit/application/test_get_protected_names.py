@@ -1,16 +1,16 @@
 """Unit tests for GetProtectedNames and GetAutocompleteValues(active_only)
-(KCH-238R, owner decision D3: the tokeniser protects inactive-loan names and
+(KCH-238R, owner decision D3: the tokeniser protects inactive-security names and
 names in pending reports, while the resolver stays active-only)."""
 from __future__ import annotations
 
 from datetime import date
 from types import SimpleNamespace
 
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
-from loan_manager.application.use_cases.loans.get_protected_names import GetProtectedNames
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.get_protected_names import GetProtectedNames
 from loan_manager.domain.services.entity_resolver import NAME_FIELDS
 
-from .agent.conftest import make_loan, uow_factory_for
+from .agent.conftest import make_security, uow_factory_for
 
 
 class _FakePendingReports:
@@ -27,19 +27,19 @@ def _record(**names):
     return SimpleNamespace(**base)
 
 
-def test_get_autocomplete_active_only_by_default_all_loans_when_asked() -> None:
-    active = make_loan(borrower_name="Anil Sharma")
-    inactive = make_loan(borrower_name="Old Kumar", is_active=False, due_date=date(2026, 1, 2))
+def test_get_autocomplete_active_only_by_default_all_securities_when_asked() -> None:
+    active = make_security(borrower_name="Anil Sharma")
+    inactive = make_security(borrower_name="Old Kumar", is_active=False, due_date=date(2026, 1, 2))
     uc = GetAutocompleteValues(uow_factory_for([active, inactive]))
 
     assert uc.execute("borrower_name") == ["anil sharma"]
     assert uc.execute("borrower_name", active_only=False) == ["anil sharma", "old kumar"]
 
 
-def test_protected_names_are_every_loan_plus_pending_report_names() -> None:
-    active = make_loan(borrower_name="anil sharma", borrower_group="sharma group",
+def test_protected_names_are_every_security_plus_pending_report_names() -> None:
+    active = make_security(borrower_name="anil sharma", borrower_group="sharma group",
                        depositor_name="meera iyer", depositor_group="dg1")
-    inactive = make_loan(borrower_name="old kumar", borrower_group="kumar family",
+    inactive = make_security(borrower_name="old kumar", borrower_group="kumar family",
                          depositor_name="gone mehra", depositor_group=None, is_active=False)
     pending = SimpleNamespace(records=[
         _record(borrower_name="Pending Pandit", depositor_name="meera iyer",

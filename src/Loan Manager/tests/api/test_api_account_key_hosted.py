@@ -39,7 +39,7 @@ def hosted(monkeypatch):
     monkeypatch.setenv("FINHIVE_MASTER_KEY_V1", KEY)
 
 
-ENCRYPTED_TABLES = ("loans", "loan_history", "reports", "report_records", "agent_turns")
+ENCRYPTED_TABLES = ("securities", "security_history", "reports", "report_records", "agent_turns")
 
 
 def _rows_of_the_ledger(engine) -> list:

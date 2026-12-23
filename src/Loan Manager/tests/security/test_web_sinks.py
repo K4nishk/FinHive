@@ -23,7 +23,7 @@ from tests.security.coverage_table import REPO_ROOT
 
 WEB_SRC = REPO_ROOT / "web" / "src"
 ESLINT_CONFIG = REPO_ROOT / "web" / "eslint.config.js"
-GRID_AND_DIALOG_TEST = WEB_SRC / "features" / "loans" / "hostileText.test.tsx"
+GRID_AND_DIALOG_TEST = WEB_SRC / "features" / "securities" / "hostileText.test.tsx"
 
 CODE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html"}
 TEST_NAME = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")

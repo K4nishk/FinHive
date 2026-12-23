@@ -82,20 +82,20 @@ These override any conflicting implementation. If code disagrees with these, the
 - Status on startup: `RecomputeAllStatuses` runs on every app launch, overriding persisted status.
 - Status rules (evaluated in order): `giving_date > today` → Pending; `due_date is None` → Overdue; `today < due_date` → Active; else → Overdue.
 - Extend overwrites the record: `new giving_date = old due_date`, `new due_date = old due_date + extension_period`. History loss is accepted.
-- Paidoff: `extension_period(days) = paidoff_date - due_date`. Report generated in Daily mode. On approval, loan archived to `loan_history`, marked `is_active=False`.
+- Paidoff: `extension_period(days) = paidoff_date - due_date`. Report generated in Daily mode. On approval, security archived to `security_history`, marked `is_active=False`.
 - ByMonth filter excludes records without `due_date`. All other filters include them if matching.
-- `report_records` stores snapshots of loan data at report time, not live references.
+- `report_records` stores snapshots of security data at report time, not live references.
 
 ### Data protection (MVP1.1 onward — ARB D-15, D-16)
 
 - **NPI is encrypted at rest.** Migration 0003 encrypts **nine** columns as
-  AES-256-GCM `_ct BYTEA` with `key_version`, across `loans`, `loan_history` and
+  AES-256-GCM `_ct BYTEA` with `key_version`, across `securities`, `security_history` and
   `report_records`:
   `borrower_name`, `borrower_group`, `depositor_name`, `depositor_group`, `amount`,
   **and the derived financial values** `interest_amount`, `commission_amount`,
   `tds_amount`, `chq_amount`.
   Encryption happens at the **repository boundary only** — the domain entity and
-  every use case work in plaintext. Repositories touching encrypted tables: loan,
+  every use case work in plaintext. Repositories touching encrypted tables: security,
   history, report, and the agent turn recorder (`agent_turns`).
 - **The derived amounts are not optional.** `interest_rate` and `extension_period`
   stay plaintext (Decisions 13, 14), so a plaintext `interest_amount` solves for the
@@ -105,13 +105,13 @@ These override any conflicting implementation. If code disagrees with these, the
 - **Never compare, filter, `GROUP BY` or `ORDER BY` a `_ct` column.** A random IV per
   call means two encryptions of the same value differ. Exact match uses the HMAC
   blind index; ordering and totals are app-layer after decrypt.
-- **Never blind-index an amount.** Loan amounts cluster on round numbers, so a
+- **Never blind-index an amount.** Security amounts cluster on round numbers, so a
   deterministic index over them is reversible by frequency analysis without the key
   (ADR-2.4). Identity columns only.
 - **Names and amounts are tokenised before any LLM call** — ingress (the user's typed
   prompt) as well as egress. Data at rest is local, so inference is the only path
   that leaves the machine (OQ-01 as amended). Never send a raw amount or entity name.
-- Every repository query is **org-scoped**. `loans.org_id` is NOT NULL and UNIQUE is
+- Every repository query is **org-scoped**. `securities.org_id` is NOT NULL and UNIQUE is
   `(org_id, reference_id)`.
 
 ---
@@ -151,7 +151,7 @@ These override any conflicting implementation. If code disagrees with these, the
 - **Do not** skip the stage-gate approval process. Every stage must STOP and await `PROCEED` or `PROCEED WITH MODIFICATIONS`.
 - **Do not** commit `.DS_Store`, `__pycache__/`, `.coverage`, `*.pyc`, or `data/loans.db` to git.
 - **Do not** `git add -A` / `git add .`. Stage named paths (see `verify-change`).
-- **Do not** read `loans.status` in agent tools — derive via `StatusEngine` at read;
+- **Do not** read `securities.status` in agent tools — derive via `StatusEngine` at read;
   the persisted column is stale after a batch approve.
 - **Do not** write a `_ct` column from anywhere but the repository layer.
 - **Do not** seed or fixture data with raw SQL `INSERT`s — go through the encrypting

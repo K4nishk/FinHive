@@ -49,14 +49,14 @@ def test_a_pending_upgrade_makes_exactly_one_backup_named_for_its_revisions(ledg
     container.upgrade_ledger()
 
     (copy,) = _backups()
-    assert copy.name.startswith("pre-migration-0004-to-0017-") and copy.suffix == ".db"
+    assert copy.name.startswith("pre-migration-0004-to-0018-") and copy.suffix == ".db"
     engine = create_sqlite_engine(copy)
     try:
         backup = SimpleLedger(engine, sessionmaker(bind=engine, expire_on_commit=False), copy)
         after = backup.snapshot()
         assert after["raw"] == before["raw"]  # every stored byte
         assert after["decrypted"] == before["decrypted"]  # every decrypted value
-        assert "row_version" not in backup.columns("loans")  # it is the OLD schema
+        assert "row_version" not in backup.columns("securities")  # it is the OLD schema
         assert "spend_ledger" in set(inspect(engine).get_table_names())  # what 0007 drops
     finally:
         engine.dispose()
@@ -95,7 +95,7 @@ def test_a_failed_backup_stops_the_upgrade_and_leaves_the_ledger_at_its_old_revi
         container.upgrade_ledger()
 
     assert _revision(ledger) == R0004
-    assert "row_version" not in ledger.columns("loans")
+    assert "row_version" not in ledger.columns("securities")
     assert "spend_ledger" in ledger.tables()  # 0007 did not run
     assert ledger.snapshot() == before
     for text_ in (str(refused.value), caplog.text):

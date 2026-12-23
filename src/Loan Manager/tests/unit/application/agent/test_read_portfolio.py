@@ -6,9 +6,9 @@ from datetime import date
 
 from loan_manager.application.agent.tools.read_portfolio import GetPortfolioSummaryTool
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 _TODAY = date(2026, 6, 1)
 
@@ -18,41 +18,41 @@ class _Args:
     limit: int
 
 
-def _build_tool(loans):
+def _build_tool(securities):
     clock = FixedClock(_TODAY)
-    get_all_loans = GetAllLoans(uow_factory_for(loans), clock=clock)
-    return GetPortfolioSummaryTool(get_all_loans, clock)
+    get_all_securities = GetAllSecurities(uow_factory_for(securities), clock=clock)
+    return GetPortfolioSummaryTool(get_all_securities, clock)
 
 
-def _sample_loans():
-    # "big" has one loan of 10000; "small" has two loans (4000 + 5000 =
-    # 9000). A naive string/lexicographic sort of the raw per-loan amounts
+def _sample_securities():
+    # "big" has one security of 10000; "small" has two securities (4000 + 5000 =
+    # 9000). A naive string/lexicographic sort of the raw per-security amounts
     # ("10000" < "9000" as strings, since '1' < '9') would rank "small"
     # first; the correct numeric sum must rank "big" (10000) ahead of
     # "small" (9000).
     #
-    # "small"'s loans are listed BEFORE "big"'s on purpose: a mutant that
+    # "small"'s securities are listed BEFORE "big"'s on purpose: a mutant that
     # limits before ranking (`rank_by_amount(aggregates[:limit])`, keeping
     # insertion order) would then rank "small" first too, by accident,
     # since dict-grouping preserves insertion order -- the correct
     # behaviour (rank first, THEN limit) is the only way "big" ends up
     # first regardless of which borrower was seen first.
     return [
-        make_loan(
+        make_security(
             borrower_name="small", borrower_group="bg", amount=4000,
             giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31),
         ),
-        make_loan(
+        make_security(
             borrower_name="small", borrower_group="bg", amount=5000,
             giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31),
         ),
-        make_loan(
+        make_security(
             borrower_name="big", borrower_group="bg", amount=10000,
             giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31),
         ),
         # Not yet given (giving_date in the future) -> computed PENDING,
         # excluded from exposure entirely despite the largest amount.
-        make_loan(
+        make_security(
             borrower_name="future", borrower_group="bg", amount=999999,
             giving_date=date(2027, 1, 1), due_date=date(2027, 12, 31),
         ),
@@ -60,7 +60,7 @@ def _sample_loans():
 
 
 def test_ranks_borrowers_by_summed_exposure_numerically() -> None:
-    tool = _build_tool(_sample_loans())
+    tool = _build_tool(_sample_securities())
     result = tool.execute(_Args(limit=10))
     names = [row["borrower_name"] for row in result["top"]]
     assert names[:2] == ["big", "small"]
@@ -69,7 +69,7 @@ def test_ranks_borrowers_by_summed_exposure_numerically() -> None:
 
 
 def test_pending_excluded() -> None:
-    tool = _build_tool(_sample_loans())
+    tool = _build_tool(_sample_securities())
     result = tool.execute(_Args(limit=10))
     names = [row["borrower_name"] for row in result["top"]]
     assert "future" not in names
@@ -78,10 +78,10 @@ def test_pending_excluded() -> None:
 
 
 def test_limit_applied_after_ranking() -> None:
-    tool = _build_tool(_sample_loans())
+    tool = _build_tool(_sample_securities())
     result = tool.execute(_Args(limit=1))
     assert len(result["top"]) == 1
-    # "small" is inserted first (see _sample_loans) but "big" has the larger
+    # "small" is inserted first (see _sample_securities) but "big" has the larger
     # exposure -- a limit-BEFORE-ranking mutant would keep "small" here.
     assert result["top"][0]["borrower_name"] == "big"
     # borrower_count and total_exposure reflect the WHOLE ranked set, not
@@ -91,19 +91,19 @@ def test_limit_applied_after_ranking() -> None:
     assert result["top"][0]["rank"] == 1
 
 
-def test_overdue_and_undated_loans_counted_in_exposure() -> None:
-    """OVERDUE loans -- dated and undated alike -- are outstanding exposure
+def test_overdue_and_undated_securities_counted_in_exposure() -> None:
+    """OVERDUE securities -- dated and undated alike -- are outstanding exposure
     just as much as ACTIVE ones; only PENDING is excluded. A mutant that
     narrowed `_EXPOSURE_STATUSES` to `(ACTIVE,)` would silently drop both."""
-    dated_overdue = make_loan(
+    dated_overdue = make_security(
         borrower_name="od", borrower_group="bg", amount=7000,
         giving_date=date(2026, 1, 1), due_date=date(2026, 2, 1),
     )
-    undated_overdue = make_loan(
+    undated_overdue = make_security(
         borrower_name="ud", borrower_group="bg", amount=8000,
         giving_date=date(2026, 1, 1), due_date=None,
     )
-    tool = _build_tool([*_sample_loans(), dated_overdue, undated_overdue])
+    tool = _build_tool([*_sample_securities(), dated_overdue, undated_overdue])
 
     result = tool.execute(_Args(limit=10))
 
@@ -118,17 +118,17 @@ def test_same_borrower_name_in_two_groups_stays_two_aggregates() -> None:
     """The same borrower name under two different groups is two distinct
     parties in this domain (module docstring) -- grouping by borrower_name
     alone would wrongly merge them into one aggregate."""
-    loans = [
-        make_loan(
+    securities = [
+        make_security(
             borrower_name="ravi", borrower_group="g1", amount=5000,
             giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31),
         ),
-        make_loan(
+        make_security(
             borrower_name="ravi", borrower_group="g2", amount=6000,
             giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31),
         ),
     ]
-    tool = _build_tool(loans)
+    tool = _build_tool(securities)
 
     result = tool.execute(_Args(limit=10))
 

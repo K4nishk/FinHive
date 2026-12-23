@@ -1,9 +1,9 @@
 """Lane ASK-WEB (Q197a): a role confirms an Ask FinHive proposal exactly when it could make that
 same change by hand on the normal route.
 
-By hand a bookkeeper creates a loan (`POST /api/loans`) and edits one (`PATCH /api/loans/{ref}`)
+By hand a bookkeeper creates a security (`POST /api/securities`) and edits one (`PATCH /api/securities/{ref}`)
 and both write at once; an extension only goes to the owner's queue. So a bookkeeper confirms a
-drafted new loan or edit and gets 403 on an extension; the owner confirms all; a viewer none.
+drafted new security or edit and gets 403 on an extension; the owner confirms all; a viewer none.
 Real app, real Container, real turn graph; only the model is faked.
 """
 
@@ -16,7 +16,7 @@ from loan_manager.api.confirm_policy import ConfirmPolicy, role_of_route
 from loan_manager.api.deps import BookkeeperDep, OwnerDep
 from loan_manager.application.interfaces.identity import Role
 from loan_manager.domain.value_objects.status import CalculationMode
-from loan_manager.infrastructure.database.models import LoanModel
+from loan_manager.infrastructure.database.models import SecurityModel
 
 from .test_api_agent_ask import (  # noqa: F401 - `stack` is a fixture
     AMOUNT,
@@ -36,37 +36,39 @@ from .test_api_agent_confirm import (
     report_row,
 )
 
-NEW_BORROWER_STORED = "rohan kapadia"  # loan names are stored lower-case
-CREATE = f"Create a loan for Rohan Kapadia in {GROUP} group, depositor {DEPOSITOR}, 150000"
+NEW_BORROWER_STORED = "rohan kapadia"  # security names are stored lower-case
+CREATE = f"Create a security for Rohan Kapadia in {GROUP} group, depositor {DEPOSITOR}, 150000"
 CREATE_CALL = rec(
-    calls=[("c1", "create_loan", {"borrower_name": "N001", "borrower_group": "G001",
+    calls=[("c1", "create_security", {"borrower_name": "N001", "borrower_group": "G001",
                                   "depositor_name": "D001", "amount": "AMOUNT_1"})]
 )
 
 
 def drafted_create(stack, role: Role) -> dict:
-    stack.use(fake(CREATE_CALL, rec("I drafted that loan. It waits for your confirmation.")))
+    stack.use(fake(CREATE_CALL, rec("I drafted that security. It waits for your confirmation.")))
     got = stack.ask(CREATE, role)
     assert got.status_code == 200
     return got.json()
 
 
-def loans_named(name: str) -> int:
+def securities_named(name: str) -> int:
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     with DatabaseSession.get_session() as session:
         # names are stored encrypted, so compare after loading, not in SQL
-        return sum(1 for loan in session.query(LoanModel).all() if loan.borrower_name == name)
+        return sum(
+            1 for security in session.query(SecurityModel).all() if security.borrower_name == name
+        )
 
 
 def drafted_rename(stack, role: Role) -> dict:
     stack.use(
         fake(
-            rec(calls=[("c1", "update_loan", {"ref_id": REF, "borrower_name": "N001"})]),
+            rec(calls=[("c1", "update_security", {"ref_id": REF, "borrower_name": "N001"})]),
             rec("I drafted that edit. It waits for your confirmation."),
         )
     )
-    got = stack.ask(f"Rename the borrower on loan {REF} to Rohan Kapadia", role)
+    got = stack.ask(f"Rename the borrower on security {REF} to Rohan Kapadia", role)
     assert got.status_code == 200
     return got.json()
 
@@ -75,7 +77,12 @@ def borrower_of(ref: str = REF) -> str:
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     with DatabaseSession.get_session() as session:
-        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().borrower_name
+        return (
+            session.query(SecurityModel)
+            .filter(SecurityModel.reference_id == ref)
+            .one()
+            .borrower_name
+        )
 
 
 def version_of(body: dict) -> int:
@@ -86,16 +93,16 @@ def version_of(body: dict) -> int:
 
 
 @pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.OWNER])
-def test_a_new_loan_proposal_can_be_confirmed_by_a_bookkeeper_and_by_the_owner(stack, role):
+def test_a_new_security_proposal_can_be_confirmed_by_a_bookkeeper_and_by_the_owner(stack, role):
     body = drafted_create(stack, role)
     assert body["proposal"]["mode"] == "Create"
     assert body["can_confirm"] is True
-    assert loans_named(NEW_BORROWER_STORED) == 0  # nothing yet
+    assert securities_named(NEW_BORROWER_STORED) == 0  # nothing yet
 
     got = decide(stack, "confirm", body["turn_id"], version_of(body), role)
 
     assert got.status_code == 200 and got.json()["status"] == "approved"
-    assert loans_named(NEW_BORROWER_STORED) == 1  # the loan exists now
+    assert securities_named(NEW_BORROWER_STORED) == 1  # the security exists now
     assert report_row(body["proposal"]["report_id"]) == ("Approved", stack.user_ids[role])
 
 
@@ -117,7 +124,7 @@ def test_a_bookkeeper_can_cancel_a_proposal_it_could_have_confirmed(stack):
     got = decide(stack, "cancel", body["turn_id"], version_of(body), Role.BOOKKEEPER)
 
     assert got.status_code == 200 and got.json()["status"] == "rejected"
-    assert loans_named(NEW_BORROWER_STORED) == 0
+    assert securities_named(NEW_BORROWER_STORED) == 0
     decided = report_row(body["proposal"]["report_id"])
     assert decided == ("Declined", stack.user_ids[Role.BOOKKEEPER])
 
@@ -148,7 +155,7 @@ def test_a_bookkeepers_confirm_needs_the_version_it_saw(stack):
 
     assert (stale.status_code, stale.json()["code"]) == (409, "edit_conflict")
     assert missing.status_code == 428
-    assert loans_named(NEW_BORROWER_STORED) == 0
+    assert securities_named(NEW_BORROWER_STORED) == 0
     assert [s for _, s in stack.reports()] == ["Pending"]
 
 
@@ -158,7 +165,7 @@ def test_a_bookkeeper_cannot_confirm_a_turn_the_owner_asked(stack):
     got = decide(stack, "confirm", body["turn_id"], version_of(body), Role.BOOKKEEPER)
 
     assert got.status_code == 404  # not their question: it looks like no turn at all
-    assert loans_named(NEW_BORROWER_STORED) == 0
+    assert securities_named(NEW_BORROWER_STORED) == 0
 
 
 def test_a_confirmed_proposal_cannot_be_confirmed_twice(stack):
@@ -167,15 +174,17 @@ def test_a_confirmed_proposal_cannot_be_confirmed_twice(stack):
     again = decide(stack, "confirm", body["turn_id"], version_of(body), Role.BOOKKEEPER)
 
     assert first.status_code == 200
-    assert again.status_code == 409  # a stale version, or no longer pending: never a second loan
-    assert loans_named(NEW_BORROWER_STORED) == 1
+    assert (
+        again.status_code == 409
+    )  # a stale version, or no longer pending: never a second security
+    assert securities_named(NEW_BORROWER_STORED) == 1
 
 
 # ---- a viewer has no Confirm ---------------------------------------------------------
 
 
 def test_a_viewer_is_answered_only_and_cannot_confirm_a_create_or_an_edit(stack):
-    stack.use(fake(CREATE_CALL, rec("I cannot change loans for you.")))
+    stack.use(fake(CREATE_CALL, rec("I cannot change securities for you.")))
     asked = stack.ask(CREATE, Role.VIEWER).json()
     assert asked["proposal"] is None and asked["can_confirm"] is False  # no change tool offered
 
@@ -185,7 +194,7 @@ def test_a_viewer_is_answered_only_and_cannot_confirm_a_create_or_an_edit(stack)
             got = decide(stack, action, body["turn_id"], version_of(body), Role.VIEWER)
             assert (got.status_code, got.json()["code"]) == (403, "forbidden")
         decide(stack, "cancel", body["turn_id"], version_of(body), Role.OWNER)  # tidy up
-    assert loans_named(NEW_BORROWER_STORED) == 0
+    assert securities_named(NEW_BORROWER_STORED) == 0
     assert borrower_of() != NEW_BORROWER_STORED
 
 
@@ -193,16 +202,20 @@ def test_a_viewer_is_answered_only_and_cannot_confirm_a_create_or_an_edit(stack)
 
 
 def test_the_policy_gives_each_role_exactly_what_the_normal_route_gives_it(stack):
-    """For every role: may it confirm a new loan / an edit / an extension  <=>  could it make that
+    """For every role: may it confirm a new security / an edit / an extension  <=>  could it make that
     change on the route a person uses by hand (the normal route's own 403)."""
     policy = ConfirmPolicy(stack.app)
-    loan = {"borrower_name": "x", "borrower_group": GROUP, "depositor_name": "y", "amount": 1}
+    security = {"borrower_name": "x", "borrower_group": GROUP, "depositor_name": "y", "amount": 1}
     for role in Role:
         headers = stack.auth(role)
-        creates = stack.client.post("/api/loans", json=loan, headers=headers).status_code != 403
+        creates = (
+            stack.client.post("/api/securities", json=security, headers=headers).status_code != 403
+        )
         patches = (
             stack.client.patch(
-                f"/api/loans/{REF}", json={"amount": 2}, headers={**headers, "If-Match": '"v1"'}
+                f"/api/securities/{REF}",
+                json={"amount": 2},
+                headers={**headers, "If-Match": '"v1"'},
             ).status_code
             != 403
         )
@@ -236,12 +249,12 @@ def test_the_policy_follows_a_route_whose_role_changes():
     def approve(principal: OwnerDep) -> None: ...
 
     app = FastAPI()
-    loans = APIRouter(prefix="/api/loans")
-    loans.post("")(create)
-    loans.patch("/{reference_id}")(patch)
+    securities = APIRouter(prefix="/api/securities")
+    securities.post("")(create)
+    securities.patch("/{reference_id}")(patch)
     approvals = APIRouter(prefix="/api/approvals")
     approvals.post("/{report_id}/approve")(approve)
-    app.include_router(loans)
+    app.include_router(securities)
     app.include_router(approvals)
     policy = ConfirmPolicy(app)
 
@@ -252,30 +265,32 @@ def test_the_policy_follows_a_route_whose_role_changes():
 
 def test_a_route_with_no_role_rule_is_an_error_not_a_free_pass():
     with pytest.raises(RuntimeError):
-        role_of_route(FastAPI(), "POST", "/api/loans")
+        role_of_route(FastAPI(), "POST", "/api/securities")
 
 
-# ---- an edit is refused if its loan moved on after the proposal (Q197a, loan version) -------
+# ---- an edit is refused if its security moved on after the proposal (Q197a, security version) ----
 
 
 def amount_of(ref: str = REF) -> int:
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     with DatabaseSession.get_session() as session:
-        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().amount
+        return session.query(SecurityModel).filter(SecurityModel.reference_id == ref).one().amount
 
 
-def loan_version(ref: str = REF) -> int:
+def security_version(ref: str = REF) -> int:
     from loan_manager.infrastructure.database.session import DatabaseSession
 
     with DatabaseSession.get_session() as session:
-        return session.query(LoanModel).filter(LoanModel.reference_id == ref).one().row_version
+        return (
+            session.query(SecurityModel).filter(SecurityModel.reference_id == ref).one().row_version
+        )
 
 
 def hand_edit(stack, role: Role = Role.OWNER, amount: int = 4242) -> None:
-    """The normal PATCH route, as a person editing the loan by hand."""
-    headers = {**stack.auth(role), "If-Match": f'"v{loan_version()}"'}
-    got = stack.client.patch(f"/api/loans/{REF}", json={"amount": amount}, headers=headers)
+    """The normal PATCH route, as a person editing the security by hand."""
+    headers = {**stack.auth(role), "If-Match": f'"v{security_version()}"'}
+    got = stack.client.patch(f"/api/securities/{REF}", json={"amount": amount}, headers=headers)
     assert got.status_code == 200, got.text
 
 
@@ -285,7 +300,7 @@ def test_a_hand_edit_after_the_proposal_makes_the_confirm_409_and_the_hand_edit_
 ):
     body = drafted_rename(stack, role)
     hand_edit(stack, amount=4242)
-    moved_to = loan_version()
+    moved_to = security_version()
 
     got = decide(stack, "confirm", body["turn_id"], version_of(body), role)
 
@@ -293,7 +308,7 @@ def test_a_hand_edit_after_the_proposal_makes_the_confirm_409_and_the_hand_edit_
     problem = got.json()
     assert problem["code"] == "edit_conflict"
     assert problem["current_version"] == version_of(body)  # the report's (If-Match), C3 N8
-    assert problem["loan_version"] == moved_to  # the loan's own
+    assert problem["security_version"] == moved_to  # the security's own
     assert amount_of() == 4242  # the hand edit survives
     assert borrower_of() != NEW_BORROWER_STORED  # the proposed edit did not apply
     assert report_row(body["proposal"]["report_id"]) == ("Pending", None)  # claim rolled back
@@ -324,7 +339,7 @@ def test_asking_again_after_a_conflict_gives_a_proposal_on_the_new_version(stack
     assert amount_of() == 4242  # the hand edit is still there
 
 
-def test_an_edit_proposal_with_no_recorded_loan_version_is_refused_not_applied(stack):
+def test_an_edit_proposal_with_no_recorded_security_version_is_refused_not_applied(stack):
     from loan_manager.infrastructure.database.models import AgentTurnModel
     from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -332,7 +347,7 @@ def test_an_edit_proposal_with_no_recorded_loan_version_is_refused_not_applied(s
     with DatabaseSession.get_session() as session:
         turn = session.get(AgentTurnModel, body["turn_id"])
         trace = dict(turn.react_trace)
-        assert trace.pop("loan_versions")  # it was recorded when the proposal was made
+        assert trace.pop("security_versions")  # it was recorded when the proposal was made
         turn.react_trace = trace
         session.commit()
 
@@ -342,9 +357,9 @@ def test_an_edit_proposal_with_no_recorded_loan_version_is_refused_not_applied(s
     assert borrower_of() != NEW_BORROWER_STORED
 
 
-def test_the_approvals_route_is_unchanged_by_the_loan_version_check(stack):
+def test_the_approvals_route_is_unchanged_by_the_security_version_check(stack):
     """Desktop-visible behaviour stays: approving the same edit on the approvals route does not
-    look at the loan's version."""
+    look at the security's version."""
     body = drafted_rename(stack, Role.OWNER)
     hand_edit(stack)
 
@@ -357,10 +372,10 @@ def test_the_approvals_route_is_unchanged_by_the_loan_version_check(stack):
     assert borrower_of() == NEW_BORROWER_STORED
 
 
-def test_a_new_loan_or_an_extension_has_no_loan_version_to_check(stack):
+def test_a_new_security_or_an_extension_has_no_security_version_to_check(stack):
     created = drafted_create(stack, Role.BOOKKEEPER)
     got = decide(stack, "confirm", created["turn_id"], version_of(created), Role.BOOKKEEPER)
-    assert got.status_code == 200  # a create names no existing loan
+    assert got.status_code == 200  # a create names no existing security
 
     extended = draft(stack, Role.OWNER)
     hand_edit(stack)  # a hand edit does not stop an extension: its approval never read the version
@@ -371,10 +386,10 @@ def test_a_new_loan_or_an_extension_has_no_loan_version_to_check(stack):
 # ---- C3 S1: a hand edit DURING the turn counts too (the version is read before the turn) -------
 
 
-class EditsTheLoanOnCall:
-    """A model port that, on its `call_number`-th call, makes a hand edit of the loan with the
-    PATCH route's own use case (`UpdateLoan(strict=True)`), then answers from the script. So the
-    edit lands in the middle of the turn, after the proposal tool has already read the loan."""
+class EditsTheSecurityOnCall:
+    """A model port that, on its `call_number`-th call, makes a hand edit of the security with the
+    PATCH route's own use case (`UpdateSecurity(strict=True)`), then answers from the script. So the
+    edit lands in the middle of the turn, after the proposal tool has already read the security."""
 
     def __init__(self, stack, inner, call_number: int, amount: int = 4242) -> None:
         self._stack, self._inner, self._at, self._amount = stack, inner, call_number, amount
@@ -383,18 +398,18 @@ class EditsTheLoanOnCall:
     def complete(self, messages, tools=None):
         self.calls += 1
         if self.calls == self._at:
-            from loan_manager.application.dtos.loan_dto import LoanUpdateDTO
-            from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
+            from loan_manager.application.dtos.security_dto import SecurityUpdateDTO
+            from loan_manager.application.use_cases.securities.update_security import UpdateSecurity
 
-            UpdateLoan(self._stack.container.get_uow, self._stack.container.clock).execute(
-                REF, LoanUpdateDTO(amount=self._amount), loan_version(), strict=True
+            UpdateSecurity(self._stack.container.get_uow, self._stack.container.clock).execute(
+                REF, SecurityUpdateDTO(amount=self._amount), security_version(), strict=True
             )
         return self._inner.complete(messages, tools)
 
 
 def rename_script():
     return fake(
-        rec(calls=[("c1", "update_loan", {"ref_id": REF, "borrower_name": "N001"})]),
+        rec(calls=[("c1", "update_security", {"ref_id": REF, "borrower_name": "N001"})]),
         rec("I drafted that edit. It waits for your confirmation."),
     )
 
@@ -403,11 +418,11 @@ def rename_script():
 def test_a_hand_edit_in_the_middle_of_the_turn_makes_the_confirm_409_and_the_hand_edit_survives(
     stack, role
 ):
-    """C3 S1: the proposal tool read the loan at step 1; a hand edit landed while the model wrote
+    """C3 S1: the proposal tool read the security at step 1; a hand edit landed while the model wrote
     its reply (step 2); the version used to be read only AFTER the turn, so it was taken as the
     base and the confirm overwrote the hand edit."""
-    stack.use(EditsTheLoanOnCall(stack, rename_script(), call_number=2, amount=4242))
-    asked = stack.ask(f"Rename the borrower on loan {REF} to Rohan Kapadia", role)
+    stack.use(EditsTheSecurityOnCall(stack, rename_script(), call_number=2, amount=4242))
+    asked = stack.ask(f"Rename the borrower on security {REF} to Rohan Kapadia", role)
     assert asked.status_code == 200
     body = asked.json()
     assert body["proposal"]["mode"] == "Update"
@@ -422,17 +437,17 @@ def test_a_hand_edit_in_the_middle_of_the_turn_makes_the_confirm_409_and_the_han
     assert report_row(body["proposal"]["report_id"]) == ("Pending", None)
 
 
-def test_the_conflict_body_says_which_version_is_the_loans_and_which_is_the_reports(stack):
-    """C3 N8: `current_version` is the one `If-Match` names (the REPORT's); the loan's own version
-    has its own member, so a client that retries with `current_version` never sends a loan's."""
-    stack.use(EditsTheLoanOnCall(stack, rename_script(), call_number=2))
-    body = stack.ask(f"Rename the borrower on loan {REF} to Rohan Kapadia").json()
-    moved_to = loan_version()
+def test_the_conflict_body_says_which_version_is_the_securities_and_which_is_the_reports(stack):
+    """C3 N8: `current_version` is the one `If-Match` names (the REPORT's); the security's own version
+    has its own member, so a client that retries with `current_version` never sends a security's."""
+    stack.use(EditsTheSecurityOnCall(stack, rename_script(), call_number=2))
+    body = stack.ask(f"Rename the borrower on security {REF} to Rohan Kapadia").json()
+    moved_to = security_version()
 
     got = decide(stack, "confirm", body["turn_id"], version_of(body))
 
     problem = got.json()
     assert got.status_code == 409 and problem["code"] == "edit_conflict"
     assert problem["current_version"] == version_of(body)  # the report's, unchanged
-    assert problem["loan_version"] == moved_to  # the loan's
+    assert problem["security_version"] == moved_to  # the security's
     assert NAME not in got.text and str(AMOUNT) not in got.text

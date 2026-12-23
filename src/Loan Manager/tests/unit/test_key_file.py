@@ -48,16 +48,16 @@ def _write_key_file(path: Path, value: str = _KEY_A) -> None:
 
 
 def _encrypted_db(path: Path) -> Path:
-    """A database holding one encrypted loan row, written through the ORM's
+    """A database holding one encrypted security row, written through the ORM's
     encrypting column types (the autouse test key ring is active)."""
-    from loan_manager.infrastructure.database.models import Base, LoanModel
+    from loan_manager.infrastructure.database.models import Base, SecurityModel
 
     engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine)
     now = datetime(2026, 1, 1)
     with sessionmaker(bind=engine)() as session:
         session.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2026_01_001",
                 borrower_name="rakesh sharma",
                 borrower_group="sharma group",
@@ -212,7 +212,7 @@ def test_plaintext_mvp1_database_does_not_block_creation(tmp_path: Path) -> None
     db = tmp_path / "mvp1.db"
     # Schema only, no rows: the MVP1 column layout is what is under test.
     conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE loans (id INTEGER PRIMARY KEY, borrower_name TEXT)")
+    conn.execute("CREATE TABLE securities (id INTEGER PRIMARY KEY, borrower_name TEXT)")
     conn.commit()
     conn.close()
     key_file = tmp_path / "master_key.key"

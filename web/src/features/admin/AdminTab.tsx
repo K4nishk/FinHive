@@ -1,4 +1,4 @@
-// Owner admin. Recompute statuses re-reads every loan's due date and fixes Active and Overdue.
+// Owner admin. Recompute statuses re-reads every security's due date and fixes Active and Overdue.
 // Owner only: the bookkeeper and viewer get 403, and never see this screen.
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
@@ -9,7 +9,7 @@ import { ApiError } from "@/api/client";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
-import { loansKey } from "@/features/loans/useLoans";
+import { securitiesKey } from "@/features/securities/useSecurities";
 
 export function AdminTab() {
   const { role } = useRole();
@@ -22,7 +22,7 @@ export function AdminTab() {
     try {
       const result = await recomputeStatuses();
       setChanged(result.changed);
-      await client.invalidateQueries({ queryKey: loansKey });
+      await client.invalidateQueries({ queryKey: securitiesKey });
     } catch (error) {
       toast.error(
         error instanceof ApiError && error.status === 403
@@ -41,15 +41,15 @@ export function AdminTab() {
     <section className="flex flex-col gap-3 p-4">
       <h2 className="text-base font-semibold">Recompute statuses</h2>
       <p className="max-w-xl text-sm text-muted-foreground">
-        Sets each Active or Overdue loan from its due date: past due is Overdue, otherwise Active. Pending and Paidoff
-        loans are left alone.
+        Sets each Active or Overdue security from its due date: past due is Overdue, otherwise Active. Pending and
+        Paidoff securities are left alone.
       </p>
       <div className="flex items-center gap-3">
         <Button disabled={busy} onClick={() => void run()}>
           <RefreshCw /> Recompute statuses
         </Button>
         <span className="text-sm" aria-live="polite">
-          {changed === null ? "" : `${changed} loans changed`}
+          {changed === null ? "" : `${changed} securities changed`}
         </span>
       </div>
     </section>

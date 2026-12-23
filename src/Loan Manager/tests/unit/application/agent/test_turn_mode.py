@@ -9,21 +9,21 @@ from loan_manager.application.agent.turn_mode import turn_mode
 @pytest.mark.parametrize(
     "text",
     [
-        "Create a loan for Rohan Kapadia, 150000",
-        "Extend overdue loans in sharma group",
-        "EXTEND the loan please",
-        "please add a new loan",
-        "new loan for meera iyer",
+        "Create a security for Rohan Kapadia, 150000",
+        "Extend overdue securities in sharma group",
+        "EXTEND the security please",
+        "please add a new security",
+        "new security for meera iyer",
         "Update the amount to 5000",
         "change the rate",
         "Rename this borrower",
         "correct the due date",
-        "edit loan 2026_01_001",
+        "edit security 2026_01_001",
         "modify the group",
         "renew it",
         # a QUESTION that contains a verb still unlocks PROPOSE: accepted false
         # positive (the result is only a draft a human approves).
-        "Can I extend loan 2026_01_001?",
+        "Can I extend security 2026_01_001?",
         "extend, then tell me",
     ],
 )
@@ -34,18 +34,18 @@ def test_a_change_verb_in_the_typed_text_unlocks_propose(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "Which loans are overdue?",
+        "Which securities are overdue?",
         "What does Sharma Group owe that is overdue?",
         "",
         "   ",
         # whole-word only: inflections and look-alikes do not match.
         "When is the renewal date?",
-        "Which loans were extended last month?",
+        "Which securities were extended last month?",
         "Show the address book",
-        "What is the newest loan?",
-        "Who created loan 2026_01_001?",
+        "What is the newest security?",
+        "Who created security 2026_01_001?",
         "updated yesterday?",
-        "nothing new, loans only",
+        "nothing new, securities only",
         "उधार कितना है",
     ],
 )

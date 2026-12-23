@@ -55,7 +55,7 @@ def test_percentile_is_nearest_rank():
 
 def test_latencies_cover_turn_model_call_and_tool_call():
     samples = [
-        _sample(lat=x, comps=[_comp(lat=x / 2)], tools=[m.ToolTiming("query_loans", x / 10)])
+        _sample(lat=x, comps=[_comp(lat=x / 2)], tools=[m.ToolTiming("query_securities", x / 10)])
         for x in (100, 200, 300, 400)
     ]
     assert m.turn_latency(samples) == m.Percentiles(200, 400, 400, 4)
@@ -111,7 +111,7 @@ def _grounded_events(answer_fact_in_context=True):
             1,
             6,
             "",
-            "query_loans",
+            "query_securities",
             payload if answer_fact_in_context else {},
         )
     ]

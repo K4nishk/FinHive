@@ -1,9 +1,9 @@
 """Report/ReportRecord entity unit tests (KCH-242).
 
 `Report.__post_init__` is the single place the CREATE row convention is
-enforced: a CREATE-mode proposal names a borrower who has no loan yet, so it
+enforced: a CREATE-mode proposal names a borrower who has no security yet, so it
 carries the OPPOSITE set of required fields to every other mode (which
-describes an EXISTING loan). Getting this backwards -- e.g. requiring
+describes an EXISTING security). Getting this backwards -- e.g. requiring
 `giving_date` on a CREATE record, or letting a Pending CREATE record already
 carry a `reference_id` -- would either reject every legitimate agent
 proposal or let one slip through with a reference_id nothing minted.
@@ -127,7 +127,7 @@ class TestCreateModeRequiresBorrowerGroupAndProposedGivingDate:
 
     def test_create_mode_pending_record_with_reference_id_already_set_raises(self):
         """A CREATE record only gets a reference_id once ApproveReport mints
-        a loan for it -- one showing up on a still-Pending report is a bug
+        a security for it -- one showing up on a still-Pending report is a bug
         (e.g. a stale read, or the wrong record reused), not a valid state.
         """
         with pytest.raises(ValueError, match="reference_id=None"):
@@ -172,11 +172,11 @@ class TestReportDefaultsAndAppendedFields:
             CalculationMode.MONTHLY,
             [_record()],
             actor=ReportActor.AGENT,
-            user_request="extend the loan for ravindra",
+            user_request="extend the security for ravindra",
             turn_id="turn-123",
         )
         assert report.actor == ReportActor.AGENT
-        assert report.user_request == "extend the loan for ravindra"
+        assert report.user_request == "extend the security for ravindra"
         assert report.turn_id == "turn-123"
 
     def test_report_record_defaults_borrower_group_and_due_period_to_none(self):

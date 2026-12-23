@@ -1,14 +1,14 @@
 // The preferences a person saves (GET and PUT /api/me/preferences): the theme, plus a colour for
-// each loan status. This file turns them into CSS variables on <html>, so the grid's status
+// each security status. This file turns them into CSS variables on <html>, so the grid's status
 // cells change at once (they read the same variables as the rest of the app).
-import { LOAN_STATUSES, type LoanStatus, type StatusColour, type StatusColours } from "@/api/types";
+import { SECURITY_STATUSES, type SecurityStatus, type StatusColour, type StatusColours } from "@/api/types";
 
-export type ColourDraft = Record<LoanStatus, StatusColour>;
+export type ColourDraft = Record<SecurityStatus, StatusColour>;
 
 const WEIGHT_BOLD = "600";
 const WEIGHT_REGULAR = "400";
 
-const varNames = (status: LoanStatus) => {
+const varNames = (status: SecurityStatus) => {
   const key = status.toLowerCase();
   return { bg: `--status-${key}-bg`, fg: `--status-${key}-fg`, weight: `--status-${key}-weight` };
 };
@@ -16,7 +16,7 @@ const varNames = (status: LoanStatus) => {
 /** The CSS variables a set of saved colours overrides. A status with no colour clears its own. */
 export function statusVars(colours: StatusColours): Record<string, string | null> {
   const vars: Record<string, string | null> = {};
-  for (const status of LOAN_STATUSES) {
+  for (const status of SECURITY_STATUSES) {
     const names = varNames(status);
     const colour = colours[status];
     vars[names.bg] = colour?.background ?? null;
@@ -41,7 +41,7 @@ export function applyTheme(theme: "light" | "dark" | null, root: HTMLElement = d
 /** What the tokens currently resolve to, with any saved override taken off for the moment of reading. */
 export function readTokenColours(root: HTMLElement = document.documentElement): ColourDraft {
   const kept: [string, string][] = [];
-  for (const status of LOAN_STATUSES) {
+  for (const status of SECURITY_STATUSES) {
     for (const name of Object.values(varNames(status))) {
       const value = root.style.getPropertyValue(name);
       if (value) kept.push([name, value]);
@@ -50,7 +50,7 @@ export function readTokenColours(root: HTMLElement = document.documentElement): 
   }
   const style = getComputedStyle(root);
   const draft = Object.fromEntries(
-    LOAN_STATUSES.map((status) => {
+    SECURITY_STATUSES.map((status) => {
       const names = varNames(status);
       return [
         status,
@@ -69,7 +69,7 @@ export function readTokenColours(root: HTMLElement = document.documentElement): 
 /** Only the statuses the person changed are saved; an untouched status keeps following the theme. */
 export function changedColours(draft: ColourDraft, defaults: ColourDraft): StatusColours {
   const out: StatusColours = {};
-  for (const status of LOAN_STATUSES) {
+  for (const status of SECURITY_STATUSES) {
     const d = draft[status];
     const base = defaults[status];
     if (d.background !== base.background || d.text !== base.text || d.bold !== base.bold) out[status] = d;
@@ -80,6 +80,6 @@ export function changedColours(draft: ColourDraft, defaults: ColourDraft): Statu
 /** A draft from saved colours, filled with defaults for the statuses that have none. */
 export function draftFrom(saved: StatusColours | undefined, defaults: ColourDraft): ColourDraft {
   return Object.fromEntries(
-    LOAN_STATUSES.map((status) => [status, { ...defaults[status], ...(saved?.[status] ?? {}) }]),
+    SECURITY_STATUSES.map((status) => [status, { ...defaults[status], ...(saved?.[status] ?? {}) }]),
   ) as ColourDraft;
 }

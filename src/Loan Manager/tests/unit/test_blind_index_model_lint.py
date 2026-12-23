@@ -9,7 +9,7 @@ the ORM-level blind index directly to
 `loan_manager/infrastructure/database/models.py`, which makes that file a
 second, previously-ungated place the same copy-paste mistake (adding
 `amount_bidx` the way `borrower_name_bidx` was added) could slip through
-with nothing stopping it. This test is that gap closed, kept in the Loan
+with nothing stopping it. This test is that gap closed, kept in the Security
 Manager's own suite -- not the root one, since `models.py` lives under
 `src/Loan Manager/` and this is what runs under mvp1-regression.
 

@@ -82,9 +82,9 @@ def codes(preview: dict) -> list[str]:
 @pytest.mark.parametrize(
     "target, mine, other, first_id",
     [
-        ("deposits", "deposits", "loans", "D2026_05_1"),
-        ("securities", "loans", "deposits", "2026_05_001"),
-        (None, "loans", "deposits", "2026_05_001"),  # as before this lane
+        ("deposits", "deposits", "securities", "D2026_05_1"),
+        ("securities", "securities", "deposits", "2026_05_001"),
+        (None, "securities", "deposits", "2026_05_001"),  # as before this lane
     ],
 )
 def test_each_import_fills_its_own_list_only(stack, target, mine, other, first_id):
@@ -107,15 +107,15 @@ def test_a_commit_aimed_at_the_other_list_writes_nothing_and_keeps_the_preview(
     import_id = upload(stack, sheet(row()), previewed_for).json()["import_id"]
     refused = commit(stack, import_id, sent)
     assert refused.status_code == 409 and refused.json()["code"] == "import_target_mismatch"
-    assert refs(stack, "loans") == [] and refs(stack, "deposits") == []
+    assert refs(stack, "securities") == [] and refs(stack, "deposits") == []
     assert commit(stack, import_id, previewed_for).status_code == 200
-    assert len(refs(stack, "loans")) + len(refs(stack, "deposits")) == 1
+    assert len(refs(stack, "securities")) + len(refs(stack, "deposits")) == 1
 
 
 def test_a_commit_that_names_no_target_goes_where_the_preview_went(stack):
     import_id = upload(stack, sheet(row()), "deposits").json()["import_id"]
     assert commit(stack, import_id).status_code == 200
-    assert refs(stack, "loans") == [] and refs(stack, "deposits") == ["D2026_05_1"]
+    assert refs(stack, "securities") == [] and refs(stack, "deposits") == ["D2026_05_1"]
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ def test_a_row_with_an_id_of_the_other_list_is_refused(stack, target, wrong_id):
     assert codes(preview) == ["reference_id_other_list"]
     done = commit(stack, previewed["import_id"], target).json()
     assert done["inserted"] == 1 and done["skipped"] == 1
-    mine = "deposits" if target == "deposits" else "loans"
+    mine = "deposits" if target == "deposits" else "securities"
     assert len(refs(stack, mine)) == 1 and wrong_id not in refs(stack, mine)
 
 
@@ -166,7 +166,7 @@ def test_an_explicit_deposit_id_is_kept_and_moves_the_deposit_counter_only(stack
     assert refs(stack, "deposits") == ["D2026_05_40", "D2026_05_41"]
     security = upload(stack, sheet(row())).json()["import_id"]
     commit(stack, security)
-    assert refs(stack, "loans") == ["2026_05_001"]
+    assert refs(stack, "securities") == ["2026_05_001"]
 
 
 def test_the_bounds_apply_to_deposits(stack):

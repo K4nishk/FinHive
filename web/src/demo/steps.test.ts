@@ -15,7 +15,7 @@ const ctx: DemoContext = {
 beforeEach(() => {
   log = [];
   setDemoPace(0);
-  unregister = (["loans", "approvals", "reports", "import", "ask", "preferences"] as DemoTarget[]).map((target) =>
+  unregister = (["securities", "approvals", "reports", "import", "ask", "preferences"] as DemoTarget[]).map((target) =>
     registerDemoTarget(
       target,
       (command, arg) => void log.push(`${target}.${command}${arg === undefined ? "" : `(${String(arg)})`}`),
@@ -52,33 +52,44 @@ describe("demo steps: what each Show me does", () => {
     }
   });
 
-  it("the ledger: owner, loans screen, scroll, filter, then a cell edit", async () => {
+  it("the ledger: owner, securities screen, scroll, filter, then a cell edit", async () => {
     expect(await run("ledger")).toEqual([
       "role:owner",
-      "screen:loans",
-      "loans.reset",
-      "loans.scroll",
-      "loans.filter(Active)",
-      "loans.edit",
+      "screen:securities",
+      "securities.reset",
+      "securities.scroll",
+      "securities.filter(Active)",
+      "securities.edit",
     ]);
   });
 
-  it("roles: viewer, then bookkeeper, then back to owner, on the loans screen", async () => {
-    expect(await run("roles")).toEqual(["screen:loans", "loans.reset", "role:viewer", "role:bookkeeper", "role:owner"]);
+  it("roles: viewer, then bookkeeper, then back to owner, on the securities screen", async () => {
+    expect(await run("roles")).toEqual([
+      "screen:securities",
+      "securities.reset",
+      "role:viewer",
+      "role:bookkeeper",
+      "role:owner",
+    ]);
   });
 
-  it("extend and paid off, as the owner, on the loans screen", async () => {
+  it("extend and paid off, as the owner, on the securities screen", async () => {
     expect(await run("extend-paid-off")).toEqual([
       "role:owner",
-      "screen:loans",
-      "loans.reset",
-      "loans.extendOne",
-      "loans.paidOff",
+      "screen:securities",
+      "securities.reset",
+      "securities.extendOne",
+      "securities.paidOff",
     ]);
   });
 
-  it("delete several: the loans screen, then three loans sent to the owner", async () => {
-    expect(await run("delete-several")).toEqual(["role:owner", "screen:loans", "loans.reset", "loans.deleteSeveral"]);
+  it("delete several: the securities screen, then three securities sent to the owner", async () => {
+    expect(await run("delete-several")).toEqual([
+      "role:owner",
+      "screen:securities",
+      "securities.reset",
+      "securities.deleteSeveral",
+    ]);
   });
 
   it("approve: the approvals screen as the owner, to the overlap warning, then anyway", async () => {

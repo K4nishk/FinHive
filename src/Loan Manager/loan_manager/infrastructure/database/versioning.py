@@ -3,7 +3,7 @@
 
 Every write path raises a row's `row_version` by 1:
 
-- An ORM update (set attributes, flush) is raised by the mapper itself: `loans`, `reports`,
+- An ORM update (set attributes, flush) is raised by the mapper itself: `securities`, `reports`,
   `report_records` and `user_preferences` declare `version_id_col`, so the UPDATE is
   `SET ..., row_version = <old> + 1 WHERE id = ? AND row_version = <old>`.
 - A bulk `Query.update()` does not go through the mapper, so `checked_update`

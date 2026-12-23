@@ -3,16 +3,16 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO, PaidOffRequestDTO
 from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
+from loan_manager.application.dtos.security_dto import PaidOffRequestDTO, SecurityCreateDTO
 from loan_manager.application.event_bus import EventBus
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.application.use_cases.reports.get_reports import (
     GetPendingReports,
     UpdateReportRecord,
 )
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.delete_security import DeleteSecurity
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.value_objects.report_id import ReportId
@@ -39,11 +39,11 @@ def event_bus():
 class TestUpdateReportRecord:
     def test_update_interest_rate_recalculates(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
         update_uc = UpdateReportRecord(uow_factory)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
@@ -134,14 +134,14 @@ class TestUpdateReportRecord:
         )
 
 
-class TestDeleteLoanInPendingReport:
+class TestDeleteSecurityInPendingReport:
     def test_delete_blocked_by_pending_report(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
-        delete_uc = DeleteLoan(uow_factory)
+        delete_uc = DeleteSecurity(uow_factory)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))

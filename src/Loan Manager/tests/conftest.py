@@ -20,7 +20,7 @@ from sqlalchemy.orm import sessionmaker
 
 from tests import postgres_support as _pg
 
-# KCH-227 (ARB D-15): every test that writes a LoanModel/LoanHistoryModel/
+# KCH-227 (ARB D-15): every test that writes a SecurityModel/SecurityHistoryModel/
 # ReportRecordModel row now goes through an encrypted-column TypeDecorator,
 # which raises KeyConfigurationError unless a key ring is active. In the
 # real app that happens once, at startup, via Container.get_key_ring() --

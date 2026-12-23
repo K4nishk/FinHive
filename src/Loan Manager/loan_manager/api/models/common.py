@@ -40,10 +40,10 @@ class Problem(BaseModel):
     # Extension member of a 409 `edit_conflict` (KCH-121, Q43): the row's CURRENT version, so
     # the client can reload. A number only, never row data. Left out of every other body.
     current_version: int | None = None
-    # Extension member of the 409 `edit_conflict` of an Ask FinHive confirm whose loan moved on
-    # (C3 N8): the LOAN's current version. `current_version` stays the report's, which `If-Match`
-    # names. A number only. Left out of every other body.
-    loan_version: int | None = None
+    # Extension member of the 409 `edit_conflict` of an Ask FinHive confirm whose security moved on
+    # (C3 N8): the SECURITY's current version. `current_version` stays the report's, which `If-
+    # Match` names. A number only. Left out of every other body.
+    security_version: int | None = None
 
 
 class PendingApproval(BaseModel):

@@ -1,7 +1,7 @@
 """The start-up gate on an old ledger (KCH-227, KCH-242): refuse and say what to do.
 
 A ledger that predates encryption or report proposals must not be opened, and must NEVER be
-migrated by the start itself: it rewrites the owner's only copy of the loan book, one way. The
+migrated by the start itself: it rewrites the owner's only copy of the ledger, one way. The
 owner is told the exact commands. Moved from the desktop's start-up tests when the desktop was
 removed (Q208): the web service's start is now the only one a person sees.
 

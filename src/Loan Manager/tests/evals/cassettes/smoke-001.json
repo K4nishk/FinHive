@@ -30,7 +30,7 @@
       "tool_calls": [
         {
           "id": "call_2",
-          "name": "query_loans",
+          "name": "query_securities",
           "arguments": "{\"status\": \"overdue\", \"borrower_group\": \"G001\"}"
         }
       ],

@@ -32,13 +32,13 @@ class ApproveRequest(BaseModel):
     # Strict: a string such as "yes" or the number 1 must not approve past a conflict.
     force: StrictBool = Field(
         default=False,
-        description="Approve although another pending report shares a loan or a loan in the "
+        description="Approve although another pending report shares a security or a security in the "
         "report was deleted",
     )
 
 
-class SharedLoan(BaseModel):
-    """A loan this report shares with other pending reports (approving one makes the others
+class SharedSecurity(BaseModel):
+    """A security this report shares with other pending reports (approving one makes the others
     stale)."""
 
     reference_id: str
@@ -48,7 +48,7 @@ class SharedLoan(BaseModel):
 class ApprovalConflicts(BaseModel):
     """What stands in the way of an approve or a revert. Reference ids and report ids only."""
 
-    shared_with_pending: list[SharedLoan] = Field(default_factory=list)
+    shared_with_pending: list[SharedSecurity] = Field(default_factory=list)
     deleted_reference_ids: list[str] = Field(default_factory=list)
     inactive_reference_ids: list[str] = Field(default_factory=list)
     changed_reference_ids: list[str] = Field(default_factory=list)
@@ -81,18 +81,18 @@ NOT_PENDING = "not_pending"
 # A Modify on a Create, Update, Delete, Replace or Paid-off report
 MODE_NOT_MODIFIABLE = "mode_not_modifiable"
 APPROVAL_CONFLICTS = "approval_conflicts"
-LOANS_NOT_ACTIVE = "loans_not_active"
+SECURITIES_NOT_ACTIVE = "securities_not_active"
 
 _TITLES = {
     NOT_PENDING: "Only a pending report can be approved or rejected",
     MODE_NOT_MODIFIABLE: "Only a Monthly, Daily or Both report can be modified",
-    APPROVAL_CONFLICTS: "Another pending report shares a loan, or a loan was deleted",
-    LOANS_NOT_ACTIVE: "A loan in this report is no longer active",
+    APPROVAL_CONFLICTS: "Another pending report shares a security, or a security was deleted",
+    SECURITIES_NOT_ACTIVE: "A security in this report is no longer active",
     # the reasons UndoApprovedReport gives
     "not_approved": "Only an approved report can be reverted",
     "paidoff_not_undoable": "A paid-off report cannot be reverted",
     "unrecognized_report_mode": "This kind of report cannot be reverted",
-    "changed_since_approval": "A loan changed after the approval",
+    "changed_since_approval": "A security changed after the approval",
 }
 
 

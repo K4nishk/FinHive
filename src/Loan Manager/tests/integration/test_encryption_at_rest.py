@@ -2,15 +2,15 @@
 
 Existing coverage before this file, honestly:
  - tests/unit/test_encrypted_types.py: ORM-level round trip and
-   no-plaintext-on-disk, `loans` table only, tamper detection at the
+   no-plaintext-on-disk, `securities` table only, tamper detection at the
    TypeDecorator level (`process_bind_param`/`process_result_value` called
    directly, no DB involved).
  - tests/unit/test_encryption_migration_and_rotation.py
    ::test_legacy_migration_leaves_no_plaintext_names_in_file (renamed by this
    same issue from test_no_plaintext_in_any_encrypted_table): a pre-KCH-227
-   `loans` table only, names/groups only.
+   `securities` table only, names/groups only.
 
-Neither exercises `loan_history` or `report_records` (including the four
+Neither exercises `security_history` or `report_records` (including the four
 derived amounts ADR-2.4 calls non-optional), the WAL file, the rollback
 journal, or a real repository/use-case write path end to end. This file
 does. Every row here is written ONLY through `SqlAlchemyUnitOfWork` + real
@@ -46,11 +46,11 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO, PaidOffRequestDTO
+from loan_manager.application.dtos.security_dto import PaidOffRequestDTO, SecurityCreateDTO
 from loan_manager.application.event_bus import EventBus
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
 from loan_manager.domain.entities.report import Report, ReportRecord
 from loan_manager.domain.services.interest_calculator import InterestCalculator
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
@@ -59,11 +59,11 @@ from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportActor,
     ReportStatus,
+    SecurityStatus,
 )
-from loan_manager.infrastructure.database.models import Base, LoanHistoryModel
+from loan_manager.infrastructure.database.models import Base, SecurityHistoryModel
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.recovery.backup_service import BackupService
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
@@ -119,7 +119,7 @@ AMOUNT_C2 = 7_234_567_890  # > 2**32
 # every identity column) and the new borrower's group
 # (`report_records.borrower_group`). Neither existed on any table before
 # this issue, so neither was ever covered by the scan below.
-REQUEST_NEEDLE = "please add a new loan for quillfeather brannoxdale of 4210000"
+REQUEST_NEEDLE = "please add a new security for quillfeather brannoxdale of 4210000"
 GROUP_CREATE_NEEDLE = "xandorlyn-create-group"
 
 ALL_NAMES = [
@@ -213,11 +213,11 @@ def _sig_digits(d: Decimal) -> int:
 
 # --- Field-by-field comparison: entity vs DTO, every field, not a subset --
 
-def _loan_fields(loan) -> dict:
-    """Every `Loan`/`LoanDTO` field but `id`/`created_at`/`updated_at`, as
+def _security_fields(security) -> dict:
+    """Every `Security`/`SecurityDTO` field but `id`/`created_at`/`updated_at`, as
     plain primitives so an entity (value objects, `Enum`) and its DTO
     (already primitives via `model_dump`) compare equal field-for-field."""
-    d = loan.model_dump() if hasattr(loan, "model_dump") else dataclasses.asdict(loan)
+    d = security.model_dump() if hasattr(security, "model_dump") else dataclasses.asdict(security)
     d.pop("id", None)
     d.pop("created_at", None)
     d.pop("updated_at", None)
@@ -287,24 +287,24 @@ def world(tmp_path_factory):
 
     ref_service = ReferenceIdService()
     event_bus = EventBus()
-    create_loan = CreateLoan(uow_factory, ref_service, event_bus)
+    create_security = CreateSecurity(uow_factory, ref_service, event_bus)
 
-    loan_a = create_loan.execute(LoanCreateDTO(
+    security_a = create_security.execute(SecurityCreateDTO(
         borrower_name=BORROWER_A, borrower_group=GROUP_SHARED,
         depositor_name=DEPOSITOR_A, depositor_group=DGROUP_A,
         amount=AMOUNT_A, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
     ))
-    loan_b = create_loan.execute(LoanCreateDTO(
+    security_b = create_security.execute(SecurityCreateDTO(
         borrower_name=BORROWER_B, borrower_group=GROUP_B,
         depositor_name=DEPOSITOR_B, depositor_group=None,
         amount=AMOUNT_B, giving_date=date(2026, 2, 1), due_date=None,
     ))
-    loan_c1 = create_loan.execute(LoanCreateDTO(
+    security_c1 = create_security.execute(SecurityCreateDTO(
         borrower_name=BORROWER_C1, borrower_group=GROUP_SHARED,
         depositor_name=DEPOSITOR_C1, depositor_group=None,
         amount=AMOUNT_C1, giving_date=date(2026, 3, 1), due_date=date(2026, 6, 1),
     ))
-    loan_c2 = create_loan.execute(LoanCreateDTO(
+    security_c2 = create_security.execute(SecurityCreateDTO(
         borrower_name=BORROWER_C2, borrower_group=GROUP_SHARED,
         depositor_name=DEPOSITOR_C2, depositor_group=None,
         amount=AMOUNT_C2, giving_date=date(2026, 3, 5), due_date=date(2026, 6, 5),
@@ -312,7 +312,7 @@ def world(tmp_path_factory):
 
     mark_paidoff = MarkPaidOff(uow_factory, event_bus)
     report_dto = mark_paidoff.execute(
-        loan_a.reference_id,
+        security_a.reference_id,
         PaidOffRequestDTO(
             paidoff_date=date(2026, 4, 15),
             interest_rate=Decimal("12"),
@@ -361,7 +361,7 @@ def world(tmp_path_factory):
     chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
     expected_record = {
         "report_id": report_dto.report_id,
-        "reference_id": loan_a.reference_id,
+        "reference_id": security_a.reference_id,
         "borrower_name": BORROWER_A,
         "depositor_name": DEPOSITOR_A,
         "depositor_group": DGROUP_A,
@@ -393,17 +393,17 @@ def world(tmp_path_factory):
         "original_commission_rate": Decimal("6.00"),
     }
 
-    # Same trap, same fix, for loan A/B: `world["loan_a"]`/`world["loan_b"]`
-    # are themselves built by `loan_entity_to_model` -> `loan_model_to_entity`
-    # at creation time (see `SqlAlchemyLoanRepository.add`), the SAME
+    # Same trap, same fix, for security A/B: `world["security_a"]`/`world["security_b"]`
+    # are themselves built by `security_entity_to_model` -> `security_model_to_entity`
+    # at creation time (see `SqlAlchemySecurityRepository.add`), the SAME
     # mapping pair the round-trip test re-reads through later. Comparing a
     # fresh read against those DTOs would pass even if that mapping swapped
     # or coerced a field, because both sides would already be wrong the same
     # way. These are independently known from the fixture's own inputs and a
     # direct `StatusEngine.compute` call instead.
     today = date.today()
-    expected_loan_b = {
-        "reference_id": loan_b.reference_id,
+    expected_security_b = {
+        "reference_id": security_b.reference_id,
         "borrower_name": BORROWER_B,
         "borrower_group": GROUP_B,
         "depositor_name": DEPOSITOR_B,
@@ -415,8 +415,8 @@ def world(tmp_path_factory):
         "status": StatusEngine.compute(date(2026, 2, 1), None, today).value,
         "is_active": True,
     }
-    expected_loan_a = {
-        "reference_id": loan_a.reference_id,
+    expected_security_a = {
+        "reference_id": security_a.reference_id,
         "borrower_name": BORROWER_A,
         "borrower_group": GROUP_SHARED,
         "depositor_name": DEPOSITOR_A,
@@ -427,7 +427,7 @@ def world(tmp_path_factory):
         "due_date": date(2026, 4, 1),
         # Post-ApproveReport: archived and marked Paidoff regardless of what
         # StatusEngine would compute from dates alone (business rule).
-        "status": LoanStatus.PAIDOFF.value,
+        "status": SecurityStatus.PAIDOFF.value,
         "is_active": False,
     }
 
@@ -482,14 +482,14 @@ def world(tmp_path_factory):
     yield {
         "db_path": db_path,
         "uow_factory": uow_factory,
-        "loan_a": loan_a,
-        "loan_b": loan_b,
-        "loan_c1": loan_c1,
-        "loan_c2": loan_c2,
+        "security_a": security_a,
+        "security_b": security_b,
+        "security_c1": security_c1,
+        "security_c2": security_c2,
         "report_dto": report_dto,
         "expected_record": expected_record,
-        "expected_loan_a": expected_loan_a,
-        "expected_loan_b": expected_loan_b,
+        "expected_security_a": expected_security_a,
+        "expected_security_b": expected_security_b,
     }
 
     keepalive.close()
@@ -500,40 +500,40 @@ def world(tmp_path_factory):
 
 def test_round_trip_through_repositories_is_exact_including_null_due_date(world):
     """A FRESH engine on the SAME file -- no Python object survives from the
-    fixture's own session -- must read back EVERY field of loan A, loan B,
+    fixture's own session -- must read back EVERY field of security A, security B,
     the report record and the history row exactly as written, not a
     hand-picked subset of them: the amount as `int`, the derived amounts as
-    2dp `Decimal`, a loan created with no `due_date` as `None` (not some
+    2dp `Decimal`, a security created with no `due_date` as `None` (not some
     coerced sentinel), and every identity/date/rate/flag field bit for bit.
     """
     fresh_engine = create_engine(f"sqlite:///{world['db_path']}")
     session = sessionmaker(bind=fresh_engine, expire_on_commit=False)()
     uow = SqlAlchemyUnitOfWork(session)
 
-    loan_a = uow.loans.get_by_reference_id(world["loan_a"].reference_id)
-    loan_b = uow.loans.get_by_reference_id(world["loan_b"].reference_id)
-    assert loan_a is not None and loan_b is not None
+    security_a = uow.securities.get_by_reference_id(world["security_a"].reference_id)
+    security_b = uow.securities.get_by_reference_id(world["security_b"].reference_id)
+    assert security_a is not None and security_b is not None
 
-    # Loan B is never touched after creation -- every field must match the
-    # independently known inputs exactly (NOT `world["loan_b"]`; see why in
+    # Security B is never touched after creation -- every field must match the
+    # independently known inputs exactly (NOT `world["security_b"]`; see why in
     # the `world` fixture above).
-    assert _loan_fields(loan_b) == world["expected_loan_b"], (
-        "loan B must round-trip every field exactly"
+    assert _security_fields(security_b) == world["expected_security_b"], (
+        "security B must round-trip every field exactly"
     )
-    assert loan_b.due_date is None, (
-        "a loan created with due_date=None must read back as None -- not "
+    assert security_b.due_date is None, (
+        "a security created with due_date=None must read back as None -- not "
         "coerced to giving_date or any other sentinel"
     )
 
-    # Loan A went through ApproveReport, which legitimately changes `status`
+    # Security A went through ApproveReport, which legitimately changes `status`
     # and `is_active` (Active -> Paidoff, archived) -- everything else
     # (identity fields, amount, giving_date, due_date, due_period) must
     # still match the independently known creation inputs exactly.
-    assert _loan_fields(loan_a) == world["expected_loan_a"], (
-        "loan A must round-trip every field exactly (status/is_active "
+    assert _security_fields(security_a) == world["expected_security_a"], (
+        "security A must round-trip every field exactly (status/is_active "
         "updated by ApproveReport, per business rule)"
     )
-    assert isinstance(int(loan_a.amount), int)
+    assert isinstance(int(security_a.amount), int)
 
     report = uow.reports.get_by_report_id(world["report_dto"].report_id)
     assert report is not None
@@ -552,15 +552,15 @@ def test_round_trip_through_repositories_is_exact_including_null_due_date(world)
         )
 
     history_id = (
-        session.query(LoanHistoryModel.id)
-        .filter_by(reference_id=world["loan_a"].reference_id)
+        session.query(SecurityHistoryModel.id)
+        .filter_by(reference_id=world["security_a"].reference_id)
         .scalar()
     )
-    assert history_id is not None, "loan A must have been archived to loan_history"
-    history = session.get(LoanHistoryModel, history_id)
-    # Every LoanHistoryModel column but `id`/`archived_at` (timestamp).
+    assert history_id is not None, "security A must have been archived to security_history"
+    history = session.get(SecurityHistoryModel, history_id)
+    # Every SecurityHistoryModel column but `id`/`archived_at` (timestamp).
     expected_history = {
-        "reference_id": world["loan_a"].reference_id,
+        "reference_id": world["security_a"].reference_id,
         "borrower_name": BORROWER_A,
         "borrower_group": GROUP_SHARED,
         "depositor_name": DEPOSITOR_A,
@@ -582,7 +582,7 @@ def test_round_trip_through_repositories_is_exact_including_null_due_date(world)
 
 # --- 2. No plaintext anywhere in the WAL-mode file, across all 3 tables ----
 
-def test_no_plaintext_in_db_or_wal_across_loans_history_and_report_records(world):
+def test_no_plaintext_in_db_or_wal_across_securities_history_and_report_records(world):
     wal_path = Path(str(world["db_path"]) + "-wal")
     assert wal_path.exists() and wal_path.stat().st_size > 0, (
         "expected a non-empty WAL file (wal_autocheckpoint=0 must still be "
@@ -595,7 +595,7 @@ def test_no_plaintext_in_db_or_wal_across_loans_history_and_report_records(world
     # Positive control: reference_id is NOT NPI and stays plaintext by
     # design, so it MUST be findable here -- proves the scan is reading
     # real, meaningful data rather than an empty or wrong file.
-    assert world["loan_a"].reference_id.encode() in haystack, (
+    assert world["security_a"].reference_id.encode() in haystack, (
         "positive control failed: even the plaintext reference_id is "
         "unreadable, so this scan is not exercising real data"
     )
@@ -635,8 +635,8 @@ def test_no_plaintext_in_rollback_journal(tmp_path):
     def uow_factory():
         return SqlAlchemyUnitOfWork(session_factory())
 
-    create_loan = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-    loan = create_loan.execute(LoanCreateDTO(
+    create_security = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+    security = create_security.execute(SecurityCreateDTO(
         borrower_name=BORROWER_C1, borrower_group=GROUP_SHARED,
         depositor_name=DEPOSITOR_C1, depositor_group=None,
         amount=AMOUNT_C1, giving_date=date(2026, 3, 1), due_date=date(2026, 6, 1),
@@ -650,9 +650,9 @@ def test_no_plaintext_in_rollback_journal(tmp_path):
     # after this UPDATE overwrites the main db page with new ciphertext.
     updated_borrower_name = "renamed control borrower"
     with uow_factory() as uow:
-        existing = uow.loans.get_by_reference_id(loan.reference_id)
+        existing = uow.securities.get_by_reference_id(security.reference_id)
         existing.borrower_name = updated_borrower_name
-        uow.loans.update(existing)
+        uow.securities.update(existing)
         uow.commit()
 
     journal_path = Path(str(db_path) + "-journal")
@@ -664,12 +664,12 @@ def test_no_plaintext_in_rollback_journal(tmp_path):
     # haystack) -- proves the journal itself holds real page data, not an
     # empty or zeroed-out file.
     journal_bytes = journal_path.read_bytes()
-    assert loan.reference_id.encode() in journal_bytes, (
+    assert security.reference_id.encode() in journal_bytes, (
         "positive control missing from the journal file itself"
     )
 
     haystack = _haystacks(db_path)
-    assert loan.reference_id.encode() in haystack, "positive control missing"
+    assert security.reference_id.encode() in haystack, "positive control missing"
 
     for name in (BORROWER_C1, updated_borrower_name, DEPOSITOR_C1, GROUP_SHARED):
         _assert_no_needles(haystack, _string_needles(name), label=name)
@@ -682,7 +682,7 @@ def test_no_plaintext_in_rollback_journal(tmp_path):
 
 def test_flipped_bit_in_stored_ct_value_raises_decryption_error(world, tmp_path):
     """A raw sqlite3 UPDATE XORs the last byte of a stored ciphertext blob --
-    inside its GCM tag -- for `loans.borrower_name_ct` and
+    inside its GCM tag -- for `securities.borrower_name_ct` and
     `report_records.interest_amount_ct`.
 
     TEST-ONLY tamper: no production code path ever writes a `_ct` column
@@ -698,23 +698,23 @@ def test_flipped_bit_in_stored_ct_value_raises_decryption_error(world, tmp_path)
 
     raw = sqlite3.connect(str(copy_path))
     try:
-        loan_row = raw.execute(
-            "SELECT id, borrower_name_ct FROM loans WHERE reference_id = ?",
-            (world["loan_a"].reference_id,),
+        security_row = raw.execute(
+            "SELECT id, borrower_name_ct FROM securities WHERE reference_id = ?",
+            (world["security_a"].reference_id,),
         ).fetchone()
-        assert loan_row is not None
-        loan_row_id, blob = loan_row
+        assert security_row is not None
+        security_row_id, blob = security_row
         tampered = bytearray(blob)
         tampered[-1] ^= 0xFF
         raw.execute(
-            "UPDATE loans SET borrower_name_ct = ? WHERE id = ?",
-            (bytes(tampered), loan_row_id),
+            "UPDATE securities SET borrower_name_ct = ? WHERE id = ?",
+            (bytes(tampered), security_row_id),
         )
 
         record_row = raw.execute(
             "SELECT id, interest_amount_ct FROM report_records "
             "WHERE report_id = ? AND reference_id = ?",
-            (world["report_dto"].report_id, world["loan_a"].reference_id),
+            (world["report_dto"].report_id, world["security_a"].reference_id),
         ).fetchone()
         assert record_row is not None
         record_id, record_blob = record_row
@@ -733,7 +733,7 @@ def test_flipped_bit_in_stored_ct_value_raises_decryption_error(world, tmp_path)
     uow = SqlAlchemyUnitOfWork(session)
 
     with pytest.raises(DecryptionError):
-        uow.loans.get_by_reference_id(world["loan_a"].reference_id)
+        uow.securities.get_by_reference_id(world["security_a"].reference_id)
 
     with pytest.raises(DecryptionError):
         uow.reports.get_by_report_id(world["report_dto"].report_id)
@@ -755,7 +755,7 @@ def test_no_sqlite_index_covers_an_amount_column(world):
     }
     raw = sqlite3.connect(str(world["db_path"]))
     try:
-        for table in ("loans", "loan_history", "report_records"):
+        for table in ("securities", "security_history", "report_records"):
             for _seq, index_name, *_rest in raw.execute(f"PRAGMA index_list({table})"):
                 indexed_columns = {
                     info[2] for info in raw.execute(f"PRAGMA index_info({index_name})")
@@ -764,7 +764,7 @@ def test_no_sqlite_index_covers_an_amount_column(world):
                 assert not offending, (
                     f"{table}.{index_name} indexes {offending} -- an amount "
                     f"column must never carry any index (ADR-2.4: round-number "
-                    f"loan amounts are reversible by frequency analysis "
+                    f"security amounts are reversible by frequency analysis "
                     f"without the key)"
                 )
     finally:
@@ -777,15 +777,15 @@ def test_blind_index_is_deterministic_and_exact_filter_returns_right_rows(world)
     raw = sqlite3.connect(str(world["db_path"]))
     try:
         rows = dict(raw.execute(
-            "SELECT reference_id, borrower_group_bidx FROM loans "
+            "SELECT reference_id, borrower_group_bidx FROM securities "
             "WHERE reference_id IN (?, ?)",
-            (world["loan_c1"].reference_id, world["loan_c2"].reference_id),
+            (world["security_c1"].reference_id, world["security_c2"].reference_id),
         ).fetchall())
     finally:
         raw.close()
 
     assert len(rows) == 2
-    assert rows[world["loan_c1"].reference_id] == rows[world["loan_c2"].reference_id], (
+    assert rows[world["security_c1"].reference_id] == rows[world["security_c2"].reference_id], (
         "two rows written with the same borrower_group must carry the exact "
         "same blind index -- it is a DETERMINISTIC digest, not a per-row "
         "random one"
@@ -793,14 +793,14 @@ def test_blind_index_is_deterministic_and_exact_filter_returns_right_rows(world)
 
     uow = world["uow_factory"]()
     try:
-        matches = uow.loans.get_all_active(filters={"borrower_group": GROUP_SHARED})
+        matches = uow.securities.get_all_active(filters={"borrower_group": GROUP_SHARED})
     finally:
         uow.session.close()
-    matched_refs = {loan.ref_id_str() for loan in matches}
+    matched_refs = {security.ref_id_str() for security in matches}
 
-    assert matched_refs == {world["loan_c1"].reference_id, world["loan_c2"].reference_id}, (
+    assert matched_refs == {world["security_c1"].reference_id, world["security_c2"].reference_id}, (
         f"exact-match filter on {GROUP_SHARED!r} returned {matched_refs}, "
-        f"expected exactly the two active loans sharing that group -- "
-        f"loan_a shares the group too but is archived/inactive, loan_b has "
+        f"expected exactly the two active securities sharing that group -- "
+        f"security_a shares the group too but is archived/inactive, security_b has "
         f"a wholly different group"
     )

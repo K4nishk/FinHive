@@ -45,7 +45,7 @@ from .test_run_agent_turn import (
     _CREATE_REQUEST,
     OWNER,
     _create_call,
-    _create_loans,
+    _create_securities,
     _ctx_call,
     _distinct_call,
     _no_propose,
@@ -106,7 +106,7 @@ def test_execute_refuses_a_caller_without_a_principal() -> None:
 
 
 def test_a_viewer_is_never_offered_a_propose_tool_even_on_a_change_request() -> None:
-    rig = make_rig([_rec("I cannot draft that for you.")], loans=_create_loans())
+    rig = make_rig([_rec("I cannot draft that for you.")], securities=_create_securities())
 
     ask_as(rig, _CREATE_REQUEST, VIEWER)
 
@@ -115,7 +115,7 @@ def test_a_viewer_is_never_offered_a_propose_tool_even_on_a_change_request() -> 
 
 @pytest.mark.parametrize("principal", [BOOKKEEPER, OWNER])
 def test_a_bookkeeper_and_an_owner_are_offered_propose_tools_on_a_change_request(principal) -> None:
-    rig = make_rig([_rec("Drafting.")], loans=_create_loans())
+    rig = make_rig([_rec("Drafting.")], securities=_create_securities())
 
     ask_as(rig, _CREATE_REQUEST, principal)
 
@@ -132,7 +132,7 @@ def test_act_rechecks_the_role_before_any_tool_runs() -> None:
 
     rig = make_rig(
         [_create_call(1, "AMOUNT_1"), _rec("Sorry.")],
-        loans=_create_loans(),
+        securities=_create_securities(),
         propose_registry_for=spy_factory,
     )
 
@@ -147,7 +147,8 @@ def test_act_rechecks_the_role_before_any_tool_runs() -> None:
 
 def test_repeated_forbidden_calls_end_the_turn_as_validation_exhausted() -> None:
     rig = make_rig(
-        [_create_call(n, "AMOUNT_1", due_period=n) for n in range(1, 5)], loans=_create_loans()
+        [_create_call(n, "AMOUNT_1", due_period=n) for n in range(1, 5)],
+        securities=_create_securities(),
     )
 
     result = ask_as(rig, _CREATE_REQUEST, VIEWER)
@@ -223,9 +224,9 @@ def _create_args(**extra: Any) -> dict[str, Any]:
 
 
 def test_an_explicit_null_does_not_make_a_second_proposal_in_one_step() -> None:
-    two = _rec(calls=[("c1", "create_loan", _create_args()),
-                      ("c2", "create_loan", _create_args(due_period=None))])
-    rig = make_rig([two, _rec("Drafted.")], loans=_create_loans())
+    two = _rec(calls=[("c1", "create_security", _create_args()),
+                      ("c2", "create_security", _create_args(due_period=None))])
+    rig = make_rig([two, _rec("Drafted.")], securities=_create_securities())
 
     result = rig.ask(_CREATE_REQUEST)
 
@@ -235,10 +236,10 @@ def test_an_explicit_null_does_not_make_a_second_proposal_in_one_step() -> None:
 
 def test_an_explicit_null_does_not_dodge_loop_detection_across_steps() -> None:
     rig = make_rig([
-        _rec(calls=[("c1", "create_loan", _create_args())]),
-        _rec(calls=[("c2", "create_loan", _create_args(due_period=None))]),
+        _rec(calls=[("c1", "create_security", _create_args())]),
+        _rec(calls=[("c2", "create_security", _create_args(due_period=None))]),
         _rec("never"),
-    ], loans=_create_loans())
+    ], securities=_create_securities())
 
     result = rig.ask(_CREATE_REQUEST)
 
@@ -248,14 +249,14 @@ def test_an_explicit_null_does_not_dodge_loop_detection_across_steps() -> None:
 
 
 def test_twenty_propose_calls_in_one_step_queue_one_proposal() -> None:
-    calls = [(f"c{n}", "create_loan", _create_args(due_period=n)) for n in range(1, 21)]
-    rig = make_rig([_rec(calls=calls), _rec("Drafted one.")], loans=_create_loans())
+    calls = [(f"c{n}", "create_security", _create_args(due_period=n)) for n in range(1, 21)]
+    rig = make_rig([_rec(calls=calls), _rec("Drafted one.")], securities=_create_securities())
 
     result = rig.ask(_CREATE_REQUEST)
 
     assert len(rig.reports) == 1
     refused = [e.payload["error"] for e in rig.events
-               if e.kind is TraceKind.OBSERVATION and e.tool == "create_loan"]
+               if e.kind is TraceKind.OBSERVATION and e.tool == "create_security"]
     assert refused and all(r["code"] == "PROPOSAL_LIMIT" for r in refused)
     assert all(r["failure"] == "terminal" for r in refused)
     assert result.outcome is TurnOutcome.VALIDATION_EXHAUSTED  # the refusals count
@@ -263,10 +264,10 @@ def test_twenty_propose_calls_in_one_step_queue_one_proposal() -> None:
 
 def test_a_different_propose_call_in_a_later_step_is_refused() -> None:
     rig = make_rig([
-        _rec(calls=[("c1", "create_loan", _create_args())]),
-        _rec(calls=[("c2", "create_loan", _create_args(due_period=3))]),
+        _rec(calls=[("c1", "create_security", _create_args())]),
+        _rec(calls=[("c2", "create_security", _create_args(due_period=3))]),
         _rec("Drafted one."),
-    ], loans=_create_loans())
+    ], securities=_create_securities())
 
     result = rig.ask(_CREATE_REQUEST)
 
@@ -285,15 +286,15 @@ def test_call_hash_ignores_key_order_and_spacing() -> None:
 def test_a_repeated_propose_call_in_one_step_queues_one_proposal() -> None:
     args = {"borrower_name": "N001", "borrower_group": "G001",
             "depositor_name": "D001", "amount": "AMOUNT_1"}
-    twice = _rec(calls=[("call_1", "create_loan", args), ("call_2", "create_loan", args)])
-    rig = make_rig([twice, _rec("Drafted.")], loans=_create_loans())
+    twice = _rec(calls=[("call_1", "create_security", args), ("call_2", "create_security", args)])
+    rig = make_rig([twice, _rec("Drafted.")], securities=_create_securities())
 
     result = rig.ask(_CREATE_REQUEST)
 
     assert result.outcome is TurnOutcome.ANSWERED
     assert len(rig.reports) == 1
     kinds = [
-        e.kind for e in rig.events if e.tool == "create_loan" and e.kind is not TraceKind.ACTION
+        e.kind for e in rig.events if e.tool == "create_security" and e.kind is not TraceKind.ACTION
     ]
     assert kinds == [TraceKind.PROPOSAL, TraceKind.OBSERVATION]
     replay = [e for e in rig.events if e.kind is TraceKind.OBSERVATION][0]
@@ -341,13 +342,13 @@ def test_a_tool_that_keeps_failing_becomes_a_transient_error_observation() -> No
 
 def test_errors_say_whether_to_retry_or_stop() -> None:
     rig = make_rig(
-        [_rec(calls=[("call_1", "query_loans", {"status": "nonsense"})]),
-         _rec(calls=[("call_2", "extend_loan",
+        [_rec(calls=[("call_1", "query_securities", {"status": "nonsense"})]),
+         _rec(calls=[("call_2", "extend_security",
                       {"ref_id": "2099_01_999", "months": 3, "rate": 12})]),
          _rec("Done.")],
     )
 
-    rig.ask("Extend the loan please")
+    rig.ask("Extend the security please")
 
     errors = [e.payload["error"] for e in rig.events if e.kind is TraceKind.OBSERVATION]
     assert [(e["code"], e["failure"]) for e in errors] == [
@@ -360,11 +361,11 @@ def test_errors_say_whether_to_retry_or_stop() -> None:
 
 
 def test_the_turn_steps_up_after_a_failed_argument_validation() -> None:
-    luna = fake("luna", [_rec(calls=[("call_1", "query_loans", {"status": "nonsense"})])])
+    luna = fake("luna", [_rec(calls=[("call_1", "query_securities", {"status": "nonsense"})])])
     sol = fake("sol", [_rec("Fixed.")])
     rig = make_rig(llm=router_of(luna, sol))
 
-    result = rig.ask("overdue loans please")
+    result = rig.ask("overdue securities please")
 
     assert result.outcome is TurnOutcome.ANSWERED
     assert len(luna.requests) == 1 and len(sol.requests) == 1

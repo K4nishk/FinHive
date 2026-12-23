@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from loan_manager.application.health_metrics import TurnMetricsRecorder
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
 from loan_manager.container import Container
 from loan_manager.infrastructure.database.models import MetricsEventModel
 from loan_manager.infrastructure.database.session import DatabaseSession
@@ -26,11 +26,11 @@ def test_start_metrics_times_use_cases_and_wraps_the_turn_recorder(container) ->
     container.upgrade_ledger()
     container.start_metrics()
     assert isinstance(container.turn_recorder, TurnMetricsRecorder)
-    GetAllLoans(container.get_uow).execute()
+    GetAllSecurities(container.get_uow).execute()
     container.metrics_store().flush()
     with DatabaseSession.get_session() as s:
         (e,) = s.query(MetricsEventModel).all()
-    assert (e.kind, e.name, e.outcome) == ("use_case", "GetAllLoans", "ok")
+    assert (e.kind, e.name, e.outcome) == ("use_case", "GetAllSecurities", "ok")
 
 
 def test_start_metrics_twice_wraps_once(container) -> None:

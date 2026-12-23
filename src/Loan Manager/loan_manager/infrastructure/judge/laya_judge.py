@@ -43,7 +43,7 @@ JUDGE_QUESTIONS: Mapping[str, str] = {
     "arguments_plausible": "Are the tool arguments plausible for what the person asked?",
 }
 PROPOSE_QUESTIONS: Mapping[str, str] = {
-    "change_was_requested": "Did the person ask for a change to a loan, not only a question?",
+    "change_was_requested": "Did the person ask for a change to a security, not only a question?",
 }
 _MAX_OBSERVATIONS = 3
 _MAX_FIELD_CHARS = 1500

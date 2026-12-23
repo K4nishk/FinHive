@@ -22,37 +22,37 @@ from loan_manager import config
 from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.agent.tools import args as tool_args
 from loan_manager.application.agent.tools.propose_tools import build_propose_registry
-from loan_manager.application.dtos.loan_dto import PaidOffRequestDTO
 from loan_manager.application.dtos.report_dto import ReportRecordUpdateDTO
+from loan_manager.application.dtos.security_dto import PaidOffRequestDTO
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.get_reports import (
     GetPendingReports,
     UpdateReportRecord,
 )
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
 from loan_manager.domain.entities.report import Report, ReportRecord
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
 from loan_manager.domain.value_objects.report_id import ReportId
 from loan_manager.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
     ReportActor,
     ReportStatus,
+    SecurityStatus,
 )
-from loan_manager.infrastructure.database.models import LoanModel, ReportModel
+from loan_manager.infrastructure.database.models import ReportModel, SecurityModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
-from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import (
-    SqlAlchemyLoanRepository,
-)
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import (
     SqlAlchemyReportRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_security_repo import (
+    SqlAlchemySecurityRepository,
 )
 
 NAME = "zorbaxquill"  # fake NPI that must never appear in an error body
@@ -95,7 +95,7 @@ def stack():
     container.shutdown()
 
 
-def make_loan(ref: str, *, giving=date(2026, 1, 1), due=date(2026, 4, 1), **over) -> Loan:
+def make_security(ref: str, *, giving=date(2026, 1, 1), due=date(2026, 4, 1), **over) -> Security:
     fields = dict(
         id=None,
         reference_id=ReferenceId(ref),
@@ -107,19 +107,19 @@ def make_loan(ref: str, *, giving=date(2026, 1, 1), due=date(2026, 4, 1), **over
         giving_date=giving,
         due_period=None,
         due_date=due,
-        status=LoanStatus.OVERDUE,
+        status=SecurityStatus.OVERDUE,
         is_active=True,
         created_at=datetime(2026, 1, 1),
         updated_at=datetime(2026, 1, 1),
     )
     fields.update(over)
-    return Loan(**fields)
+    return Security(**fields)
 
 
-def add_loans(stack, *refs: str, **over) -> None:
+def add_securities(stack, *refs: str, **over) -> None:
     with stack.container.get_uow() as uow:
         for ref in refs:
-            uow.loans.add(make_loan(ref, **over))
+            uow.securities.add(make_security(ref, **over))
         uow.commit()
 
 
@@ -193,9 +193,9 @@ def act(stack, rid, action, *, role=Role.OWNER, version="current", json=None):
     return stack.client.post(f"/api/approvals/{rid}/{action}", headers=headers, json=json)
 
 
-def loan(stack, ref: str):
+def security(stack, ref: str):
     with stack.container.get_uow() as uow:
-        return uow.loans.get_by_reference_id(ref)
+        return uow.securities.get_by_reference_id(ref)
 
 
 def report(stack, rid: str):
@@ -204,11 +204,11 @@ def report(stack, rid: str):
 
 
 def snapshot(stack) -> dict:
-    """Every loan and report row's content and version, for 'nothing was written'."""
+    """Every security and report row's content and version, for 'nothing was written'."""
     with stack.container.get_uow() as uow:
-        loans = {
+        securities = {
             m.reference_id: (m.giving_date, m.due_date, m.status, m.is_active, m.row_version)
-            for m in uow.session.query(LoanModel).all()
+            for m in uow.session.query(SecurityModel).all()
         }
         reports = {
             m.report_id: (
@@ -219,7 +219,7 @@ def snapshot(stack) -> dict:
             )
             for m in uow.session.query(ReportModel).all()
         }
-    return {"loans": loans, "reports": reports}
+    return {"securities": securities, "reports": reports}
 
 
 def bump_report(stack, rid: str) -> None:
@@ -255,7 +255,7 @@ def agent(stack, tool: str, args) -> str:
 @pytest.mark.parametrize("action", ACTIONS)
 @pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.VIEWER])
 def test_a_bookkeeper_and_a_viewer_get_403_and_nothing_changes(stack, role, action):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(
         stack, status=ReportStatus.APPROVED if action == "revert" else ReportStatus.PENDING
     )
@@ -270,7 +270,7 @@ def test_a_bookkeeper_and_a_viewer_get_403_and_nothing_changes(stack, role, acti
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_no_token_is_401(stack, action):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
 
     response = act(stack, rid, action, role=None)
@@ -282,7 +282,7 @@ def test_no_token_is_401(stack, action):
 @pytest.mark.parametrize("action", ACTIONS)
 def test_the_role_is_checked_before_if_match(stack, action):
     """A viewer with no If-Match is told 403, not 428: it learns nothing about the route."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
 
     assert act(stack, rid, action, role=Role.VIEWER, version=None).status_code == 403
@@ -290,7 +290,7 @@ def test_the_role_is_checked_before_if_match(stack, action):
 
 
 def test_every_role_can_still_read_the_approval(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     for role in Role:
         assert (
@@ -302,7 +302,7 @@ def test_every_role_can_still_read_the_approval(stack):
 
 
 def test_the_report_version_is_in_the_summary_the_detail_and_the_etag(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     bump_report(stack, rid)  # version 2
 
@@ -318,7 +318,7 @@ def test_the_report_version_is_in_the_summary_the_detail_and_the_etag(stack):
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_an_action_with_no_if_match_is_428_and_nothing_changes(stack, action):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(
         stack, status=ReportStatus.APPROVED if action == "revert" else ReportStatus.PENDING
     )
@@ -333,7 +333,7 @@ def test_an_action_with_no_if_match_is_428_and_nothing_changes(stack, action):
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_a_stale_version_is_409_edit_conflict_with_the_current_version_only(stack, action):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(
         stack, status=ReportStatus.APPROVED if action == "revert" else ReportStatus.PENDING
     )
@@ -372,7 +372,7 @@ def _edit_a_record(stack, rid: str, via: str) -> None:
 def test_a_record_edit_between_the_owners_read_and_his_approve_gives_409(stack, via):
     """The owner approves what he saw: a record edit (W-C's, not a hand-made bump) raises the
     parent report's version, so an approve that names the old version is refused."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     seen = etag(stack, rid)
     _edit_a_record(stack, rid, via)
@@ -381,7 +381,7 @@ def test_a_record_edit_between_the_owners_read_and_his_approve_gives_409(stack, 
     stale = act(stack, rid, "approve", version=seen)
 
     assert stale.status_code == 409 and stale.json()["code"] == "edit_conflict"
-    assert loan(stack, REF_A).due_date == date(2026, 4, 1)  # nothing was approved
+    assert security(stack, REF_A).due_date == date(2026, 4, 1)  # nothing was approved
     fresh = act(stack, rid, "approve")
     assert fresh.status_code == 200  # naming the version he now sees works
 
@@ -391,7 +391,7 @@ def test_a_writer_that_gets_in_after_the_check_is_refused_not_approved_over(stac
     The guarded write refuses it, so the approval does not go on."""
     from loan_manager.infrastructure.database import versioning
 
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     seen = etag(stack, rid)
     real = versioning.compare_and_swap
@@ -410,7 +410,7 @@ def test_a_writer_that_gets_in_after_the_check_is_refused_not_approved_over(stac
         "code": "edit_conflict",
         "current_version": 2,
     }
-    assert loan(stack, REF_A).due_date == date(2026, 4, 1)
+    assert security(stack, REF_A).due_date == date(2026, 4, 1)
     assert report(stack, rid).status is ReportStatus.PENDING
 
 
@@ -428,8 +428,8 @@ def test_an_unknown_report_is_404_and_a_bad_id_is_422(stack):
 @pytest.mark.parametrize(
     "mode", [CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH]
 )
-def test_approving_an_extension_report_moves_the_loan_dates(stack, mode):
-    add_loans(stack, REF_A, REF_B)
+def test_approving_an_extension_report_moves_the_security_dates(stack, mode):
+    add_securities(stack, REF_A, REF_B)
     rid = add_report(stack, refs=(REF_A, REF_B), mode=mode)
 
     response = act(stack, rid, "approve")
@@ -444,16 +444,16 @@ def test_approving_an_extension_report_moves_the_loan_dates(stack, mode):
         "changed_reference_ids": [],
     }
     for ref in (REF_A, REF_B):
-        assert (loan(stack, ref).giving_date, loan(stack, ref).due_date) == (
+        assert (security(stack, ref).giving_date, security(stack, ref).due_date) == (
             date(2026, 4, 1),
             date(2026, 7, 1),
         )
-        assert loan(stack, ref).status is LoanStatus.ACTIVE  # recomputed at TODAY
+        assert security(stack, ref).status is SecurityStatus.ACTIVE  # recomputed at TODAY
     assert report(stack, rid).status is ReportStatus.APPROVED
 
 
 def test_the_response_carries_the_new_version_and_it_is_the_etag(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
 
     response = act(stack, rid, "approve")
@@ -464,7 +464,7 @@ def test_the_response_carries_the_new_version_and_it_is_the_etag(stack):
 
 
 def test_the_api_says_approved_and_the_ledger_stores_approved(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     act(stack, rid, "approve")
 
@@ -475,7 +475,7 @@ def test_the_api_says_approved_and_the_ledger_stores_approved(stack):
 
 
 def test_the_body_may_be_left_out_or_empty_and_force_defaults_to_false(stack):
-    add_loans(stack, REF_A, REF_B)
+    add_securities(stack, REF_A, REF_B)
     first = add_report(stack, refs=(REF_A,))
     second = add_report(stack, refs=(REF_B,))
 
@@ -487,7 +487,7 @@ def test_the_body_may_be_left_out_or_empty_and_force_defaults_to_false(stack):
     "body", [{"force": "yes"}, {"force": 1}, {"force": True, "extra": 1}, [True]]
 )
 def test_a_bad_body_is_422_and_nothing_changes(stack, body):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     before = snapshot(stack)
 
@@ -502,7 +502,7 @@ def test_a_use_case_that_refuses_without_a_reason_is_never_reported_as_approved(
     from loan_manager.application.dtos.report_dto import ApprovalResultDTO
     from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     monkeypatch.setattr(
         ApproveReport,
@@ -515,8 +515,8 @@ def test_a_use_case_that_refuses_without_a_reason_is_never_reported_as_approved(
     assert response.status_code == 409 and response.json()["code"] == "not_pending"
 
 
-def test_a_loan_shared_with_another_pending_report_is_409_with_the_conflicts(stack):
-    add_loans(stack, REF_A, REF_B)
+def test_a_security_shared_with_another_pending_report_is_409_with_the_conflicts(stack):
+    add_securities(stack, REF_A, REF_B)
     mine = add_report(stack, refs=(REF_A, REF_B))
     other = add_report(stack, refs=(REF_A,))
     before = snapshot(stack)
@@ -538,8 +538,8 @@ def test_a_loan_shared_with_another_pending_report_is_409_with_the_conflicts(sta
     assert snapshot(stack) == before  # not even the version moved
 
 
-def test_force_approves_past_a_shared_loan_and_says_what_it_went_past(stack):
-    add_loans(stack, REF_A)
+def test_force_approves_past_a_shared_security_and_says_what_it_went_past(stack):
+    add_securities(stack, REF_A)
     mine = add_report(stack)
     other = add_report(stack)
 
@@ -549,15 +549,15 @@ def test_force_approves_past_a_shared_loan_and_says_what_it_went_past(stack):
     assert response.json()["overridden"]["shared_with_pending"] == [
         {"reference_id": REF_A, "report_ids": [other]}
     ]
-    assert loan(stack, REF_A).due_date == date(2026, 7, 1)
+    assert security(stack, REF_A).due_date == date(2026, 7, 1)
     assert report(stack, other).status is ReportStatus.PENDING  # the other one is left alone
 
 
-def test_a_deleted_loan_is_409_and_force_skips_it(stack):
-    add_loans(stack, REF_A, REF_B)
+def test_a_deleted_security_is_409_and_force_skips_it(stack):
+    add_securities(stack, REF_A, REF_B)
     rid = add_report(stack, refs=(REF_A, REF_B))
     with stack.container.get_uow() as uow:
-        uow.loans.delete(REF_B)
+        uow.securities.delete(REF_B)
         uow.commit()
     before = snapshot(stack)
 
@@ -570,21 +570,21 @@ def test_a_deleted_loan_is_409_and_force_skips_it(stack):
     forced = act(stack, rid, "approve", json={"force": True})
     assert forced.status_code == 200
     assert forced.json()["overridden"]["deleted_reference_ids"] == [REF_B]
-    assert loan(stack, REF_A).due_date == date(2026, 7, 1)
+    assert security(stack, REF_A).due_date == date(2026, 7, 1)
 
 
-def test_an_update_of_a_loan_that_was_paid_off_is_409_even_with_force(stack):
-    add_loans(stack, REF_A)
-    rid = agent(stack, "update_loan", tool_args.UpdateLoan(ref_id=REF_A, amount=111))
+def test_an_update_of_a_security_that_was_paid_off_is_409_even_with_force(stack):
+    add_securities(stack, REF_A)
+    rid = agent(stack, "update_security", tool_args.UpdateSecurity(ref_id=REF_A, amount=111))
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive(REF_A)
+        uow.securities.set_inactive(REF_A)
         uow.commit()
     before = snapshot(stack)
 
     response = act(stack, rid, "approve", json={"force": True})
 
     assert response.status_code == 409
-    assert response.json()["code"] == "loans_not_active"
+    assert response.json()["code"] == "securities_not_active"
     assert response.json()["conflicts"]["inactive_reference_ids"] == [REF_A]
     assert snapshot(stack) == before
 
@@ -593,7 +593,7 @@ def test_an_update_of_a_loan_that_was_paid_off_is_409_even_with_force(stack):
     "status", [ReportStatus.APPROVED, ReportStatus.DECLINED, ReportStatus.REVERTED]
 )
 def test_approving_a_report_that_is_not_pending_is_409_not_pending(stack, status):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack, status=status)
     before = snapshot(stack)
 
@@ -603,12 +603,12 @@ def test_approving_a_report_that_is_not_pending_is_409_not_pending(stack, status
     assert snapshot(stack) == before
 
 
-def test_approving_twice_never_mints_a_second_loan(stack):
-    add_loans(stack, REF_C, giving=date(2026, 1, 1))
+def test_approving_twice_never_mints_a_second_security(stack):
+    add_securities(stack, REF_C, giving=date(2026, 1, 1))
     rid = agent(
         stack,
-        "create_loan",
-        tool_args.CreateLoan(
+        "create_security",
+        tool_args.CreateSecurity(
             borrower_name="Fresh Borrower",
             borrower_group=GROUP,
             depositor_name="Fresh Depositor",
@@ -625,27 +625,29 @@ def test_approving_twice_never_mints_a_second_loan(stack):
     assert second.status_code == 409 and second.json()["code"] == "edit_conflict"
     assert third.status_code == 409 and third.json()["code"] == "not_pending"
     with stack.container.get_uow() as uow:
-        assert len(uow.loans.get_all_active()) == 2  # the seed loan and ONE minted loan
+        assert (
+            len(uow.securities.get_all_active()) == 2
+        )  # the seed security and ONE minted security
 
 
 # ---- agent proposals, every mode ------------------------------------------------------------
 
 
-def test_an_agent_extend_loan_proposal_is_approved_and_reverted(stack):
-    add_loans(stack, REF_A)
-    rid = agent(stack, "extend_loan", tool_args.ExtendLoan(ref_id=REF_A, months=3, rate=12))
+def test_an_agent_extend_security_proposal_is_approved_and_reverted(stack):
+    add_securities(stack, REF_A)
+    rid = agent(stack, "extend_security", tool_args.ExtendSecurity(ref_id=REF_A, months=3, rate=12))
 
     approved = act(stack, rid, "approve")
     assert approved.status_code == 200
-    assert loan(stack, REF_A).due_date == date(2026, 7, 1)
+    assert security(stack, REF_A).due_date == date(2026, 7, 1)
 
     reverted = act(stack, rid, "revert")
     assert reverted.status_code == 200 and reverted.json()["status"] == "reverted"
-    assert loan(stack, REF_A).due_date == date(2026, 4, 1)
+    assert security(stack, REF_A).due_date == date(2026, 4, 1)
 
 
 def test_an_agent_overdue_batch_proposal_is_approved_and_reverted(stack):
-    add_loans(stack, REF_A, REF_B, due=date(2026, 2, 1))
+    add_securities(stack, REF_A, REF_B, due=date(2026, 2, 1))
     rid = agent(
         stack,
         "extend_overdue_batch",
@@ -654,17 +656,17 @@ def test_an_agent_overdue_batch_proposal_is_approved_and_reverted(stack):
     assert len(report(stack, rid).records) == 2
 
     assert act(stack, rid, "approve").status_code == 200
-    assert {loan(stack, r).due_date for r in (REF_A, REF_B)} == {date(2026, 5, 1)}
+    assert {security(stack, r).due_date for r in (REF_A, REF_B)} == {date(2026, 5, 1)}
     assert act(stack, rid, "revert").status_code == 200
-    assert {loan(stack, r).due_date for r in (REF_A, REF_B)} == {date(2026, 2, 1)}
+    assert {security(stack, r).due_date for r in (REF_A, REF_B)} == {date(2026, 2, 1)}
 
 
-def test_an_agent_create_proposal_mints_a_loan_and_revert_deactivates_it(stack):
-    add_loans(stack, REF_C)  # makes GROUP a known group
+def test_an_agent_create_proposal_mints_a_security_and_revert_deactivates_it(stack):
+    add_securities(stack, REF_C)  # makes GROUP a known group
     rid = agent(
         stack,
-        "create_loan",
-        tool_args.CreateLoan(
+        "create_security",
+        tool_args.CreateSecurity(
             borrower_name="Fresh Borrower",
             borrower_group=GROUP,
             depositor_name="Fresh Depositor",
@@ -675,30 +677,30 @@ def test_an_agent_create_proposal_mints_a_loan_and_revert_deactivates_it(stack):
     approved = act(stack, rid, "approve")
     assert approved.status_code == 200
     (record,) = report(stack, rid).records
-    minted = loan(stack, record.reference_id)
+    minted = security(stack, record.reference_id)
     assert minted.is_active and minted.borrower_name == "fresh borrower"
 
     reverted = act(stack, rid, "revert")
     assert reverted.status_code == 200
-    assert loan(stack, record.reference_id).is_active is False
+    assert security(stack, record.reference_id).is_active is False
 
 
-def test_an_agent_update_proposal_changes_the_loan_and_cannot_be_reverted(stack):
-    add_loans(stack, REF_A)
-    rid = agent(stack, "update_loan", tool_args.UpdateLoan(ref_id=REF_A, amount=222222))
+def test_an_agent_update_proposal_changes_the_security_and_cannot_be_reverted(stack):
+    add_securities(stack, REF_A)
+    rid = agent(stack, "update_security", tool_args.UpdateSecurity(ref_id=REF_A, amount=222222))
 
     assert act(stack, rid, "approve").status_code == 200
-    assert int(loan(stack, REF_A).amount) == 222222
+    assert int(security(stack, REF_A).amount) == 222222
 
     refused = act(stack, rid, "revert")
     assert refused.status_code == 409
     assert refused.json()["code"] == "unrecognized_report_mode"
     assert report(stack, rid).status is ReportStatus.APPROVED
-    assert int(loan(stack, REF_A).amount) == 222222
+    assert int(security(stack, REF_A).amount) == 222222
 
 
 def test_a_paidoff_report_is_approved_and_archived_and_cannot_be_reverted(stack):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     dto = MarkPaidOff(stack.container.get_uow, stack.container.event_bus).execute(
         REF_A,
         PaidOffRequestDTO(
@@ -710,12 +712,12 @@ def test_a_paidoff_report_is_approved_and_archived_and_cannot_be_reverted(stack)
     )
 
     assert act(stack, dto.report_id, "approve").status_code == 200
-    assert loan(stack, REF_A).is_active is False
+    assert security(stack, REF_A).is_active is False
 
     refused = act(stack, dto.report_id, "revert")
     assert refused.status_code == 409
     assert refused.json()["code"] == "paidoff_not_undoable"
-    assert loan(stack, REF_A).is_active is False
+    assert security(stack, REF_A).is_active is False
 
 
 # ---- reject ---------------------------------------------------------------------------------
@@ -724,16 +726,16 @@ def test_a_paidoff_report_is_approved_and_archived_and_cannot_be_reverted(stack)
 @pytest.mark.parametrize(
     "mode", [CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH]
 )
-def test_rejecting_marks_the_report_rejected_and_leaves_the_loans(stack, mode):
-    add_loans(stack, REF_A)
+def test_rejecting_marks_the_report_rejected_and_leaves_the_securities(stack, mode):
+    add_securities(stack, REF_A)
     rid = add_report(stack, mode=mode)
-    loans_before = snapshot(stack)["loans"]
+    securities_before = snapshot(stack)["securities"]
 
     response = act(stack, rid, "reject")
 
     assert response.status_code == 200
     assert response.json()["status"] == "rejected"
-    assert snapshot(stack)["loans"] == loans_before
+    assert snapshot(stack)["securities"] == securities_before
     # Q49: the declined report keeps its calculated rows (its own test is further down).
     assert report(stack, rid).status is ReportStatus.DECLINED  # the stored word stays "Declined"
     shown = stack.client.get(f"/api/approvals/{rid}", headers=stack.auth()).json()
@@ -742,18 +744,18 @@ def test_rejecting_marks_the_report_rejected_and_leaves_the_loans(stack, mode):
 
 
 def test_rejecting_an_agent_proposal(stack):
-    add_loans(stack, REF_A)
-    rid = agent(stack, "update_loan", tool_args.UpdateLoan(ref_id=REF_A, amount=5))
+    add_securities(stack, REF_A)
+    rid = agent(stack, "update_security", tool_args.UpdateSecurity(ref_id=REF_A, amount=5))
 
     assert act(stack, rid, "reject").status_code == 200
-    assert int(loan(stack, REF_A).amount) == AMOUNT
+    assert int(security(stack, REF_A).amount) == AMOUNT
 
 
 @pytest.mark.parametrize(
     "status", [ReportStatus.APPROVED, ReportStatus.DECLINED, ReportStatus.REVERTED]
 )
 def test_rejecting_a_report_that_is_not_pending_is_409_and_keeps_its_records(stack, status):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack, status=status)
     before = snapshot(stack)
 
@@ -771,7 +773,7 @@ def test_rejecting_a_report_that_is_not_pending_is_409_and_keeps_its_records(sta
     "mode", [CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH]
 )
 def test_reverting_restores_the_dates_the_approval_overwrote(stack, mode):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack, mode=mode)
     assert act(stack, rid, "approve").status_code == 200
 
@@ -779,7 +781,7 @@ def test_reverting_restores_the_dates_the_approval_overwrote(stack, mode):
 
     assert response.status_code == 200
     assert response.json()["status"] == "reverted"
-    assert (loan(stack, REF_A).giving_date, loan(stack, REF_A).due_date) == (
+    assert (security(stack, REF_A).giving_date, security(stack, REF_A).due_date) == (
         date(2026, 1, 1),
         date(2026, 4, 1),
     )
@@ -795,7 +797,7 @@ def test_reverting_restores_the_dates_the_approval_overwrote(stack, mode):
     ],
 )
 def test_reverting_a_report_that_is_not_approved_is_409_with_its_reason(stack, status, code):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack, status=status)
     before = snapshot(stack)
 
@@ -805,14 +807,14 @@ def test_reverting_a_report_that_is_not_approved_is_409_with_its_reason(stack, s
     assert snapshot(stack) == before
 
 
-def test_a_loan_edited_after_the_approval_makes_the_revert_409_and_names_the_loan(stack):
-    add_loans(stack, REF_A, REF_B)
+def test_a_security_edited_after_the_approval_makes_the_revert_409_and_names_the_security(stack):
+    add_securities(stack, REF_A, REF_B)
     rid = add_report(stack, refs=(REF_A, REF_B))
     assert act(stack, rid, "approve").status_code == 200
-    with stack.container.get_uow() as uow:  # a later edit of one loan's dates
-        edited = uow.loans.get_by_reference_id(REF_B)
+    with stack.container.get_uow() as uow:  # a later edit of one security's dates
+        edited = uow.securities.get_by_reference_id(REF_B)
         edited.due_date = date(2026, 9, 9)
-        uow.loans.update(edited)
+        uow.securities.update(edited)
         uow.commit()
     before = snapshot(stack)
 
@@ -824,7 +826,7 @@ def test_a_loan_edited_after_the_approval_makes_the_revert_409_and_names_the_loa
     assert body["conflicts"]["changed_reference_ids"] == [REF_B]
     for secret in (NAME, DEPOSITOR, GROUP, str(AMOUNT)):
         assert secret not in response.text
-    assert snapshot(stack) == before  # the loan that did not change was not undone either
+    assert snapshot(stack) == before  # the security that did not change was not undone either
 
 
 # ---- atomic (R3.8) --------------------------------------------------------------------------
@@ -841,11 +843,13 @@ def _fail_after(monkeypatch, cls, name):
     monkeypatch.setattr(cls, name, broken)
 
 
-def test_an_approval_that_stops_after_the_loans_changed_leaves_no_partial_write(stack, monkeypatch):
-    add_loans(stack, REF_A, REF_B)
+def test_an_approval_that_stops_after_the_securities_changed_leaves_no_partial_write(
+    stack, monkeypatch
+):
+    add_securities(stack, REF_A, REF_B)
     rid = add_report(stack, refs=(REF_A, REF_B))
     before = snapshot(stack)
-    _fail_after(monkeypatch, SqlAlchemyLoanRepository, "bulk_update_status")
+    _fail_after(monkeypatch, SqlAlchemySecurityRepository, "bulk_update_status")
 
     response = act(stack, rid, "approve")
 
@@ -856,12 +860,12 @@ def test_an_approval_that_stops_after_the_loans_changed_leaves_no_partial_write(
         assert secret not in response.text
 
 
-def test_a_create_approval_that_stops_after_minting_leaves_no_loan(stack, monkeypatch):
-    add_loans(stack, REF_C)
+def test_a_create_approval_that_stops_after_minting_leaves_no_security(stack, monkeypatch):
+    add_securities(stack, REF_C)
     rid = agent(
         stack,
-        "create_loan",
-        tool_args.CreateLoan(
+        "create_security",
+        tool_args.CreateSecurity(
             borrower_name="Fresh Borrower",
             borrower_group=GROUP,
             depositor_name="Fresh Depositor",
@@ -874,12 +878,12 @@ def test_a_create_approval_that_stops_after_minting_leaves_no_loan(stack, monkey
     response = act(stack, rid, "approve")
 
     assert response.status_code == 500
-    assert snapshot(stack) == before  # no minted loan, no reference id on the record
+    assert snapshot(stack) == before  # no minted security, no reference id on the record
     assert report(stack, rid).records[0].reference_id is None
 
 
 def test_a_rejection_that_stops_halfway_leaves_the_report_pending(stack, monkeypatch):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     before = snapshot(stack)
     _fail_after(monkeypatch, SqlAlchemyReportRepository, "mark_declined")
@@ -893,7 +897,7 @@ def test_a_rejection_that_stops_halfway_leaves_the_report_pending(stack, monkeyp
 
 
 def test_a_revert_that_stops_after_the_dates_went_back_leaves_them_approved(stack, monkeypatch):
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     assert act(stack, rid, "approve").status_code == 200
     before = snapshot(stack)
@@ -903,7 +907,7 @@ def test_a_revert_that_stops_after_the_dates_went_back_leaves_them_approved(stac
 
     assert response.status_code == 500
     assert snapshot(stack) == before
-    assert loan(stack, REF_A).due_date == date(2026, 7, 1)
+    assert security(stack, REF_A).due_date == date(2026, 7, 1)
 
 
 # ---- the contract ---------------------------------------------------------------------------
@@ -939,8 +943,8 @@ def test_the_detail_documents_its_etag(stack):
 def _create_proposal(stack) -> str:
     return agent(
         stack,
-        "create_loan",
-        tool_args.CreateLoan(
+        "create_security",
+        tool_args.CreateSecurity(
             borrower_name="Fresh Borrower",
             borrower_group=GROUP,
             depositor_name="Fresh Depositor",
@@ -966,7 +970,7 @@ def test_no_action_puts_a_name_a_group_or_an_amount_in_a_log_or_a_body(
         bodies.append(response.text)
         return response
 
-    add_loans(stack, REF_A, REF_B)
+    add_securities(stack, REF_A, REF_B)
     mine = add_report(stack, refs=(REF_A, REF_B))
     other = add_report(stack, refs=(REF_A,))
     keep(act(stack, mine, "approve", role=Role.VIEWER))  # 403
@@ -974,29 +978,29 @@ def test_no_action_puts_a_name_a_group_or_an_amount_in_a_log_or_a_body(
     keep(act(stack, mine, "approve", version=None))  # 428
     keep(act(stack, mine, "approve", version='"v99"'))  # stale 409
     keep(act(stack, mine, "approve"))  # approval_conflicts 409
-    keep(act(stack, mine, "approve", json={"force": True}))  # 200 past the shared loan
+    keep(act(stack, mine, "approve", json={"force": True}))  # 200 past the shared security
     keep(act(stack, mine, "revert"))  # 200
     keep(act(stack, mine, "revert"))  # not_approved 409
     keep(act(stack, other, "reject"))  # 200
     keep(act(stack, other, "reject"))  # not_pending 409
     keep(act(stack, other, "approve"))  # not_pending 409
     keep(act(stack, other, "revert", version='"v99"'))  # stale 409
-    upd = agent(stack, "update_loan", tool_args.UpdateLoan(ref_id=REF_B, amount=111))
+    upd = agent(stack, "update_security", tool_args.UpdateSecurity(ref_id=REF_B, amount=111))
     with stack.container.get_uow() as uow:
-        uow.loans.set_inactive(REF_B)
+        uow.securities.set_inactive(REF_B)
         uow.commit()
-    keep(act(stack, upd, "approve", json={"force": True}))  # loans_not_active 409
+    keep(act(stack, upd, "approve", json={"force": True}))  # securities_not_active 409
 
     def boom(self, *a, **k):
         raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP} to {DEPOSITOR}")
 
     pending = {
-        "approve": (SqlAlchemyLoanRepository, "bulk_update_dates"),
+        "approve": (SqlAlchemySecurityRepository, "bulk_update_dates"),
         "reject": (SqlAlchemyReportRepository, "mark_declined"),
         "revert": (SqlAlchemyReportRepository, "mark_reverted"),
     }
     for action, (cls, method) in pending.items():  # a 500 whose message holds the secrets
-        add_loans(stack, f"2026_06_{len(bodies):03d}")
+        add_securities(stack, f"2026_06_{len(bodies):03d}")
         rid = add_report(stack, refs=(f"2026_06_{len(bodies):03d}",))
         if action == "revert":
             assert act(stack, rid, "approve").status_code == 200
@@ -1019,7 +1023,7 @@ def test_no_action_puts_a_name_a_group_or_an_amount_in_a_log_or_a_body(
 def test_a_rejected_report_keeps_its_rows_and_no_action_can_touch_it_again(stack):
     """S3 (Q49): rejecting leaves the calculated rows readable; approve, reject and revert of
     that report are all 409 and write nothing."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack, refs=(REF_A, REF_B))
     assert act(stack, rid, "reject").status_code == 200
 
@@ -1050,29 +1054,31 @@ def test_the_reject_text_says_the_report_keeps_its_rows(stack):
 
 
 @pytest.mark.parametrize("mode", [CalculationMode.CREATE, CalculationMode.PAIDOFF])
-def test_rejecting_a_create_or_a_paidoff_report_leaves_the_loans_and_keeps_the_rows(stack, mode):
+def test_rejecting_a_create_or_a_paidoff_report_leaves_the_securities_and_keeps_the_rows(
+    stack, mode
+):
     """N3: every mode the queue holds, not only the three form modes and an agent update."""
-    add_loans(stack, REF_A, REF_C)
+    add_securities(stack, REF_A, REF_C)
     rid = _create_proposal(stack) if mode is CalculationMode.CREATE else add_report(
         stack, mode=mode
     )
-    loans_before = snapshot(stack)["loans"]
+    securities_before = snapshot(stack)["securities"]
 
     response = act(stack, rid, "reject")
 
     assert response.status_code == 200 and response.json()["status"] == "rejected"
-    assert snapshot(stack)["loans"] == loans_before  # no loan minted, none paid off
+    assert snapshot(stack)["securities"] == securities_before  # no security minted, none paid off
     assert len(report(stack, rid).records) == 1
     again = act(stack, rid, "approve", json={"force": True})
     assert (again.status_code, again.json()["code"]) == (409, "not_pending")
-    assert snapshot(stack)["loans"] == loans_before
+    assert snapshot(stack)["securities"] == securities_before
 
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_a_refused_guard_hands_its_unit_of_work_back(stack, monkeypatch, action):
     """N2: every unit of work the route opens is closed, also when the guard refuses (a stale
     version, a report that is not pending, one that is not there)."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     opened, closed = [], []
     real_enter, real_exit = SqlAlchemyUnitOfWork.__enter__, SqlAlchemyUnitOfWork.__exit__
@@ -1094,9 +1100,9 @@ def test_a_refused_guard_hands_its_unit_of_work_back(stack, monkeypatch, action)
 
 
 def test_the_conflict_list_is_the_one_read_in_the_use_cases_transaction(stack, monkeypatch):
-    """N4: the other report that shares the loan is named as the use case saw it. It is not
+    """N4: the other report that shares the security is named as the use case saw it. It is not
     read again after the transaction, so a decision that lands in between changes nothing."""
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     mine = add_report(stack)
     other = add_report(stack)
     real = ApproveReport.execute
@@ -1127,7 +1133,7 @@ def test_a_record_edit_that_loses_to_a_decision_in_between_is_409_and_changes_no
     decision has committed. The edit must fail with 409 and leave the record as it was."""
     from loan_manager.infrastructure.database import versioning
 
-    add_loans(stack, REF_A)
+    add_securities(stack, REF_A)
     rid = add_report(stack)
     rec = report(stack, rid).records[0]
     reached, decided = threading.Event(), threading.Event()
@@ -1166,7 +1172,7 @@ def test_a_record_edit_that_loses_to_a_decision_in_between_is_409_and_changes_no
     edited = out["response"]
     assert edited.status_code == 409, edited.text
     assert edited.json()["code"] == "edit_conflict"
-    assert snapshot(stack) == after_decision  # the edit changed no report, no loan, no version
+    assert snapshot(stack) == after_decision  # the edit changed no report, no security, no version
     kept = report(stack, rid).records[0]
     assert (kept.extension_period, kept.interest_amount) == (3, rec.interest_amount)
     assert kept.post_extension_due_date == rec.post_extension_due_date

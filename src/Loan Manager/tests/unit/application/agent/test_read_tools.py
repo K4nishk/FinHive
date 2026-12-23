@@ -12,9 +12,9 @@ from loan_manager.application.agent.tool_registry import (
 )
 from loan_manager.application.agent.tools.read_tools import build_read_registry
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 
-from .conftest import make_loan, uow_factory_for
+from .conftest import make_security, uow_factory_for
 
 _READ_NAMES = {name for name, spec in TOOL_SPECS.items() if spec.mode is ToolMode.READ}
 _PROPOSE_NAMES = {name for name, spec in TOOL_SPECS.items() if spec.mode is ToolMode.PROPOSE}
@@ -30,18 +30,18 @@ def test_registry_covers_exactly_read_specs() -> None:
 
 
 def test_handlers_dispatch_parsed_args() -> None:
-    loan = make_loan(
-        status=LoanStatus.ACTIVE, giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31)
+    security = make_security(
+        status=SecurityStatus.ACTIVE, giving_date=date(2026, 1, 1), due_date=date(2026, 12, 31)
     )
-    registry = build_read_registry(uow_factory_for([loan]), FixedClock(date(2026, 6, 1)))
+    registry = build_read_registry(uow_factory_for([security]), FixedClock(date(2026, 6, 1)))
 
     context_args = parse_args("get_current_context", {})
     context_result = registry.handler("get_current_context")(context_args)
     assert context_result["ok"] is True
     assert context_result["today"] == "2026-06-01"
 
-    query_args = parse_args("query_loans", {"status": "active"})
-    query_result = registry.handler("query_loans")(query_args)
+    query_args = parse_args("query_securities", {"status": "active"})
+    query_result = registry.handler("query_securities")(query_args)
     assert query_result["ok"] is True
     assert query_result["count"] == 1
 

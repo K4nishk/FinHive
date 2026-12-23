@@ -2,7 +2,7 @@
 
 The demo seed marks its ledger (`demo_marker`). In hosted mode the service refuses to start on a
 ledger without the mark, unless `FINHIVE_GO_LIVE=1`. Outside hosted mode nothing is checked.
-The tests mark a ledger by hand where they need only a mark: seeding the 27 demo loans would
+The tests mark a ledger by hand where they need only a mark: seeding the 27 demo securities would
 encrypt them under the suite's own key, which a started service does not use.
 """
 
@@ -60,7 +60,7 @@ def _mark_ledger() -> None:
     session = DatabaseSession.get_session()  # the ledger's own engine: SQLite or Postgres
     try:
         uow = SqlAlchemyUnitOfWork(session)
-        mark_demo_ledger(uow.loan_meta)
+        mark_demo_ledger(uow.security_meta)
         uow.commit()
     finally:
         session.close()
@@ -111,8 +111,8 @@ def test_the_demo_seed_marks_its_ledger(tmp_path):
         factory = sessionmaker(bind=engine, expire_on_commit=False)
         seed(factory, today=FIXTURE_TODAY)
         uow = SqlAlchemyUnitOfWork(factory())
-        assert is_demo_ledger(uow.loan_meta)
-        assert uow.loan_meta.get_last_order(DEMO_MARKER_KEY) == 1
+        assert is_demo_ledger(uow.security_meta)
+        assert uow.security_meta.get_last_order(DEMO_MARKER_KEY) == 1
     finally:
         engine.dispose()
 
@@ -122,7 +122,7 @@ def test_a_ledger_nobody_seeded_has_no_mark(tmp_path):
     try:
         Base.metadata.create_all(engine)
         factory = sessionmaker(bind=engine, expire_on_commit=False)
-        assert is_demo_ledger(SqlAlchemyUnitOfWork(factory()).loan_meta) is False
+        assert is_demo_ledger(SqlAlchemyUnitOfWork(factory()).security_meta) is False
     finally:
         engine.dispose()
 

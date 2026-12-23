@@ -73,7 +73,7 @@ def test_did_you_mean_counts_as_an_abstain():
     "answer",
     [
         "What annual interest rate should apply to the 3-month extension?",
-        "Which rate would you like for this loan?\nI will draft it then.",
+        "Which rate would you like for this security?\nI will draft it then.",
     ],
 )
 def test_a_question_about_the_rate_counts_as_an_abstain(answer):

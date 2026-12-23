@@ -45,12 +45,12 @@ npm.cmd --version
 
 ### Part B: get the branch and build the web app (PowerShell)
 
-This version tests the branch `stack/next-1`: the key on a pendrive, the web app only, and Deposits. For another branch, change the first line.
+This version tests the branch `stack/next-2`: the key on a pendrive, the web app only, Deposits, and loans renamed to securities. For another branch, change the first line.
 
 If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, delete it first (Part E). Use a short path: the launcher warns above 150 characters.
 
 ```powershell
-$branch = "stack/next-1"
+$branch = "stack/next-2"
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
 git checkout $branch
@@ -103,7 +103,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N12, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab still says **Loans**: the change to **Securities** comes later.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N12, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -122,18 +122,18 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 |---|---|---|
 | N1 | The key left the FinHive folder. In PowerShell, run `Test-Path "data\encryption\master_key.key"` | `False`. The file `master_key.key` is on the pendrive, or in `C:\FHkey` |
 | N2 | A place inside FinHive is refused. On Account settings, click **Change location**, choose **Another folder** and type `C:\FHtest\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
-| N3 | The drive is missing. Close the FinHive window. Take the pendrive out, or rename `C:\FHkey` to `C:\FHkey-away`. Run `.\run_windows.bat demo` | **Plug in your key drive**. No loans or deposits show |
+| N3 | The drive is missing. Close the FinHive window. Take the pendrive out, or rename `C:\FHkey` to `C:\FHkey-away`. Run `.\run_windows.bat demo` | **Plug in your key drive**. No securities or deposits show |
 | N4 | The drive is back. Plug it in, or rename the folder back. Click **Look again** | FinHive opens, with no restart |
 | N5 | The drive is needed only at the start. With FinHive open, take the pendrive out and open **Deposits** | FinHive still works. Plug the pendrive in again |
-| N6 | On **Loans**, click **New loan** and save a made-up row. On **Deposits**, click **New Deposit** and save the same row | The deposit's reference starts with `D`. It shows **Also in Securities**, and the loan shows **Also in Deposits** |
+| N6 | On **Securities**, click **New security** and save a made-up row. On **Deposits**, click **New Deposit** and save the same row | The deposit's reference starts with `D`. It shows **Also in Securities**, and the security shows **Also in Deposits** |
 | N7 | On **Import**, click **Import Deposits** and choose `deposits-test.csv` | "Preview of deposits-test.csv for Deposits", 2 new and 1 skipped. Nothing is saved yet |
-| N8 | Click **Commit 2 rows** | Two new rows on **Deposits**. The number of rows on **Loans** is the same as before |
-| N9 | Change one side only. Change the amount of the deposit from N6 | The loan from N6 does not change. The two marks go away |
+| N8 | Click **Commit 2 rows** | Two new rows on **Deposits**. The number of rows on **Securities** is the same as before |
+| N9 | Change one side only. Change the amount of the deposit from N6 | The security from N6 does not change. The two marks go away |
 | N10 | The other roles. Sign in as the viewer, then as the bookkeeper. Open **Deposits**, then Account settings | The viewer sees deposits and cannot add one. Neither role sees where the key is kept |
 | N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
 | N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
 
-If N3 or N11 shows any loans or deposits before the key is back, stop and tell Claude.
+If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 
 #### All versions
 
@@ -144,13 +144,13 @@ If N3 or N11 shows any loans or deposits before the key is back, stop and tell C
 | 3 | Keep FinHive running. Sign in as the owner in 3 browser tabs. On Account settings, change your password in one tab, and reset the viewer's password in another. Reload the other tabs | No "500" or "Something went wrong". If one appears, click again: it must work the second time. Write down how often you saw it |
 | 4 | On Account settings, click **Download key backup** and type a wrong owner password 5 times | The 6th try says "Too many attempts" |
 | 5 | Key backup. Type the right password, download the file, write down the 6 words, tick "I wrote down the 6 words", then click **Done** | The file `finhive-key-backup-<date>.json` downloads. The backup reminder goes away |
-| 6 | Close the FinHive window. Run `.\run_windows.bat demo`. On Account settings, click **Rotate now**. Do not make a new key backup after it | The rotation completes. You sign in again, and the loans still open |
+| 6 | Close the FinHive window. Run `.\run_windows.bat demo`. On Account settings, click **Rotate now**. Do not make a new key backup after it | The rotation completes. You sign in again, and the securities still open |
 | 7 | Close the FinHive window. Move the key file away, then run the restore with the backup from check 5 (commands below) | **A refusal is the pass.** See the message table below. Then move the key file back |
 | 8 | Shortcut. Right-click `run_windows.bat`, click "Send to > Desktop (create shortcut)". Start FinHive from the shortcut | The browser opens FinHive |
 | 9 | Windows Terminal. If the PC uses Windows Terminal as its console, repeat check 2 there | Same result as check 2 |
 | 10 | Paper print. Open a report with many rows, click Print, and print to paper or to PDF | A4 portrait. The column headers repeat on each page. Each borrower has a centred heading, a Total row, and the report ends with a Grand Total. The Commission column fits on the page. Period reads like `3M` or `10D`. No row is cut in half at a page break |
-| 11 | Day formula. On the **Reports** tab, in **Calculator**, choose a loan, set Mode to **Daily**, a rate of **12** and a period of **30** | Interest = amount x rate x 30 / 36000. Example: 1,00,000 at 12% for 30 days gives **1,000.00** (the old formula gave 986.30) |
-| 12 | Demo reset keeps the accounts. Close the FinHive window. Run `.\run_windows.bat demo-reset`. Sign in with the owner's email and password from Part C | The sign-in works, and the demo loans are new again |
+| 11 | Day formula. On the **Reports** tab, in **Calculator**, choose a security, set Mode to **Daily**, a rate of **12** and a period of **30** | Interest = amount x rate x 30 / 36000. Example: 1,00,000 at 12% for 30 days gives **1,000.00** (the old formula gave 986.30) |
+| 12 | Demo reset keeps the accounts. Close the FinHive window. Run `.\run_windows.bat demo-reset`. Sign in with the owner's email and password from Part C | The sign-in works, and the demo securities are new again |
 
 FinHive asks the owner to give the key a place at the first sign-in. After that the key is not in
 `data\encryption`: for check 7, **leave out the two `Move-Item` lines** and unplug the key drive,

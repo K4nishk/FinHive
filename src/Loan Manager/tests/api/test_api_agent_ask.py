@@ -34,10 +34,10 @@ from loan_manager.application.agent.trace import TurnOutcome
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.container import Container
-from loan_manager.domain.entities.loan import Loan
+from loan_manager.domain.entities.security import Security
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.database.models import AgentTurnModel, ReportModel
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.llm.fake import RecordedFakeLLM
@@ -55,7 +55,7 @@ EMAILS = {
     Role.BOOKKEEPER: "bookkeeper@finhive.local",
     Role.VIEWER: "viewer@finhive.local",
 }
-CHANGE = f"Please extend loan {REF} by 3 months at 12 percent"
+CHANGE = f"Please extend security {REF} by 3 months at 12 percent"
 
 
 def settings() -> LLMSettings:
@@ -79,7 +79,7 @@ def rec(content: str | None = None, calls: list[tuple[str, str, Any]] | None = N
     }
 
 
-EXTEND_CALL = rec(calls=[("c1", "extend_loan", {"ref_id": REF, "months": 3, "rate": 12})])
+EXTEND_CALL = rec(calls=[("c1", "extend_security", {"ref_id": REF, "months": 3, "rate": 12})])
 
 
 def fake(*recordings: dict) -> RecordedFakeLLM:
@@ -115,12 +115,12 @@ def stack(monkeypatch):
         user_ids[role] = provider.add_account(email, passwords[role])
         container.memberships().add(Membership(user_ids[role], "org-1", "Test Org", role, True))
     with container.get_uow() as uow:
-        uow.loans.add(
-            Loan(
+        uow.securities.add(
+            Security(
                 id=None, reference_id=ReferenceId(REF), borrower_name=NAME, borrower_group=GROUP,
                 depositor_name=DEPOSITOR, depositor_group=None, amount=Money(AMOUNT),
                 giving_date=date(2026, 1, 1), due_period=None, due_date=date(2026, 4, 1),
-                status=LoanStatus.OVERDUE, is_active=True,
+                status=SecurityStatus.OVERDUE, is_active=True,
                 created_at=datetime(2026, 1, 1), updated_at=datetime(2026, 1, 1),
             )
         )
@@ -150,14 +150,14 @@ def stack(monkeypatch):
 
 @pytest.mark.parametrize("role", list(Role))
 def test_every_role_gets_an_answer_and_a_turn_id_it_can_rate(stack, role):
-    stack.use(fake(rec("There is one loan in the book.")))
+    stack.use(fake(rec("There is one security in the book.")))
 
-    got = stack.ask("How many loans are there?", role)
+    got = stack.ask("How many securities are there?", role)
 
     assert got.status_code == 200
     body = got.json()
     assert body["outcome"] == "answered"
-    assert body["answer"] == "There is one loan in the book."
+    assert body["answer"] == "There is one security in the book."
     assert body["proposal"] is None and body["can_confirm"] is False
     rated = stack.client.post(
         f"{URL}/{body['turn_id']}/feedback", json={"rating": "up"}, headers=stack.auth(role)
@@ -168,12 +168,12 @@ def test_every_role_gets_an_answer_and_a_turn_id_it_can_rate(stack, role):
 def test_the_turn_is_stored_as_the_desktop_stores_it_and_asked_by_the_caller(stack):
     stack.use(fake(rec("Fine.")))
 
-    turn_id = stack.ask("How many loans are there?", Role.BOOKKEEPER).json()["turn_id"]
+    turn_id = stack.ask("How many securities are there?", Role.BOOKKEEPER).json()["turn_id"]
 
     with DatabaseSession.get_session() as session:
         row = session.get(AgentTurnModel, turn_id)
         assert row.asked_by == stack.user_ids[Role.BOOKKEEPER]
-        assert row.user_message == "How many loans are there?"  # decrypted on read
+        assert row.user_message == "How many securities are there?"  # decrypted on read
         assert row.outcome == "answered"
 
 
@@ -197,8 +197,10 @@ def test_a_viewer_is_offered_no_change_tool_even_when_asking_for_a_change(stack)
     got = stack.ask(CHANGE, Role.VIEWER)
 
     assert got.status_code == 200
-    assert tool_names(port.requests[0]).isdisjoint({"extend_loan", "create_loan", "update_loan"})
-    assert "query_loans" in tool_names(port.requests[0])  # answers stay available
+    assert tool_names(port.requests[0]).isdisjoint(
+        {"extend_security", "create_security", "update_security"}
+    )
+    assert "query_securities" in tool_names(port.requests[0])  # answers stay available
 
 
 def test_a_viewer_whose_model_calls_a_change_tool_anyway_changes_nothing(stack):
@@ -216,7 +218,9 @@ def test_a_bookkeeper_and_the_owner_are_offered_the_change_tools(stack):
         port = fake(rec("Noted."))
         stack.use(port)
         stack.ask(CHANGE, role)
-        assert {"extend_loan", "create_loan", "update_loan"} <= tool_names(port.requests[0])
+        assert {"extend_security", "create_security", "update_security"} <= tool_names(
+            port.requests[0]
+        )
 
 
 # ---- not set up: no key, and the hosted switch ------------------------------------------
@@ -225,7 +229,7 @@ def test_a_bookkeeper_and_the_owner_are_offered_the_change_tools(stack):
 def test_no_key_is_a_plain_503_and_nothing_crashes(stack, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
-    got = stack.ask("How many loans are there?")
+    got = stack.ask("How many securities are there?")
 
     assert got.status_code == 503
     assert got.json()["code"] == "ask_not_set_up"
@@ -238,7 +242,7 @@ def test_hosted_without_the_switch_is_503_and_makes_no_model_call(stack, monkeyp
     stack.use(port)
     monkeypatch.setenv(config.HOSTED_ENV, "1")
 
-    got = stack.ask("How many loans are there?")
+    got = stack.ask("How many securities are there?")
 
     assert got.status_code == 503 and got.json()["code"] == "ask_not_set_up"
     assert port.requests == []
@@ -249,7 +253,7 @@ def test_hosted_with_the_switch_on_runs(stack, monkeypatch):
     monkeypatch.setenv(config.HOSTED_ENV, "1")
     monkeypatch.setenv(config.ASK_ENABLED_ENV, "1")
 
-    assert stack.ask("How many loans are there?").status_code == 200
+    assert stack.ask("How many securities are there?").status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -287,8 +291,8 @@ def test_the_daily_cap_refuses_with_429_before_the_call_is_made(stack):
     port = fake(rec("One."), rec("Never sent."))
     stack.use(routed(port, daily=1))
 
-    first = stack.ask("How many loans are there?")
-    second = stack.ask("How many loans are there?")
+    first = stack.ask("How many securities are there?")
+    second = stack.ask("How many securities are there?")
 
     assert first.status_code == 200
     assert second.status_code == 429
@@ -301,7 +305,7 @@ def test_the_monthly_cap_refuses_with_429_before_the_call_is_made(stack):
     port = fake(rec("Never sent."))
     stack.use(routed(port, cap_usd="0"))
 
-    got = stack.ask("How many loans are there?")
+    got = stack.ask("How many securities are there?")
 
     assert got.status_code == 429 and got.json()["code"] == "monthly_limit_reached"
     assert port.requests == []
@@ -359,7 +363,7 @@ def test_a_model_outage_is_a_503_with_a_fixed_body(stack):
 
     stack.use(Down())
 
-    got = stack.ask("How many loans are there?")
+    got = stack.ask("How many securities are there?")
 
     assert got.status_code == 503 and got.json()["code"] == "ask_unavailable"
     assert NAME not in got.text and str(AMOUNT) not in got.text
@@ -391,7 +395,7 @@ def test_no_question_answer_name_or_key_reaches_a_log_line_or_an_error_body(
     caplog.set_level(logging.DEBUG)
 
     stack.ask(f"What does {NAME} owe? Is it more than {AMOUNT}?")
-    stack.ask("How many loans?", Role.VIEWER)  # a second, different turn
+    stack.ask("How many securities?", Role.VIEWER)  # a second, different turn
     stack.use(fake())  # an exhausted fake: the model fails
     failed = stack.ask(f"And {DEPOSITOR}?")
 
@@ -434,10 +438,10 @@ def test_a_hosted_burst_gets_429_with_retry_after_and_no_model_call(stack, monke
     monkeypatch.setenv(config.HOSTED_ENV, "1")
     monkeypatch.setenv(config.ASK_ENABLED_ENV, "1")
 
-    codes = [stack.ask("How many loans?").status_code for _ in range(3)]
+    codes = [stack.ask("How many securities?").status_code for _ in range(3)]
 
     assert codes == [200, 200, 429]
-    refused = stack.ask("How many loans?")
+    refused = stack.ask("How many securities?")
     assert refused.json()["code"] == "rate_limited"
     assert int(refused.headers["retry-after"]) >= 1
     assert len(port.requests) == 2
@@ -448,7 +452,7 @@ def test_off_hosted_mode_there_is_no_rate_limit(stack):
     stack.use(port)
     stack.app.state.ask_throttle = AskThrottle(per_user=1, per_client=1)
 
-    assert [stack.ask("How many loans?").status_code for _ in range(3)] == [200, 200, 200]
+    assert [stack.ask("How many securities?").status_code for _ in range(3)] == [200, 200, 200]
 
 
 def test_rating_a_real_turn_moves_the_health_thumbs_count(stack):
@@ -459,7 +463,7 @@ def test_rating_a_real_turn_moves_the_health_thumbs_count(stack):
     )
 
     stack.use(fake(rec("Fine.")))
-    body = stack.ask("How many loans are there?").json()
+    body = stack.ask("How many securities are there?").json()
     metrics = SqlAlchemyMetricsStore(DatabaseSession.get_session)
     since = datetime(2000, 1, 1)
     before = metrics.feedback_counts(since)

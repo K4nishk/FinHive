@@ -1,7 +1,7 @@
 """Wave 3, lane W-P: `GET` and `PUT /api/me/preferences` (API-12, R9) and
 `POST /api/admin/statuses/recompute` (R3.7, R10.3).
 
-The real Container on a throwaway ledger seeded with the demo loans, driven through TestClient.
+The real Container on a throwaway ledger seeded with the demo securities, driven through TestClient.
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ from loan_manager.api.app import create_app, service_routers
 from loan_manager.application.interfaces.clock import FixedClock
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.container import Container
-from loan_manager.domain.value_objects.status import LoanStatus
-from loan_manager.infrastructure.database.models import LoanModel, UserPreferencesModel
+from loan_manager.domain.value_objects.status import SecurityStatus
+from loan_manager.infrastructure.database.models import SecurityModel, UserPreferencesModel
 from loan_manager.infrastructure.database.session import DatabaseSession
-from loan_manager.infrastructure.repositories import sqlalchemy_loan_repo
+from loan_manager.infrastructure.repositories import sqlalchemy_security_repo
 from loan_manager.infrastructure.seed import demo_seed
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 from sqlalchemy import event
 
 EMAILS = {
@@ -242,7 +242,7 @@ def test_a_colour_is_stored_in_lower_case(stack):
 def _statuses():
     session = DatabaseSession.get_session()
     try:
-        return {r.reference_id: r.status for r in session.query(LoanModel).all()}
+        return {r.reference_id: r.status for r in session.query(SecurityModel).all()}
     finally:
         session.close()
 
@@ -264,9 +264,9 @@ def test_the_owners_recompute_changes_stale_statuses_and_says_how_many(stack):
     assert got.status_code == 200
     after = _statuses()
     moved = [ref for ref in before if before[ref] != after[ref]]
-    assert len(moved) >= 3, "the demo ledger must have several loans that change"
+    assert len(moved) >= 3, "the demo ledger must have several securities that change"
     assert got.json() == {"changed": len(moved)}
-    assert all(after[ref] == LoanStatus.OVERDUE.value for ref in moved)
+    assert all(after[ref] == SecurityStatus.OVERDUE.value for ref in moved)
 
 
 def test_the_answer_is_a_count_and_never_a_name_or_an_amount(stack):
@@ -274,9 +274,9 @@ def test_the_answer_is_a_count_and_never_a_name_or_an_amount(stack):
     got = stack.client.post(RECOMPUTE, headers=stack.auth(Role.OWNER))
     assert set(got.json()) == {"changed"}
     text = got.text
-    for loan in DEMO_LOANS:
-        assert loan.borrower_name not in text and loan.ref not in text
-        assert str(loan.amount) not in text
+    for security in DEMO_SECURITIES:
+        assert security.borrower_name not in text and security.ref not in text
+        assert str(security.amount) not in text
 
 
 def test_recompute_is_idempotent(stack):
@@ -309,8 +309,8 @@ def _count_statements(fn):
     return seen
 
 
-def test_the_recompute_is_one_select_and_one_update_however_many_loans_change(stack):
-    """R10.3: one bulk update. (Before this lane it was one UPDATE for each loan.)"""
+def test_the_recompute_is_one_select_and_one_update_however_many_securities_change(stack):
+    """R10.3: one bulk update. (Before this lane it was one UPDATE for each security.)"""
     stack.container.clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     before = _statuses()
     headers = stack.auth(Role.OWNER)  # sign-in work happens outside the counted call
@@ -318,18 +318,20 @@ def test_the_recompute_is_one_select_and_one_update_however_many_loans_change(st
     changed = sum(1 for ref, status in _statuses().items() if before[ref] != status)
     assert changed >= 3
     assert seen.count("UPDATE") == 1
-    # the route's statements: the sign-in's membership lookup, the active loans, ONE update,
+    # the route's statements: the sign-in's membership lookup, the active securities, ONE update,
     # then the active deposits (Q209: a second list; none here, so no second update)
     assert seen == ["SELECT", "SELECT", "UPDATE", "SELECT"]
 
 
 def test_the_use_case_alone_is_exactly_one_select_and_one_update(stack):
-    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+    from loan_manager.application.use_cases.securities.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
 
     clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     use_case = RecomputeAllStatuses(stack.container.get_uow, clock=clock)
     seen = _count_statements(use_case.execute)
-    assert seen == ["SELECT", "UPDATE", "SELECT"]  # loans (read, write), then deposits (read)
+    assert seen == ["SELECT", "UPDATE", "SELECT"]  # securities (read, write), then deposits (read)
 
 
 def test_a_recompute_that_changes_nothing_writes_nothing(stack):
@@ -340,7 +342,7 @@ def test_a_recompute_that_changes_nothing_writes_nothing(stack):
 
 
 def test_a_long_list_is_cut_into_chunks_and_each_chunk_is_one_update(stack, monkeypatch):
-    monkeypatch.setattr(sqlalchemy_loan_repo, "_BULK_STATUS_CHUNK", 2)
+    monkeypatch.setattr(sqlalchemy_security_repo, "_BULK_STATUS_CHUNK", 2)
     stack.container.clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     before = _statuses()
     headers = stack.auth(Role.OWNER)
@@ -353,24 +355,24 @@ def test_a_reference_named_twice_keeps_the_last_status(stack):
     refs = sorted(_statuses())[:1]
     uow = stack.container.get_uow()
     with uow:
-        uow.loans.bulk_update_status(
-            [(refs[0], LoanStatus.PENDING), (refs[0], LoanStatus.OVERDUE)]
+        uow.securities.bulk_update_status(
+            [(refs[0], SecurityStatus.PENDING), (refs[0], SecurityStatus.OVERDUE)]
         )
         uow.commit()
-    assert _statuses()[refs[0]] == LoanStatus.OVERDUE.value
+    assert _statuses()[refs[0]] == SecurityStatus.OVERDUE.value
 
 
-def test_a_status_change_raises_the_loans_row_version_by_one(stack):
+def test_a_status_change_raises_the_securities_row_version_by_one(stack):
     stack.container.clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     session = DatabaseSession.get_session()
     try:
-        before = {r.reference_id: (r.status, r.row_version) for r in session.query(LoanModel)}
+        before = {r.reference_id: (r.status, r.row_version) for r in session.query(SecurityModel)}
     finally:
         session.close()
     stack.client.post(RECOMPUTE, headers=stack.auth(Role.OWNER))
     session = DatabaseSession.get_session()
     try:
-        after = {r.reference_id: (r.status, r.row_version) for r in session.query(LoanModel)}
+        after = {r.reference_id: (r.status, r.row_version) for r in session.query(SecurityModel)}
     finally:
         session.close()
     for ref, (status, version) in before.items():
@@ -383,15 +385,17 @@ def test_a_status_change_raises_the_loans_row_version_by_one(stack):
 
 def test_the_http_recompute_says_what_the_use_case_alone_changes(stack):
     """Parity: the route answers the use case's own count, no more and no less."""
-    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
+    from loan_manager.application.use_cases.securities.recompute_statuses import (
+        RecomputeAllStatuses,
+    )
 
     stack.container.clock = FixedClock(FIXTURE_TODAY + timedelta(days=400))
     before = _statuses()
     expected = RecomputeAllStatuses(stack.container.get_uow, clock=stack.container.clock).execute()
     session = DatabaseSession.get_session()
-    try:  # put every loan back to how it was, so the route faces the same stale ledger
+    try:  # put every security back to how it was, so the route faces the same stale ledger
         for ref, status in before.items():
-            rows = session.query(LoanModel).filter(LoanModel.reference_id == ref)
+            rows = session.query(SecurityModel).filter(SecurityModel.reference_id == ref)
             rows.update({"status": status})
         session.commit()
     finally:
@@ -425,7 +429,7 @@ def test_the_server_log_holds_no_name_group_amount_or_colour(stack, caplog):
         put(stack, Role.OWNER, {"theme": "light", "status_colours": {"Overdue": "x"}}, 1)
         put(stack, Role.OWNER, BODY, 0)  # stale
         stack.client.get(URL, headers=stack.auth(Role.OWNER))
-    secrets_ = {v for d in DEMO_LOANS for v in (d.borrower_name, d.borrower_group, d.ref)}
-    secrets_ |= {str(d.amount) for d in DEMO_LOANS} | {"#ff0000"}
+    secrets_ = {v for d in DEMO_SECURITIES for v in (d.borrower_name, d.borrower_group, d.ref)}
+    secrets_ |= {str(d.amount) for d in DEMO_SECURITIES} | {"#ff0000"}
     log = caplog.text.lower()
     assert [s for s in secrets_ if s and str(s).lower() in log] == []

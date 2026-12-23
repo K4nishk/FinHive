@@ -93,7 +93,7 @@ def test_every_headless_api_response_carries_the_three_hardening_headers(
     ("method", "path", "status"),
     [
         ("GET", "/", 200),
-        ("GET", "/loans", 200),
+        ("GET", "/securities", 200),
         ("GET", "/assets/app.js", 200),
         ("GET", "/assets/mark.svg", 200),
         ("HEAD", "/", 200),

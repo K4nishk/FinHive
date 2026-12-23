@@ -4,39 +4,41 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
-
-from loan_manager.application.dtos.loan_dto import (
-    ExtendLoanDTO,
-    LoanCreateDTO,
-    LoanFilterDTO,
-    LoanUpdateDTO,
-    PaidOffRequestDTO,
-)
 from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
 from loan_manager.application.dtos.report_dto import (
     GenerateReportDTO,
     ReportRecordDTO,
     ReportRecordUpdateDTO,
 )
+from loan_manager.application.dtos.security_dto import (
+    ExtendSecurityDTO,
+    PaidOffRequestDTO,
+    SecurityCreateDTO,
+    SecurityFilterDTO,
+    SecurityUpdateDTO,
+)
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import FixedClock
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
 from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
 from loan_manager.application.use_cases.reports.generate_report import GenerateReport
-from loan_manager.application.use_cases.reports.get_reports import GetPendingReports, UpdateReportRecord
+from loan_manager.application.use_cases.reports.get_reports import (
+    GetPendingReports,
+    UpdateReportRecord,
+)
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.delete_security import DeleteSecurity
+from loan_manager.application.use_cases.securities.extend_security import ExtendSecurity
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
+from loan_manager.application.use_cases.securities.update_security import UpdateSecurity
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.value_objects.status import (
-    ReportActor,
     CalculationMode,
     ExtensionPeriodUnit,
-    LoanStatus,
+    ReportActor,
+    SecurityStatus,
 )
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -54,12 +56,12 @@ def event_bus():
     return EventBus()
 
 
-class TestCreateLoan:
-    def test_create_loan_returns_dto(self, uow_factory, event_bus):
+class TestCreateSecurity:
+    def test_create_security_returns_dto(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        uc = CreateLoan(uow_factory, ref_service, event_bus)
+        uc = CreateSecurity(uow_factory, ref_service, event_bus)
 
-        dto = LoanCreateDTO(
+        dto = SecurityCreateDTO(
             borrower_name="Test Borrower",
             borrower_group="Group A",
             depositor_name="Test Depositor",
@@ -75,11 +77,11 @@ class TestCreateLoan:
         assert result.reference_id is not None
         assert result.is_active is True
 
-    def test_create_loan_with_future_giving_date_is_pending(self, uow_factory, event_bus):
+    def test_create_security_with_future_giving_date_is_pending(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        uc = CreateLoan(uow_factory, ref_service, event_bus)
+        uc = CreateSecurity(uow_factory, ref_service, event_bus)
 
-        dto = LoanCreateDTO(
+        dto = SecurityCreateDTO(
             borrower_name="Future",
             borrower_group="FG",
             depositor_name="Dep",
@@ -89,17 +91,19 @@ class TestCreateLoan:
         )
 
         result = uc.execute(dto)
-        assert result.status == LoanStatus.PENDING
+        assert result.status == SecurityStatus.PENDING
 
-    def test_create_loan_ref_id_prefix_uses_injected_clock_month(self, uow_factory, event_bus):
+    def test_create_security_ref_id_prefix_uses_injected_clock_month(self, uow_factory, event_bus):
         """KCH-233: the ref_id's year_month prefix comes from the injected
         Clock, not the wall clock -- real today is 2026-09, so an ignored
         clock would produce a "2026_09_" prefix instead of "2020_01_".
         """
         ref_service = ReferenceIdService()
-        uc = CreateLoan(uow_factory, ref_service, event_bus, clock=FixedClock(date(2020, 1, 15)))
+        uc = CreateSecurity(
+            uow_factory, ref_service, event_bus, clock=FixedClock(date(2020, 1, 15))
+        )
 
-        dto = LoanCreateDTO(
+        dto = SecurityCreateDTO(
             borrower_name="Clocked",
             borrower_group="G1",
             depositor_name="D1",
@@ -112,13 +116,13 @@ class TestCreateLoan:
         assert result.reference_id.startswith("2020_01_")
 
 
-class TestUpdateLoan:
+class TestUpdateSecurity:
     def test_update_borrower_name(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        update_uc = UpdateLoan(uow_factory)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        update_uc = UpdateSecurity(uow_factory)
 
-        create_dto = LoanCreateDTO(
+        create_dto = SecurityCreateDTO(
             borrower_name="Original",
             borrower_group="G1",
             depositor_name="D1",
@@ -128,14 +132,14 @@ class TestUpdateLoan:
         )
         created = create_uc.execute(create_dto)
 
-        update_dto = LoanUpdateDTO(borrower_name="Updated")
+        update_dto = SecurityUpdateDTO(borrower_name="Updated")
         updated = update_uc.execute(created.reference_id, update_dto)
         assert updated.borrower_name == "updated"
 
     def test_update_nonexistent_raises(self, uow_factory):
-        uc = UpdateLoan(uow_factory)
+        uc = UpdateSecurity(uow_factory)
         with pytest.raises(ValueError, match="not found"):
-            uc.execute("9999_99_999", LoanUpdateDTO(borrower_name="x"))
+            uc.execute("9999_99_999", SecurityUpdateDTO(borrower_name="x"))
 
     def test_update_status_recompute_uses_injected_clock(self, uow_factory, event_bus):
         """KCH-233: recompute-on-update reads the injected Clock. Real today
@@ -143,29 +147,31 @@ class TestUpdateLoan:
         would compute OVERDUE instead of ACTIVE.
         """
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(
+        create_uc = CreateSecurity(
             uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
         )
-        update_uc = UpdateLoan(uow_factory, clock=FixedClock(date(2026, 5, 15)))
+        update_uc = UpdateSecurity(uow_factory, clock=FixedClock(date(2026, 5, 15)))
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="Clocked", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
         ))
 
         # Re-set due_date to the same value to trigger the recompute-status
         # branch (dto.due_date is not None) without changing the schedule.
-        updated = update_uc.execute(created.reference_id, LoanUpdateDTO(due_date=date(2026, 6, 1)))
-        assert updated.status == LoanStatus.ACTIVE
+        updated = update_uc.execute(
+            created.reference_id, SecurityUpdateDTO(due_date=date(2026, 6, 1))
+        )
+        assert updated.status == SecurityStatus.ACTIVE
 
 
-class TestDeleteLoan:
-    def test_delete_existing_loan(self, uow_factory, event_bus):
+class TestDeleteSecurity:
+    def test_delete_existing_security(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        delete_uc = DeleteLoan(uow_factory)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        delete_uc = DeleteSecurity(uow_factory)
 
-        dto = LoanCreateDTO(
+        dto = SecurityCreateDTO(
             borrower_name="Delete Me",
             borrower_group="G1",
             depositor_name="D1",
@@ -176,28 +182,28 @@ class TestDeleteLoan:
         created = create_uc.execute(dto)
         delete_uc.execute(created.reference_id)
 
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert len(loans) == 0
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert len(securities) == 0
 
     def test_delete_nonexistent_raises(self, uow_factory):
-        uc = DeleteLoan(uow_factory)
+        uc = DeleteSecurity(uow_factory)
         with pytest.raises(ValueError, match="not found"):
             uc.execute("9999_99_999")
 
 
-class TestExtendLoan:
+class TestExtendSecurity:
     def test_extend_with_due_date_monthly(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        extend_uc = ExtendLoan(uow_factory, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        extend_uc = ExtendSecurity(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
-        extended = extend_uc.execute(created.reference_id, ExtendLoanDTO(
+        extended = extend_uc.execute(created.reference_id, ExtendSecurityDTO(
             extension_period=3, extension_period_unit="months"
         ))
         assert extended.giving_date == date(2026, 4, 1)
@@ -205,15 +211,15 @@ class TestExtendLoan:
 
     def test_extend_with_due_date_daily(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        extend_uc = ExtendLoan(uow_factory, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        extend_uc = ExtendSecurity(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
-        extended = extend_uc.execute(created.reference_id, ExtendLoanDTO(
+        extended = extend_uc.execute(created.reference_id, ExtendSecurityDTO(
             extension_period=30, extension_period_unit="days"
         ))
         assert extended.giving_date == date(2026, 4, 1)
@@ -221,39 +227,39 @@ class TestExtendLoan:
 
     def test_extend_no_due_date_requires_new_due_date(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        extend_uc = ExtendLoan(uow_factory, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        extend_uc = ExtendSecurity(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1),
         ))
 
         with pytest.raises(ValueError, match="new_due_date must be provided"):
-            extend_uc.execute(created.reference_id, ExtendLoanDTO(
+            extend_uc.execute(created.reference_id, ExtendSecurityDTO(
                 extension_period=3, extension_period_unit="months"
             ))
 
     def test_extend_no_due_date_with_new_due_date(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        extend_uc = ExtendLoan(uow_factory, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        extend_uc = ExtendSecurity(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1),
         ))
 
-        extended = extend_uc.execute(created.reference_id, ExtendLoanDTO(
+        extended = extend_uc.execute(created.reference_id, ExtendSecurityDTO(
             extension_period=3, extension_period_unit="months",
             new_due_date=date(2026, 9, 1),
         ))
         assert extended.due_date == date(2026, 9, 1)
 
     def test_extend_nonexistent_raises(self, uow_factory, event_bus):
-        uc = ExtendLoan(uow_factory, event_bus)
+        uc = ExtendSecurity(uow_factory, event_bus)
         with pytest.raises(ValueError, match="not found"):
-            uc.execute("9999_99_999", ExtendLoanDTO(extension_period=3))
+            uc.execute("9999_99_999", ExtendSecurityDTO(extension_period=3))
 
     def test_extend_no_due_date_giving_date_uses_injected_clock(self, uow_factory, event_bus):
         """KCH-233: the no-due-date branch's new_giving_date comes from the
@@ -261,66 +267,66 @@ class TestExtendLoan:
         ignored clock would not equal the pinned 2020-03-10.
         """
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         fixed_today = date(2020, 3, 10)
-        extend_uc = ExtendLoan(uow_factory, event_bus, clock=FixedClock(fixed_today))
+        extend_uc = ExtendSecurity(uow_factory, event_bus, clock=FixedClock(fixed_today))
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1),
         ))
 
-        extended = extend_uc.execute(created.reference_id, ExtendLoanDTO(
+        extended = extend_uc.execute(created.reference_id, ExtendSecurityDTO(
             extension_period=3, extension_period_unit="months",
             new_due_date=date(2020, 6, 10),
         ))
         assert extended.giving_date == fixed_today
 
 
-class TestGetAllLoans:
+class TestGetAllSecurities:
     def test_get_all_returns_active(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        get_uc = GetAllLoans(uow_factory)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        get_uc = GetAllSecurities(uow_factory)
 
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
-        loans = get_uc.execute()
-        assert len(loans) == 1
+        securities = get_uc.execute()
+        assert len(securities) == 1
 
     def test_get_with_filter(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
-        get_uc = GetAllLoans(uow_factory)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
+        get_uc = GetAllSecurities(uow_factory)
 
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="Alpha", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B2", borrower_group="Beta", depositor_name="D2",
             amount=20000, giving_date=date(2026, 2, 1), due_date=date(2026, 5, 1),
         ))
 
-        loans = get_uc.execute(LoanFilterDTO(borrower_group="alpha"))
-        assert len(loans) == 1
-        assert loans[0].borrower_name == "b1"
+        securities = get_uc.execute(SecurityFilterDTO(borrower_group="alpha"))
+        assert len(securities) == 1
+        assert securities[0].borrower_name == "b1"
 
 
 class TestGetAutocomplete:
     def test_unique_values(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         autocomplete_uc = GetAutocompleteValues(uow_factory)
 
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="Alpha", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B2", borrower_group="Beta", depositor_name="D2",
             amount=20000, giving_date=date(2026, 2, 1), due_date=date(2026, 5, 1),
         ))
@@ -333,11 +339,11 @@ class TestGetAutocomplete:
 class TestRecomputeStatuses:
     def test_recompute_updates_changed_statuses(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         recompute_uc = RecomputeAllStatuses(uow_factory)
 
-        # Create a loan that was Active but due_date is now in the past
-        create_uc.execute(LoanCreateDTO(
+        # Create a security that was Active but due_date is now in the past
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2025, 1, 1), due_date=date(2025, 6, 1),
         ))
@@ -345,9 +351,9 @@ class TestRecomputeStatuses:
         count = recompute_uc.execute()
         # Status should have been recomputed (it was set during creation based on current date)
         # Since due_date 2025-06-01 < today 2026-06-30, it should be Overdue
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert loans[0].status == LoanStatus.OVERDUE
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert securities[0].status == SecurityStatus.OVERDUE
 
     def test_recompute_uses_injected_clock_before_due_date(self, uow_factory, event_bus):
         """KCH-233: recompute reads the injected Clock. due_date is
@@ -356,10 +362,10 @@ class TestRecomputeStatuses:
         (before it), so the correct result is ACTIVE.
         """
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(
+        create_uc = CreateSecurity(
             uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
         )
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B2", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
         ))
@@ -367,17 +373,17 @@ class TestRecomputeStatuses:
         recompute_uc = RecomputeAllStatuses(uow_factory, clock=FixedClock(date(2026, 5, 15)))
         recompute_uc.execute()
 
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert loans[0].status == LoanStatus.ACTIVE
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert securities[0].status == SecurityStatus.ACTIVE
 
     def test_recompute_uses_injected_clock_after_due_date(self, uow_factory, event_bus):
-        """Same loan, clock pinned past due_date -> OVERDUE."""
+        """Same security, clock pinned past due_date -> OVERDUE."""
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(
+        create_uc = CreateSecurity(
             uow_factory, ref_service, event_bus, clock=FixedClock(date(2026, 1, 1)),
         )
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B3", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 6, 1),
         ))
@@ -385,18 +391,18 @@ class TestRecomputeStatuses:
         recompute_uc = RecomputeAllStatuses(uow_factory, clock=FixedClock(date(2026, 7, 1)))
         recompute_uc.execute()
 
-        get_uc = GetAllLoans(uow_factory)
-        loans = get_uc.execute()
-        assert loans[0].status == LoanStatus.OVERDUE
+        get_uc = GetAllSecurities(uow_factory)
+        securities = get_uc.execute()
+        assert securities[0].status == SecurityStatus.OVERDUE
 
 
 class TestMarkPaidOff:
     def test_mark_paidoff_creates_pending_report(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
@@ -417,10 +423,16 @@ class TestMarkPaidOff:
         self, uow_factory, event_bus
     ):
         """Q187: due 1 Apr, paid off 1 May = 30 days, so 10,000 at 12% earns exactly one month."""
-        created = CreateLoan(uow_factory, ReferenceIdService(), event_bus).execute(LoanCreateDTO(
-            borrower_name="B1", borrower_group="G1", depositor_name="D1",
-            amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
-        ))
+        created = CreateSecurity(uow_factory, ReferenceIdService(), event_bus).execute(
+            SecurityCreateDTO(
+                borrower_name="B1",
+                borrower_group="G1",
+                depositor_name="D1",
+                amount=10000,
+                giving_date=date(2026, 1, 1),
+                due_date=date(2026, 4, 1),
+            )
+        )
 
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
         report = paidoff_uc.execute(created.reference_id, PaidOffRequestDTO(
@@ -437,10 +449,10 @@ class TestMarkPaidOff:
 
     def test_mark_paidoff_no_due_date_raises(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1),
         ))
@@ -456,17 +468,17 @@ class TestMarkPaidOff:
 class TestCalculateInterest:
     def test_calculate_monthly(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         calc_uc = CalculateInterest(uow_factory)
 
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
         result = calc_uc.execute(CalculationRequestDTO(
             mode=CalculationMode.MONTHLY,
-            filters=LoanFilterDTO(),
+            filters=SecurityFilterDTO(),
             interest_rate=Decimal("12"),
             commission_rate=Decimal("6"),
             extension_period=3,
@@ -480,17 +492,17 @@ class TestCalculateInterest:
 
     def test_calculate_daily(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         calc_uc = CalculateInterest(uow_factory)
 
-        create_uc.execute(LoanCreateDTO(
+        create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
         result = calc_uc.execute(CalculationRequestDTO(
             mode=CalculationMode.DAILY,
-            filters=LoanFilterDTO(),
+            filters=SecurityFilterDTO(),
             interest_rate=Decimal("12"),
             commission_rate=Decimal("6"),
             extension_period=90,
@@ -506,18 +518,18 @@ class TestCalculateInterest:
 class TestGenerateReport:
     def test_generate_report(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         calc_uc = CalculateInterest(uow_factory)
         gen_uc = GenerateReport(uow_factory, event_bus)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
 
         calc_result = calc_uc.execute(CalculationRequestDTO(
             mode=CalculationMode.MONTHLY,
-            filters=LoanFilterDTO(),
+            filters=SecurityFilterDTO(),
             interest_rate=Decimal("12"),
             commission_rate=Decimal("6"),
             extension_period=3,
@@ -566,11 +578,11 @@ class TestGenerateReport:
         a real save+reload via GetPendingReports, not just the same-call
         return DTO."""
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         gen_uc = GenerateReport(uow_factory, event_bus)
         get_reports_uc = GetPendingReports(uow_factory)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
@@ -605,12 +617,12 @@ class TestGenerateReport:
             mode=CalculationMode.MONTHLY,
             records=[record_dto],
             actor=ReportActor.AGENT,
-            user_request="extend B1's loan",
+            user_request="extend B1's security",
             turn_id="turn-1",
         ))
 
         assert report.actor == ReportActor.AGENT
-        assert report.user_request == "extend B1's loan"
+        assert report.user_request == "extend B1's security"
         assert report.turn_id == "turn-1"
         assert report.records[0].borrower_group == "G1"
         assert report.records[0].due_period == 3
@@ -620,7 +632,7 @@ class TestGenerateReport:
         # merely echoed back from the input DTO.
         reloaded = next(r for r in get_reports_uc.execute() if r.report_id == report.report_id)
         assert reloaded.actor == ReportActor.AGENT
-        assert reloaded.user_request == "extend B1's loan"
+        assert reloaded.user_request == "extend B1's security"
         assert reloaded.turn_id == "turn-1"
         assert reloaded.records[0].borrower_group == "G1"
         assert reloaded.records[0].due_period == 3
@@ -629,11 +641,11 @@ class TestGenerateReport:
 class TestGetPendingReports:
     def test_get_pending(self, uow_factory, event_bus):
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         paidoff_uc = MarkPaidOff(uow_factory, event_bus)
         get_reports_uc = GetPendingReports(uow_factory)
 
-        created = create_uc.execute(LoanCreateDTO(
+        created = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
@@ -677,20 +689,20 @@ class TestGetPendingReports:
     def test_conflict_ref_ids_flags_a_reference_id_shared_by_two_pending_reports(
         self, uow_factory, event_bus
     ):
-        """KCH-245: two PENDING reports proposing the SAME loan must each
+        """KCH-245: two PENDING reports proposing the SAME security must each
         carry the other's shared reference_id in conflict_ref_ids -- the
         approvals tab uses this to warn before either is approved. A third,
         unrelated pending report must stay conflict-free."""
         ref_service = ReferenceIdService()
-        create_uc = CreateLoan(uow_factory, ref_service, event_bus)
+        create_uc = CreateSecurity(uow_factory, ref_service, event_bus)
         gen_uc = GenerateReport(uow_factory, event_bus)
         get_reports_uc = GetPendingReports(uow_factory)
 
-        shared = create_uc.execute(LoanCreateDTO(
+        shared = create_uc.execute(SecurityCreateDTO(
             borrower_name="B1", borrower_group="G1", depositor_name="D1",
             amount=10000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))
-        other = create_uc.execute(LoanCreateDTO(
+        other = create_uc.execute(SecurityCreateDTO(
             borrower_name="B2", borrower_group="G2", depositor_name="D2",
             amount=20000, giving_date=date(2026, 1, 1), due_date=date(2026, 4, 1),
         ))

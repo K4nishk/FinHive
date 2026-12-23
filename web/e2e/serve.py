@@ -1,6 +1,6 @@
 """The server the Playwright smokes run against (lane 4b-1, Q97).
 
-One throwaway ledger in a temp folder (never `data/loans.db`): the demo loans, and three accounts,
+One throwaway ledger in a temp folder (never `data/loans.db`): the demo securities, and three accounts,
 one per role. It serves the SAME app the web service serves (`EmbeddedApi`: the API, `web/dist`, the
 Host guard, the Content-Security-Policy), on a port of its own. The passwords are made up for this
 run and written to `--credentials`, a file the specs read; nothing is kept in the repository.
@@ -66,10 +66,10 @@ def _serve(args: argparse.Namespace) -> int:
     from loan_manager.application.interfaces.identity import Membership, Role
     from loan_manager.container import Container
     from loan_manager.embedded_api import EmbeddedApi
+    from loan_manager.housekeeping import recompute_statuses
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.seed.demo_fixture import FIXTURE_TODAY
     from loan_manager.infrastructure.seed.demo_seed import seed
-    from loan_manager.housekeeping import recompute_statuses
 
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()

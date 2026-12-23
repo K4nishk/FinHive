@@ -2,7 +2,7 @@
 (KCH-237). The model has no wall clock of its own.
 
 [REVIEW REQUIRED] Financial year is assumed Indian (1 Apr - 31 Mar, Q1 =
-Apr-Jun): FinHive's loan book, borrower/depositor naming and rupee formatting
+Apr-Jun): FinHive's ledger, borrower/depositor naming and rupee formatting
 are all India-specific (see `read_format.py`), but no ARB decision pins the
 FY convention explicitly. Flagging for confirmation rather than blocking on
 it — every other MVP1.1 date convention already assumes India.

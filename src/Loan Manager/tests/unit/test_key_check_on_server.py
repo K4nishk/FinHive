@@ -17,7 +17,7 @@ from loan_manager.infrastructure.security.key_provider import (
     KeyConfigurationError,
     load_or_create_keys,
 )
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS, FIXTURE_TODAY
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES, FIXTURE_TODAY
 from loan_manager.infrastructure.seed.demo_seed import seed
 from sqlalchemy.orm import sessionmaker
 
@@ -32,9 +32,9 @@ def _env(master: str, **extra: str) -> dict[str, str]:
 
 @pytest.fixture
 def ledger_with_ciphertext(in_memory_engine):
-    """The shared engine (SQLite, or Postgres in a Postgres run) holding encrypted loans."""
+    """The shared engine (SQLite, or Postgres in a Postgres run) holding encrypted securities."""
     factory = sessionmaker(bind=in_memory_engine, expire_on_commit=False)
-    assert seed(factory, today=FIXTURE_TODAY, loans=DEMO_LOANS[:2]) == 2
+    assert seed(factory, today=FIXTURE_TODAY, securities=DEMO_SECURITIES[:2]) == 2
     return in_memory_engine
 
 

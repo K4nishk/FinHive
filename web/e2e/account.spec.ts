@@ -112,7 +112,7 @@ test("Rotate now asks first, signs the owner out, then asks for a fresh key back
   await confirm.getByRole("button", { name: "Rotate now" }).click();
   await expect(page.getByText("The encryption key was rotated. Sign in again.")).toBeVisible();
   await signIn(page, "owner"); // the same password: a rotation changes none
-  await expect(page.getByText(/^Showing \d+ of \d+ loans\b/)).toBeVisible(); // the ledger still reads
+  await expect(page.getByText(/^Showing \d+ of \d+ securities\b/)).toBeVisible(); // the ledger still reads
 
   // Q149: the app-wide banner asks for a fresh key backup, and links to the guide (Q141, Q142).
   const ask = page.getByRole("status").filter({ hasText: "Download a new key backup" });

@@ -89,7 +89,7 @@ class TestActorUserRequestTurnIdRoundTrip:
             created_at=_NOW,
             updated_at=_NOW,
             actor=ReportActor.AGENT,
-            user_request="add a new loan for ravindra of 10000",
+            user_request="add a new security for ravindra of 10000",
             turn_id="turn-abc-123",
         )
         repo.save(report)
@@ -97,7 +97,7 @@ class TestActorUserRequestTurnIdRoundTrip:
 
         fresh = SqlAlchemyReportRepository(db_session).get_by_report_id("RPT_20260315_002")
         assert fresh.actor == ReportActor.AGENT
-        assert fresh.user_request == "add a new loan for ravindra of 10000"
+        assert fresh.user_request == "add a new security for ravindra of 10000"
         assert fresh.turn_id == "turn-abc-123"
 
 

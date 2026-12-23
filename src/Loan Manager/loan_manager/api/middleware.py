@@ -3,14 +3,14 @@
 It does three jobs, in one place so no response can skip any of them:
 
 1. Headers on EVERY response (also errors and the docs): `X-Content-Type-Options: nosniff`
-   and `Cache-Control: no-store` (identity and loan data must not sit in a cache), plus the
+   and `Cache-Control: no-store` (identity and security data must not sit in a cache), plus the
    hardening three (`Permissions-Policy`, `Cross-Origin-Opener-Policy` and
    `Cross-Origin-Resource-Policy`; wave 4b, lane W-SEC).
 2. An unhandled error becomes a 500 problem body with the exception TYPE name only. It is
    answered here, not by Starlette's outer handler, so the headers are on it. The log line
    names the type, the route template and the code locations, never `str(exc)`.
 3. One metric per request, through the metrics sink on `app.state.metrics` (lane I's store).
-   The key is the route TEMPLATE (`GET /api/loans/{ref}`), never the raw path, so a name or a
+   The key is the route TEMPLATE (`GET /api/securities/{ref}`), never the raw path, so a name or a
    reference id in a URL cannot reach a metric. Outcome: 2xx and 3xx `ok`, 4xx `refused`
    (counted apart from failures), 5xx and unhandled `error`.
 """
@@ -118,7 +118,7 @@ def body_cap_for(path: str, caps: dict[str, int] | None = None) -> int:
 
 
 def endpoint_key(scope: Scope) -> str:
-    """`GET /api/loans/{ref}` for a matched route, `<unmatched>` for a 404. The method of a
+    """`GET /api/securities/{ref}` for a matched route, `<unmatched>` for a 404. The method of a
     matched route is bounded to the standard verbs so a made-up verb cannot mint new keys."""
     route = scope.get("route")
     template = getattr(route, "path_format", None) or getattr(route, "path", None)

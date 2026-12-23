@@ -246,7 +246,7 @@ def test_exact_whole_name_is_never_merged() -> None:
 
 def test_a_following_group_word_joins_a_partial_hit() -> None:
     index = _index(borrower_name=["anil sharma"])
-    assert _kinds(index, "sharma family loans") == [("sharma family", HitKind.MENTION)]
+    assert _kinds(index, "sharma family securities") == [("sharma family", HitKind.MENTION)]
     assert _kinds(index, "sharmaji family") == [("sharmaji", HitKind.MENTION)]
 
 

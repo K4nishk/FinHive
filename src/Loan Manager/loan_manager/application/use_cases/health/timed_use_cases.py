@@ -3,16 +3,8 @@ left out: an agent turn is recorded with its own, richer metrics."""
 
 from __future__ import annotations
 
-from loan_manager.application.use_cases.data.export_loans import ExportLoans
-from loan_manager.application.use_cases.data.import_loans import ImportLoans
-from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
-from loan_manager.application.use_cases.loans.mark_paidoff import MarkPaidOff
-from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-from loan_manager.application.use_cases.loans.update_loan import UpdateLoan
+from loan_manager.application.use_cases.data.export_securities import ExportSecurities
+from loan_manager.application.use_cases.data.import_securities import ImportSecurities
 from loan_manager.application.use_cases.reports.approve_report import ApproveReport
 from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
 from loan_manager.application.use_cases.reports.decline_report import DeclineReport
@@ -25,25 +17,33 @@ from loan_manager.application.use_cases.reports.get_reports import (
     UpdateReportRecord,
 )
 from loan_manager.application.use_cases.reports.undo_approved_report import UndoApprovedReport
+from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+from loan_manager.application.use_cases.securities.delete_security import DeleteSecurity
+from loan_manager.application.use_cases.securities.extend_security import ExtendSecurity
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
+from loan_manager.application.use_cases.securities.mark_paidoff import MarkPaidOff
+from loan_manager.application.use_cases.securities.recompute_statuses import RecomputeAllStatuses
+from loan_manager.application.use_cases.securities.update_security import UpdateSecurity
 
 TIMED_USE_CASES: tuple[tuple[type, str], ...] = (
     (ApproveReport, "execute"),
     (CalculateInterest, "execute"),
-    (CreateLoan, "execute"),
+    (CreateSecurity, "execute"),
     (DeclineReport, "execute"),
-    (DeleteLoan, "execute"),
-    (ExportLoans, "execute"),
-    (ExtendLoan, "execute"),
+    (DeleteSecurity, "execute"),
+    (ExportSecurities, "execute"),
+    (ExtendSecurity, "execute"),
     (GenerateReport, "execute"),
-    (GetAllLoans, "execute"),
+    (GetAllSecurities, "execute"),
     (GetAutocompleteValues, "execute"),
     (GetPendingReports, "execute"),
     (GetRecentlyApprovedReports, "execute"),
-    (ImportLoans, "preview"),
-    (ImportLoans, "commit"),
+    (ImportSecurities, "preview"),
+    (ImportSecurities, "commit"),
     (MarkPaidOff, "execute"),
     (RecomputeAllStatuses, "execute"),
     (UndoApprovedReport, "execute"),
-    (UpdateLoan, "execute"),
+    (UpdateSecurity, "execute"),
     (UpdateReportRecord, "execute"),
 )

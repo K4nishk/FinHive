@@ -76,11 +76,11 @@ from loan_manager.api.routers import calculations as calculations_routes
 from loan_manager.api.routers import deposits as deposits_routes
 from loan_manager.api.routers import imports as imports_routes
 from loan_manager.api.routers import key as key_routes
-from loan_manager.api.routers import loans as loans_routes
 from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
 from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
+from loan_manager.api.routers import securities as securities_routes
 from loan_manager.api.static_web import StaticWebMiddleware
 from loan_manager.config import hosted_allowed_hosts, hosted_mode, purge_settings
 from loan_manager.housekeeping import DailyStatusRecompute
@@ -97,7 +97,7 @@ ROUTERS: dict[str, str] = {
     "account": "/api/account",
     "key": "/api/key",
     "preferences": "/api/me/preferences",
-    "loans": "/api/loans",
+    "securities": "/api/securities",
     "deposits": "/api/deposits",
     "lookups": "/api/lookups",
     "imports": "/api/imports",
@@ -179,7 +179,7 @@ def read_health(request: Request) -> HealthResponse:
 
 
 class StatusRecomputeResponse(BaseModel):
-    """How many loans changed. Never a name, a reference id or an amount."""
+    """How many securities changed. Never a name, a reference id or an amount."""
 
     changed: int = Field(ge=0)
 
@@ -190,9 +190,9 @@ class StatusRecomputeResponse(BaseModel):
     responses=_AUTH_ERRORS,
 )
 def recompute_statuses(principal: OwnerDep, container: ContainerDep) -> StatusRecomputeResponse:
-    """Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a
+    """Recompute every active security's status from its dates (owner only, R3.7). Idempotent: a
     second call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3)."""
-    from loan_manager.application.use_cases.loans.recompute_statuses import (
+    from loan_manager.application.use_cases.securities.recompute_statuses import (
         RecomputeAllStatuses,
     )
 
@@ -213,7 +213,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         account_routes.router,
         # Lane KEY: where the key is kept. Not in hosted mode (its key is the environment's).
         *(() if hosted_mode() else (key_routes.router,)),
-        loans_routes.router,
+        securities_routes.router,
         deposits_routes.router,
         imports_routes.router,
         lookups_routes.router,
@@ -296,7 +296,7 @@ def create_app(
     test's app deletes nothing it was not asked to."""
     docs = docs and not hosted_mode()  # hosted mode (T9): no public map of the API
     app = FastAPI(
-        title="FinHive Loan Manager API",
+        title="FinHive API",
         version=API_VERSION,
         openapi_url="/api/openapi.json" if docs else None,
         docs_url="/api/docs" if docs else None,

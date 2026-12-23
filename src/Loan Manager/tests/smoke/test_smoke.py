@@ -3,7 +3,7 @@ Smoke tests — Stage 6 finalization.
 
 Verify end-to-end flows without a running UI:
 - App initializes cleanly
-- Loan CRUD round-trip
+- Security CRUD round-trip
 - Interest calculation produces correct output
 - Report generation → approval flow
 - CSV import / export round-trip
@@ -16,32 +16,43 @@ import tempfile
 from datetime import date, datetime
 from decimal import Decimal
 
-
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from loan_manager.application.dtos.calculation_dto import CalculationRequestDTO
-from loan_manager.application.dtos.loan_dto import LoanCreateDTO, LoanFilterDTO, ExtendLoanDTO
 from loan_manager.application.dtos.report_dto import GenerateReportDTO, ReportRecordDTO
+from loan_manager.application.dtos.security_dto import (
+    ExtendSecurityDTO,
+    SecurityCreateDTO,
+    SecurityFilterDTO,
+)
+from loan_manager.application.event_bus import EventBus
+from loan_manager.domain.services.interest_calculator import InterestCalculator
+from loan_manager.domain.services.reference_id_service import ReferenceIdService
+from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.status import (
-    CalculationMode, ExtensionPeriodUnit, LoanStatus, ReportStatus
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportStatus,
+    SecurityStatus,
 )
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import configure_sqlite_transactions
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
-from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
-from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
-from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import (
-    SqlAlchemyLoanMetaRepository, SqlAlchemyReportMetaRepository,
-)
-from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import SqlAlchemyLoanHistoryRepository
 from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
-from loan_manager.domain.services.interest_calculator import InterestCalculator
-from loan_manager.domain.services.status_engine import StatusEngine
-from loan_manager.domain.services.reference_id_service import ReferenceIdService
-from loan_manager.application.event_bus import EventBus
-
+from loan_manager.infrastructure.repositories.sqlalchemy_history_repo import (
+    SqlAlchemySecurityHistoryRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import (
+    SqlAlchemyReportMetaRepository,
+    SqlAlchemySecurityMetaRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import (
+    SqlAlchemyReportRepository,
+)
+from loan_manager.infrastructure.repositories.sqlalchemy_security_repo import (
+    SqlAlchemySecurityRepository,
+)
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -68,10 +79,10 @@ def session(engine):
 @pytest.fixture()
 def uow(session):
     uow = SqlAlchemyUnitOfWork(session)
-    uow.loans = SqlAlchemyLoanRepository(session)
+    uow.securities = SqlAlchemySecurityRepository(session)
     uow.reports = SqlAlchemyReportRepository(session)
-    uow.loan_meta = SqlAlchemyLoanMetaRepository(session)
-    uow.history = SqlAlchemyLoanHistoryRepository(session)
+    uow.security_meta = SqlAlchemySecurityMetaRepository(session)
+    uow.history = SqlAlchemySecurityHistoryRepository(session)
     uow.report_meta = SqlAlchemyReportMetaRepository(session)
     return uow
 
@@ -89,23 +100,32 @@ def uow_factory(uow):
 class TestStatusEngineSanity:
     def test_active(self):
         today = date(2026, 6, 15)
-        assert StatusEngine.compute(date(2026, 1, 1), date(2026, 12, 31), today) == LoanStatus.ACTIVE
+        assert (
+            StatusEngine.compute(date(2026, 1, 1), date(2026, 12, 31), today)
+            == SecurityStatus.ACTIVE
+        )
 
     def test_overdue(self):
         today = date(2026, 6, 15)
-        assert StatusEngine.compute(date(2026, 1, 1), date(2026, 5, 1), today) == LoanStatus.OVERDUE
+        assert (
+            StatusEngine.compute(date(2026, 1, 1), date(2026, 5, 1), today)
+            == SecurityStatus.OVERDUE
+        )
 
     def test_pending(self):
         today = date(2026, 6, 15)
-        assert StatusEngine.compute(date(2026, 7, 1), date(2026, 12, 31), today) == LoanStatus.PENDING
+        assert (
+            StatusEngine.compute(date(2026, 7, 1), date(2026, 12, 31), today)
+            == SecurityStatus.PENDING
+        )
 
     def test_no_due_date_past(self):
         today = date(2026, 6, 15)
-        assert StatusEngine.compute(date(2026, 1, 1), None, today) == LoanStatus.OVERDUE
+        assert StatusEngine.compute(date(2026, 1, 1), None, today) == SecurityStatus.OVERDUE
 
     def test_no_due_date_future(self):
         today = date(2026, 6, 15)
-        assert StatusEngine.compute(date(2026, 7, 1), None, today) == LoanStatus.PENDING
+        assert StatusEngine.compute(date(2026, 7, 1), None, today) == SecurityStatus.PENDING
 
 
 class TestCalculatorSanity:
@@ -122,7 +142,9 @@ class TestCalculatorSanity:
         assert InterestCalculator.calculate_tds(Decimal("300.00")) == Decimal("30.00")
 
     def test_chq(self):
-        assert InterestCalculator.calculate_chq(Decimal("300.00"), Decimal("30.00")) == Decimal("270.00")
+        assert InterestCalculator.calculate_chq(Decimal("300.00"), Decimal("30.00")) == Decimal(
+            "270.00"
+        )
 
     def test_commission_monthly(self):
         result = InterestCalculator.calculate_monthly(10000, Decimal("2"), 3)
@@ -130,10 +152,10 @@ class TestCalculatorSanity:
 
 
 class TestReferenceIdSanity:
-    def test_first_loan(self):
+    def test_first_security(self):
         assert ReferenceIdService.next_id(2026, 3, None) == "2026_03_001"
 
-    def test_second_loan(self):
+    def test_second_security(self):
         assert ReferenceIdService.next_id(2026, 3, 1) == "2026_03_002"
 
     def test_overflow(self):
@@ -147,14 +169,14 @@ class TestReferenceIdSanity:
 
 
 # ---------------------------------------------------------------------------
-# Smoke: Loan CRUD round-trip
+# Smoke: Security CRUD round-trip
 # ---------------------------------------------------------------------------
 
-class TestLoanCrudRoundTrip:
+class TestSecurityCrudRoundTrip:
     def test_create_and_retrieve(self, uow_factory):
-        from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-        use_case = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-        dto = LoanCreateDTO(
+        from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+        use_case = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+        dto = SecurityCreateDTO(
             borrower_name="alice",
             borrower_group="grp1",
             depositor_name="bob",
@@ -167,13 +189,13 @@ class TestLoanCrudRoundTrip:
         expected_prefix = f"{today.year}_{today.month:02d}_"
         assert result.reference_id.startswith(expected_prefix)
         assert result.borrower_name == "alice"
-        assert result.status == LoanStatus.OVERDUE  # due_date in past relative to today
+        assert result.status == SecurityStatus.OVERDUE  # due_date in past relative to today
 
     def test_delete(self, uow, uow_factory):
-        from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-        from loan_manager.application.use_cases.loans.delete_loan import DeleteLoan
-        create = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-        dto = LoanCreateDTO(
+        from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+        from loan_manager.application.use_cases.securities.delete_security import DeleteSecurity
+        create = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+        dto = SecurityCreateDTO(
             borrower_name="charlie",
             borrower_group="grp2",
             depositor_name="dave",
@@ -181,18 +203,18 @@ class TestLoanCrudRoundTrip:
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 12, 31),
         )
-        loan = create.execute(dto)
-        ref_id = loan.reference_id
+        security = create.execute(dto)
+        ref_id = security.reference_id
 
-        delete = DeleteLoan(uow_factory)
+        delete = DeleteSecurity(uow_factory)
         delete.execute(ref_id)
-        assert uow.loans.get_by_reference_id(ref_id) is None
+        assert uow.securities.get_by_reference_id(ref_id) is None
 
     def test_extend(self, uow_factory):
-        from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-        from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
-        create = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-        loan = create.execute(LoanCreateDTO(
+        from loan_manager.application.use_cases.securities.create_security import CreateSecurity
+        from loan_manager.application.use_cases.securities.extend_security import ExtendSecurity
+        create = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+        security = create.execute(SecurityCreateDTO(
             borrower_name="eve",
             borrower_group="grp3",
             depositor_name="frank",
@@ -200,10 +222,10 @@ class TestLoanCrudRoundTrip:
             giving_date=date(2026, 1, 1),
             due_date=date(2026, 6, 1),
         ))
-        ref_id = loan.reference_id
+        ref_id = security.reference_id
 
-        extend = ExtendLoan(uow_factory, EventBus())
-        extended = extend.execute(ref_id, ExtendLoanDTO(
+        extend = ExtendSecurity(uow_factory, EventBus())
+        extended = extend.execute(ref_id, ExtendSecurityDTO(
             extension_period=3,
             extension_period_unit="months",
         ))
@@ -217,11 +239,11 @@ class TestLoanCrudRoundTrip:
 
 class TestCalculationFlow:
     def test_monthly_calculation(self, uow_factory):
-        from loan_manager.application.use_cases.loans.create_loan import CreateLoan
         from loan_manager.application.use_cases.reports.calculate_interest import CalculateInterest
+        from loan_manager.application.use_cases.securities.create_security import CreateSecurity
 
-        create = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-        create.execute(LoanCreateDTO(
+        create = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+        create.execute(SecurityCreateDTO(
             borrower_name="grace",
             borrower_group="bg1",
             depositor_name="henry",
@@ -233,7 +255,7 @@ class TestCalculationFlow:
         calc = CalculateInterest(uow_factory)
         req = CalculationRequestDTO(
             mode=CalculationMode.MONTHLY,
-            filters=LoanFilterDTO(borrower_name="grace"),
+            filters=SecurityFilterDTO(borrower_name="grace"),
             interest_rate=Decimal("12"),
             commission_rate=Decimal("2"),
             extension_period=3,
@@ -300,11 +322,11 @@ class TestCsvImportRoundTrip:
         assert records[1]["due_date"] is None
 
     def test_export_csv(self, tmp_path, uow_factory):
-        from loan_manager.application.use_cases.loans.create_loan import CreateLoan
-        from loan_manager.application.use_cases.data.export_loans import ExportLoans
+        from loan_manager.application.use_cases.data.export_securities import ExportSecurities
+        from loan_manager.application.use_cases.securities.create_security import CreateSecurity
 
-        create = CreateLoan(uow_factory, ReferenceIdService(), EventBus())
-        create.execute(LoanCreateDTO(
+        create = CreateSecurity(uow_factory, ReferenceIdService(), EventBus())
+        create.execute(SecurityCreateDTO(
             borrower_name="irene",
             borrower_group="grpX",
             depositor_name="jack",
@@ -313,7 +335,7 @@ class TestCsvImportRoundTrip:
             due_date=date(2026, 9, 1),
         ))
 
-        export = ExportLoans(uow_factory)
+        export = ExportSecurities(uow_factory)
         result = export.execute(format="csv")
 
         rows = list(csv.DictReader(result.data.decode("utf-8").splitlines()))

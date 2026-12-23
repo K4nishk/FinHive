@@ -7,7 +7,7 @@ drafted, and nothing in the ledger moves until it is confirmed. A role that may 
 report can `POST /api/agent/turns/{turn_id}/confirm` it, with the report's version in
 `If-Match`, through the same use case as `POST /api/approvals/{id}/approve`; `.../cancel` rejects
 it. Who may is "as by hand" (Q197a, `confirm_policy.py`): a role that could make the same change
-on the normal route, so a bookkeeper confirms a new loan or an edit, the owner anything else.
+on the normal route, so a bookkeeper confirms a new security or an edit, the owner anything else.
 A viewer is offered no change tool at all. With no model key, or with the hosted
 switch off, the answer is a plain 503 `ask_not_set_up`; at the daily call cap (Q21) it is 429
 `daily_limit_reached`, at the monthly cap 429 `monthly_limit_reached`. No question, answer, name
@@ -32,8 +32,8 @@ from loan_manager.api.ask_service import (
     AskNotSetUp,
     AskService,
     drafted_report_of_turn,
-    loan_version_check,
     seconds_until_the_daily_cap_resets,
+    security_version_check,
 )
 from loan_manager.api.ask_throttle import AskThrottle
 from loan_manager.api.concurrency import WRITE_ERRORS, IfMatchDep
@@ -230,10 +230,10 @@ def confirm_proposal(
     container: ContainerDep,
     response: Response,
 ) -> Any:
-    """Confirm the change this question drafted: the loans change as the report says. The same
+    """Confirm the change this question drafted: the securities change as the report says. The same
     checks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no
     conflict with another pending report; it never forces), and the role a person would need to
-    make the same change by hand: a bookkeeper confirms a new loan or an edit, the owner anything
+    make the same change by hand: a bookkeeper confirms a new security or an edit, the owner anything
     else."""
     report_id, mode = _drafted_report(request, container, turn_id, principal)
     return approvals_routes.approve_report_as(
@@ -243,10 +243,10 @@ def confirm_proposal(
         container,
         response,
         None,
-        # an edit is refused (409 edit_conflict, nothing changes) if its loan moved since the
+        # an edit is refused (409 edit_conflict, nothing changes) if its security moved since the
         # proposal was made
         also_check=(
-            loan_version_check(turn_id, report_id, version)
+            security_version_check(turn_id, report_id, version)
             if mode is CalculationMode.UPDATE
             else None
         ),
@@ -264,7 +264,7 @@ def cancel_proposal(
     container: ContainerDep,
     response: Response,
 ) -> Any:
-    """Cancel the change this question drafted: the report is rejected and the loans do not
+    """Cancel the change this question drafted: the report is rejected and the securities do not
     change (the same use case as `POST /api/approvals/{id}/reject`)."""
     report_id, _ = _drafted_report(request, container, turn_id, principal)
     return approvals_routes.reject(

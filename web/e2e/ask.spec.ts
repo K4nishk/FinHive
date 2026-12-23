@@ -75,13 +75,19 @@ test("every role asks a question and gets the answer", async ({ page }) => {
   await fakeAgent(page, {
     ask: {
       status: 200,
-      body: { turn_id: "t1", outcome: "answered", answer: "There are 600 loans.", proposal: null, can_confirm: false },
+      body: {
+        turn_id: "t1",
+        outcome: "answered",
+        answer: "There are 600 securities.",
+        proposal: null,
+        can_confirm: false,
+      },
     },
   });
 
-  await askOne(page, "viewer", "How many loans are there?");
+  await askOne(page, "viewer", "How many securities are there?");
 
-  await expect(page.getByText("There are 600 loans.")).toBeVisible();
+  await expect(page.getByText("There are 600 securities.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Good answer" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Proposed change" })).toHaveCount(0);
   expect(await csp()).toEqual([]);
@@ -97,7 +103,7 @@ test("the owner confirms a proposal: it names the version it saw and the card sa
     confirm: { status: 200, body: { report_id: PROPOSAL.report_id, status: "approved", row_version: 4 } },
   });
 
-  await askOne(page, "owner", "Extend loan 2099_01_001 by 3 months at 12 percent");
+  await askOne(page, "owner", "Extend security 2099_01_001 by 3 months at 12 percent");
   const card = page.getByRole("region", { name: "Proposed change" });
   await expect(card).toContainText("Nothing has changed yet");
   const answered = page.waitForResponse((r) => r.url().endsWith("/confirm"));
@@ -119,7 +125,7 @@ test("the owner cancels a proposal", async ({ page }) => {
     cancel: { status: 200, body: { report_id: PROPOSAL.report_id, status: "rejected", row_version: 4 } },
   });
 
-  await askOne(page, "owner", "Extend loan 2099_01_001 by 3 months at 12 percent");
+  await askOne(page, "owner", "Extend security 2099_01_001 by 3 months at 12 percent");
   await page
     .getByRole("region", { name: "Proposed change" })
     .getByRole("button", { name: "Cancel", exact: true })
@@ -138,7 +144,7 @@ test("the bookkeeper sees the proposal with no Confirm: it waits for the owner",
     },
   });
 
-  await askOne(page, "bookkeeper", "Extend loan 2099_01_001 by 3 months at 12 percent");
+  await askOne(page, "bookkeeper", "Extend security 2099_01_001 by 3 months at 12 percent");
 
   const card = page.getByRole("region", { name: "Proposed change" });
   await expect(card).toContainText("waiting for the owner");
@@ -154,7 +160,7 @@ for (const [code, status, words] of [
     const csp = await watchCsp(page);
     const agent = await fakeAgent(page, { ask: problem(status, code) });
 
-    await askOne(page, "owner", "How many loans are there?");
+    await askOne(page, "owner", "How many securities are there?");
 
     await expect(page.getByRole("alert")).toContainText(words);
     await expect(page.getByLabel("Ask a question or give a task")).toBeDisabled();

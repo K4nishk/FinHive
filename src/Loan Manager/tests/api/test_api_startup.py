@@ -132,7 +132,7 @@ def test_app_is_a_module_level_object_the_documented_uvicorn_target_can_import()
 
     assert hasattr(module, "app"), "loan_manager.api.app has no `app` for uvicorn to serve"
     assert import_from_string(TARGET) is module.app
-    assert module.app.title == "FinHive Loan Manager API"
+    assert module.app.title == "FinHive API"
     assert module.app.state.container is None
 
 
@@ -367,7 +367,7 @@ def test_a_status_recompute_that_fails_stops_start_up(monkeypatch):
     monkeypatch.setattr("loan_manager.housekeeping.recompute_statuses", broken)
     with pytest.raises(StartupError) as caught:
         _start(create_app())
-    assert str(caught.value) == "the loan statuses could not be recomputed (RuntimeError)"
+    assert str(caught.value) == "the security statuses could not be recomputed (RuntimeError)"
     assert "Ravi" not in str(caught.value)
 
 

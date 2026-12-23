@@ -1,6 +1,5 @@
 """ReferenceIdService unit tests."""
 import pytest
-
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 
 

@@ -8,7 +8,7 @@ def _gate():
 
 
 def test_tokens_and_counts_pass():
-    _gate().check([{"content": "G001 owes AMOUNT_3 across 2 loans, ref 2026_04_001"}])
+    _gate().check([{"content": "G001 owes AMOUNT_3 across 2 securities, ref 2026_04_001"}])
 
 
 @pytest.mark.parametrize(

@@ -77,13 +77,13 @@ def test_hosted_ephemeral_on_an_empty_folder_starts_with_the_demo_ledger(cloud):
     with _client() as client:
         container = client.app.state.container
         with container.get_uow() as uow:
-            assert is_demo_ledger(uow.loan_meta)  # the mark T12 reads
+            assert is_demo_ledger(uow.security_meta)  # the mark T12 reads
         owner = _sign_in(client, "owner@finhive.local")
         assert owner.status_code == 200
         token = owner.json()["access_token"]
-        loans = client.get("/api/loans", headers={"Authorization": f"Bearer {token}"})
-        assert loans.status_code == 200
-        assert loans.json()["items"], "the seeded demo loans are readable"
+        securities = client.get("/api/securities", headers={"Authorization": f"Bearer {token}"})
+        assert securities.status_code == 200
+        assert securities.json()["items"], "the seeded demo securities are readable"
 
 
 @pytest.mark.parametrize("email", ACCOUNTS)
@@ -237,7 +237,7 @@ def test_outside_hosted_mode_the_setting_does_nothing(cloud):
     assert demo_ephemeral.demo_ephemeral() is False
     with _client() as client:  # the desktop's own start: a fresh ledger, no seed, no accounts
         with client.app.state.container.get_uow() as uow:
-            assert not is_demo_ledger(uow.loan_meta)
+            assert not is_demo_ledger(uow.security_meta)
         assert _sign_in(client, "owner@finhive.local").status_code == 401
     assert not (config.DATA_DIR / "auth" / "accounts.json").exists()
 

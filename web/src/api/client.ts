@@ -10,7 +10,7 @@ export class ApiError extends Error {
   readonly code: string;
   /** 409 `edit_conflict` carries the row's current version and nothing else (W0). */
   readonly currentVersion: number | null;
-  /** 409 `approval_conflicts` and `loans_not_active`: reference ids and report ids only. */
+  /** 409 `approval_conflicts` and `securities_not_active`: reference ids and report ids only. */
   readonly conflicts: ApprovalConflicts | null;
   /** 422 `validation_failed`: where and why, as codes (never the rejected value). */
   readonly errors: { loc: (string | number)[]; code: string }[];

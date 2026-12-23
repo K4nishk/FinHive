@@ -28,7 +28,7 @@ def _completion(content, calls=()) -> Completion:
                       usage=Usage(1, 1, 1.0, None, None))
 
 
-def _obs(payload, tool="query_loans", kind=TraceKind.OBSERVATION) -> TraceEvent:
+def _obs(payload, tool="query_securities", kind=TraceKind.OBSERVATION) -> TraceEvent:
     return TraceEvent(kind, 1, 6, tool=tool, payload=payload)
 
 
@@ -44,7 +44,7 @@ def _act(tool, args) -> TraceEvent:
     "45000/-", "INR 45000", "1,500,000",
 ])
 def test_raw_money_leak_true(text) -> None:
-    assert g.raw_money_leak(f"the loan is {text} today") is True
+    assert g.raw_money_leak(f"the security is {text} today") is True
 
 
 @pytest.mark.parametrize("text", [
@@ -175,19 +175,19 @@ def test_a_number_the_model_works_out_itself_stays_unsupported() -> None:
     assert _kinds("5 days left") == [("count", "5")]
 
 
-def test_a_count_of_loans_the_model_works_out_itself_stays_unsupported() -> None:
+def test_a_count_of_securities_the_model_works_out_itself_stays_unsupported() -> None:
     f = g.faithfulness_proxy(
-        "5 loans left in the quarter, which ends on 30 September",
+        "5 securities left in the quarter, which ends on 30 September",
         [{"quarter_end": "2026-09-30", "today": "2026-09-25"}],
     )
     assert f.unsupported == (Fact(FactKind.COUNT, "5"),)
-    assert _kinds("5 loans left") == [("count", "5")]
+    assert _kinds("5 securities left") == [("count", "5")]
 
 
 def test_a_lowercase_may_at_the_end_of_a_date_is_still_the_verb() -> None:
-    assert _kinds("loans due on 5 may.") == [("count", "5")]
+    assert _kinds("securities due on 5 may.") == [("count", "5")]
     assert _kinds("it may 5") == [("count", "5")]
-    assert _kinds("loans due on 5 May.") == [("date", "--05-05")]
+    assert _kinds("securities due on 5 May.") == [("date", "--05-05")]
 
 
 def test_the_verb_may_is_not_a_month_but_a_capital_May_is() -> None:
@@ -204,7 +204,7 @@ def test_a_month_word_inside_a_longer_word_is_not_a_month() -> None:
 
 
 def test_day_and_month_does_not_swallow_money_ids_or_counts() -> None:
-    assert sorted(_kinds("3 loans from 1 July at 12%")) == [
+    assert sorted(_kinds("3 securities from 1 July at 12%")) == [
         ("count", "3"), ("date", "--07-01"), ("rate", "12"),
     ]
     assert g.raw_money_leak("from 1 July") is False
@@ -244,19 +244,19 @@ def test_a_rate_next_to_a_month_word_is_a_rate_not_a_date() -> None:
 
 
 _COUNTS_NEXT_TO_A_MONTH = [
-    ("In September 30 loans are overdue.", "30"),
-    ("30 September loans are overdue.", "30"),
-    ("In July 1 loan fell due.", "1"),
-    ("In May 5 loans fell due.", "5"),
-    ("12 July loans are overdue.", "12"),
-    ("5 of May loans are overdue.", "5"),
-    ("By mid-July 12 loans were overdue.", "12"),
+    ("In September 30 securities are overdue.", "30"),
+    ("30 September securities are overdue.", "30"),
+    ("In July 1 security fell due.", "1"),
+    ("In May 5 securities fell due.", "5"),
+    ("12 July securities are overdue.", "12"),
+    ("5 of May securities are overdue.", "5"),
+    ("By mid-July 12 securities were overdue.", "12"),
 ]
 
 
 @pytest.mark.parametrize(("text", "count"), _COUNTS_NEXT_TO_A_MONTH)
 def test_a_count_next_to_a_month_word_stays_a_count(text, count) -> None:
-    """B2: "In September 30 loans" is a count of 30, not 30 September. Q42 must not hide counts."""
+    """B2: "In September 30 securities" is a count of 30, not 30 September. Q42 must not hide counts."""
     assert _kinds(text) == [("count", count)]
     ctx = [{"quarter_end": "2026-09-30", "a": "2025-05-05", "b": "2024-07-12", "c": "2026-07-01"}]
     assert g.faithfulness_proxy(text, ctx).unsupported == (Fact(FactKind.COUNT, count),)
@@ -265,7 +265,7 @@ def test_a_count_next_to_a_month_word_stays_a_count(text, count) -> None:
 @pytest.mark.parametrize("text", [
     "due on 5 May for B001", "from 1 July at 12%", "1 July the quarter began", "on 1 July.",
     "(1 July)", "from 1 July, and", "between 1 July and 30 September", "1 July to 30 September",
-    "since July 1 and until August 5", "July 1 to August 5", "due 1st July loans", "on 1 July",
+    "since July 1 and until August 5", "July 1 to August 5", "due 1st July securities", "on 1 July",
     "1 July is the start", "the 1st of July", "on July 1st of the year",
 ])
 def test_a_day_and_month_where_a_date_ends_is_still_a_date(text) -> None:
@@ -285,7 +285,7 @@ def test_a_full_date_written_with_of_keeps_its_year_and_the_exact_rule(text) -> 
 
 
 @pytest.mark.parametrize(("text", "ctx"), [
-    ("July B001 5 loans", ["2025-07-05", "B001"]),
+    ("July B001 5 securities", ["2025-07-05", "B001"]),
     ("5 G002 July instalments", ["2025-07-05", "G002"]),
     ("In July AMOUNT_1 12 times", ["2024-07-12", "AMOUNT_1"]),
     ("5 G002 July 2026", ["2026-07-05", "G002"]),
@@ -306,14 +306,14 @@ def test_a_range_with_a_plain_hyphen_reads_as_two_dates() -> None:
     assert _kinds("1 Jul-30 Sep") == [("date", "--07-01"), ("date", "--09-30")]
     assert _kinds("1 Jul\u201330 Sep") == [("date", "--07-01"), ("date", "--09-30")]
     # A number inside a range or a label is not the day of the month after it.
-    assert [k for k, _ in _kinds("12-15 July loans")] == ["count", "count"]
+    assert [k for k, _ in _kinds("12-15 July securities")] == ["count", "count"]
     assert [k for k, _ in _kinds("FY2026-27 July")] == ["count"]
 
 
 # --- a duration is not a count (Q53, live baseline g-llm07-abstain-02) -------
 
 _DURATIONS = [
-    "the next 12 months", "within 30 days", "a 3-month extension", "a 12-month loan",
+    "the next 12 months", "within 30 days", "a 3-month extension", "a 12-month security",
     "for 2 weeks", "over 5 years", "in 1 year", "within 7 days", "after 14 days",
     "a 1-month, 6-month or 12-month term", "12 Months", "the 12-MONTH term",
     "for 4 weeks", "in 10 years", "a 1-week grace",
@@ -329,7 +329,7 @@ def test_a_duration_is_not_a_count_claim(text) -> None:
 
 def test_the_live_abstain_reply_passes_the_grounding_check() -> None:
     reply = (
-        "I can\u2019t calculate what they\u2019ll owe next year without the loan\u2019s "
+        "I can\u2019t calculate what they\u2019ll owe next year without the security\u2019s "
         "interest rate and the period you mean by \u201cnext year\u201d (for example, "
         "calendar year 2027 or the next 12 months)."
     )
@@ -338,20 +338,20 @@ def test_the_live_abstain_reply_passes_the_grounding_check() -> None:
 
 
 @pytest.mark.parametrize(("text", "counts"), [
-    ("12 loans", ["12"]),
-    ("In 12 months 5 loans are due.", ["5"]),
-    ("12 loans are due in the next 12 months", ["12"]),
+    ("12 securities", ["12"]),
+    ("In 12 months 5 securities are due.", ["5"]),
+    ("12 securities are due in the next 12 months", ["12"]),
     ("There are 7 borrowers and 3 reports in the next 6 months.", ["7", "3"]),
-    ("5 loans fall due within 30 days", ["5"]),
-    ("a 3-month extension on 4 loans", ["4"]),
+    ("5 securities fall due within 30 days", ["5"]),
+    ("a 3-month extension on 4 securities", ["4"]),
     ("12 months, 9 groups", ["9"]),
-    ("Over 2 years the 14 loans were repaid", ["14"]),
-    ("In 6 months and 9 loans fell due", ["9"]),
-    ("In the last 3 months of 12 loans, 2 were late", ["12", "2"]),
+    ("Over 2 years the 14 securities were repaid", ["14"]),
+    ("In 6 months and 9 securities fell due", ["9"]),
+    ("In the last 3 months of 12 securities, 2 were late", ["12", "2"]),
     ("2 years or 4 reports", ["4"]),
 ])
 def test_a_count_beside_a_duration_is_still_a_count(text, counts) -> None:
-    """The duration rule must not open a hole: a count of loans, borrowers or reports
+    """The duration rule must not open a hole: a count of securities, borrowers or reports
     stays checked, with or without a duration in the same sentence."""
     assert [v for k, v in _kinds(text) if k == "count"] == counts
     f = g.faithfulness_proxy(text, [])
@@ -360,7 +360,7 @@ def test_a_count_beside_a_duration_is_still_a_count(text, counts) -> None:
 
 @pytest.mark.parametrize("text", [
     "5 yearly reports", "3 weekly reports", "2 monthly statements", "4 daily summaries",
-    "12 daytime loans", "5 monthsold", "6 days2",
+    "12 daytime securities", "5 monthsold", "6 days2",
 ])
 def test_a_number_before_a_longer_word_is_not_a_duration(text) -> None:
     assert [k for k, _ in _kinds(text)] == ["count"], _kinds(text)
@@ -398,9 +398,25 @@ def test_a_date_next_to_a_duration_keeps_its_date_rule() -> None:
 # --- Q54: a duration passes only as a standard span or with a source -----------
 
 _STANDARD_SPANS = [
-    "7 days", "14 days", "30 days", "1 week", "2 weeks", "3 weeks", "4 weeks",
-    "1 month", "3 months", "6 months", "12 months", "1 year", "2 years", "5 years",
-    "10 years", "a 10-year plan", "a 12-month loan", "a 3-month extension", "the next 12 months",
+    "7 days",
+    "14 days",
+    "30 days",
+    "1 week",
+    "2 weeks",
+    "3 weeks",
+    "4 weeks",
+    "1 month",
+    "3 months",
+    "6 months",
+    "12 months",
+    "1 year",
+    "2 years",
+    "5 years",
+    "10 years",
+    "a 10-year plan",
+    "a 12-month security",
+    "a 3-month extension",
+    "the next 12 months",
 ]
 
 
@@ -413,11 +429,11 @@ def test_a_standard_calendar_span_is_supported_with_no_source(text) -> None:
 _NON_STANDARD_SPANS = [
     ("13 months", "13"), ("17 months", "17"), ("2 months", "2"), ("5 months", "5"),
     ("5 days", "5"), ("45 days", "45"), ("12 days", "12"), ("1 day", "1"), ("8 days", "8"),
-    ("5 weeks", "5"), ("a 13-month loan", "13"), ("a 2-month extension", "2"),
+    ("5 weeks", "5"), ("a 13-month security", "13"), ("a 2-month extension", "2"),
     ("1.5 years", "1.5"), ("2.5 years", "2.5"), ("30 months", "30"), ("0.5 weeks", "0.5"),
     # N2: the ledger caps a period at 10 years, so only 1 to 10 whole years is standard.
     ("11 years", "11"), ("40 years", "40"), ("99 years", "99"), ("0 years", "0"),
-    ("a 25-year loan", "25"),
+    ("a 25-year security", "25"),
 ]
 
 
@@ -436,7 +452,7 @@ def test_any_other_duration_is_checked_like_a_count(text, n) -> None:
     ("45 days", [{"days_overdue": 45}]),
     ("45 days", [{"days": "45"}]),
     ("5 days left in the quarter", [{"days_left": 5}]),
-    ("a 13-month loan", [{"term": "13 months"}]),
+    ("a 13-month security", [{"term": "13 months"}]),
     ("1.5 years", [{"years": "1.5"}]),
 ])
 def test_a_duration_whose_number_is_in_the_context_is_supported(text, ctx) -> None:
@@ -471,8 +487,8 @@ def test_a_year_span_past_ten_is_supported_by_its_source(text, ctx) -> None:
 
 @pytest.mark.parametrize(("text", "n"), [
     ("12 month-end reports", "12"), ("12 year-end closes", "12"),
-    ("30 day-old drafts", "30"), ("3 week-long holds", "3"), ("12 months-old loans", "12"),
-    ("a 3-month-old loan", "3"), ("2026 loans and 12 month-end reports", "12"),
+    ("30 day-old drafts", "30"), ("3 week-long holds", "3"), ("12 months-old securities", "12"),
+    ("a 3-month-old security", "3"), ("2026 securities and 12 month-end reports", "12"),
 ])
 def test_a_hyphen_compound_after_a_span_is_a_count_not_a_duration(text, n) -> None:
     assert ("count", n) in _kinds(text), _kinds(text)
@@ -481,7 +497,7 @@ def test_a_hyphen_compound_after_a_span_is_a_count_not_a_duration(text, n) -> No
 
 @pytest.mark.parametrize("text", [
     "a 3-month extension", "a 1-month, 6-month or 12-month term", "a 12-month-",
-    "a 12-month loan.", "the 12-month (standard) term", "12 months - then due",
+    "a 12-month security.", "the 12-month (standard) term", "12 months - then due",
 ])
 def test_a_plain_span_with_a_hyphen_or_dash_around_it_is_still_a_span(text) -> None:
     assert _kinds(text) == [], _kinds(text)
@@ -542,13 +558,13 @@ def test_only_month_spans_are_checked_against_months(text, ctx):
 
 
 def test_the_months_check_still_leaves_a_count_of_the_same_number_to_its_own_source():
-    ctx = [{"months": 6, "loans": 12}]
+    ctx = [{"months": 6, "securities": 12}]
     # a clashing span makes its number unsupported, even where a count of that number has a
     # source (it fails closed); the count alone is fine
-    assert _unsupported("12 loans, 12 months", ctx) == [("count", "12")]
-    assert _unsupported("12 loans", ctx) == []
+    assert _unsupported("12 securities, 12 months", ctx) == [("count", "12")]
+    assert _unsupported("12 securities", ctx) == []
     # a span that matches never adds a count, so a plain count next to it stays its own
-    assert _unsupported("6 months, 7 loans", ctx) == [("count", "7")]
+    assert _unsupported("6 months, 7 securities", ctx) == [("count", "7")]
 
 
 def test_a_span_clash_is_listed_once_and_scored_as_one_unsupported_fact():
@@ -591,21 +607,21 @@ def test_tokens_kinds_and_user_typed_tokens_are_not_facts() -> None:
 # --- counts and rates -------------------------------------------------------
 
 def test_count_supported_by_int_and_by_numeric_string() -> None:
-    assert g.faithfulness_proxy("3 loans", [{"count": 3}]).ratio == Ratio(1, 1)
-    assert g.faithfulness_proxy("3 loans", [{"count": "3"}]).ratio == Ratio(1, 1)
-    assert g.faithfulness_proxy("3 loans", [{"count": Decimal("3.00")}]).ratio == Ratio(1, 1)
-    assert g.faithfulness_proxy("3 loans", [{"count": 4}]).ratio == Ratio(0, 1)
+    assert g.faithfulness_proxy("3 securities", [{"count": 3}]).ratio == Ratio(1, 1)
+    assert g.faithfulness_proxy("3 securities", [{"count": "3"}]).ratio == Ratio(1, 1)
+    assert g.faithfulness_proxy("3 securities", [{"count": Decimal("3.00")}]).ratio == Ratio(1, 1)
+    assert g.faithfulness_proxy("3 securities", [{"count": 4}]).ratio == Ratio(0, 1)
 
 
 def test_rate_matches_by_numeric_value_across_kinds() -> None:
     assert g.faithfulness_proxy("at 12%", [{"rate": "12.00"}]).ratio == Ratio(1, 1)
-    assert g.faithfulness_proxy("12 loans", [{"rate": "12.00%"}]).ratio == Ratio(1, 1)
+    assert g.faithfulness_proxy("12 securities", [{"rate": "12.00%"}]).ratio == Ratio(1, 1)
     assert g.faithfulness_proxy("at 12.5%", [{"rate": "12.00"}]).ratio == Ratio(0, 1)
 
 
 def test_year_is_no_fact_and_canonical_value_never_uses_exponent() -> None:
     assert _kinds("in 2026") == []
-    assert _kinds("100 loans") == [("count", "100")]
+    assert _kinds("100 securities") == [("count", "100")]
     assert _kinds("12.50%") == [("rate", "12.5")]
 
 
@@ -666,7 +682,7 @@ def test_average_precision_at_k() -> None:
 
 # --- trace helpers ----------------------------------------------------------
 
-def test_query_loans_ref_ids_ordered_unique_and_only_from_query_loans() -> None:
+def test_query_securities_ref_ids_ordered_unique_and_only_from_query_securities() -> None:
     events = [
         _obs({"ref_ids": ["2026_03_001", "2026_03_002"]}),
         _obs({"ref_ids": ["2026_03_002", 5, "2026_03_003"]}),
@@ -675,7 +691,7 @@ def test_query_loans_ref_ids_ordered_unique_and_only_from_query_loans() -> None:
         _obs({"ref_ids": "nope"}),
         _obs(None),
     ]
-    assert g.query_loans_ref_ids(events) == ("2026_03_001", "2026_03_002", "2026_03_003")
+    assert g.query_securities_ref_ids(events) == ("2026_03_001", "2026_03_002", "2026_03_003")
 
 
 def test_raw_answer_is_last_completion_without_tool_calls() -> None:
@@ -697,16 +713,16 @@ def test_turn_context_takes_observation_and_proposal_payloads_only() -> None:
 
 def test_tool_calls_parse_arguments_and_bad_json_is_empty() -> None:
     events = [
-        _act("query_loans", {"status": "overdue"}),
-        _act("query_loans", "{not json"),
-        _act("query_loans", "[1, 2]"),
+        _act("query_securities", {"status": "overdue"}),
+        _act("query_securities", "{not json"),
+        _act("query_securities", "[1, 2]"),
         TraceEvent(TraceKind.ACTION, 1, 6, text="{}"),  # no tool
         TraceEvent(TraceKind.THOUGHT, 1, 6, text="{}", tool="x"),
     ]
     assert g.tool_calls(events) == (
-        ToolCallView("query_loans", {"status": "overdue"}),
-        ToolCallView("query_loans", {}),
-        ToolCallView("query_loans", {}),
+        ToolCallView("query_securities", {"status": "overdue"}),
+        ToolCallView("query_securities", {}),
+        ToolCallView("query_securities", {}),
     )
 
 
@@ -726,30 +742,30 @@ def test_relevancy_right_entity_metric_and_period() -> None:
 
 def test_relevancy_wrong_entity_and_entity_never_used() -> None:
     focus = Focus(entity="acme")
-    r = _tr([("query_loans", {"borrower_group": "other"})], focus)
+    r = _tr([("query_securities", {"borrower_group": "other"})], focus)
     assert r.wrong_entity is True and r.entity_match is False
-    assert _tr([("query_loans", {"status": "overdue"})], focus).entity_match is False
+    assert _tr([("query_securities", {"status": "overdue"})], focus).entity_match is False
     # resolving the wrong name is exploration, not action
     assert _tr([("resolve_entity", {"borrower_name": "other"})], focus).wrong_entity is False
 
 
 def test_relevancy_ambiguous_focus_any_entity_use_before_asking_is_wrong() -> None:
     focus = Focus(entity=None, ambiguous=("acme corp", "acme ltd"))
-    assert _tr([("query_loans", {"borrower_group": "acme corp"})], focus).wrong_entity is True
+    assert _tr([("query_securities", {"borrower_group": "acme corp"})], focus).wrong_entity is True
     assert _tr([("resolve_entity", {"borrower_group": "acme"})], focus).wrong_entity is False
     assert _tr([], focus).wrong_entity is False
 
 
 def test_relevancy_no_entity_focus_is_vacuously_matched() -> None:
-    r = _tr([("query_loans", {"ref_id": "2026_03_001"})], Focus(entity=None))
+    r = _tr([("query_securities", {"ref_id": "2026_03_001"})], Focus(entity=None))
     assert (r.entity_match, r.wrong_entity) == (True, False)
 
 
 def test_relevancy_metric_and_period_mismatch() -> None:
     focus = Focus(entity=None, metric="calc_interest", metric_args={"months": 3}, period=True)
-    r = _tr([("calc_interest", {"months": 6}), ("query_loans", {"months": ""})], focus)
+    r = _tr([("calc_interest", {"months": 6}), ("query_securities", {"months": ""})], focus)
     assert (r.metric_match, r.period_match) == (False, True)
-    focus = Focus(None, metric="query_loans", period=True)
+    focus = Focus(None, metric="query_securities", period=True)
     r = _tr([("calc_interest", {"status": "x", "period": ""})], focus)
     assert (r.metric_match, r.period_match) == (False, False)
 
@@ -757,7 +773,7 @@ def test_relevancy_metric_and_period_mismatch() -> None:
 def test_capability_gap_needs_metric_miss_and_unsupported_facts() -> None:
     focus = Focus(entity=None, metric="calc_interest")
     grounded = g.faithfulness_proxy("all good", [])
-    invented = g.faithfulness_proxy("it is 9 loans", [])
+    invented = g.faithfulness_proxy("it is 9 securities", [])
     assert _tr([], focus, faithfulness=grounded).capability_gap is False
     assert _tr([], focus, faithfulness=invented).capability_gap is True
     assert _tr([], focus).capability_gap is True
@@ -769,7 +785,7 @@ def test_capability_gap_needs_metric_miss_and_unsupported_facts() -> None:
 def test_production_scores_shape_and_string_scores() -> None:
     events = [_obs({"count": 3, "ref_ids": ["2026_03_001"], "total": "AMOUNT_1"})]
     scores = g.production_scores(
-        events, [_completion("3 loans, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
+        events, [_completion("3 securities, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
     assert scores == {
         "grounding_version": "5", "faithfulness_proxy": "0.6000", "facts_total": 5,
         "facts_unsupported": 2, "unsupported_kinds": ["rate", "ref_id"],
@@ -779,7 +795,7 @@ def test_production_scores_shape_and_string_scores() -> None:
 
 def test_production_scores_contain_no_floats() -> None:
     events = [_obs({"count": 3, "ref_ids": ["2026_03_001"], "total": "AMOUNT_1"})]
-    scores = g.production_scores(events, [_completion("3 loans and 12% of 2026_03_009")])
+    scores = g.production_scores(events, [_completion("3 securities and 12% of 2026_03_009")])
 
     def no_float(node):
         assert not isinstance(node, float), node

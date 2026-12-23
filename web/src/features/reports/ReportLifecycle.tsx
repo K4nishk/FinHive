@@ -80,7 +80,7 @@ export function countdown(
 /** The confirm wording, word for word (Q120). */
 export function deleteQuestion(report: Pick<ReportSummary, "report_id" | "status">): string {
   return report.status === "approved"
-    ? `Delete report ${report.report_id}? Loans keep their new dates. Undo goes away. This can't be undone.`
+    ? `Delete report ${report.report_id}? Securities keep their new dates. Undo goes away. This can't be undone.`
     : `Delete report ${report.report_id}? This can't be undone.`;
 }
 

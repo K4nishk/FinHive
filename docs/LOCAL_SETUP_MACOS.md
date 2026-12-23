@@ -1,6 +1,6 @@
 # Local Setup — macOS / Linux
 
-## FinHive (Loan Manager)
+## FinHive (FinHive)
 
 This is what most people need. FinHive runs on your Mac and you use it in the browser:
 
@@ -36,7 +36,7 @@ you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
 
 One command brings up the prototype locally: backend, frontend, and a local database.
 
-> **Without `--web` the script starts FinHive (the Loan Manager)**, as described above. The rest
+> **Without `--web` the script starts FinHive (the FinHive)**, as described above. The rest
 > of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites

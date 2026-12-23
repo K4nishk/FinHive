@@ -24,7 +24,7 @@ class DataUnreadableError(Exception):
 
     This is deliberately NOT the same as "no records matched". Before
     KCH-227's follow-up, a wrong key produced silently empty dropdowns and
-    zero-row filters, so an intact loan book presented as an empty one. An
+    zero-row filters, so an intact ledger presented as an empty one. An
     empty result and an unreadable one must never look alike to the user.
     """
 
@@ -40,22 +40,22 @@ class DataUnreadableError(Exception):
 
 
 class LedgerChangedSincePreviewError(Exception):
-    """An import found the loan book different from what the owner approved.
+    """An import found the ledger different from what the owner approved.
 
-    A row shown as new now has a loan, a row shown as an overwrite now names
-    another loan or none. Nothing was written. Carries the file line only.
+    A row shown as new now has a security, a row shown as an overwrite now names
+    another security or none. Nothing was written. Carries the file line only.
     """
 
     def __init__(self, line: int) -> None:
         super().__init__(
-            f"The loan book changed after the preview (line {line}). "
+            f"The ledger changed after the preview (line {line}). "
             "Nothing was imported; preview the file again."
         )
         self.line = line
 
 
 class ReferenceIdUnavailableError(Exception):
-    """A new loan could not be given a free reference id.
+    """A new security could not be given a free reference id.
 
     Raised when every id a use case minted was taken by another writer first.
     Nothing was written. Carries the number of tries, never an id or a value.

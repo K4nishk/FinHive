@@ -23,10 +23,10 @@ from loan_manager.infrastructure import file_lock
 from loan_manager.infrastructure.database.models import (
     AgentTurnModel,
     Base,
-    LoanHistoryModel,
-    LoanModel,
     ReportModel,
     ReportRecordModel,
+    SecurityHistoryModel,
+    SecurityModel,
 )
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.security import key_provider, key_rotation
@@ -138,11 +138,11 @@ def _write_rows(engine) -> None:
             giving_date=date(2026, 12, 1),
         )
         s.add(
-            LoanModel(
+            SecurityModel(
                 **common, status="Active", is_active=True, created_at=WHEN, updated_at=WHEN
             )
         )
-        s.add(LoanHistoryModel(**common, archived_at=WHEN))
+        s.add(SecurityHistoryModel(**common, archived_at=WHEN))
         s.add(
             ReportModel(
                 report_id="R-1", report_mode="extend", user_request="extend asha by a month",
@@ -202,7 +202,7 @@ def _master_values(key_file: Path) -> list[str]:
 def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
     cells = _encrypted_cells(db)
     tables = {t for t, *_ in cells}
-    assert tables == {"loans", "loan_history", "reports", "report_records", "agent_turns"}
+    assert tables == {"securities", "security_history", "reports", "report_records", "agent_turns"}
     for table, base, blob, row_version, index in cells:
         plain = decrypt_field(blob, ring.key_data(version))  # raises if under another key
         for other in (v for v in ring.masters if v != version):
@@ -216,14 +216,21 @@ def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
 
 def _orm_values(engine) -> tuple:
     with Session(engine) as s:
-        loan = s.query(LoanModel).one()
+        security = s.query(SecurityModel).one()
         record = s.query(ReportRecordModel).one()
         report = s.query(ReportModel).one()
         turn = s.query(AgentTurnModel).one()
         return (
-            loan.borrower_name, loan.borrower_group, loan.depositor_name, loan.depositor_group,
-            loan.amount, record.chq_amount, report.user_request, turn.user_message,
-            turn.react_trace, turn.eval_scores,
+            security.borrower_name,
+            security.borrower_group,
+            security.depositor_name,
+            security.depositor_group,
+            security.amount,
+            record.chq_amount,
+            report.user_request,
+            turn.user_message,
+            turn.react_trace,
+            turn.eval_scores,
         )
 
 
@@ -586,7 +593,7 @@ def test_a_row_an_old_ring_wrote_after_the_rotation_still_reads_and_moves_next_t
     set_active_key_ring(old_ring)  # the other process: it loaded the key file before
     with Session(ledger.engine) as s:  # it cannot read the moved rows; it can still add one
         s.add(
-            LoanModel(
+            SecurityModel(
                 reference_id="2612-0002", borrower_name="late writer", borrower_group="g2",
                 depositor_name="d2", depositor_group="dg2", amount=5000,
                 giving_date=date(2026, 12, 2), status="Active", is_active=True,
@@ -597,7 +604,7 @@ def test_a_row_an_old_ring_wrote_after_the_rotation_still_reads_and_moves_next_t
     new_ring = ledger.file_ring()
     set_active_key_ring(new_ring)
     with Session(ledger.engine) as s:
-        late = s.query(LoanModel).filter_by(reference_id="2612-0002").one()
+        late = s.query(SecurityModel).filter_by(reference_id="2612-0002").one()
         assert (late.borrower_name, late.amount) == ("late writer", 5000)
     assert key_rotation.reencrypt(ledger.engine, new_ring) == 1
     _assert_all_under(ledger.db, new_ring, 2)

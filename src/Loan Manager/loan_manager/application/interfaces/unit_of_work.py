@@ -2,20 +2,20 @@ from abc import ABC, abstractmethod
 from types import TracebackType
 from typing import Optional, Type
 
-from loan_manager.domain.repositories.loan_repository import ILoanRepository
+from loan_manager.domain.repositories.history_repository import ISecurityHistoryRepository
 from loan_manager.domain.repositories.report_repository import IReportRepository
-from loan_manager.domain.repositories.loan_meta_repository import ILoanMetaRepository
-from loan_manager.domain.repositories.history_repository import ILoanHistoryRepository
+from loan_manager.domain.repositories.security_meta_repository import ISecurityMetaRepository
+from loan_manager.domain.repositories.security_repository import ISecurityRepository
 
 
 class IUnitOfWork(ABC):
-    loans: ILoanRepository
+    securities: ISecurityRepository
     reports: IReportRepository
-    loan_meta: ILoanMetaRepository
-    history: ILoanHistoryRepository
+    security_meta: ISecurityMetaRepository
+    history: ISecurityHistoryRepository
     # The Deposits list (Q209): the same interfaces over its own rows and counter.
-    deposits: ILoanRepository
-    deposit_meta: ILoanMetaRepository
+    deposits: ISecurityRepository
+    deposit_meta: ISecurityMetaRepository
 
     @abstractmethod
     def __enter__(self) -> "IUnitOfWork": ...

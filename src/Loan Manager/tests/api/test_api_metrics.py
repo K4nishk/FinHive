@@ -39,7 +39,7 @@ def _event(
 
 
 def test_latency_percentiles_per_endpoint():
-    events = [_event("GET /api/loans/{ref}", ms) for ms in range(1, 101)]
+    events = [_event("GET /api/securities/{ref}", ms) for ms in range(1, 101)]
     (stats,) = endpoint_stats(events, now=NOW)
     assert (stats.latency.p50, stats.latency.p95, stats.latency.p99) == (50, 95, 99)
     assert stats.requests == 100
@@ -68,7 +68,7 @@ def test_only_endpoint_events_inside_the_window_count():
     events = [
         _event("GET /api/me", 5),
         _event("GET /api/me", 5, at=NOW - timedelta(minutes=30)),  # too old
-        _event("CreateLoan", 5),  # a use case, not an endpoint
+        _event("CreateSecurity", 5),  # a use case, not an endpoint
         _event("GET /api/me", 5, kind=KIND_AGENT_TURN),
         _event("<unmatched>", 1, OUTCOME_REFUSED),
     ]
@@ -94,7 +94,7 @@ def ledger():
 def _routes() -> APIRouter:
     router = APIRouter(prefix="/api/_probe")
 
-    @router.get("/loans/{ref}")
+    @router.get("/securities/{ref}")
     def one(ref: str) -> dict:
         return {}
 
@@ -134,22 +134,22 @@ def _recorded(store) -> dict[str, list[str]]:
 def test_a_request_is_recorded_under_its_route_template_never_its_raw_path(ledger):
     _, store = ledger
     client = _client(store)
-    client.get("/api/_probe/loans/ravi-sharma-100000")
-    client.get("/api/_probe/loans/another-name")
-    assert _recorded(store) == {"GET /api/_probe/loans/{ref}": ["ok", "ok"]}
+    client.get("/api/_probe/securities/ravi-sharma-100000")
+    client.get("/api/_probe/securities/another-name")
+    assert _recorded(store) == {"GET /api/_probe/securities/{ref}": ["ok", "ok"]}
 
 
 def test_outcomes_ok_refused_error_and_unmatched_paths_share_one_key(ledger):
     _, store = ledger
     client = _client(store)
-    client.get("/api/_probe/loans/x")  # 200
+    client.get("/api/_probe/securities/x")  # 200
     client.get("/api/_probe/typed?amount=Ravi")  # 422
     client.post("/api/me")  # 405
     client.get("/api/_probe/boom/x")  # unhandled
     client.get("/api/ravi-sharma/100000")  # 404
     client.get("/another/secret/path")  # 404
     assert _recorded(store) == {
-        "GET /api/_probe/loans/{ref}": ["ok"],
+        "GET /api/_probe/securities/{ref}": ["ok"],
         "GET /api/_probe/typed": ["refused"],
         "POST /api/me": ["refused"],
         "GET /api/_probe/boom/{ref}": ["error"],
@@ -180,7 +180,11 @@ def test_a_made_up_http_verb_cannot_mint_a_metric_key():
 def test_the_ledger_holds_no_name_or_amount_after_a_run(ledger):
     container, store = ledger
     client = _client(store)
-    for path in ("/api/_probe/loans/Ravi-Sharma", "/api/_probe/boom/100000", "/api/Ravi/100000"):
+    for path in (
+        "/api/_probe/securities/Ravi-Sharma",
+        "/api/_probe/boom/100000",
+        "/api/Ravi/100000",
+    ):
         client.get(path)
     store.flush()
     container.shutdown()  # releases the ledger so the raw bytes below are complete
@@ -196,7 +200,7 @@ def test_stats_read_back_from_the_store_give_the_failure_rate_per_endpoint(ledge
     client = _client(store)
     for _ in range(3):
         client.get("/api/_probe/boom/x")
-    client.get("/api/_probe/loans/x")
+    client.get("/api/_probe/securities/x")
     client.get("/api/_probe/typed?amount=nope")
     by_name = {
         s.endpoint: s

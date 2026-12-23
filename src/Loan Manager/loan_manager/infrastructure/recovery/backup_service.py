@@ -11,7 +11,7 @@ from loan_manager.config import BACKUP_DIR, DB_PATH
 from loan_manager.infrastructure import file_lock
 
 # How long a backup waits for one another process is making (lane SYNC: the desktop and the web
-# service may both approve at once). A copy takes well under a second on a loan book.
+# service may both approve at once). A copy takes well under a second on a ledger.
 BACKUP_LOCK_WAIT_SECONDS = 30.0
 _LOCK_POLL_SECONDS = 0.02
 
@@ -20,7 +20,7 @@ class BackupBusyError(RuntimeError):
     """Another process held the backup lock for the whole wait. A fixed sentence, no path."""
 
     def __init__(self) -> None:
-        super().__init__("another Loan Manager is still making a backup")
+        super().__init__("another FinHive is still making a backup")
 
 
 @contextlib.contextmanager
@@ -71,7 +71,7 @@ class BackupService:
         which merges the WAL for you, and it is safe to run against a
         database another connection (the running app) has open.
 
-        `name` is the file name without extension (default `loans_backup_<timestamp>`);
+        `name` is the file name without extension (default `securities_backup_<timestamp>`);
         the pre-migration backup uses it to show the revisions it sits between.
         """
         db_path = DB_PATH if db_path is None else db_path
@@ -89,7 +89,7 @@ class BackupService:
         # (lane SYNC: two approvals in the same second used to write one file name).
         with backup_lock(BACKUP_DIR):
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            backup_path = _free_path(BACKUP_DIR, name or f"loans_backup_{timestamp}")
+            backup_path = _free_path(BACKUP_DIR, name or f"securities_backup_{timestamp}")
 
             source = sqlite3.connect(str(db_path))
             try:

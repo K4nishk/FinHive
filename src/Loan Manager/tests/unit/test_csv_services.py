@@ -5,9 +5,8 @@ import tempfile
 from datetime import date
 
 import pytest
-
-from loan_manager.infrastructure.csv.import_service import CsvImportService
 from loan_manager.infrastructure.csv.export_service import CsvExportService
+from loan_manager.infrastructure.csv.import_service import CsvImportService
 
 
 class TestCsvImportService:
@@ -81,10 +80,10 @@ class TestCsvImportService:
 
 
 class TestCsvExportService:
-    def test_write_loans_csv(self, tmp_path):
+    def test_write_securities_csv(self, tmp_path):
         from types import SimpleNamespace
 
-        loans = [
+        securities = [
             SimpleNamespace(
                 reference_id="2026_01_001",
                 borrower_name="alice",
@@ -101,7 +100,7 @@ class TestCsvExportService:
 
         path = str(tmp_path / "export.csv")
         service = CsvExportService()
-        service.write_loans(loans, path)
+        service.write_securities(securities, path)
 
         with open(path) as f:
             reader = csv.DictReader(f)
@@ -150,10 +149,10 @@ class TestCsvExportService:
         assert len(rows) == 1
         assert rows[0]["interest_amount"] == "300.00"
 
-    def test_write_loans_xlsx(self, tmp_path):
+    def test_write_securities_xlsx(self, tmp_path):
         from types import SimpleNamespace
 
-        loans = [
+        securities = [
             SimpleNamespace(
                 reference_id="2026_01_001",
                 borrower_name="alice",
@@ -170,6 +169,6 @@ class TestCsvExportService:
 
         path = str(tmp_path / "export.xlsx")
         service = CsvExportService()
-        service.write_loans_xlsx(loans, path)
+        service.write_securities_xlsx(securities, path)
 
         assert os.path.exists(path)

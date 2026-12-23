@@ -9,7 +9,9 @@ class ReportId:
 
     def __post_init__(self):
         if not REPORT_ID_PATTERN.match(self.value):
-            raise ValueError(f"Invalid report_id format: {self.value!r}. Expected RPT_YYYYMMDD_<order>")
+            raise ValueError(
+                f"Invalid report_id format: {self.value!r}. Expected RPT_YYYYMMDD_<order>"
+            )
 
     def __str__(self) -> str:
         return self.value

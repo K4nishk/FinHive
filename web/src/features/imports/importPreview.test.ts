@@ -38,7 +38,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
     });
   });
 
-  it("a row that names an active loan replaces it, and the sample lists the id", () => {
+  it("a row that names an active security replaces it, and the sample lists the id", () => {
     expect(check(row({ ref: "2026_01_001" }))).toMatchObject({
       total_new: 0,
       total_replace: 1,
@@ -55,7 +55,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
     ["date_unreadable", "giving_date", row({ giving: "2026-02-30" })],
     ["date_unreadable", "due_date", row({ due: "tomorrow" })],
     ["reference_id_retired", "reference_id", row({ ref: "2026_01_009" })], // Q51
-    ["loan_not_active", "reference_id", row({ ref: "2026_01_002" })], // Q50
+    ["security_not_active", "reference_id", row({ ref: "2026_01_002" })], // Q50
     ["value_out_of_range", "amount", row({ amount: "9999999999999" })],
   ])("skips the row with %s on %s", (code, field, line) => {
     const preview = check(line);
@@ -70,7 +70,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
   });
 
   it("a legacy id is a note and the row is new; a blank giving date is a note too", () => {
-    const preview = check(row({ ref: "LOAN-7" }), row({ giving: "" }));
+    const preview = check(row({ ref: "SECURITY-7" }), row({ giving: "" }));
     expect(preview).toMatchObject({ total_new: 2, total_invalid: 0 });
     expect(preview.notes.map((n) => n.code)).toEqual(["legacy_reference_id", "giving_date_blank"]);
   });
@@ -113,7 +113,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
         "date_unreadable",
         "reference_id_repeated",
         "reference_id_retired",
-        "loan_not_active",
+        "security_not_active",
         "value_out_of_range",
       ]),
     );

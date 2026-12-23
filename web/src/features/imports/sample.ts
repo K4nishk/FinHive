@@ -2,7 +2,7 @@ import { DEMO_DELETED_ID } from "@/api/mockSeed";
 import { toCsv } from "@/lib/csv";
 import { IMPORT_COLUMNS } from "./importPreview";
 
-/** One row for every verdict, refusal code and note, built from the loans on screen. */
+/** One row for every verdict, refusal code and note, built from the securities on screen. */
 export function buildSampleCsv(refs: { active: string; archived: string; deleted?: string }): string {
   const row = (over: Record<string, string>): Record<string, string> => ({
     reference_id: "",
@@ -19,10 +19,10 @@ export function buildSampleCsv(refs: { active: string; archived: string; deleted
   const rows = [
     row({ borrower_name: "new, id assigned by the server" }), // new
     row({ reference_id: "2026_11_901", borrower_name: "new, id named in the file" }), // new
-    row({ reference_id: refs.active, borrower_name: "replaces an active loan" }), // replaces: goes to approval
-    row({ reference_id: refs.archived, borrower_name: "names a paid-off loan" }), // loan_not_active
+    row({ reference_id: refs.active, borrower_name: "replaces an active security" }), // replaces: goes to approval
+    row({ reference_id: refs.archived, borrower_name: "names a paid-off security" }), // security_not_active
     row({ reference_id: refs.deleted ?? DEMO_DELETED_ID, borrower_name: "reuses a deleted id" }), // reference_id_retired
-    row({ reference_id: "LOAN-7", borrower_name: "id in the old form" }), // new + legacy_reference_id note
+    row({ reference_id: "SECURITY-7", borrower_name: "id in the old form" }), // new + legacy_reference_id note
     row({ borrower_name: "" }), // required_blank
     row({ amount: "fifty thousand" }), // amount_not_number
     row({ amount: "500.75" }), // amount_has_paise

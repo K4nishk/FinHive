@@ -15,11 +15,11 @@ from __future__ import annotations
 import base64
 
 import pytest
-
 from loan_manager.infrastructure.security.key_provider import (
     KeyConfigurationError,
     load_keys,
 )
+
 
 def _missing() -> str | None:
     """Which dependency of the encryption path is absent, if any.

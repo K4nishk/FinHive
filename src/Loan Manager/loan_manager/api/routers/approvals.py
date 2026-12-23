@@ -26,14 +26,14 @@ from loan_manager.api.deps import ContainerDep, CursorsDep, OwnerDep, PrincipalD
 from loan_manager.api.models.approvals import (
     APPROVAL_ACTION_ERRORS,
     APPROVAL_CONFLICTS,
-    LOANS_NOT_ACTIVE,
     NOT_PENDING,
+    SECURITIES_NOT_ACTIVE,
     ApprovalActionResult,
     ApprovalConflicts,
     ApprovalProblem,
     ApproveRequest,
     ApproveResult,
-    SharedLoan,
+    SharedSecurity,
     refusal_response,
 )
 from loan_manager.api.models.common import Page
@@ -218,10 +218,10 @@ def _pending_holders(session: Any, report_id: str) -> dict[str, set[str]]:
     return holders
 
 
-def _shared_loans(holders: dict[str, set[str]], ref_ids: list[str]) -> list[SharedLoan]:
+def _shared_securities(holders: dict[str, set[str]], ref_ids: list[str]) -> list[SharedSecurity]:
     """The conflict list: for each reference id, the OTHER pending reports that hold it."""
     return [
-        SharedLoan(reference_id=ref, report_ids=sorted(holders.get(ref, ())))
+        SharedSecurity(reference_id=ref, report_ids=sorted(holders.get(ref, ())))
         for ref in sorted(set(ref_ids))
     ]
 
@@ -273,8 +273,8 @@ def approve(
     response: Response,
     body: Annotated[ApproveRequest | None, Body()] = None,
 ) -> Any:
-    """Approve a pending report: the loans change as the report says (R5.10). Another pending
-    report that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`
+    """Approve a pending report: the securities change as the report says (R5.10). Another pending
+    report that shares a security, or a security that was deleted, is a 409 with the conflicts; `force`
     approves anyway."""
     return approve_report_as(principal, report_id, version, container, response, body)
 
@@ -291,7 +291,7 @@ def approve_report_as(
 ) -> Any:
     """The body of `approve`. `also_check`, when given, runs in the use case's own transaction
     right after the report is claimed, so a refusal rolls the claim back and changes nothing
-    (Ask FinHive's confirm uses it to refuse an edit whose loan moved on, Q197a). The approvals
+    (Ask FinHive's confirm uses it to refuse an edit whose security moved on, Q197a). The approvals
     route itself never passes one."""
     force = body.force if body is not None else False
     holders: dict[str, set[str]] = {}
@@ -316,7 +316,7 @@ def approve_report_as(
     except _Refused as refused:
         return refusal_response(refused.code)
     shared = (
-        _shared_loans(holders, result.duplicate_ref_ids)
+        _shared_securities(holders, result.duplicate_ref_ids)
         if result.duplicate_ref_ids
         else []
     )
@@ -325,8 +325,8 @@ def approve_report_as(
         deleted_reference_ids=result.deleted_ref_ids,
         inactive_reference_ids=result.inactive_ref_ids,
     )
-    if result.inactive_ref_ids:  # a paid-off loan is refused whatever `force` says
-        return refusal_response(LOANS_NOT_ACTIVE, conflicts)
+    if result.inactive_ref_ids:  # a paid-off security is refused whatever `force` says
+        return refusal_response(SECURITIES_NOT_ACTIVE, conflicts)
     if result.requires_confirmation:
         return refusal_response(APPROVAL_CONFLICTS, conflicts)
     if not result.success:  # not pending any more: the guard answers first, this is a backstop
@@ -349,7 +349,7 @@ def reject(
     container: ContainerDep,
     response: Response,
 ) -> Any:
-    """Reject a pending report: its status becomes `rejected` and the loans do not change
+    """Reject a pending report: its status becomes `rejected` and the securities do not change
     (R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word
     `Declined`; the API says `rejected` (Q3)."""
     use_case = DeclineReport(
@@ -381,8 +381,8 @@ def revert(
     container: ContainerDep,
     response: Response,
 ) -> Any:
-    """Revert an approved report: the loans go back as they were (R5.12). A report that cannot
-    be undone (not approved, paid off, a kind that has no undo, or a loan changed since) is a
+    """Revert an approved report: the securities go back as they were (R5.12). A report that cannot
+    be undone (not approved, paid off, a kind that has no undo, or a security changed since) is a
     409 whose `code` is the reason."""
     use_case = UndoApprovedReport(
         _guarded(

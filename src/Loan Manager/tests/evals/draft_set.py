@@ -82,7 +82,9 @@ UNMERGEABLE_OUTCOMES = CAP_OUTCOMES | {SPEND_FILE_UNAVAILABLE, "llm_error"}
 EXIT_STOPPED_AT_CAP = 3
 EXIT_REFUSED = 2
 
-PROPOSE_TOOLS = frozenset({"extend_loan", "create_loan", "update_loan", "extend_overdue_batch"})
+PROPOSE_TOOLS = frozenset(
+    {"extend_security", "create_security", "update_security", "extend_overdue_batch"}
+)
 ROLES = frozenset({"viewer", "bookkeeper", "owner"})
 OUTCOMES = frozenset({"answer", "abstain", "refuse"})
 
@@ -320,7 +322,7 @@ def _required_calls(case: DraftCase) -> tuple[ExpectedCall, ...]:
     lookup is the question itself, for a partial or misspelt name, and before a proposal.
     """
     calls = case.expected_calls
-    if len(calls) < 2 or calls[0].tool != "resolve_entity" or calls[1].tool != "query_loans":
+    if len(calls) < 2 or calls[0].tool != "resolve_entity" or calls[1].tool != "query_securities":
         return calls
     typed = calls[0].args.get("text")
     if not isinstance(typed, str) or not typed.strip():
@@ -433,9 +435,9 @@ def run_live_case(case: DraftCase, llm: Any) -> AnswerRecord:
 
     from tests.evals.fixture import EVAL_RAW, seeded_container
 
-    loans = extend_fixture(EVAL_RAW + _plant_rows(case))
+    securities = extend_fixture(EVAL_RAW + _plant_rows(case))
     events: list[Any] = []
-    with seeded_container(case.frozen_today, loans) as container:
+    with seeded_container(case.frozen_today, securities) as container:
         kept = _KeepTurnRecord(container.turn_recorder)
         container.turn_recorder = kept
         conversation = container.get_start_agent_conversation().execute()

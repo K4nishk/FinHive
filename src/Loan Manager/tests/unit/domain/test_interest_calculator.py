@@ -4,7 +4,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
 from loan_manager.domain.services.interest_calculator import InterestCalculator
 from loan_manager.domain.value_objects.status import ExtensionPeriodUnit
 

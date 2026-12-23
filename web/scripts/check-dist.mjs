@@ -17,11 +17,11 @@ const MARKERS = [
   "X-Prototype-Role",
   // The real Ask FinHive panel ships (lane ASK-WEB); the canned one and its stand-in answers must not.
   "Questions the mock ledger can answer",
-  "I can only answer from the loans in this ledger",
+  "I can only answer from the securities in this ledger",
   "Recompute statuses",
   "Awaiting approval queue",
   // Review N9, N10: demo wording and wiring that the first build still carried.
-  "names a paid-off loan", // the sample CSV's rows
+  "names a paid-off security", // the sample CSV's rows
   "2025_01_900", // the sample CSV's deleted id
   "openScreen", // the demo panel's way into the shell
   "setAsk",

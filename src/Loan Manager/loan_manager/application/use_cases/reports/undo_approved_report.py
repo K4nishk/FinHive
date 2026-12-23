@@ -6,8 +6,8 @@ from loan_manager.application.dtos.report_dto import UndoResultDTO
 from loan_manager.application.event_bus import EventBus
 from loan_manager.application.interfaces.clock import Clock, SystemClock
 from loan_manager.application.use_cases.reports.approve_report import (
-    record_to_loan_create_dto,
-    writes_loan_dates,
+    record_to_security_create_dto,
+    writes_security_dates,
 )
 from loan_manager.application.use_cases.reports.get_reports import SAME_DAY
 from loan_manager.domain.entities.report import Report, ReportRecord
@@ -15,7 +15,7 @@ from loan_manager.domain.events.report_events import ReportReverted
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.status import CalculationMode, ReportStatus
 
-# CalculationMode members ApproveReport treats as "extend the loan's dates"
+# CalculationMode members ApproveReport treats as "extend the security's dates"
 # (bulk_update_dates against post_extension_*, then a status recompute) --
 # MONTHLY/DAILY/BOTH share one approval branch (approve_report.py's `else`),
 # so they share one undo branch here too. CREATE and PAIDOFF each have their
@@ -24,9 +24,9 @@ from loan_manager.domain.value_objects.status import CalculationMode, ReportStat
 _EXTEND_MODES = (CalculationMode.MONTHLY, CalculationMode.DAILY, CalculationMode.BOTH)
 
 # UPDATE (an agent field edit), DELETE (a bulk delete) and REPLACE (an import row that replaced a
-# loan, W-I) are refused for every report, by design: no before-values are stored for an edit or
-# a replacement, and a deleted loan row is not put back (`report_records` holds names, amount and
-# dates, but not the status, `created_at` or id).
+# security, W-I) are refused for every report, by design: no before-values are stored for an edit or
+# a replacement, and a deleted security row is not put back (`report_records` holds names, amount
+# and dates, but not the status, `created_at` or id).
 _NEVER_UNDONE_MODES = (CalculationMode.UPDATE, CalculationMode.DELETE, CalculationMode.REPLACE)
 
 
@@ -38,12 +38,12 @@ def _written_before_the_same_day_rule(uow, rec: ReportRecord) -> bool:
     moved_to = (rec.post_extension_giving_date, rec.post_extension_due_date)
     if moved_to == (rec.giving_date, rec.due_date):
         return False
-    loan = uow.loans.get_by_reference_id(rec.reference_id)
-    return loan is not None and (loan.giving_date, loan.due_date) == moved_to
+    security = uow.securities.get_by_reference_id(rec.reference_id)
+    return security is not None and (security.giving_date, security.due_date) == moved_to
 
 
 class UndoApprovedReport:
-    """KCH-244: reverts an APPROVED report, restoring the loan state
+    """KCH-244: reverts an APPROVED report, restoring the security state
     ApproveReport overwrote, using the report_records snapshot ApproveReport
     itself read at approval time (report_records.giving_date/due_date is
     never touched by approval -- see plan premise).
@@ -53,7 +53,7 @@ class UndoApprovedReport:
         REVERTED are refused identically (reason "not_approved") -- calling
         undo twice is a safe no-op on the second call, not an error.
       - A PAIDOFF report is refused outright (reason "paidoff_not_undoable")
-        -- MarkPaidOff's archive-to-loan_history is one-way, by plan.
+        -- MarkPaidOff's archive-to-security_history is one-way, by plan.
       - Conflict detection is check-all-first: every record the original
         approval actually wrote is checked BEFORE anything is undone, and if
         ANY of them conflicts, the WHOLE batch is refused, atomically,
@@ -64,14 +64,14 @@ class UndoApprovedReport:
         status/updated_at (both legitimately change with time/
         RecomputeAllStatuses) and never amount/names (EXTEND's undo never
         writes those). CREATE compares EVERY field approval wrote -- undo
-        there removes the whole loan from the book (`set_inactive`), so an
+        there removes the whole security from the book (`set_inactive`), so an
         edit to any field, not just dates, must block the undo (review
         cycle 1, MAJOR-1).
-      - CREATE undo deactivates the minted loan (`set_inactive`) rather than
+      - CREATE undo deactivates the minted security (`set_inactive`) rather than
         deleting it -- keeps the audit trail, and its reference_id stays
-        "taken" for CreateLoan.stage's skip-ahead.
+        "taken" for CreateSecurity.stage's skip-ahead.
       - EXTEND (MONTHLY/DAILY/BOTH) undo restores the record's own
-        giving_date/due_date (the loan's PRIOR dates, never touched by
+        giving_date/due_date (the security's PRIOR dates, never touched by
         approval) via bulk_update_dates, then recomputes status against
         those restored dates and `clock.today()`, same UoW/commit as
         mark_reverted.
@@ -140,31 +140,31 @@ class UndoApprovedReport:
         pending_refs = uow.reports.get_pending_reference_ids()
         for rec in report.records:
             ref = rec.reference_id
-            loan = uow.loans.get_by_reference_id(ref)
-            if loan is None or not loan.is_active:
+            security = uow.securities.get_by_reference_id(ref)
+            if security is None or not security.is_active:
                 conflicts.add(ref)
                 continue
-            # Rebuild the SAME DTO approval minted the loan from -- including
+            # Rebuild the SAME DTO approval minted the security from -- including
             # `derive_due_date` -- so a due_period-only record (post_extension
-            # _due_date=None, loan.due_date derived) is not a false conflict
+            # _due_date=None, security.due_date derived) is not a false conflict
             # (KCH-244 plan wrinkle).
             #
-            # Review cycle 1, MAJOR-1: for CREATE, undo removes the loan from
+            # Review cycle 1, MAJOR-1: for CREATE, undo removes the security from
             # the active book entirely (`set_inactive`), so "never compared
             # on amount/names" (true for EXTEND, which only ever touches
             # dates) does NOT hold here -- every field is lost. Compare every
             # field approval wrote, not just the dates, against the same
-            # decrypted `dto` `stage()` built the loan from.
-            dto = record_to_loan_create_dto(rec)
+            # decrypted `dto` `stage()` built the security from.
+            dto = record_to_security_create_dto(rec)
             if (
-                loan.giving_date != dto.giving_date
-                or loan.due_date != dto.due_date
-                or loan.borrower_name != dto.borrower_name
-                or loan.borrower_group != dto.borrower_group
-                or loan.depositor_name != dto.depositor_name
-                or loan.depositor_group != dto.depositor_group
-                or int(loan.amount) != dto.amount
-                or loan.due_period != dto.due_period
+                security.giving_date != dto.giving_date
+                or security.due_date != dto.due_date
+                or security.borrower_name != dto.borrower_name
+                or security.borrower_group != dto.borrower_group
+                or security.depositor_name != dto.depositor_name
+                or security.depositor_group != dto.depositor_group
+                or int(security.amount) != dto.amount
+                or security.due_period != dto.due_period
             ):
                 conflicts.add(ref)
                 continue
@@ -177,13 +177,13 @@ class UndoApprovedReport:
         pending_refs = uow.reports.get_pending_reference_ids()
         for rec in self._applied_extend_records(uow, report):
             ref = rec.reference_id
-            loan = uow.loans.get_by_reference_id(ref)
-            if loan is None or not loan.is_active:
+            security = uow.securities.get_by_reference_id(ref)
+            if security is None or not security.is_active:
                 conflicts.add(ref)
                 continue
             if (
-                loan.giving_date != rec.post_extension_giving_date
-                or loan.due_date != rec.post_extension_due_date
+                security.giving_date != rec.post_extension_giving_date
+                or security.due_date != rec.post_extension_due_date
             ):
                 conflicts.add(ref)
                 continue
@@ -194,19 +194,19 @@ class UndoApprovedReport:
     @staticmethod
     def _applied_extend_records(uow, report: Report) -> list[ReportRecord]:
         """Only the records approval actually wrote -- same skip predicate
-        ApproveReport's own EXTEND branch uses (`writes_loan_dates`: it has new
+        ApproveReport's own EXTEND branch uses (`writes_security_dates`: it has new
         dates and is not a same-day row). A record either side of that
-        predicate never had its loan dates touched by approval, so undo must
+        predicate never had its security dates touched by approval, so undo must
         leave it alone too.
 
         One more kind of row: a same-day row (period 0) that an approval BEFORE the same-day
-        rule wrote anyway (the desktop could type 0, and its new dates were the loan's old due
-        date). Its loan sits at exactly those new dates, which differ from the row's own dates;
+        rule wrote anyway (the desktop could type 0, and its new dates were the security's old due
+        date). Its security sits at exactly those new dates, which differ from the row's own dates;
         undo restores it, as it always did. A same-day row approved under the rule leaves the
-        loan at its own dates, so it never matches and stays skipped (S2)."""
+        security at its own dates, so it never matches and stays skipped (S2)."""
         applied = []
         for rec in report.records:
-            if writes_loan_dates(rec) or _written_before_the_same_day_rule(uow, rec):
+            if writes_security_dates(rec) or _written_before_the_same_day_rule(uow, rec):
                 applied.append(rec)
         return applied
 
@@ -214,7 +214,7 @@ class UndoApprovedReport:
 
     def _undo_create(self, uow, report: Report) -> None:
         for rec in report.records:
-            uow.loans.set_inactive(rec.reference_id)
+            uow.securities.set_inactive(rec.reference_id)
 
     def _undo_extend(self, uow, report: Report) -> None:
         today = self._clock.today()
@@ -228,11 +228,11 @@ class UndoApprovedReport:
                     "due_date": rec.due_date,
                 }
             )
-            loan = uow.loans.get_by_reference_id(rec.reference_id)
+            security = uow.securities.get_by_reference_id(rec.reference_id)
             new_status = StatusEngine.compute(rec.giving_date, rec.due_date, today)
-            if new_status != loan.status:
+            if new_status != security.status:
                 status_updates.append((rec.reference_id, new_status))
         if date_updates:
-            uow.loans.bulk_update_dates(date_updates)
+            uow.securities.bulk_update_dates(date_updates)
         if status_updates:
-            uow.loans.bulk_update_status(status_updates)
+            uow.securities.bulk_update_status(status_updates)

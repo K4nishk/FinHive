@@ -9,7 +9,7 @@ the same token everywhere it appears in that conversation:
 
   B001 borrower_name   D001 depositor_name   G001 borrower_group/
   depositor_group (the two share ONE namespace — a group is a group
-  regardless of which side of the loan it names)   Q001 an unresolved or
+  regardless of which side of the security it names)   Q001 an unresolved or
   ambiguous free-text mention (KCH-236 confirm contract: the model must ask
   "did you mean X?" before treating it as real, so no name value backs the
   token — reversing it gives back exactly what the user typed)   N001 a
@@ -22,7 +22,7 @@ the same token everywhere it appears in that conversation:
 
 Where names are found (KCH-238R): `entity_index.EntityIndex`, built once per
 `TokenMap` from the resolver's active values plus the caller's `protected`
-values (inactive loans, pending reports -- owner decision D3), scans a text
+values (inactive securities, pending reports -- owner decision D3), scans a text
 ONCE, longest match first. Ingress, the egress scrub and the leak guard all
 use that one index, so none of them can drift from the others.
 
@@ -150,7 +150,7 @@ NAME_KEYS: Mapping[str, TokenKind] = {
 # expected kind are listed; every other field (free text like
 # `resolve_entity.text`, opaque containers like `items`) is never checked.
 # KCH-238R: a name field also accepts a Q or N token -- the text the user
-# typed -- which is how a brand-new name reaches create_loan/update_loan
+# typed -- which is how a brand-new name reaches create_security/update_security
 # (KCH-243). A group field stays G-only: a new group is created through the
 # form, never from free text (KCH-243 review, verdict 2).
 _FIELD_EXPECTED_KINDS: Mapping[str, frozenset[TokenKind]] = {
@@ -192,7 +192,7 @@ PASSTHROUGH_KEYS: frozenset[str] = frozenset(
         "overdue",
         "overdue_undated",
         "max_days_overdue",
-        "loan_count",
+        "security_count",
         "borrower_count",
         "ref_ids",
         "ref_id",
@@ -453,7 +453,7 @@ def _is_excluded_amount(text: str, match: re.Match[str]) -> bool:
     checked FIRST, before any of the exclusions below (review2 NB1 ORCH
     ruling). What remains to exclude for an UNMARKED bare/grouped number is
     a percentage/duration ("12%", "3 months", "45 days"), a "top N" limit,
-    and a bare four-digit year with a date-context neighbour. "loan(s)" no
+    and a bare four-digit year with a date-context neighbour. "securities" no
     longer excludes anything: an unmarked bare number reaching this regex is
     always >= 1000, always an amount."""
     start, end = match.span()
@@ -527,7 +527,7 @@ class TokenMap:
     boundary this exists to enforce.
 
     `protected` (owner decision D3) adds names beyond the resolver's active
-    universe that must still never leave in clear -- inactive loans and
+    universe that must still never leave in clear -- inactive securities and
     names in pending reports (`GetProtectedNames`). They are tokenised and
     guarded like any stored name, but they only ever become Q tokens at
     ingress: exactness (B/D/G) stays the resolver's call, and the resolver
@@ -649,7 +649,7 @@ class TokenMap:
         """Replace every index hit in `text` by its token. Issued tokens
         already in `text` are opaque to the scan. A token never touches a
         word character: a "-" is inserted on whichever side would glue
-        ("B001-ji", "B001-_loans"), so `TOKEN_RE` always finds it again."""
+        ("B001-ji", "B001-_securities"), so `TOKEN_RE` always finds it again."""
         hits = self._index.scan(text, mode, _token_spans(text))
         if not hits:
             return text

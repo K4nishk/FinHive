@@ -1,7 +1,7 @@
 """Request and response models of the calculator and the report writes (wave 3, lane W-C).
 
 `POST /api/calculations` (R5.3) works out interest, commission, TDS and the cheque amount for the
-active loans a filter picks, and writes nothing. `POST /api/reports` (R5.4) sends the loans to
+active securities a filter picks, and writes nothing. `POST /api/reports` (R5.4) sends the securities to
 put in a report with the same inputs; the server works the amounts out again from the ledger and
 never trusts a figure from the client. `PATCH /api/reports/{id}/records/{record_id}` (R5.7)
 changes one pending record. None of these models holds a free-text field that could carry NPI
@@ -55,7 +55,7 @@ class Strict(BaseModel):
 
 
 class RowOverride(Strict):
-    """One loan's own rates, period, unit or TDS flag. A field left out keeps the request's
+    """One security's own rates, period, unit or TDS flag. A field left out keeps the request's
     value. A unit counts in Both mode only (Monthly and Daily fix the unit)."""
 
     reference_id: ReferenceIdStr
@@ -67,7 +67,7 @@ class RowOverride(Strict):
 
 
 class CalculationFilters(Strict):
-    """Which active loans to calculate. Names and groups are exact matches (lower-cased) and
+    """Which active securities to calculate. Names and groups are exact matches (lower-cased) and
     travel in the body, never in a URL (decision Q36)."""
 
     borrower_name: str | None = Field(default=None, max_length=200)
@@ -106,7 +106,7 @@ class CalculationInputs(Strict):
 def _check_rows(mode: str, rows: list[RowOverride]) -> None:
     ids = [r.reference_id for r in rows]
     if len(set(ids)) != len(ids):
-        raise ValueError("a loan may appear once")
+        raise ValueError("a security may appear once")
     if mode != "Both" and any(r.extension_period_unit is not None for r in rows):
         raise ValueError("a row unit needs Both mode")
 
@@ -135,7 +135,7 @@ class CalculationResponse(BaseModel):
 
 
 class GenerateReportRequest(CalculationInputs):
-    """The loans to put in the report (each with its own overrides, if any), and the inputs
+    """The securities to put in the report (each with its own overrides, if any), and the inputs
     that apply to all. The report is Pending until an owner decides (Q45: no submit step)."""
 
     records: list[RowOverride] = Field(min_length=1, max_length=MAX_ROWS)

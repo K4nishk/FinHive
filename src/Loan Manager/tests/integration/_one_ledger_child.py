@@ -8,7 +8,7 @@ modes:
   service      the web service's start-up (`web_service.start_up`: key, refusals, upgrade under
                the #111 lock, metrics, status recompute), then shut down; its gate is just
                before the upgrade, where the desktop's own child waits too
-  write        <count> loans through `CreateLoan`, as the desktop's form and the web's POST do
+  write        <count> securities through `CreateSecurity`, as the desktop's form and the web's POST do
   purge        `purge_expired_reports` once, as each host's start-up does
   backup       <count> ledger backups through `BackupService`, timing each copy
 Every race mode waits at a gate (the go file) so both processes start together, and prints one
@@ -107,15 +107,15 @@ def seed_expired(container: Container) -> None:
 
 
 def write(container: Container) -> None:
-    from loan_manager.application.dtos.loan_dto import LoanCreateDTO
-    from loan_manager.application.use_cases.loans.create_loan import CreateLoan
+    from loan_manager.application.dtos.security_dto import SecurityCreateDTO
+    from loan_manager.application.use_cases.securities.create_security import CreateSecurity
     from loan_manager.domain.services.reference_id_service import ReferenceIdService
 
-    create = CreateLoan(container.get_uow, ReferenceIdService(), container.event_bus)
+    create = CreateSecurity(container.get_uow, ReferenceIdService(), container.event_bus)
     gate()
     made = []
     for n in range(count):
-        dto = LoanCreateDTO(
+        dto = SecurityCreateDTO(
             borrower_name=f"borrower {n}",
             borrower_group="g1",
             depositor_name="depositor",

@@ -1,4 +1,4 @@
-/** `YYYY-MM-DD` that is a real calendar day between 1900 and 2200 (the loan write bodies' bounds). */
+/** `YYYY-MM-DD` that is a real calendar day between 1900 and 2200 (the security write bodies' bounds). */
 export function isIsoDate(text: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (!match) return false;

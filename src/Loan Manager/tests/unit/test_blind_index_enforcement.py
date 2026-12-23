@@ -42,7 +42,9 @@ needs_crypto = pytest.mark.skipif(
     "pip install -r requirements.txt && pip install -e <repo root>",
 )
 
-_REPOSITORIES = Path(__file__).resolve().parents[2] / "loan_manager" / "infrastructure" / "repositories"
+_REPOSITORIES = (
+    Path(__file__).resolve().parents[2] / "loan_manager" / "infrastructure" / "repositories"
+)
 
 
 class TestRuntimeGuard:

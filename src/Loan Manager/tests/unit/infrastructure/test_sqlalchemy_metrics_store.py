@@ -375,14 +375,14 @@ def test_each_tool_handler_run_is_stored_with_its_latency(store, factory) -> Non
 
     record = replace(
         _record(),
-        tool_timings=(ToolTiming("query_loans", 12.4), ToolTiming("format_inr", 0.6)),
+        tool_timings=(ToolTiming("query_securities", 12.4), ToolTiming("format_inr", 0.6)),
     )
 
     store.record_agent_turn(record)
 
     tools = [e for e in _events(factory) if e.kind == "tool_call"]
     assert [(t.name, t.duration_ms, t.outcome) for t in tools] == [
-        ("query_loans", 12, "ok"), ("format_inr", 1, "ok"),
+        ("query_securities", 12, "ok"), ("format_inr", 1, "ok"),
     ]
 
 
@@ -392,7 +392,9 @@ def test_the_stored_tool_and_fallback_events_hold_no_name_or_amount(store, facto
     from loan_manager.application.interfaces.turn_recorder import ToolTiming
 
     store.record_agent_turn(
-        replace(_record(), fell_back=(True, False), tool_timings=(ToolTiming("query_loans", 3.0),))
+        replace(
+            _record(), fell_back=(True, False), tool_timings=(ToolTiming("query_securities", 3.0),)
+        )
     )
 
     with factory() as s:

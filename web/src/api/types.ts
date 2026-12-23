@@ -8,22 +8,22 @@ type Schemas = components["schemas"];
 
 export type Role = Schemas["Role"];
 
-/** Stored loan statuses (domain/value_objects/status.py: LoanStatus). */
-export const LOAN_STATUSES = ["Active", "Overdue", "Pending", "Paidoff"] as const;
-export type LoanStatus = Schemas["LoanStatus"];
+/** Stored security statuses (domain/value_objects/status.py: SecurityStatus). */
+export const SECURITY_STATUSES = ["Active", "Overdue", "Pending", "Paidoff"] as const;
+export type SecurityStatus = Schemas["SecurityStatus"];
 
 /** A list item. `row_version` is the edit token: the ETag is `"v<row_version>"` (wave 3, W0). */
-export type Loan = Schemas["LoanSummary"];
-export type LoanDetail = Schemas["LoanDetail"];
-export type LoanCreate = Schemas["LoanCreateRequest"];
+export type Security = Schemas["SecuritySummary"];
+export type SecurityDetail = Schemas["SecurityDetail"];
+export type SecurityCreate = Schemas["SecurityCreateRequest"];
 export type DepositExtend = Schemas["DepositExtendRequest"];
 export type Matches = Schemas["MatchesResponse"];
 export type ImportTarget = Schemas["ImportCreated"]["target"];
 
-/** The fields a cell edit may change (a subset of LoanPatchRequest the grid exposes). */
-export type LoanPatch = Partial<
+/** The fields a cell edit may change (a subset of SecurityPatchRequest the grid exposes). */
+export type SecurityPatch = Partial<
   Pick<
-    Loan,
+    Security,
     "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group" | "amount" | "status" | "due_date"
   >
 >;
@@ -66,7 +66,7 @@ export type ImportPreview = Schemas["ImportPreview"];
 export type ImportCreated = Schemas["ImportCreated"];
 /** 201 of `/commit`: every row that passed was added. */
 export type ImportCommitApplied = Schemas["ImportCommitApplied"];
-/** 202 of `/commit`: new rows added; rows that replace a loan wait in ONE approval. */
+/** 202 of `/commit`: new rows added; rows that replace a security wait in ONE approval. */
 export type ImportCommitAccepted = Schemas["ImportCommitAccepted"];
 export type ImportCommitResult = (ImportCommitApplied & { report_id: null }) | ImportCommitAccepted;
 
@@ -91,12 +91,12 @@ export interface FeedbackRequest {
 // ---- Modify, the Reports tab and printing (wave-4/REQ_APPROVALS_MODIFY.md). All from the snapshot. ----
 
 export type ReportUnit = Schemas["ExtensionPeriodUnit"];
-/** The calculator's request: filters pick the active loans, `overrides` give a loan its own unit (Both mode). */
+/** The calculator's request: filters pick the active securities, `overrides` give a security its own unit (Both mode). */
 export type CalculatorBody = Schemas["CalculationRequest"];
 export type CalculationResponse = Schemas["CalculationResponse"];
 export type CalculationLine = Schemas["CalculationLineDTO"];
 export type RowOverride = Schemas["RowOverride"];
-/** `POST /api/reports`: the loans to put in the report (reference ids, each with its own unit in Both mode). */
+/** `POST /api/reports`: the securities to put in the report (reference ids, each with its own unit in Both mode). */
 export type GenerateBody = Schemas["GenerateReportRequest"];
 export type ReportSummary = Schemas["ReportSummary"];
 export type ReportListStatus = Schemas["ReportListStatus"];

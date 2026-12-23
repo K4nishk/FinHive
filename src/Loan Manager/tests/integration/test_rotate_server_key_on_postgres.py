@@ -17,7 +17,7 @@ import pytest
 from loan_manager import config
 from loan_manager.infrastructure.alembic_migrations import SERVER_UPGRADE_LOCK_KEY
 from loan_manager.infrastructure.database import database_url
-from loan_manager.infrastructure.database.models import Base, HostedBase, LoanModel
+from loan_manager.infrastructure.database.models import Base, HostedBase, SecurityModel
 from loan_manager.infrastructure.database.schema import ensure_schema
 from loan_manager.infrastructure.security import key_rotation
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
@@ -39,7 +39,7 @@ NEW_ONLY = KeyRing(current_version=2, masters={2: NEW_MASTER})
 BOTH = KeyRing(current_version=2, masters={1: OLD_MASTER, 2: NEW_MASTER})
 B64_OLD = base64.b64encode(OLD_MASTER).decode()
 B64_NEW = base64.b64encode(NEW_MASTER).decode()
-TABLES = ("loans", "loan_history", "reports", "report_records", "agent_turns")
+TABLES = ("securities", "security_history", "reports", "report_records", "agent_turns")
 
 
 @dataclass
@@ -136,10 +136,10 @@ def test_every_value_and_index_is_readable_only_with_the_new_key_after_the_run(
     _assert_all_under(ledger.engine, 2, BOTH)
     set_active_key_ring(NEW_ONLY)  # the old key is gone: the ORM still reads every value
     with Session(ledger.engine) as s:
-        assert s.query(LoanModel).one().borrower_name == NAMES[0]
+        assert s.query(SecurityModel).one().borrower_name == NAMES[0]
         by_new_index = compute_blind_index(NAMES[0], NEW_ONLY.key_index(), column="borrower_name")
-        found = s.query(LoanModel).filter(LoanModel.borrower_name_bidx == by_new_index)
-        assert found.count() == 1  # a lookup by name, as the filters do, finds the loan
+        found = s.query(SecurityModel).filter(SecurityModel.borrower_name_bidx == by_new_index)
+        assert found.count() == 1  # a lookup by name, as the filters do, finds the security
     assert EXPECTED[0] == NAMES[0]
 
 
@@ -151,11 +151,11 @@ def test_the_rows_that_moved_are_in_schema_finhive_and_public_holds_none(
         public = conn.execute(
             text("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
         ).scalar()
-        loans = conn.execute(
+        securities = conn.execute(
             text("SELECT count(*) FROM information_schema.tables"
-                 " WHERE table_schema = 'finhive' AND table_name = 'loans'")
+                 " WHERE table_schema = 'finhive' AND table_name = 'securities'")
         ).scalar()
-    assert (public, loans) == (0, 1)
+    assert (public, securities) == (0, 1)
 
 
 def test_it_prints_counts_and_a_version_only(ledger: Ledger, capsys) -> None:

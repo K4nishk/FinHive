@@ -1,4 +1,4 @@
-// Your preferences: the theme and one colour pair per loan status. Changes show on the grid at
+// Your preferences: the theme and one colour pair per security status. Changes show on the grid at
 // once; "Save" keeps them (PUT /api/me/preferences, first save with If-Match "v0"). Every role has
 // its own preferences.
 import { useQueryClient } from "@tanstack/react-query";
@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { putPreferences } from "@/api/account";
 import { ApiError } from "@/api/client";
-import { LOAN_STATUSES, type LoanStatus, type StatusColour, type StatusColours } from "@/api/types";
+import { SECURITY_STATUSES, type SecurityStatus, type StatusColour, type StatusColours } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { cn } from "@/lib/utils";
@@ -56,8 +56,8 @@ export function PreferencesTab() {
     [],
   );
 
-  const effective = (status: LoanStatus): StatusColour => ({ ...defaults[status], ...(overrides[status] ?? {}) });
-  const change = (status: LoanStatus, patch: Partial<StatusColour>) =>
+  const effective = (status: SecurityStatus): StatusColour => ({ ...defaults[status], ...(overrides[status] ?? {}) });
+  const change = (status: SecurityStatus, patch: Partial<StatusColour>) =>
     setOverrides((o) => ({ ...o, [status]: { ...effective(status), ...patch } }));
 
   async function save() {
@@ -113,10 +113,10 @@ export function PreferencesTab() {
       <div className="flex flex-col gap-2">
         <h2 className="text-base font-semibold">Status colours</h2>
         <p className="text-sm text-muted-foreground">
-          They apply to the Status column on the Loans grid as you change them.
+          They apply to the Status column on the Securities grid as you change them.
         </p>
         <ul className="flex flex-col gap-2">
-          {LOAN_STATUSES.map((status) => {
+          {SECURITY_STATUSES.map((status) => {
             const colour = effective(status);
             return (
               <li

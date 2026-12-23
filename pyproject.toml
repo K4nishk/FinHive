@@ -1,7 +1,7 @@
 [project]
 name = "finhive"
 version = "0.1.0"
-description = "FinHive Loan Manager — MVP2 API and domain"
+description = "FinHive — MVP2 API and domain"
 # One supported range (decisions Q24, Q25): CI tests 3.11, 3.12 and 3.13. 3.10 was declared
 # but never tested; 3.14 was never tested and the Postgres tooling has no 3.14 wheel.
 requires-python = ">=3.11,<3.14"

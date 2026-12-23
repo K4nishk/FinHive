@@ -10,14 +10,14 @@ from decimal import Decimal
 import pytest
 from loan_manager.application.agent.tool_registry import TOOL_SPECS, tool_schemas
 from loan_manager.application.agent.tools import args as args_mod
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from pydantic import ValidationError
 
 from .conftest import VALID_PAYLOADS
 
 # Fields whose description/name is allowed to mention "date". Empty except
-# for the one deliberate exception KCH-243 adds: ExtendLoan.new_due_date, the
-# agreed new due date for a loan that currently has none (there is no
+# for the one deliberate exception KCH-243 adds: ExtendSecurity.new_due_date, the
+# agreed new due date for a security that currently has none (there is no
 # existing due_date to extend FROM) -- args.py's module docstring and
 # propose_extend.py explain why this is not the banned `giving_date`.
 _DATE_ALLOWLIST: frozenset[str] = frozenset({"new_due_date"})
@@ -157,31 +157,31 @@ def test_float_never_used() -> None:
             )
 
 
-def test_status_literal_matches_loan_status() -> None:
-    expected = {s.value.lower() for s in LoanStatus}
+def test_status_literal_matches_security_status() -> None:
+    expected = {s.value.lower() for s in SecurityStatus}
     actual = set(typing.get_args(args_mod.StatusLiteral))
     assert actual == expected
 
 
-def test_update_loan_requires_at_least_one_field() -> None:
+def test_update_security_requires_at_least_one_field() -> None:
     with pytest.raises(ValidationError, match="at least one field"):
-        args_mod.UpdateLoan(ref_id="2026_03_004")
+        args_mod.UpdateSecurity(ref_id="2026_03_004")
 
 
 @pytest.mark.parametrize("bad", [True, "3", 3.0])
 def test_months_strict_int_rejects_bool_str_float(bad: object) -> None:
     with pytest.raises(ValidationError):
-        args_mod.ExtendLoan(ref_id="2026_03_004", months=bad, rate=12)
+        args_mod.ExtendSecurity(ref_id="2026_03_004", months=bad, rate=12)
 
 
 def test_months_plain_json_int_accepted() -> None:
-    assert args_mod.ExtendLoan(ref_id="2026_03_004", months=3, rate=12).months == 3
+    assert args_mod.ExtendSecurity(ref_id="2026_03_004", months=3, rate=12).months == 3
 
 
 @pytest.mark.parametrize("bad", [True, "150000", 150000.0])
 def test_rupees_whole_strict_int_rejects_bool_str_float(bad: object) -> None:
     with pytest.raises(ValidationError):
-        args_mod.CreateLoan(
+        args_mod.CreateSecurity(
             borrower_name="Ravi Kumar",
             borrower_group="sharma-group",
             depositor_name="Meena Shah",
@@ -192,7 +192,7 @@ def test_rupees_whole_strict_int_rejects_bool_str_float(bad: object) -> None:
 def test_rupees_whole_description_asks_for_the_amount_token_not_a_number() -> None:
     """KCH-239: the model never sees a raw amount, so the schema must not
     invite one ("e.g. 150000 for 1.5 lakh" made it type numbers)."""
-    for tool_name in ("create_loan", "update_loan"):
+    for tool_name in ("create_security", "update_security"):
         schema = next(s for s in tool_schemas() if s["function"]["name"] == tool_name)
         description = schema["function"]["parameters"]["properties"]["amount"]["description"]
         assert "AMOUNT_n token" in description
@@ -216,9 +216,9 @@ def test_portfolio_limit_null_falls_back_to_default() -> None:
     assert args_mod.GetPortfolioSummary(limit=None).limit == 10
 
 
-def test_extend_loan_tds_flag_null_falls_back_to_default() -> None:
+def test_extend_security_tds_flag_null_falls_back_to_default() -> None:
     assert (
-        args_mod.ExtendLoan(ref_id="2026_03_004", months=3, rate=12, tds_flag=None).tds_flag
+        args_mod.ExtendSecurity(ref_id="2026_03_004", months=3, rate=12, tds_flag=None).tds_flag
         is False
     )
 
@@ -228,14 +228,14 @@ def test_extend_new_due_date_parses_iso() -> None:
     same as every other date the app boundary handles."""
     from datetime import date
 
-    parsed = args_mod.ExtendLoan(
+    parsed = args_mod.ExtendSecurity(
         ref_id="2026_03_004", months=3, rate=12, new_due_date="2026-09-30"
     )
     assert parsed.new_due_date == date(2026, 9, 30)
 
 
 def test_extend_new_due_date_defaults_to_none() -> None:
-    assert args_mod.ExtendLoan(ref_id="2026_03_004", months=3, rate=12).new_due_date is None
+    assert args_mod.ExtendSecurity(ref_id="2026_03_004", months=3, rate=12).new_due_date is None
 
 
 def test_update_group_only_rejected() -> None:
@@ -244,4 +244,4 @@ def test_update_group_only_rejected() -> None:
     field to update' (args.py's `_require_at_least_one_field` excludes
     both from `updatable`)."""
     with pytest.raises(ValidationError, match="at least one field"):
-        args_mod.UpdateLoan(ref_id="2026_03_004", borrower_group="sharma-group")
+        args_mod.UpdateSecurity(ref_id="2026_03_004", borrower_group="sharma-group")

@@ -100,7 +100,7 @@ def test_outside_hosted_mode_no_time_limit_applies(client_for) -> None:
 
 def test_a_hosted_oversized_body_gets_413(client_for) -> None:
     client = client_for(hosted=True)
-    got = client.post("/api/loans/search", content=b"x" * (MAX_BODY_BYTES + 1))
+    got = client.post("/api/securities/search", content=b"x" * (MAX_BODY_BYTES + 1))
     assert got.status_code == 413
     assert got.json()["code"] == "payload_too_large"
 
@@ -112,7 +112,7 @@ def test_a_hosted_streamed_oversized_body_gets_413(client_for) -> None:
         for _ in range(MAX_BODY_BYTES // 1024 + 2):
             yield b"x" * 1024
 
-    got = client.post("/api/loans/search", content=chunks())
+    got = client.post("/api/securities/search", content=chunks())
     assert got.status_code == 413
 
 

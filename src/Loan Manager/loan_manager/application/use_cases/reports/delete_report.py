@@ -1,7 +1,7 @@
 """Delete a decided report for good (wave 4, lane DEL; decisions Q117, Q119).
 
 Only an approved, rejected or reverted report: a pending one must be rejected first. The report
-and its records are deleted; the loans are not touched, so an approved report's new dates stay.
+and its records are deleted; the securities are not touched, so an approved report's new dates stay.
 The caller checks who may do it (the owner only, on the server) and writes the security log
 line, because it knows the role.
 """

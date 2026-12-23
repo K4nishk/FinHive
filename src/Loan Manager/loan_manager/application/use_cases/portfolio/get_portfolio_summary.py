@@ -5,17 +5,17 @@ repository (which decrypts), and every total is added up here with `Decimal`.
 
 Definitions (the ARD names the fields, not their rules):
 
-- exposed loans: status ACTIVE or OVERDUE at `as_of`, derived by `StatusEngine`. PENDING is
+- exposed securities: status ACTIVE or OVERDUE at `as_of`, derived by `StatusEngine`. PENDING is
   not exposure yet. This is the agent tool's rule, so the two cannot disagree.
-- `total_outstanding`: the sum of the exposed loans' amounts.
+- `total_outstanding`: the sum of the exposed securities' amounts.
 - `active_count`, `overdue_count`, `overdue_amount`: the ACTIVE and OVERDUE parts of it.
-- `borrower_count`: distinct (borrower name, borrower group) pairs among the exposed loans.
-- `oldest_overdue_days`: days from the earliest due date among OVERDUE loans to `as_of`;
-  None when nothing is overdue. A loan with no due date has no age and is skipped.
+- `borrower_count`: distinct (borrower name, borrower group) pairs among the exposed securities.
+- `oldest_overdue_days`: days from the earliest due date among OVERDUE securities to `as_of`;
+  None when nothing is overdue. A security with no due date has no age and is skipped.
 - `period`: month, quarter or year containing `as_of`. A quarter follows the Indian
   financial year (April to March), and a year is the financial year (decision Q4).
-- `due_this_period`: the amount of ACTIVE loans whose due date is on or before the end of
-  the period. `maturing_count`: how many ACTIVE loans fall due within 30 days of `as_of`.
+- `due_this_period`: the amount of ACTIVE securities whose due date is on or before the end of
+  the period. `maturing_count`: how many ACTIVE securities fall due within 30 days of `as_of`.
 """
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 
-from loan_manager.application.dtos.loan_dto import LoanDTO
 from loan_manager.application.dtos.portfolio_dto import PortfolioSummaryDTO, SummaryPeriod
+from loan_manager.application.dtos.security_dto import SecurityDTO
 from loan_manager.application.interfaces.clock import Clock, SystemClock
-from loan_manager.application.use_cases.loans.get_loans import GetAllLoans
-from loan_manager.domain.services import loan_ordering
+from loan_manager.application.use_cases.securities.get_securities import GetAllSecurities
+from loan_manager.domain.services import security_ordering
 from loan_manager.domain.services.status_engine import StatusEngine
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 
 MATURING_WINDOW_DAYS = 30
 
@@ -60,27 +60,29 @@ def period_bounds(period: SummaryPeriod, as_of: date) -> tuple[date, date]:
 class GetPortfolioSummary:
     def __init__(self, uow_factory: Callable, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
-        self._get_all_loans = GetAllLoans(uow_factory, self._clock)
+        self._get_all_securities = GetAllSecurities(uow_factory, self._clock)
 
     def execute(
         self, period: SummaryPeriod = "month", as_of: date | None = None
     ) -> PortfolioSummaryDTO:
         today = as_of or self._clock.today()
-        loans = self._get_all_loans.execute()
+        securities = self._get_all_securities.execute()
 
-        active: list[LoanDTO] = []
-        overdue: list[LoanDTO] = []
-        for loan in loans:
-            status = StatusEngine.compute(loan.giving_date, loan.due_date, today)
-            if status is LoanStatus.ACTIVE:
-                active.append(loan)
-            elif status is LoanStatus.OVERDUE:
-                overdue.append(loan)
+        active: list[SecurityDTO] = []
+        overdue: list[SecurityDTO] = []
+        for security in securities:
+            status = StatusEngine.compute(security.giving_date, security.due_date, today)
+            if status is SecurityStatus.ACTIVE:
+                active.append(security)
+            elif status is SecurityStatus.OVERDUE:
+                overdue.append(security)
 
         exposed = active + overdue
         start, end = period_bounds(period, today)
         horizon = today + timedelta(days=MATURING_WINDOW_DAYS)
-        overdue_ages = [(today - loan.due_date).days for loan in overdue if loan.due_date]
+        overdue_ages = [
+            (today - security.due_date).days for security in overdue if security.due_date
+        ]
         zero = Decimal("0.00")
 
         return PortfolioSummaryDTO(
@@ -88,13 +90,13 @@ class GetPortfolioSummary:
             period=period,
             period_start=start,
             period_end=end,
-            total_outstanding=loan_ordering.total_amount(exposed),
+            total_outstanding=security_ordering.total_amount(exposed),
             active_count=len(active),
             borrower_count=len({(x.borrower_name, x.borrower_group) for x in exposed}),
-            overdue_amount=loan_ordering.total_amount(overdue) if overdue else zero,
+            overdue_amount=security_ordering.total_amount(overdue) if overdue else zero,
             overdue_count=len(overdue),
             oldest_overdue_days=max(overdue_ages) if overdue_ages else None,
-            due_this_period=loan_ordering.total_amount(
+            due_this_period=security_ordering.total_amount(
                 [x for x in active if x.due_date and x.due_date <= end]
             ),
             maturing_count=sum(1 for x in active if x.due_date and x.due_date <= horizon),

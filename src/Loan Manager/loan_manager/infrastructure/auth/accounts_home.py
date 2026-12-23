@@ -21,9 +21,9 @@ from loan_manager import config
 from loan_manager.infrastructure.auth.models import MembershipModel
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import (
-    SqlAlchemyLoanMetaRepository,
+    SqlAlchemySecurityMetaRepository,
 )
-from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
+from loan_manager.infrastructure.seed.demo_marker import holds_demo_marker
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +41,7 @@ def accounts_data_dir(session_factory: Callable[[], Session]) -> Path:
         return config.DATA_DIR
     session = session_factory()
     try:
-        demo = inspect(session.get_bind()).has_table("loan_meta") and is_demo_ledger(
-            SqlAlchemyLoanMetaRepository(session)
-        )
+        demo = holds_demo_marker(session)
     finally:
         session.close()
     return config.DB_PATH.parent if demo else config.DATA_DIR
@@ -76,9 +74,7 @@ def is_demo_file(db_path: Path) -> bool:
     engine = create_sqlite_engine(db_path)
     try:
         with Session(engine) as session:
-            return inspect(session.get_bind()).has_table("loan_meta") and is_demo_ledger(
-                SqlAlchemyLoanMetaRepository(session)
-            )
+            return holds_demo_marker(session)
     except SQLAlchemyError:
         return False
     finally:

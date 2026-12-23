@@ -98,7 +98,7 @@ test("set the key's place, start locked without it, restore from the backup", as
   await start();
   await page.goto(base);
   await expect(page.getByRole("heading", { name: "Plug in your key drive" })).toBeVisible();
-  expect((await fetch(`${base}/api/loans`)).status).toBe(423);
+  expect((await fetch(`${base}/api/securities`)).status).toBe(423);
   await page.getByRole("button", { name: "Look again" }).click();
   await expect(page.getByRole("alert")).toHaveText("The key is still not there.");
 

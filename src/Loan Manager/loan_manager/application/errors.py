@@ -20,17 +20,17 @@ class StaleVersionError(Exception):
         self.current_version = current_version
 
 
-class LoanMovedError(StaleVersionError):
-    """A loan an Ask FinHive edit names was changed after the question was asked (C3 S1, N8).
+class SecurityMovedError(StaleVersionError):
+    """A security an Ask FinHive edit names was changed after the question was asked (C3 S1, N8).
 
     It is a `StaleVersionError` (the API answers 409 `edit_conflict`), but it names BOTH versions
     so they cannot be mixed up: `current_version` is the version of the REPORT the client sent in
-    `If-Match` (it did not change: the claim is rolled back), and `loan_version` is the loan's own
+    `If-Match` (it did not change: the claim is rolled back), and `security_version` is the security's own
     current version. Numbers only, never row data (rule 9)."""
 
-    def __init__(self, report_version: int, loan_version: int) -> None:
+    def __init__(self, report_version: int, security_version: int) -> None:
         super().__init__(report_version)
-        self.loan_version = loan_version
+        self.security_version = security_version
 
 
 class LedgerBusyError(Exception):

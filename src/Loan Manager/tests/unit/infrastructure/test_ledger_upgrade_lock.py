@@ -104,7 +104,7 @@ def test_the_busy_error_is_a_fixed_sentence_with_no_path_and_no_cause(engine, tm
         holder.join(5)
 
     text = str(busy.value)
-    assert text == "another Loan Manager is still bringing the ledger up to date"
+    assert text == "another FinHive is still bringing the ledger up to date"
     assert str(tmp_path) not in text
     assert busy.value.__cause__ is None and busy.value.__suppress_context__
 

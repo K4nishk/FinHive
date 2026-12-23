@@ -1,9 +1,9 @@
-"""The loan use cases, pointed at the Deposits list (Q209).
+"""The security use cases, pointed at the Deposits list (Q209).
 
 Create, read, edit, delete, extend, import and export are the same rules for both lists, so they
 are the same use cases. `deposit_uow(uow_factory)` gives each of them a unit of work whose
-"records" (`.loans`) are the deposits and whose counter is the deposits' counter. A use case
-opened on it cannot reach a loan, and one opened on the plain factory cannot reach a deposit.
+"records" (`.securities`) are the deposits and whose counter is the deposits' counter. A use case
+opened on it cannot reach a security, and one opened on the plain factory cannot reach a deposit.
 Deposits have no reports and no history yet: the first reads as empty, the second is absent.
 """
 
@@ -28,8 +28,8 @@ class _NoReports:
 class DepositListUnitOfWork(IUnitOfWork):
     def __init__(self, uow: IUnitOfWork) -> None:
         self._uow = uow
-        self.loans = uow.deposits
-        self.loan_meta = uow.deposit_meta
+        self.securities = uow.deposits
+        self.security_meta = uow.deposit_meta
         self.reports = _NoReports()
         self.history = None
 

@@ -126,7 +126,7 @@ def test_a_name_beyond_the_clip_limit_drops_the_span():
     for make in (lambda: RecordingTurnTracer(_gate()), lambda: _arize()[0]):
         tracer = make()
         tracer.turn_started("t", "c", {})
-        tracer.event("t", TraceEvent(TraceKind.ACTION, 1, 6, text, "query_loans"))
+        tracer.event("t", TraceEvent(TraceKind.ACTION, 1, 6, text, "query_securities"))
         assert tracer.counters["spans_dropped_masking"] == 1
 
 
@@ -135,7 +135,9 @@ def test_a_long_clean_value_is_clipped_after_the_check():
 
     tracer = RecordingTurnTracer(_gate())
     tracer.turn_started("t", "c", {})
-    tracer.event("t", TraceEvent(TraceKind.ACTION, 1, 6, "x" * (MAX_ATTR_CHARS * 2), "query_loans"))
+    tracer.event(
+        "t", TraceEvent(TraceKind.ACTION, 1, 6, "x" * (MAX_ATTR_CHARS * 2), "query_securities")
+    )
     value = tracer.named("tool_step")[0].attributes["input.value"]
     assert len(value) < MAX_ATTR_CHARS + 30 and value.endswith("[clipped]")
 
@@ -182,7 +184,10 @@ def test_normaliser_output():
 
 
 def test_ordinary_text_still_passes():
-    ok = {"finhive.route": "openrouter-luna", "output.value": "G001 owes AMOUNT_1 over 2 loans"}
+    ok = {
+        "finhive.route": "openrouter-luna",
+        "output.value": "G001 owes AMOUNT_1 over 2 securities",
+    }
     assert screen_attributes(_gate(), ok, numeric_ok=lambda k: True) is True
 
 

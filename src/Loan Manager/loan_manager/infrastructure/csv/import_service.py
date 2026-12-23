@@ -1,4 +1,4 @@
-"""Reads a loan spreadsheet (CSV or XLSX) into checked, normalised rows.
+"""Reads a security spreadsheet (CSV or XLSX) into checked, normalised rows.
 
 `read()` is the import path: it never guesses. A value it cannot read becomes
 an error on that row, naming the field and the value, instead of `None` that a
@@ -44,16 +44,16 @@ _ALIASES = {
     "borrower_name": "borrower_name", "borrower": "borrower_name", "name": "borrower_name",
     "borrower_group": "borrower_group", "group": "borrower_group",
     "amount": "amount", "amount_inr": "amount", "amount_rs": "amount",
-    "loan_amount": "amount", "principal": "amount",
+    "security_amount": "amount", "principal": "amount",
     "giving_date": "giving_date", "given_date": "giving_date", "date_given": "giving_date",
-    "start_date": "giving_date", "loan_date": "giving_date",
+    "start_date": "giving_date", "security_date": "giving_date",
     "depositor_name": "depositor_name", "depositor": "depositor_name",
     "lender": "depositor_name", "lender_name": "depositor_name",
     "depositor_group": "depositor_group", "lender_group": "depositor_group",
     "due_date": "due_date", "maturity_date": "due_date", "end_date": "due_date",
     "reference_id": "reference_id", "reference": "reference_id", "ref_id": "reference_id",
     "ref": "reference_id", "ref_no": "reference_id", "reference_no": "reference_id",
-    "loan_id": "reference_id",
+    "security_id": "reference_id",
 }
 
 _MONTHS = (

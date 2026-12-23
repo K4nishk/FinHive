@@ -125,7 +125,7 @@ fi
 # Run the application
 cd "$APP_DIR"
 
-# Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-loan ledger
+# Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-ledger
 # outside data/ on first use and launches on it; `demo-reset` reseeds it. Uses
 # this launcher's venv python, so nothing needs activating by hand and
 # `python` vs `python3` never matters (F-003). Override the location with

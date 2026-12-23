@@ -1,16 +1,16 @@
-"""Import a loan spreadsheet (wave 3, lane W-I; R6.3 to R6.5, API-08 to API-10).
+"""Import a security spreadsheet (wave 3, lane W-I; R6.3 to R6.5, API-08 to API-10).
 
 Three steps, so a person sees what a file would do before anything is written:
 
 1. `POST /api/imports` (multipart, one `file` part, `.csv` or `.xlsx`, up to 5 MiB): the file is
    read and checked, and the answer is a PREVIEW. Nothing is written. The file waits in memory
    (never on disk) for 30 minutes.
-2. `POST /api/imports/{id}/commit`: new rows are added at once. A row that names a loan that
+2. `POST /api/imports/{id}/commit`: new rows are added at once. A row that names a security that
    exists does not replace it: those rows wait together in ONE approval (a `Replace` report), 202.
 3. `DELETE /api/imports/{id}` throws a preview away (204).
 
 Bookkeeper and owner may import; a viewer gets 403 on all three (ARD section 8). A route parses
-the request, calls `ImportLoans` and maps its DTO; the rules live there.
+the request, calls `ImportSecurities` and maps its DTO; the rules live there.
 
 `?target=securities|deposits` (default securities) says which list a file fills (Q209). The
 preview is kept with its target and the commit uses the kept one; a commit that names the other
@@ -48,10 +48,10 @@ from loan_manager.application.deposit_list import deposit_uow
 from loan_manager.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
 from loan_manager.application.interfaces.identity import Principal
 from loan_manager.application.interfaces.spreadsheet import ImportMessageCode, SpreadsheetSource
-from loan_manager.application.use_cases.data.import_loans import (
+from loan_manager.application.use_cases.data.import_securities import (
     API_IMPORT_RULES,
     DEPOSIT_IMPORT_RULES,
-    ImportLoans,
+    ImportSecurities,
 )
 from loan_manager.domain.services.reference_id_service import DepositReferenceIdService
 from loan_manager.infrastructure.csv.import_service import FIELDS
@@ -156,17 +156,17 @@ def _upload_refusal(exc: _BadUpload) -> Response:
 
 
 
-def _importer(container, target: str) -> ImportLoans:
+def _importer(container, target: str) -> ImportSecurities:
     reader = GuardedReader(container.get_spreadsheet_reader())
     if target == "deposits":
-        return ImportLoans(
+        return ImportSecurities(
             deposit_uow(container.get_uow),
             reader,
             container.clock,
             rules=DEPOSIT_IMPORT_RULES,
             ids=DepositReferenceIdService,
         )
-    return ImportLoans(
+    return ImportSecurities(
         container.get_uow,
         reader,
         container.clock,
@@ -273,8 +273,8 @@ async def upload_import(
     target: ImportTarget = "securities",
 ):
     """Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.
-    A row that names a loan that exists will wait for the owner; a row naming a deleted loan's
-    id, or an archived loan, is refused. Every message is a code, a line and a field."""
+    A row that names a security that exists will wait for the owner; a row naming a deleted security's
+    id, or an archived security, is refused. Every message is a code, a line and a field."""
     body = await request.body()
     try:
         # The parse is CPU work on up to 5 MiB (102,801 tiny parts held the loop for 0.5 s, N7),
@@ -313,7 +313,7 @@ def _accepted(result: ImportResultDTO) -> Response:
         202: {
             "model": ImportCommitAccepted,
             "description": (
-                "New rows were added; the rows that replace a loan wait for the owner. "
+                "New rows were added; the rows that replace a security wait for the owner. "
                 "`Location` is the approval's URL"
             ),
             "headers": {
@@ -323,7 +323,7 @@ def _accepted(result: ImportResultDTO) -> Response:
         409: {
             "model": Problem,
             "description": (
-                "Nothing was written: the loan book changed since the preview (`ledger_changed`),"
+                "Nothing was written: the ledger changed since the preview (`ledger_changed`),"
                 " or `target` is not the preview's (`import_target_mismatch`; the preview is kept)"
             ),
         },
@@ -331,7 +331,7 @@ def _accepted(result: ImportResultDTO) -> Response:
         503: {
             "model": Problem,
             "description": (
-                "The loan book is busy (`ledger_busy`): nothing was written and the preview is "
+                "The ledger is busy (`ledger_busy`): nothing was written and the preview is "
                 "kept. Try again after `Retry-After` seconds"
             ),
             "headers": {"Retry-After": {"schema": {"type": "string"}}},
@@ -347,8 +347,8 @@ def commit_import(
     target: ImportTarget | None = None,
 ):
     """Apply what the preview showed (R6.4, R6.6). New rows are added at once; rows that replace
-    a loan are queued for the owner, together, in one report (202). The whole import is one
-    transaction: if the loan book no longer matches the preview, or a row cannot be saved, nothing
+    a security are queued for the owner, together, in one report (202). The whole import is one
+    transaction: if the ledger no longer matches the preview, or a row cannot be saved, nothing
     is written (409). A preview commits once."""
     store = request.app.state.import_store
     stored = store.take(principal, import_id)
@@ -376,7 +376,7 @@ def commit_import(
             return problem_response(
                 409,
                 "ledger_changed",
-                "The loan book changed since the preview; nothing was imported. Preview again",
+                "The ledger changed since the preview; nothing was imported. Preview again",
             )
         return problem_response(
             500, "import_failed", "A row could not be saved; nothing was imported"

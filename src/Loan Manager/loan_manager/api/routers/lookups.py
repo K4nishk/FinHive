@@ -7,9 +7,9 @@ from fastapi import APIRouter, HTTPException
 
 from loan_manager.api.deps import ContainerDep, PrincipalDep
 from loan_manager.api.models.common import Problem
-from loan_manager.api.models.loans import LookupEntry, LookupResponse
-from loan_manager.application.dtos.loan_read_dto import LOOKUP_FIELDS
-from loan_manager.application.use_cases.loans.get_lookup_entries import GetLookupEntries
+from loan_manager.api.models.securities import LookupEntry, LookupResponse
+from loan_manager.application.dtos.security_read_dto import LOOKUP_FIELDS
+from loan_manager.application.use_cases.securities.get_lookup_entries import GetLookupEntries
 
 router = APIRouter(prefix="/api/lookups", tags=["lookups"])
 

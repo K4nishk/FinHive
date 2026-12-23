@@ -10,12 +10,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { App } from "@/App";
 import { actOnApproval, getApproval, listApprovals } from "@/api/approvals";
 import { ApiError, request, setPrototypeRole, setTransportForTests } from "@/api/client";
-import { listAllLoans } from "@/api/loans";
+import { listAllSecurities } from "@/api/securities";
 import { mockFetch, resetMock, setMockLatency } from "@/api/mockServer";
 import { calculate, listReports, saveModifications, sendForApproval } from "@/api/reports";
 import type { CalculatorBody, ReportDetail, RowEdit } from "@/api/types";
 import { RoleProvider } from "@/auth/role";
-import { ExtendDialog } from "@/features/loans/ActionDialogs";
+import { ExtendDialog } from "@/features/securities/ActionDialogs";
 import { printIdOf } from "@/lib/route";
 import { addToDate } from "@/lib/dates";
 import { calcRow, formatRate, parseRate, showMoney, totalsOf } from "@/lib/money";
@@ -61,11 +61,11 @@ const renderApp = () => render(wrap(<App />));
 
 async function openScreen(name: "Approvals" | "Reports") {
   renderApp();
-  await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+  await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
-/** The seed's pending three-loan extension: its rows are months, no TDS. */
+/** The seed's pending three-security extension: its rows are months, no TDS. */
 async function seedExtension(): Promise<ReportDetail> {
   const item = (await listApprovals("pending")).find((r) => r.mode === "Monthly" && r.record_count === 3)!;
   return getApproval(item.report_id);
@@ -391,8 +391,8 @@ describe("Modify and the decision buttons: who sees what, on which reports", () 
   });
 
   it("no Modify on a Paid-off or a Delete report (Q102); the server refuses it too (409 mode_not_modifiable)", async () => {
-    const loan = (await listAllLoans()).find((l) => l.status === "Active" && l.row_version === 1)!;
-    await request(`/api/loans/${loan.reference_id}/paid-off`, {
+    const security = (await listAllSecurities()).find((l) => l.status === "Active" && l.row_version === 1)!;
+    await request(`/api/securities/${security.reference_id}/paid-off`, {
       method: "POST",
       body: { paidoff_date: "2026-12-01", interest_rate: "2" },
     });
@@ -568,10 +568,10 @@ describe("the batch save, on the server", () => {
     expect(allDays.mode).toBe("Daily");
   });
 
-  it("a 0-day row, once approved, leaves its loan's dates, status and version alone; the others change", async () => {
+  it("a 0-day row, once approved, leaves its security's dates, status and version alone; the others change", async () => {
     const report = await seedExtension();
     const [zero, other] = report.records.map((r) => r.reference_id!);
-    const loansBefore = new Map((await listAllLoans()).map((l) => [l.reference_id, l]));
+    const securitiesBefore = new Map((await listAllSecurities()).map((l) => [l.reference_id, l]));
     const saved = await saveModifications(report, [edit(report, 0, { extension_period: 0 })]);
     expect(saved.records[0]).toMatchObject({
       interest_amount: "0.00",
@@ -581,27 +581,27 @@ describe("the batch save, on the server", () => {
       post_extension_due_date: report.records[0]!.due_date,
       post_extension_giving_date: report.records[0]!.giving_date,
     });
-    await actOnApproval(saved, "approve", { force: true }); // the seed's three-loan report shares a loan with a deletion
-    const loansAfter = new Map((await listAllLoans()).map((l) => [l.reference_id, l]));
-    expect(loansAfter.get(zero!)).toEqual(loansBefore.get(zero!)); // dates, status, row_version: untouched
-    expect(loansAfter.get(other!)!.due_date).not.toBe(loansBefore.get(other!)!.due_date);
+    await actOnApproval(saved, "approve", { force: true }); // the seed's three-security report shares a security with a deletion
+    const securitiesAfter = new Map((await listAllSecurities()).map((l) => [l.reference_id, l]));
+    expect(securitiesAfter.get(zero!)).toEqual(securitiesBefore.get(zero!)); // dates, status, row_version: untouched
+    expect(securitiesAfter.get(other!)!.due_date).not.toBe(securitiesBefore.get(other!)!.due_date);
   });
 });
 
-/** Active loans of a borrower group (bg1..bg13 in the seed), in the grid's order. */
-async function groupLoans(group: string) {
-  return (await listAllLoans()).filter((l) => l.status !== "Paidoff" && l.borrower_group === group);
+/** Active securities of a borrower group (bg1..bg13 in the seed), in the grid's order. */
+async function groupSecurities(group: string) {
+  return (await listAllSecurities()).filter((l) => l.status !== "Paidoff" && l.borrower_group === group);
 }
 
 describe("the Reports tab", () => {
-  it("the calculator picks loans by filter, works rows and totals out on the server, and Send for approval makes a pending report of the ticked loans", async () => {
-    const loans = (await groupLoans("bg1")).slice(0, 40);
+  it("the calculator picks securities by filter, works rows and totals out on the server, and Send for approval makes a pending report of the ticked securities", async () => {
+    const securities = (await groupSecurities("bg1")).slice(0, 40);
     await openScreen("Reports");
-    expect(await screen.findByText(/Choose loans by borrower/)).toBeTruthy(); // nothing is calculated before a filter
+    expect(await screen.findByText(/Choose securities by borrower/)).toBeTruthy(); // nothing is calculated before a filter
     type("Annual Interest Rate (%)", "2");
     type("Annual Commission Rate (%)", "0");
     type("Borrower group", "bg1");
-    const mine = await groupLoans("bg1");
+    const mine = await groupSecurities("bg1");
     await screen.findAllByRole("checkbox", { name: /^Include / });
     await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^Include / })).toHaveLength(mine.length));
     const expectTotals = (list: typeof mine) => {
@@ -631,14 +631,14 @@ describe("the Reports tab", () => {
       expect(screen.getByTestId("totals-row").textContent).toContain(showMoney(expectTotals(mine).interest)),
     );
 
-    // untick one loan: it leaves the table and the totals, and the report
+    // untick one security: it leaves the table and the totals, and the report
     const dropped = mine[0]!;
     fireEvent.click(screen.getByLabelText(`Include ${dropped.reference_id}`));
     const rest = mine.slice(1);
     await waitFor(() =>
       expect(screen.getByTestId("totals-row").textContent).toContain(showMoney(expectTotals(rest).interest)),
     );
-    expect(loans.length).toBeGreaterThan(1);
+    expect(securities.length).toBeGreaterThan(1);
 
     fireEvent.click(button(/Send for approval/));
     await screen.findByRole("status");
@@ -663,7 +663,7 @@ describe("the Reports tab", () => {
     type("Period", "0");
     expect(screen.getByRole("alert").textContent).toMatch(/Period must be 1 to 999/);
     expect(button(/Send for approval/).disabled).toBe(true);
-    const ref = (await groupLoans("bg2"))[0]!.reference_id;
+    const ref = (await groupSecurities("bg2"))[0]!.reference_id;
     const body: CalculatorBody = {
       mode: "Monthly",
       interest_rate: "2",
@@ -677,7 +677,7 @@ describe("the Reports tab", () => {
     expect(await caught(sendForApproval({ ...body, records: [{ reference_id: ref }] }))).toMatchObject({ status: 422 });
   });
 
-  it("Both takes a unit per loan, and Commission % is always shown, with or without TDS (Q77)", async () => {
+  it("Both takes a unit per security, and Commission % is always shown, with or without TDS (Q77)", async () => {
     await openScreen("Reports");
     expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("TDS"));
@@ -688,7 +688,7 @@ describe("the Reports tab", () => {
     type("Annual Interest Rate (%)", "2");
     type("Annual Commission Rate (%)", "0");
     type("Borrower group", "bg3");
-    const mine = await groupLoans("bg3");
+    const mine = await groupSecurities("bg3");
     const second = mine[1]!.reference_id;
     await screen.findByLabelText(`Unit for ${second}`);
     fireEvent.change(screen.getByLabelText(`Unit for ${second}`), { target: { value: "days" } });
@@ -732,11 +732,11 @@ describe("the Reports tab", () => {
 });
 
 describe("the Extend dialog (Q73, Q74)", () => {
-  const loan = { reference_id: "2025_01_001", due_date: "2025-04-01", giving_date: "2025-01-01" } as never;
+  const security = { reference_id: "2025_01_001", due_date: "2025-04-01", giving_date: "2025-01-01" } as never;
 
   it("has Annual Interest Rate (%), Annual Commission Rate (%), Period, Unit and TDS; the commission is always shown and sent, TDS or not (Q77)", () => {
     const onSubmit = vi.fn();
-    render(<ExtendDialog loans={[loan]} onOpenChange={() => undefined} onSubmit={onSubmit} busy={false} />);
+    render(<ExtendDialog securities={[security]} onOpenChange={() => undefined} onSubmit={onSubmit} busy={false} />);
     expect(screen.getByText("Annual Interest Rate (%)")).toBeTruthy();
     expect(screen.getByText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.change(screen.getByRole("spinbutton", { name: /Interest/ }), { target: { value: "2" } });
@@ -752,9 +752,9 @@ describe("the Extend dialog (Q73, Q74)", () => {
   });
 });
 
-/** Three active loans: two of one borrower, one of another, sent as one pending report. */
+/** Three active securities: two of one borrower, one of another, sent as one pending report. */
 async function twoBorrowerReport() {
-  const active = (await listAllLoans()).filter((l) => l.status === "Active" && l.reference_id && l.due_date);
+  const active = (await listAllSecurities()).filter((l) => l.status === "Active" && l.reference_id && l.due_date);
   const first = active[0]!;
   const sameBorrower = active.find((l) => l !== first && l.borrower_name === first.borrower_name);
   const other = active.find((l) => l.borrower_name !== first.borrower_name)!;
@@ -922,7 +922,7 @@ describe("the print view (rules 15 and 16)", () => {
   it("a Same day row prints with no new interest or commission and its dates unchanged; a pending report has no banner, expiry or notes", async () => {
     const report = await modifiedPending();
     renderPrint(report.report_id);
-    const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
+    const sheet = within(await screen.findByRole("article", { name: "Security interest report" }));
     expect(sheet.queryByText(PENDING_BANNER)).toBeNull();
     expect(sheet.queryByText(/expires/)).toBeNull();
     expect(sheet.queryByText(/Same day: no new interest or commission/)).toBeNull();
@@ -943,7 +943,7 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await seedExtension();
     const saved = await saveModifications(report, [edit(report, 0, { interest_rate: "0.5" })]);
     renderPrint(saved.report_id);
-    const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
+    const sheet = within(await screen.findByRole("article", { name: "Security interest report" }));
     const changed = document.querySelector(`.print-sheet tr[data-record="${saved.records[0]!.reference_id}"]`)!;
     expect(changed.textContent).not.toContain("*");
     expect(sheet.queryByText("* changed after the report was made")).toBeNull();
@@ -952,7 +952,7 @@ describe("the print view (rules 15 and 16)", () => {
   it("prints a title, the rate line, one block per borrower (a centred heading, the client's nine columns, a subtotal), the grand total, then one footer (Q190, Q190a)", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
-    const sheet = await screen.findByRole("article", { name: "Loan interest report" });
+    const sheet = await screen.findByRole("article", { name: "Security interest report" });
     const names = [...new Set(report.records.map((r) => r.borrower_name))];
     const heads = [...sheet.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent);
     expect(heads).toEqual(names.flatMap(() => PRINT_COLUMNS)); // every borrower's table has the same header group
@@ -992,7 +992,7 @@ describe("the print view (rules 15 and 16)", () => {
   it("the sheet has no pending banner, pending or approved", async () => {
     const report = await twoBorrowerReport();
     renderPrint(report.report_id);
-    const sheet = await screen.findByRole("article", { name: "Loan interest report" });
+    const sheet = await screen.findByRole("article", { name: "Security interest report" });
     expect(within(sheet).queryByText(PENDING_BANNER)).toBeNull();
     expect(sheet.querySelector("thead")!.textContent).not.toMatch(/pending|expire/i);
   });
@@ -1008,7 +1008,7 @@ describe("the print view (rules 15 and 16)", () => {
     const report = await modifiedPending();
     await actOnApproval(report, "approve", { force: true });
     renderPrint(report.report_id);
-    const sheet = within(await screen.findByRole("article", { name: "Loan interest report" }));
+    const sheet = within(await screen.findByRole("article", { name: "Security interest report" }));
     expect(sheet.queryByText(PENDING_BANNER)).toBeNull();
     expect(sheet.getByText("Status", { selector: "dt" }).nextElementSibling!.textContent).toBe("Approved");
   });
@@ -1016,7 +1016,7 @@ describe("the print view (rules 15 and 16)", () => {
   it("Print calls window.print inside try/catch; a blocked frame gets a plain line", async () => {
     const report = await modifiedPending();
     renderPrint(report.report_id);
-    await screen.findByRole("article", { name: "Loan interest report" });
+    await screen.findByRole("article", { name: "Security interest report" });
     const print = vi.fn();
     window.print = print;
     fireEvent.click(screen.getByRole("button", { name: /Print/ }));

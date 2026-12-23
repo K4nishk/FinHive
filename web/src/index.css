@@ -139,7 +139,7 @@ body {
   @apply inline-flex h-6 items-center rounded-md px-2 text-xs;
 }
 
-/* A loan named by a pending report (decision Q32: shown as pending, never as gone). */
+/* A security named by a pending report (decision Q32: shown as pending, never as gone). */
 .row-pending-approval {
   opacity: 0.55;
   font-style: italic;

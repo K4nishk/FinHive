@@ -37,7 +37,7 @@ async function openScreen(name: "Approvals" | "Reports") {
       </RoleProvider>
     </QueryClientProvider>,
   );
-  await screen.findByText("Showing 600 of 600 loans", {}, { timeout: 5000 });
+  await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
   fireEvent.click(screen.getByRole("button", { name }));
   if (name === "Reports") await screen.findByLabelText("Borrower group"); // the tab loads on demand
 }

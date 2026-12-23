@@ -15,19 +15,19 @@ const REFUSAL_TEXT: Record<string, string> = {
   not_approved: "Only an approved report can be reverted.",
   paidoff_not_undoable: "A paid-off report cannot be reverted.",
   unrecognized_report_mode: "This kind of report cannot be reverted.",
-  changed_since_approval: "A loan changed after the approval, so the revert would overwrite it.",
+  changed_since_approval: "A security changed after the approval, so the revert would overwrite it.",
   forbidden: "Only an owner can approve, reject or revert (403).",
   if_match_required: "The request carried no version, so the server would not take it (428).",
   not_found: "This report is no longer in the queue.",
 };
 
-/** `loans_not_active`: a paid-off loan blocks the approval and `force` does not help. */
+/** `securities_not_active`: a paid-off security blocks the approval and `force` does not help. */
 export function interpretApprovalError(error: unknown): ApprovalOutcome {
   if (!(error instanceof ApiError)) return { kind: "unreachable" };
   if (error.code === "approval_conflicts" && error.conflicts) {
     return { kind: "conflicts", conflicts: error.conflicts, canForce: true };
   }
-  if (error.code === "loans_not_active" && error.conflicts) {
+  if (error.code === "securities_not_active" && error.conflicts) {
     return { kind: "conflicts", conflicts: error.conflicts, canForce: false };
   }
   if (error.code === "edit_conflict") return { kind: "stale" };
@@ -38,11 +38,11 @@ export function interpretApprovalError(error: unknown): ApprovalOutcome {
 export function conflictLines(conflicts: ApprovalConflicts): string[] {
   const lines: string[] = [];
   for (const shared of conflicts.shared_with_pending ?? []) {
-    lines.push(`Loan ${shared.reference_id} is also in pending report ${shared.report_ids.join(", ")}.`);
+    lines.push(`Security ${shared.reference_id} is also in pending report ${shared.report_ids.join(", ")}.`);
   }
-  for (const ref of conflicts.deleted_reference_ids ?? []) lines.push(`Loan ${ref} was deleted.`);
-  for (const ref of conflicts.inactive_reference_ids ?? []) lines.push(`Loan ${ref} is paid off and archived.`);
-  for (const ref of conflicts.changed_reference_ids ?? []) lines.push(`Loan ${ref} changed after the request.`);
+  for (const ref of conflicts.deleted_reference_ids ?? []) lines.push(`Security ${ref} was deleted.`);
+  for (const ref of conflicts.inactive_reference_ids ?? []) lines.push(`Security ${ref} is paid off and archived.`);
+  for (const ref of conflicts.changed_reference_ids ?? []) lines.push(`Security ${ref} changed after the request.`);
   return lines;
 }
 
@@ -61,7 +61,7 @@ export const MODE_LABEL: Record<ReportMode, string> = {
 export function describeChange(mode: ReportMode, record: ReportRecord): string {
   switch (mode) {
     case "Delete":
-      return "Delete the loan";
+      return "Delete the security";
     case "Paidoff":
       return `Paid off on ${formatDate(record.paidoff_date)} at ${record.interest_rate}%`;
     case "Replace":

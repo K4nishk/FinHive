@@ -25,7 +25,7 @@ had none, so the figure is a floor. The spend meter therefore never reads such a
 as $0. The column is added by Alembic 0004, which must run before the first record.
 
 Deliberately its own session, not `SqlAlchemyUnitOfWork`: a turn row is not
-part of any loan/report transaction.
+part of any security/report transaction.
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ import { ApiError } from "@/api/client";
 import { ASK_QUESTION_MAX, FEEDBACK_NOTE_MAX, type AskProposal, type AskResponse, type Rating } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { loansKey } from "@/features/loans/useLoans";
+import { securitiesKey } from "@/features/securities/useSecurities";
 import { cn, formatDate, formatInr } from "@/lib/utils";
 import {
   decisionFailure,
@@ -118,9 +118,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     try {
       await decideProposal(entry.answer.turn_id, proposal, action);
       patch(entry.key, { proposal: action === "confirm" ? "confirmed" : "cancelled" });
-      // a confirmed change moved loans and decided the approval; a cancelled one only decided it
+      // a confirmed change moved securities and decided the approval; a cancelled one only decided it
       void client.invalidateQueries({ queryKey: approvalsKey });
-      if (action === "confirm") void client.invalidateQueries({ queryKey: loansKey });
+      if (action === "confirm") void client.invalidateQueries({ queryKey: securitiesKey });
     } catch (error) {
       patch(entry.key, {
         proposal: "waiting",
@@ -130,8 +130,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     }
   }
 
-  // The proposal is out of date (the loan or the proposal moved on): drop it, then ask the same
-  // question again so the new proposal is made from the loan as it is now.
+  // The proposal is out of date (the security or the proposal moved on): drop it, then ask the same
+  // question again so the new proposal is made from the security as it is now.
   async function askAgain(entry: Entry, proposal: AskProposal) {
     if (thinking || blocked) return;
     try {
@@ -161,7 +161,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {entries.length === 0 && !failure ? (
           <p className="text-xs text-muted-foreground">
-            Ask about the loans, or ask for a change. A change is only ever a proposal: nothing moves until it is
+            Ask about the securities, or ask for a change. A change is only ever a proposal: nothing moves until it is
             confirmed.
           </p>
         ) : null}
@@ -255,7 +255,7 @@ function ProposalCard({
         {proposal.records.map((record, index) => (
           <li key={record.id ?? index} className="flex flex-wrap justify-between gap-x-2">
             <span>
-              {record.reference_id ?? "New loan"} · {record.borrower_name}
+              {record.reference_id ?? "New security"} · {record.borrower_name}
             </span>
             <span className="text-muted-foreground">
               {formatInr(record.amount)}

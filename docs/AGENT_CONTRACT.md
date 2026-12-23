@@ -1,6 +1,6 @@
 # Developer Agent Operating Contract
 
-Canonical source: [ARD §18 — The Agentic Development Loop](../output/Loan%20Manager/mvp2/mvp2_ard_v2.0.0.md#18-the-agentic-development-loop).
+Canonical source: [ARD §18 — The Agentic Development Loop](../output/Security%20Manager/mvp2/mvp2_ard_v2.0.0.md#18-the-agentic-development-loop).
 This document restates that section as an operating contract and points to where it is
 enforced in code. If the two ever disagree, the ARD is the design record and this file
 is stale — fix this file.

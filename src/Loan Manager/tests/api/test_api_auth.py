@@ -360,5 +360,9 @@ def test_sign_out_is_204_for_a_live_a_used_and_an_unknown_token_alike(stack):
 def test_the_auth_routes_need_no_bearer_token_and_other_routes_still_do(stack):
     client = stack.client()
     assert _sign_in(client, EMAIL, stack.passwords[EMAIL]).status_code == 200
-    for method, path in (("GET", "/api/me"), ("GET", "/api/loans"), ("PUT", "/api/me/preferences")):
+    for method, path in (
+        ("GET", "/api/me"),
+        ("GET", "/api/securities"),
+        ("PUT", "/api/me/preferences"),
+    ):
         assert client.request(method, path).status_code == 401, path

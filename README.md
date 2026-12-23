@@ -4,7 +4,7 @@
 
 | App | Status | Start it with | Docs |
 |---|---|---|---|
-| **FinHive (Loan Manager)**, a web app that runs on your computer | Current | macOS: `./run_local_mac.sh` · Windows: `.\run_local_windows.bat` — add `demo` for the demo ledger | [`docs/release_summary/mvp1.1/README.md`](docs/release_summary/mvp1.1/README.md) |
+| **FinHive (FinHive)**, a web app that runs on your computer | Current | macOS: `./run_local_mac.sh` · Windows: `.\run_local_windows.bat` — add `demo` for the demo ledger | [`docs/release_summary/mvp1.1/README.md`](docs/release_summary/mvp1.1/README.md) |
 | FinHive cloud prototype (MVP2) | Paused — not runnable yet | the same launchers with `--web` (stops with a KCH-90 message) | `docs/LOCAL_SETUP_*.md` |
 
 ## Overview

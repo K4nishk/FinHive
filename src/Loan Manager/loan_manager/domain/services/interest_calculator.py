@@ -40,7 +40,9 @@ class InterestCalculator:
         return result.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
     @classmethod
-    def calculate(cls, amount: int, rate: Decimal, period: int, unit: ExtensionPeriodUnit) -> Decimal:
+    def calculate(
+        cls, amount: int, rate: Decimal, period: int, unit: ExtensionPeriodUnit
+    ) -> Decimal:
         """Dispatch to monthly or daily based on unit."""
         if unit == ExtensionPeriodUnit.MONTHS:
             return cls.calculate_monthly(amount, rate, period)

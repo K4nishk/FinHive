@@ -1,6 +1,6 @@
 // What a changed row will read after Save changes, worked out by the SERVER's calculator
 // (`POST /api/calculations`, nothing saved) while the draft is open (Q69). The calculator picks
-// loans by filter, not by id, so each changed row asks for its own borrower and depositor and takes
+// securities by filter, not by id, so each changed row asks for its own borrower and depositor and takes
 // the line with its reference id. A same-day row (Period 0) is not a calculation: the server's own
 // rule (Q79) is amounts of 0.00 and the dates it already had, so that is shown without a call.
 import { useQueries } from "@tanstack/react-query";

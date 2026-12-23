@@ -61,7 +61,8 @@ def classify_error(payload: dict) -> str | None:
     if not payload.get("is_error"):
         return None
     blob = " ".join(
-        str(payload.get(k, "")) for k in ("result", "terminal_reason", "api_error_status", "stop_reason")
+        str(payload.get(k, ""))
+        for k in ("result", "terminal_reason", "api_error_status", "stop_reason")
     ).lower()
     if any(m in blob for m in LIMIT_MARKERS):
         return "limit"

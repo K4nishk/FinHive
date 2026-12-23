@@ -1,4 +1,4 @@
-"""Deposits (wave 5, lane DEPOSITS, Q209): a second list beside `loans`, with the same encrypted
+"""Deposits (wave 5, lane DEPOSITS, Q209): a second list beside `securities`, with the same encrypted
 columns, blind indexes, versions and row-level security. SQLite, and Postgres when
 `FINHIVE_TEST_POSTGRES_URL` is set (the shared engine fixtures).
 """
@@ -8,18 +8,18 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import pytest
-from loan_manager.domain.entities.loan import Loan
-from loan_manager.domain.repositories.loan_repository import DuplicateReferenceIdError
+from loan_manager.domain.entities.security import Security
+from loan_manager.domain.repositories.security_repository import DuplicateReferenceIdError
 from loan_manager.domain.services.reference_id_service import (
     DepositReferenceIdService,
     ReferenceIdService,
 )
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.domain.value_objects.status import LoanStatus
+from loan_manager.domain.value_objects.status import SecurityStatus
 from loan_manager.infrastructure.alembic_migrations import downgrade_to, upgrade_to_head
 from loan_manager.infrastructure.database import row_security
-from loan_manager.infrastructure.database.models import DepositModel, LoanModel
+from loan_manager.infrastructure.database.models import DepositModel, SecurityModel
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from loan_manager.infrastructure.security import key_provider, key_rotation
 from loan_manager.infrastructure.security.key_provider import set_active_key_ring
@@ -33,8 +33,8 @@ NOW = datetime(2026, 5, 1)
 NAME, GROUP, AMOUNT = "zorbaxquill", "wendelmarsh", 7654321
 
 
-def _record(ref: str, borrower: str = NAME, amount: int = AMOUNT) -> Loan:
-    return Loan(
+def _record(ref: str, borrower: str = NAME, amount: int = AMOUNT) -> Security:
+    return Security(
         id=None,
         reference_id=ReferenceId(ref),
         borrower_name=borrower,
@@ -45,7 +45,7 @@ def _record(ref: str, borrower: str = NAME, amount: int = AMOUNT) -> Loan:
         giving_date=date(2026, 1, 1),
         due_period=None,
         due_date=date(2026, 9, 1),
-        status=LoanStatus.ACTIVE,
+        status=SecurityStatus.ACTIVE,
         is_active=True,
         created_at=NOW,
         updated_at=NOW,
@@ -73,10 +73,10 @@ def test_a_deposit_is_stored_apart_from_the_securities(uow):
         work.deposits.add(_record("D2026_05_1"))
         work.commit()
     with uow() as work:
-        assert work.loans.get_all_active() == []
-        assert work.loans.get_by_reference_id("D2026_05_1") is None
+        assert work.securities.get_all_active() == []
+        assert work.securities.get_by_reference_id("D2026_05_1") is None
         assert [str(d.reference_id) for d in work.deposits.get_all_active()] == ["D2026_05_1"]
-        assert work.loans.get_unique_values("borrower_name") == []
+        assert work.securities.get_unique_values("borrower_name") == []
         assert work.deposits.get_unique_values("borrower_name") == [NAME]
 
 
@@ -115,7 +115,7 @@ def test_the_counters_of_the_two_lists_are_apart(uow):
         work.deposit_meta.raise_last_order("2026_05", 7)
         work.commit()
     with uow() as work:
-        assert work.loan_meta.get_last_order("2026_05") is None
+        assert work.security_meta.get_last_order("2026_05") is None
         assert work.deposit_meta.get_last_order("2026_05") == 7
 
 
@@ -161,7 +161,7 @@ def test_0017_makes_the_tables_the_model_names_and_the_downgrade_drops_them(in_m
     indexes = {i["name"]: i["unique"] for i in inspect(in_memory_engine).get_indexes("deposits")}
     assert bool(indexes["ix_deposits_reference_id"]) is True
     assert {f"ix_deposits_{c}_bidx" for c in ("borrower_name", "depositor_name")} <= set(indexes)
-    assert DepositModel.__table__.columns.keys() == LoanModel.__table__.columns.keys()
+    assert DepositModel.__table__.columns.keys() == SecurityModel.__table__.columns.keys()
     if in_memory_engine.dialect.name != "sqlite":
         assert row_security.tables_without_rls(in_memory_engine).count("deposits") == 0
         assert row_security.tables_without_rls(in_memory_engine).count("deposit_meta") == 0

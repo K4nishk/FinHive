@@ -112,7 +112,7 @@ def test_a_new_address_is_saved_as_waiting_and_gets_one_email_with_a_code(starte
     text_ = message.get_content()
     assert re.fullmatch(r"[A-HJKMNP-Z2-9]{8}", _code(message))
     assert "24 hours" in text_ and "http" not in text_  # says when it stops; no link to click
-    assert "Loan" not in text_ and "borrower" not in text_.lower()  # no ledger data
+    assert "Security" not in text_ and "borrower" not in text_.lower()  # no ledger data
 
 
 @needs_postgres

@@ -12,12 +12,12 @@ from loan_manager.application.agent.system_prompt import (
     UNTRUSTED_CLOSE,
     UNTRUSTED_OPEN,
 )
-from loan_manager.application.use_cases.loans.build_entity_resolver import BuildEntityResolver
-from loan_manager.application.use_cases.loans.get_autocomplete import GetAutocompleteValues
+from loan_manager.application.use_cases.securities.build_entity_resolver import BuildEntityResolver
+from loan_manager.application.use_cases.securities.get_autocomplete import GetAutocompleteValues
 from loan_manager.domain.services.entity_resolver import NAME_FIELDS
-from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS
+from loan_manager.infrastructure.seed.demo_fixture import DEMO_SECURITIES
 
-from .conftest import demo_loans, uow_factory_for
+from .conftest import demo_securities, uow_factory_for
 
 # Ordinary words a user types that the tokeniser issues as N (Hinglish and chat).
 TYPICAL_N_WORDS = ("yaar", "hafte", "naye", "mujhe", "lagta", "galat", "isliye", "baar",
@@ -25,7 +25,7 @@ TYPICAL_N_WORDS = ("yaar", "hafte", "naye", "mujhe", "lagta", "galat", "isliye",
 
 
 def _resolver():
-    return BuildEntityResolver(GetAutocompleteValues(uow_factory_for(demo_loans()))).execute()
+    return BuildEntityResolver(GetAutocompleteValues(uow_factory_for(demo_securities()))).execute()
 
 
 def _guard_system(tm: tk.TokenMap) -> None:
@@ -37,17 +37,18 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "1b3819b21288"
+    assert PROMPT_VERSION == "6d02e0dd4244"
 
 
-def test_prompt_states_the_loan_only_scope_and_change_on_request_rules() -> None:
+def test_prompt_states_the_security_only_scope_and_change_on_request_rules() -> None:
     """KCH-246 T8. Pins the wording; whether a model obeys it is measured by
     the E4 eval (KCH-249), not provable here."""
     assert (
-        "You only help with this loan ledger: loans, borrowers, groups, dues, "
-        "interest and drafting loan changes. For anything else, call no tool and "
-        "reply in one sentence that you can only help with loan questions."
+        "You only help with this ledger: securities, borrowers, groups, dues, "
+        "interest and drafting changes to securities. For anything else, call no tool and "
+        "reply in one sentence that you can only help with questions about the securities."
     ) in SYSTEM_PROMPT
+    assert '"Loan" is the old word for a security.' in SYSTEM_PROMPT  # Q207
     assert "Draft a change only when the user asks for one" in SYSTEM_PROMPT
 
 
@@ -80,7 +81,7 @@ def test_every_prompt_word_passes_the_guard_after_the_user_types_it() -> None:
 
 
 def test_prompt_contains_no_stored_name() -> None:
-    stored = {v for f in DEMO_LOANS for v in (f.borrower_name, f.borrower_group,
+    stored = {v for f in DEMO_SECURITIES for v in (f.borrower_name, f.borrower_group,
                                               f.depositor_name, f.depositor_group) if v}
     lowered = SYSTEM_PROMPT.lower()
     for value in stored:
@@ -106,7 +107,7 @@ def test_prompt_asks_every_answer_to_name_its_subject_and_add_nothing_unasked() 
     """Q39 and Q41: a thumbs up or down is given on the answer alone, so the answer says
     what it is about. Pins the wording; whether a model obeys it is the live set's job."""
     assert "Name what the answer is about next to its figures" in SYSTEM_PROMPT
-    assert "the loan's reference id" in SYSTEM_PROMPT
+    assert "the security's reference id" in SYSTEM_PROMPT
     assert "the borrower, depositor or group as the token you were given (Bnnn, Dnnn or Gnnn)" \
         in SYSTEM_PROMPT
     assert (
@@ -131,11 +132,11 @@ def test_prompt_sends_an_approve_request_to_the_pending_approval_tab() -> None:
 
 def test_prompt_says_what_the_indian_way_means_and_that_it_is_a_read() -> None:
     """Q53 (live baseline g-fmt-01): an amount to write "the Indian way" got a question
-    about a loan change and no tool call. The prompt now says what the phrase asks for."""
+    about a security change and no tool call. The prompt now says what the phrase asks for."""
     assert "the Indian way" in SYSTEM_PROMPT
     assert "lakh and crore" in SYSTEM_PROMPT
     assert "call format_inr" in SYSTEM_PROMPT
-    assert "not a loan change" in SYSTEM_PROMPT
+    assert "not a security change" in SYSTEM_PROMPT
     # no case id or question text from the eval set leaks into the prompt
     assert "g-fmt" not in SYSTEM_PROMPT and "1850000" not in SYSTEM_PROMPT
 

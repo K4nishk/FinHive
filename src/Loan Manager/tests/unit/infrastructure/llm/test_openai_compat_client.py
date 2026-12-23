@@ -161,7 +161,7 @@ def test_no_extra_headers_carry_secrets() -> None:
 
     headers = captured["headers"]
     assert headers["authorization"] == "Bearer super-secret-key-value"
-    assert headers["x-title"] == "FinHive Loan Manager"
+    assert headers["x-title"] == "FinHive"
     for name, value in headers.items():
         if name.lower() == "authorization":
             continue

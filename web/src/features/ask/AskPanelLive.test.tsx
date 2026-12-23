@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransportForTests } from "@/api/client";
 import type { AskResponse } from "@/api/types";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { loansKey } from "@/features/loans/useLoans";
+import { securitiesKey } from "@/features/securities/useSecurities";
 import { AskPanel } from "./AskPanelLive";
 import {
   DAILY_LIMIT,
@@ -78,7 +78,7 @@ const PROPOSAL = {
 const answered = (over: Partial<AskResponse> = {}): AskResponse => ({
   turn_id: "turn-1",
   outcome: "answered",
-  answer: "There is one loan in the book.",
+  answer: "There is one security in the book.",
   proposal: null,
   can_confirm: false,
   ...over,
@@ -129,10 +129,10 @@ const posted = (url: string) => calls.filter((c) => c.method === "POST" && c.url
 describe("asking", () => {
   it("sends the question, shows the answer, and empties the box", async () => {
     show();
-    await ask("How many loans?");
+    await ask("How many securities?");
 
-    expect(await screen.findByText("There is one loan in the book.")).toBeTruthy();
-    expect(posted("/api/agent/turns")[0]!.body).toEqual({ question: "How many loans?" });
+    expect(await screen.findByText("There is one security in the book.")).toBeTruthy();
+    expect(posted("/api/agent/turns")[0]!.body).toEqual({ question: "How many securities?" });
     expect((screen.getByLabelText("Ask a question or give a task") as HTMLTextAreaElement).value).toBe("");
   });
 
@@ -154,8 +154,8 @@ describe("asking", () => {
   it("rates an answer with the thumbs, and a thumbs down takes a note", async () => {
     answers["POST /api/agent/turns/turn-1/feedback"] = () => json(null, 204);
     show();
-    await ask("How many loans?");
-    await screen.findByText("There is one loan in the book.");
+    await ask("How many securities?");
+    await screen.findByText("There is one security in the book.");
 
     fireEvent.click(screen.getByRole("button", { name: "Poor answer" }));
     fireEvent.change(screen.getByLabelText(/What's missing/), { target: { value: "the due dates" } });
@@ -185,7 +185,7 @@ describe("a proposal", () => {
   it("shows the change and says nothing has changed yet, with Confirm and Cancel for the owner", async () => {
     withProposal(true);
     show();
-    await ask("extend loan 2026_05_001 by 3 months at 12 percent");
+    await ask("extend security 2026_05_001 by 3 months at 12 percent");
 
     const card = await screen.findByRole("region", { name: "Proposed change" });
     expect(within(card).getByText(/2026_05_001 · zorbaxquill/)).toBeTruthy();
@@ -207,7 +207,7 @@ describe("a proposal", () => {
         }),
       );
     show();
-    await ask("extend loan 2026_05_001 by 3 months at 12 percent");
+    await ask("extend security 2026_05_001 by 3 months at 12 percent");
 
     const card = await screen.findByRole("region", { name: "Proposed change" });
     expect(within(card).getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -215,7 +215,7 @@ describe("a proposal", () => {
     expect(screen.queryByRole("alert")).toBeNull(); // not a failure: the person can see and cancel it
   });
 
-  it("confirms with the proposal's version in If-Match, then refreshes the loans and the approvals", async () => {
+  it("confirms with the proposal's version in If-Match, then refreshes the securities and the approvals", async () => {
     withProposal(true);
     answers["POST /api/agent/turns/turn-1/confirm"] = () =>
       json({ report_id: "RPT_20261218_1", status: "approved", row_version: 4 });
@@ -228,11 +228,11 @@ describe("a proposal", () => {
     expect(posted("/api/agent/turns/turn-1/confirm")[0]!.ifMatch).toBe('"v3"');
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     const keys = refresh.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
-    expect(keys).toContain(JSON.stringify(loansKey));
+    expect(keys).toContain(JSON.stringify(securitiesKey));
     expect(keys).toContain(JSON.stringify(approvalsKey));
   });
 
-  it("cancels, and the loans are not refreshed", async () => {
+  it("cancels, and the securities are not refreshed", async () => {
     withProposal(true);
     answers["POST /api/agent/turns/turn-1/cancel"] = () =>
       json({ report_id: "RPT_20261218_1", status: "rejected", row_version: 4 });
@@ -243,7 +243,7 @@ describe("a proposal", () => {
 
     expect(await screen.findByText(PROPOSAL_CANCELLED)).toBeTruthy();
     expect(posted("/api/agent/turns/turn-1/cancel")[0]!.ifMatch).toBe('"v3"');
-    expect(refresh.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))).not.toContain(JSON.stringify(loansKey));
+    expect(refresh.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))).not.toContain(JSON.stringify(securitiesKey));
   });
 
   it("gives a bookkeeper no Confirm: the change waits for the owner", async () => {
@@ -261,7 +261,7 @@ describe("a proposal", () => {
     show();
     await ask("extend it");
 
-    await screen.findByText("There is one loan in the book.");
+    await screen.findByText("There is one security in the book.");
     expect(screen.queryByRole("region", { name: "Proposed change" })).toBeNull();
   });
 
@@ -335,7 +335,7 @@ describe("when asking does not work", () => {
   ])("%s: says so and stops the box until the page is reloaded", async (code, status, words) => {
     answers["POST /api/agent/turns"] = () => problem(status as number, code as string);
     show();
-    await ask("How many loans?");
+    await ask("How many securities?");
 
     expect((await screen.findByRole("alert")).textContent).toBe(words);
     expect((screen.getByLabelText("Ask a question or give a task") as HTMLTextAreaElement).disabled).toBe(true);
@@ -349,13 +349,13 @@ describe("when asking does not work", () => {
   ])("%s: says so and lets the person try again", async (code, status, words) => {
     answers["POST /api/agent/turns"] = () => problem(status as number, code as string);
     show();
-    await ask("How many loans?");
+    await ask("How many securities?");
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(words);
     expect((screen.getByLabelText("Ask a question or give a task") as HTMLTextAreaElement).disabled).toBe(false);
     expect((screen.getByLabelText("Ask a question or give a task") as HTMLTextAreaElement).value).toBe(
-      "How many loans?",
+      "How many securities?",
     ); // the question is kept
   });
 });
