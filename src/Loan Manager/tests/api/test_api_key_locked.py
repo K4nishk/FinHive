@@ -140,9 +140,10 @@ def _every_route() -> list[tuple[str, str]]:
 
 def test_every_route_answers_423_while_locked(drive, opened, web_dist):
     drive.unplug()
-    client = _client(_gate(web_dist))
     wrong = []
-    for method, path in _every_route():
+    for n, (method, path) in enumerate(_every_route()):
+        if n % 25 == 0:  # a new service, so that the request limit (429) never answers first
+            client = _client(_gate(web_dist))
         for headers in ({}, {"Authorization": "Bearer anything", **PAGE}):
             if (method, path) in OPEN_WHILE_LOCKED:
                 continue
