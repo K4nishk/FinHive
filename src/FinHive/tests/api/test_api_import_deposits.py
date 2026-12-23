@@ -133,20 +133,27 @@ def test_a_row_with_an_id_of_the_other_list_is_refused(stack, target, wrong_id):
     assert len(refs(stack, mine)) == 1 and wrong_id not in refs(stack, mine)
 
 
-def test_a_deposit_that_exists_is_not_replaced_by_import(stack):
+def test_a_deposit_that_exists_is_replaced_only_after_approval(stack):
     first = upload(stack, sheet(row()), "deposits").json()["import_id"]
     commit(stack, first, "deposits")
     before = stack.client.get("/api/deposits", headers=stack.auth()).json()["items"]
     previewed = upload(stack, sheet(row("D2026_05_1", "someone else", 999)), "deposits").json()
-    preview = previewed["preview"]
-    assert preview["total_replace"] == 0 and preview["total_invalid"] == 1
-    assert codes(preview) == ["replacement_not_supported"]
-    done = commit(stack, previewed["import_id"], "deposits")
-    assert done.status_code == 200
-    assert done.json()["inserted"] == 0 and done.json()["queued"] == 0
+    assert previewed["preview"]["total_replace"] == 1
+    done = commit(stack, previewed["import_id"], "deposits").json()
+    assert done["inserted"] == 0 and done["queued"] == 1
     assert stack.client.get("/api/deposits", headers=stack.auth()).json()["items"] == before
-    pending = stack.client.get("/api/approvals", headers=stack.auth()).json()
-    assert pending["items"] == []
+    url = f"/api/approvals/{done['report_id']}"
+    report = stack.client.get(url, headers=stack.auth()).json()
+    assert report["list_name"] == "deposits"
+    approved = stack.client.post(
+        f"{url}/approve",
+        json={},
+        headers={**stack.auth(), "If-Match": f'"v{report["row_version"]}"'},
+    )
+    assert approved.status_code == 200, approved.text
+    after = stack.client.get("/api/deposits", headers=stack.auth()).json()["items"]
+    assert [(d["borrower_name"], d["amount"]) for d in after] == [("someone else", 999)]
+    assert stack.client.get("/api/securities", headers=stack.auth()).json()["items"] == []
 
 
 def test_a_deleted_deposit_id_is_not_issued_again_by_import(stack):

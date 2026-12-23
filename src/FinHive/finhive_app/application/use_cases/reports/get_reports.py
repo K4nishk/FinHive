@@ -156,8 +156,8 @@ def recalculate_record(
     record_model.commission_amount = figures.commission
     record_model.tds_amount = figures.tds
     record_model.chq_amount = figures.chq
-    if list_name is ReportList.DEPOSITS:
-        return  # a deposits report moves no date (Q211)
+    if list_name is ReportList.DEPOSITS and record_model.post_extension_due_date is None:
+        return  # a deposits interest report moves no date (Q211); an extend report has one
 
     # Recalculate post-extension dates when period or unit changes
     if record_model.due_date is not None:

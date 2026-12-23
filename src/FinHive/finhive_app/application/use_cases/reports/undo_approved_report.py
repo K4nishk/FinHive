@@ -99,7 +99,9 @@ class UndoApprovedReport:
             if report.status != ReportStatus.APPROVED:
                 return UndoResultDTO(success=False, reason="not_approved")
 
-            if report.report_mode == CalculationMode.PAIDOFF:
+            of_deposits = report.list_name is ReportList.DEPOSITS
+            # A paid-off security stays archived; a paid-off deposit can be brought back (Q223).
+            if report.report_mode == CalculationMode.PAIDOFF and not of_deposits:
                 return UndoResultDTO(success=False, reason="paidoff_not_undoable")
 
             if report.report_mode in _NEVER_UNDONE_MODES:
@@ -107,6 +109,8 @@ class UndoApprovedReport:
 
             if report.report_mode == CalculationMode.CREATE:
                 conflicts = self._create_conflicts(uow, report)
+            elif report.report_mode == CalculationMode.PAIDOFF:
+                conflicts = self._paidoff_conflicts(uow, report)
             elif report.report_mode in _EXTEND_MODES:
                 conflicts = self._extend_conflicts(uow, report)
             else:
@@ -124,6 +128,8 @@ class UndoApprovedReport:
 
             if report.report_mode == CalculationMode.CREATE:
                 self._undo_create(uow, report)
+            elif report.report_mode == CalculationMode.PAIDOFF:
+                self._undo_paidoff(uow, report)
             else:
                 self._undo_extend(uow, report)
 
@@ -172,12 +178,29 @@ class UndoApprovedReport:
                 conflicts.add(ref)
         return conflicts
 
+    @staticmethod
+    def _paidoff_conflicts(uow, report: Report) -> set[str]:
+        """Deposits only: the deposit must still be there, archived."""
+        conflicts: set[str] = set()
+        for rec in report.records:
+            deposit = uow.deposits.get_by_reference_id(rec.reference_id)
+            if deposit is None or deposit.is_active:
+                conflicts.add(rec.reference_id)
+        return conflicts
+
+    def _undo_paidoff(self, uow, report: Report) -> None:
+        today = self._clock.today()
+        for rec in report.records:
+            deposit = uow.deposits.get_by_reference_id(rec.reference_id)
+            status = StatusEngine.compute(deposit.giving_date, deposit.due_date, today)
+            uow.deposits.set_active(rec.reference_id, status)
+
     def _extend_conflicts(self, uow, report: Report) -> set[str]:
         conflicts: set[str] = set()
         pending_refs = uow.reports.get_pending_reference_ids()
         for rec in self._applied_extend_records(uow, report):
             ref = rec.reference_id
-            security = uow.securities.get_by_reference_id(ref)
+            security = self._rows(uow, report).get_by_reference_id(ref)
             if security is None or not security.is_active:
                 conflicts.add(ref)
                 continue
@@ -190,6 +213,10 @@ class UndoApprovedReport:
             if ref in pending_refs:
                 conflicts.add(ref)
         return conflicts
+
+    @staticmethod
+    def _rows(uow, report: Report):
+        return uow.deposits if report.list_name is ReportList.DEPOSITS else uow.securities
 
     @staticmethod
     def _applied_extend_records(uow, report: Report) -> list[ReportRecord]:
@@ -205,10 +232,12 @@ class UndoApprovedReport:
         undo restores it, as it always did. A same-day row approved under the rule leaves the
         security at its own dates, so it never matches and stays skipped (S2)."""
         applied = []
-        if report.list_name is ReportList.DEPOSITS:
-            return applied  # its approval wrote to no deposit (Q211)
+        of_deposits = report.list_name is ReportList.DEPOSITS
         for rec in report.records:
-            if writes_security_dates(rec) or _written_before_the_same_day_rule(uow, rec):
+            # A plain deposits interest report has no new dates, so none of its rows count (Q211).
+            if writes_security_dates(rec) or (
+                not of_deposits and _written_before_the_same_day_rule(uow, rec)
+            ):
                 applied.append(rec)
         return applied
 
@@ -230,11 +259,11 @@ class UndoApprovedReport:
                     "due_date": rec.due_date,
                 }
             )
-            security = uow.securities.get_by_reference_id(rec.reference_id)
+            security = self._rows(uow, report).get_by_reference_id(rec.reference_id)
             new_status = StatusEngine.compute(rec.giving_date, rec.due_date, today)
             if new_status != security.status:
                 status_updates.append((rec.reference_id, new_status))
         if date_updates:
-            uow.securities.bulk_update_dates(date_updates)
+            self._rows(uow, report).bulk_update_dates(date_updates)
         if status_updates:
-            uow.securities.bulk_update_status(status_updates)
+            self._rows(uow, report).bulk_update_status(status_updates)

@@ -106,8 +106,10 @@ class Report:
             CalculationMode.MONTHLY,
             CalculationMode.DAILY,
             CalculationMode.BOTH,
+            CalculationMode.PAIDOFF,
+            CalculationMode.REPLACE,
         ):
-            # Approval of any other mode writes to the securities.
+            # Approval of any other mode writes to the securities only.
             raise ValueError(f"a deposits report cannot be {self.report_mode.value}")
         if self.report_mode != CalculationMode.CREATE:
             for record in self.records:

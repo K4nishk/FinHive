@@ -374,6 +374,15 @@ class SqlAlchemySecurityRepository(ISecurityRepository):
         )
         self._session.flush()
 
+    def set_active(self, reference_id: str, status: SecurityStatus) -> None:
+        """Bring an archived row back (the undo of a deposit's paid off)."""
+        checked_update(
+            self._session.query(self._model).filter(self._model.reference_id == reference_id),
+            {"is_active": True, "status": status.value, "updated_at": datetime.now()},
+            synchronize_session="fetch",
+        )
+        self._session.flush()
+
     def match_keys(self) -> dict[str, tuple]:
         m = self._model
         rows = (

@@ -186,24 +186,6 @@ def test_deleting_holds_the_id_even_where_the_counter_never_saw_it(stack):
     assert add(stack, "deposits")["reference_id"] == "D2026_05_8"
 
 
-def test_extend_one_deposit_at_once(stack):
-    ref = add(stack, "deposits")["reference_id"]
-    url = f"/api/deposits/{ref}/extend"
-    body = {"extension_period": 3}
-    assert stack.client.post(url, json=body, headers=stack.auth()).status_code == 428
-    got = stack.client.post(url, json=body, headers={**stack.auth(Role.BOOKKEEPER), **v(1)})
-    assert got.status_code == 200
-    assert got.json()["giving_date"] == "2026-09-15" and got.json()["due_date"] == "2026-12-15"
-    assert got.headers["ETag"] == '"v2"'
-    stale = stack.client.post(url, json=body, headers={**stack.auth(), **v(1)})
-    assert stale.status_code == 409
-    again = stack.client.post(
-        url, json={**body, "new_due_date": "2027-01-01"}, headers={**stack.auth(), **v(2)}
-    )
-    assert again.status_code == 422
-    assert rows(stack, "deposits")[0]["due_date"] == "2026-12-15"
-
-
 def test_a_viewer_reads_and_cannot_write_and_no_token_is_401(stack):
     ref = add(stack, "deposits")["reference_id"]
     viewer = {**stack.auth(Role.VIEWER), **v(1)}
@@ -211,7 +193,11 @@ def test_a_viewer_reads_and_cannot_write_and_no_token_is_401(stack):
         ("POST", "/api/deposits", NEW),
         ("PATCH", f"/api/deposits/{ref}", {"amount": 1}),
         ("DELETE", f"/api/deposits/{ref}", None),
-        ("POST", f"/api/deposits/{ref}/extend", {"extension_period": 1}),
+        (
+            "POST",
+            "/api/deposits/extend",
+            {"reference_ids": [ref], "extension_period": 1, "interest_rate": "1"},
+        ),
     ]
     for method, url, body in writes:
         assert stack.client.request(method, url, json=body, headers=viewer).status_code == 403, url

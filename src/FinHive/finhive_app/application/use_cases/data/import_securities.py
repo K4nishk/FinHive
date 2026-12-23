@@ -38,6 +38,7 @@ from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
 )
 
 
@@ -84,15 +85,12 @@ class ImportRules:
     - `bound_values`: a value no security could hold (the bounds of the security write routes).
     - `queue_replacements` (R6.4): a row that replaces a security is not applied. The owner decides:
       all of one import's replacements wait in ONE `REPLACE` report. New rows are applied.
-    - `refuse_replacements` (Q209): a row that names a row that exists. Deposits are not
-      replaced by import yet (they have no approval queue).
     """
 
     refuse_retired_ids: bool = False
     refuse_archived: bool = False
     bound_values: bool = False
     queue_replacements: bool = False
-    refuse_replacements: bool = False
 
 
 API_IMPORT_RULES = ImportRules(
@@ -101,11 +99,7 @@ API_IMPORT_RULES = ImportRules(
     bound_values=True,
     queue_replacements=True,
 )
-DEPOSIT_IMPORT_RULES = ImportRules(
-    refuse_retired_ids=True,
-    bound_values=True,
-    refuse_replacements=True,
-)
+DEPOSIT_IMPORT_RULES = API_IMPORT_RULES  # Q224: a deposit is replaced as a security is
 
 MAX_TEXT_LENGTH = 200
 CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")  # C0: TAB, LF and CR too, in a one-line name
@@ -132,6 +126,9 @@ class ImportSecurities:
         self._uow_factory = uow_factory
         self._reader = reader
         self._ref_id_service = ids()
+        self._list_name = (
+            ReportList.DEPOSITS if ids is DepositReferenceIdService else ReportList.SECURITIES
+        )
         self._other_ids = (
             DepositReferenceIdService if ids is ReferenceIdService else ReferenceIdService
         )
@@ -276,7 +273,7 @@ class ImportSecurities:
             if queued:
                 try:
                     report = self._reports.stage(
-                        uow, self._replace_report(queued, ledger, today)
+                        uow, self._replace_report(queued, ledger, today, self._list_name)
                     )
                 except Exception as exc:  # noqa: BLE001 -- reported, then the whole import is undone
                     return self._report_failed(uow, len(plans), exc)
@@ -311,7 +308,6 @@ class ImportSecurities:
             rules.refuse_retired_ids
             or rules.refuse_archived
             or rules.bound_values
-            or rules.refuse_replacements
         ):
             return
         counters: dict[str, int | None] = {}
@@ -327,13 +323,7 @@ class ImportSecurities:
                 continue
             found = ledger.get(ref)
             if found is not None:
-                if rules.refuse_replacements:
-                    plan.add_problem(
-                        ImportMessageCode.REPLACEMENT_NOT_SUPPORTED,
-                        "this deposit exists, and replacing one by import is not available yet",
-                        "reference_id",
-                    )
-                elif rules.refuse_archived and not found.is_active:
+                if rules.refuse_archived and not found.is_active:
                     plan.add_problem(
                         ImportMessageCode.SECURITY_NOT_ACTIVE,
                         "this security is archived (paid off) and cannot be replaced",
@@ -382,7 +372,8 @@ class ImportSecurities:
 
     @staticmethod
     def _replace_report(
-        queued: list[_Plan], ledger: dict[str, Security | None], today: date
+        queued: list[_Plan], ledger: dict[str, Security | None], today: date,
+        list_name: ReportList,
     ) -> GenerateReportDTO:
         """One REPLACE report: a record per row, holding the PROPOSED values. The security itself
         changes only when the owner approves (`ApproveReport`)."""
@@ -417,7 +408,10 @@ class ImportSecurities:
                 )
             )
         return GenerateReportDTO(
-            mode=CalculationMode.REPLACE, records=records, actor=ReportActor.FORM
+            mode=CalculationMode.REPLACE,
+            list_name=list_name,
+            records=records,
+            actor=ReportActor.FORM,
         )
 
     # --- helpers ------------------------------------------------------------
