@@ -128,7 +128,7 @@ def test_an_unstamped_old_ledger_on_a_server_is_not_called_brand_new(old):
         pytest.skip("only a server refuses a pending upgrade")
     with old.begin() as connection:
         connection.execute(text("DROP TABLE alembic_version"))
-    assert pending_upgrade_on_server(old) == ("base", "0018")
+    assert pending_upgrade_on_server(old) == ("base", "0020")
 
 
 @pytest.mark.sqlite_only("start-up opens a ledger file")

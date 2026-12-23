@@ -103,7 +103,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N14, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N15, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -134,6 +134,7 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
 | N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
 | N14 | A Deposits report. Do the steps under the N13 steps | The figures match the ones in the steps. After you approve, the **Due on** date of the deposit is the same as before |
+| N15 | PANs. Do the steps under the N14 steps | The PANs save, and only the owner can see a full one |
 
 Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
 
@@ -163,6 +164,27 @@ Steps for N14 (sign in as the owner):
 7. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
 8. Click **Print**. The page shows the same figures. Click **Back**.
 9. Click **Approve**, and approve again in the box. Then look at the deposit's **Due on** date.
+
+Steps for N15 (sign in as the owner). Do N7 and N8 first, because they add the names. All the PANs are made up.
+
+1. Make the test file (PowerShell):
+
+```powershell
+@"
+Party,PAN
+test borrower,ABCPD1234E
+Second Borower,QWEPR5678T
+Test Depositor,ABC123
+Nobody Here,ZXCPV4321M
+"@ | Set-Content "$env:USERPROFILE\Downloads\pan-test.csv"
+```
+
+2. Open **People**. Click **Import PANs** and choose `pan-test.csv`. It says 1 ready, 2 need you, 1 not found.
+3. Tick line 3 ("Second Borower"), because it is the same person with a spelling slip. Line 4 has no usable PAN, so you cannot tick it.
+4. Click **Save 2 PANs**. "test borrower" shows `ABCxxxxx4E` and "second borrower" shows `QWExxxxx8T`.
+5. Click **Show** beside "test borrower". The full PAN shows, and hides again after 30 seconds. Open **PAN record** at the bottom: it lists the reveal.
+6. Beside "test depositor", click **Add**, type `LKJPH1111G` and click **Save**.
+7. Sign in as the bookkeeper. Open **People**. The PANs are masked, and there are no buttons.
 
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 

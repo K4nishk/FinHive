@@ -507,6 +507,37 @@ class HostedKeyStateModel(HostedBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class PersonPanModel(Base):
+    """One person's PAN (Alembic 0020; Q215 to Q217, Q221). Name and PAN are both ciphertext. No
+    blind index beside either: a PAN has so few forms that an index over it could be worked
+    backwards, and the people are few enough to open and compare."""
+
+    __tablename__ = "person_pans"
+    # A person's number is never given out again: `pan_events` points at it.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column("name_ct", EncryptedString(), nullable=False)
+    pan: Mapped[str] = mapped_column("pan_ct", EncryptedString(), nullable=False)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    __mapper_args__ = {"version_id_col": row_version}
+
+
+class PanEventModel(Base):
+    """The record of every PAN added, changed, revealed or removed (Q217). A number for the person,
+    never a name or a PAN, so nothing here is encrypted. Rows are only ever added."""
+
+    __tablename__ = "pan_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # UTC, naive
+    person_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(10), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class UserPreferencesModel(Base):
     """One person's display preferences (wave 3, lane W-P; Alembic 0008). The row is the
     person's own: `user_id` is the key, and the API only ever reads or writes the caller's row.

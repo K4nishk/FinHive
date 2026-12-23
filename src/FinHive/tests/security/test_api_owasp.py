@@ -761,6 +761,9 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
     assert sorted(g.body_routes(_real_app(stack))) == [
         "DELETE /api/deposits/{reference_id}",
         "DELETE /api/imports/{import_id}",
+        # Wave 5 (Q215): the owner's PANs: a sheet (5 MiB), one PAN, a reveal (it writes), a removal.
+        "DELETE /api/people/pan-imports/{import_id}",
+        "DELETE /api/people/{person_id}/pan",
         "DELETE /api/reports/{report_id}",
         "DELETE /api/securities/{reference_id}",
         "PATCH /api/deposits/{reference_id}",
@@ -798,6 +801,9 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # check of a typed folder, both 4 KiB. The restore is served only while locked.
         "POST /api/key/move",
         "POST /api/key/place-check",
+        "POST /api/people/pan-imports",
+        "POST /api/people/pan-imports/{import_id}/commit",
+        "POST /api/people/{person_id}/pan/reveal",
         "POST /api/reports",
         "POST /api/securities",
         "POST /api/securities/bulk-delete",
@@ -808,6 +814,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # Lane ASKFIX (Q203): confirm (the code) and resend (one address) sit beside it, above.
         "PUT /api/account/key/reminders",
         "PUT /api/me/preferences",
+        "PUT /api/people/pan",
         "PUT /api/reports/{report_id}/records",
     ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []

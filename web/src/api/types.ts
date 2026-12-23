@@ -79,6 +79,15 @@ export const ASK_QUESTION_MAX = 2000;
 /** The change Ask FinHive drafted: the approval the Approvals tab lists. `row_version` is the If-Match. */
 export type AskProposal = NonNullable<AskResponse["proposal"]>;
 
+// ---- People and PANs (Q215 to Q217). A full PAN is only ever in `PanRevealed`. ----
+
+export type Person = Schemas["PersonResponse"];
+export type PanEvent = Schemas["PanEventResponse"];
+export type PanSaveBody = Schemas["PanSaveRequest"];
+export type PanImportPreview = Schemas["PanImportPreview"];
+export type PanImportRow = Schemas["PanRowResponse"];
+export type PanImportDone = Schemas["PanImportDone"];
+
 // ---- Agent feedback (W-F). The route is in the brief; this is its body (FeedbackRequest). ------
 
 export type Rating = "up" | "down";

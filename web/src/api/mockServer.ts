@@ -36,6 +36,8 @@ import {
   type CalculatorBody,
   type Preferences,
   type ReportDetail,
+  type PanEvent,
+  type Person,
   type ReportList,
   type ReportMode,
   type ReportRow,
@@ -86,6 +88,9 @@ interface MockState {
   deleted: Set<string>;
   reports: MockReport[];
   reportCounter: number;
+  /** By lower-cased name: made-up PANs typed into the stand-in. */
+  pans: Map<string, { id: number; pan: string; version: number }>;
+  panEvents: PanEvent[];
   prefs: Preferences;
   imports: Map<string, { table: string[][]; target: "securities" | "deposits"; counts: [number, number, number] }>;
   turns: Map<string, { answered: boolean }>;
@@ -100,6 +105,8 @@ function initialState(): MockState {
     deleted: new Set([DEMO_DELETED_ID]),
     reports: [],
     reportCounter: 0,
+    pans: new Map(),
+    panEvents: [],
     prefs: { theme: "dark", status_colours: {}, row_version: 0 },
     imports: new Map(),
     turns: new Map(),
@@ -1376,6 +1383,71 @@ function seedDeposits(): void {
   }
 }
 
+// ---- People and PANs (Q215 to Q217). Reading a sheet is the real server's: here it answers 422. ----
+
+const panKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+
+function listPeople(): Response {
+  const people = new Map<string, Person>();
+  for (const list of ["securities", "deposits"] as const)
+    for (const row of state[list].filter((r) => !isArchived(r)))
+      for (const role of ["borrower", "depositor"] as const) {
+        const name = row[`${role}_name`];
+        const held = state.pans.get(panKey(name));
+        const person = people.get(panKey(name)) ?? {
+          name,
+          roles: [],
+          lists: [],
+          person_id: held?.id ?? null,
+          pan_masked: held ? `${held.pan.slice(0, 3)}xxxxx${held.pan.slice(-2)}` : null,
+          row_version: held?.version ?? null,
+        };
+        if (!person.roles.includes(role)) person.roles.push(role);
+        if (!person.lists.includes(list)) person.lists.push(list);
+        people.set(panKey(name), person);
+      }
+  return json(200, { items: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+}
+
+const panEvent = (name: string | null, action: PanEvent["action"]) =>
+  state.panEvents.unshift({ at: new Date().toISOString(), name, action });
+
+function savePan({ body }: Ctx): Response {
+  const pan = String(body?.pan ?? "")
+    .replace(/\s/g, "")
+    .toUpperCase();
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(pan))
+    return problem(422, "validation_failed", "The request is not valid", {
+      errors: [{ loc: ["body", "pan"], code: "pan_invalid" }],
+    });
+  const key = panKey(String(body.name));
+  const held = state.pans.get(key);
+  if ((held?.version ?? null) !== (body.row_version ?? null)) return problem(409, "edit_conflict", "Edited first");
+  if (!body.allow_shared && [...state.pans].some(([k, p]) => k !== key && p.pan === pan))
+    return problem(409, "pan_used_by_other", "Another person has the same PAN");
+  const next = { id: held?.id ?? state.panEvents.length + 1, pan, version: (held?.version ?? 0) + 1 };
+  state.pans.set(key, next);
+  panEvent(String(body.name), held ? "changed" : "added");
+  return json(200, { person_id: next.id, row_version: next.version });
+}
+
+function panAction(action: "revealed" | "removed") {
+  return ({ params, ifMatch }: Ctx): Response => {
+    const found = [...state.pans].find(([, p]) => p.id === Number(params[0]));
+    if (!found) return problem(404, "not_found", "Not found");
+    const [key, held] = found;
+    if (action === "revealed") {
+      panEvent(key, action);
+      return json(200, { pan: held.pan });
+    }
+    const stale = checkVersion(ifMatch, held.version);
+    if (stale) return stale;
+    state.pans.delete(key);
+    panEvent(null, action);
+    return new Response(null, { status: 204 });
+  };
+}
+
 // ---- Routes ------------------------------------------------------------------------------------
 
 const ROUTES: Route[] = [
@@ -1396,6 +1468,12 @@ const ROUTES: Route[] = [
   ["PATCH", /^\/api\/securities\/([^/]+)$/, "security.write", patchSecurity],
   ["DELETE", /^\/api\/securities\/([^/]+)$/, "security.delete", deleteSecurity],
   ["POST", /^\/api\/securities\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
+  ["GET", /^\/api\/people$/, null, listPeople],
+  ["GET", /^\/api\/people\/pan-events$/, "pan.write", () => json(200, { items: state.panEvents })],
+  ["PUT", /^\/api\/people\/pan$/, "pan.write", savePan],
+  ["POST", /^\/api\/people\/(\d+)\/pan\/reveal$/, "pan.write", panAction("revealed")],
+  ["DELETE", /^\/api\/people\/(\d+)\/pan$/, "pan.write", panAction("removed")],
+  ["POST", /^\/api\/people\/pan-imports$/, "pan.write", () => problem(422, "validation_failed", "Not in the demo")],
   ["GET", /^\/api\/reports$/, null, listReports],
   ["DELETE", /^\/api\/reports\/([^/]+)$/, "approval.decide", deleteReport],
   ["GET", /^\/api\/approvals$/, null, listApprovals],

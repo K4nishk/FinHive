@@ -3,6 +3,7 @@ from types import TracebackType
 from typing import Optional, Type
 
 from finhive_app.domain.repositories.history_repository import ISecurityHistoryRepository
+from finhive_app.domain.repositories.person_pan_repository import IPersonPanRepository
 from finhive_app.domain.repositories.report_repository import IReportRepository
 from finhive_app.domain.repositories.security_meta_repository import ISecurityMetaRepository
 from finhive_app.domain.repositories.security_repository import ISecurityRepository
@@ -16,6 +17,8 @@ class IUnitOfWork(ABC):
     # The Deposits list (Q209): the same interfaces over its own rows and counter.
     deposits: ISecurityRepository
     deposit_meta: ISecurityMetaRepository
+    # The PANs (Q215). Only `use_cases/people` reads it: not a report, an export or Ask.
+    people: IPersonPanRepository
 
     @abstractmethod
     def __enter__(self) -> "IUnitOfWork": ...

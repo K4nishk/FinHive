@@ -204,7 +204,7 @@ def test_a_pending_migration_on_a_hosted_server_database_refuses_to_start(pg_led
     assert text == lifecycle.UPGRADE_PENDING_STEP
     assert "python -m finhive_app.tools.upgrade_ledger --backup-confirmed" in text
     # the start changed nothing: it is still one revision behind
-    assert pending_upgrade(_engine()) == ("0013", "0018")
+    assert pending_upgrade(_engine()) == ("0013", "0020")
 
 
 def test_the_upgrade_command_clears_the_pending_refusal(pg_ledger: URL, capsys) -> None:
@@ -257,7 +257,7 @@ def test_an_old_ledger_with_securities_and_no_revision_is_pending_not_exempt(
     DatabaseSession.initialize()
     with _engine().begin() as connection:
         connection.execute(text("DROP TABLE alembic_version"))
-    assert pending_upgrade_on_server(_engine()) == ("base", "0018")
+    assert pending_upgrade_on_server(_engine()) == ("base", "0020")
     DatabaseSession.get_engine().dispose()
     with pytest.raises(StartupError) as refused:
         _start()
@@ -277,7 +277,7 @@ def test_an_unstamped_ledger_with_only_deposits_is_pending_not_exempt(pg_ledger:
         connection.execute(
             text("INSERT INTO finhive.deposit_meta (year_month, last_order) VALUES ('2026_05', 1)")
         )
-    assert pending_upgrade_on_server(_engine()) == ("base", "0018")
+    assert pending_upgrade_on_server(_engine()) == ("base", "0020")
 
 
 def test_a_seeded_server_ledger_is_at_head_with_rls_on_every_table(pg_ledger: URL) -> None:

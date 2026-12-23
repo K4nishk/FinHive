@@ -77,6 +77,7 @@ from finhive_app.api.routers import deposits as deposits_routes
 from finhive_app.api.routers import imports as imports_routes
 from finhive_app.api.routers import key as key_routes
 from finhive_app.api.routers import lookups as lookups_routes
+from finhive_app.api.routers import people as people_routes
 from finhive_app.api.routers import portfolio as portfolio_routes
 from finhive_app.api.routers import preferences as preferences_routes
 from finhive_app.api.routers import reports as reports_routes
@@ -101,6 +102,7 @@ ROUTERS: dict[str, str] = {
     "deposits": "/api/deposits",
     "lookups": "/api/lookups",
     "imports": "/api/imports",
+    "people": "/api/people",
     "calculations": "/api/calculations",
     "reports": "/api/reports",
     "approvals": "/api/approvals",
@@ -216,6 +218,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         securities_routes.router,
         deposits_routes.router,
         imports_routes.router,
+        people_routes.router,
         lookups_routes.router,
         calculations_routes.router,
         reports_routes.router,
@@ -311,6 +314,7 @@ def create_app(
     app.state.purge_every = purge_every
     app.state.cursor_codec = CursorCodec(cursor_key)
     app.state.import_store = ImportStore()  # previews waiting for a commit: memory only (W-I)
+    app.state.pan_import_store = ImportStore()  # apart, so a PAN sheet cannot be committed as a list
     install_error_handlers(app)
     app.add_middleware(ApiPlatformMiddleware)
     if hosted_mode():

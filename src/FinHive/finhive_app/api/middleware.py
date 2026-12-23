@@ -78,6 +78,8 @@ MAX_BODY_BYTES = 256 * 1024  # the default cap of every route
 # route template; a route with a path parameter would need a pattern, and none has a body cap yet.
 ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/imports": 5 * 1024 * 1024,  # a CSV or XLSX upload (R6.3)
+    "/api/people/pan-imports": 5 * 1024 * 1024,  # the owner's sheet of PANs (Q215)
+    "/api/people/pan": 4 * 1024,
     # Sign-in bodies are a few hundred bytes (wave 4, lane W-S): 4 KiB is generous.
     "/api/auth/token": 4 * 1024,
     # Lane KEY: a folder path, a password and two words; a restore also carries the backup file.

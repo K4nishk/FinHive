@@ -12,6 +12,7 @@ import {
   Table2,
   Upload,
   UserCog,
+  Users,
   X,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -52,6 +53,7 @@ const AskPanel = MOCK
   ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel })))
   : lazy(() => import("@/features/ask/AskPanelLive").then((m) => ({ default: m.AskPanel })));
 const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
+const PeopleTab = lazy(() => import("@/features/people/PeopleTab").then((m) => ({ default: m.PeopleTab })));
 const PreferencesTab = MOCK
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
   : null;
@@ -77,6 +79,7 @@ interface Screen {
 const SCREENS: Screen[] = [
   { id: "securities", label: "Securities", icon: Table2, ready: true },
   { id: "deposits", label: "Deposits", icon: Landmark, ready: true },
+  { id: "people", label: "People", icon: Users, ready: true },
   // Opened from the Deposits grid's Export button.
   { id: "deposits-export", label: "Export Deposits", icon: Download, ready: true, needs: "export", sidebar: false },
   { id: "approvals", label: "Approvals", icon: CheckSquare, ready: true },
@@ -327,6 +330,7 @@ export function App() {
             ) : null}
             {active === "deposits-export" ? <ExportTab ledger={DEPOSITS} /> : null}
             <Suspense fallback={null}>
+              {active === "people" ? <PeopleTab /> : null}
               {active === "approvals" ? <ApprovalsTab /> : null}
               {active === "reports" ? (
                 <ReportsTab

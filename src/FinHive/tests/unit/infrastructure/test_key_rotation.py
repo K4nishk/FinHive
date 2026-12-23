@@ -23,6 +23,7 @@ from finhive_app.infrastructure import file_lock
 from finhive_app.infrastructure.database.models import (
     AgentTurnModel,
     Base,
+    PersonPanModel,
     ReportModel,
     ReportRecordModel,
     SecurityHistoryModel,
@@ -167,6 +168,7 @@ def _write_rows(engine) -> None:
                 prompt_version="p1", outcome="answered", step_count=1, eval_scores={"ok": 1},
             )
         )
+        s.add(PersonPanModel(name=borrower, pan="ABCPD1234E", key_version=1))
         s.commit()
 
 
@@ -202,7 +204,9 @@ def _master_values(key_file: Path) -> list[str]:
 def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
     cells = _encrypted_cells(db)
     tables = {t for t, *_ in cells}
-    assert tables == {"securities", "security_history", "reports", "report_records", "agent_turns"}
+    assert tables == {
+        "securities", "security_history", "reports", "report_records", "agent_turns", "person_pans",
+    }
     for table, base, blob, row_version, index in cells:
         plain = decrypt_field(blob, ring.key_data(version))  # raises if under another key
         for other in (v for v in ring.masters if v != version):
@@ -231,12 +235,13 @@ def _orm_values(engine) -> tuple:
             turn.user_message,
             turn.react_trace,
             turn.eval_scores,
+            s.query(PersonPanModel).one().pan,
         )
 
 
 EXPECTED = (
     *NAMES, 150000, Decimal("1500.00"), "extend asha by a month", "who owes the most",
-    {"steps": ["lookup"]}, {"ok": 1},
+    {"steps": ["lookup"]}, {"ok": 1}, "ABCPD1234E",
 )
 
 

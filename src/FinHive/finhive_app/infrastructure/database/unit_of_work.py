@@ -18,6 +18,9 @@ from finhive_app.infrastructure.repositories.sqlalchemy_meta_repo import (
     SqlAlchemyReportMetaRepository,
     SqlAlchemySecurityMetaRepository,
 )
+from finhive_app.infrastructure.repositories.sqlalchemy_person_pan_repo import (
+    SqlAlchemyPersonPanRepository,
+)
 from finhive_app.infrastructure.repositories.sqlalchemy_report_repo import (
     SqlAlchemyReportRepository,
 )
@@ -43,6 +46,7 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         self.deposits = SqlAlchemySecurityRepository(session, DepositModel)
         self.deposit_meta = SqlAlchemySecurityMetaRepository(session, DepositMetaModel)
         self.report_meta = SqlAlchemyReportMetaRepository(session)
+        self.people = SqlAlchemyPersonPanRepository(session)
 
     def __enter__(self) -> "SqlAlchemyUnitOfWork":
         return self

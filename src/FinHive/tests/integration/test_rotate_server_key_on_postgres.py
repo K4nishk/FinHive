@@ -39,7 +39,9 @@ NEW_ONLY = KeyRing(current_version=2, masters={2: NEW_MASTER})
 BOTH = KeyRing(current_version=2, masters={1: OLD_MASTER, 2: NEW_MASTER})
 B64_OLD = base64.b64encode(OLD_MASTER).decode()
 B64_NEW = base64.b64encode(NEW_MASTER).decode()
-TABLES = ("securities", "security_history", "reports", "report_records", "agent_turns")
+TABLES = (
+    "securities", "security_history", "reports", "report_records", "agent_turns", "person_pans",
+)
 
 
 @dataclass
@@ -163,7 +165,7 @@ def test_it_prints_counts_and_a_version_only(ledger: Ledger, capsys) -> None:
     assert code == 0
     # one row in each of 5 tables; then (lane KEYDUE, Q199) the next due date, one line
     first, due = out.strip().splitlines()
-    assert first == "5 rows re-encrypted under key version 2"
+    assert first == "6 rows re-encrypted under key version 2"
     assert due.startswith("next rotation due 20")
     assert err == ""
     _nothing_secret(out + err)
