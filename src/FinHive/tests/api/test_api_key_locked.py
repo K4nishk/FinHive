@@ -316,14 +316,18 @@ def test_the_web_service_starts_locked(drive, opened, monkeypatch, capsys):
     drive.unplug()
     real_run = web_service.WebService.run
 
-    def run_then_stop(self):
-        threading.Timer(0.2, self.stop).start()
+    running = []
+
+    def run(self):
+        running.append(self)
         real_run(self)
 
-    monkeypatch.setattr(web_service.WebService, "run", run_then_stop)
+    monkeypatch.setattr(web_service.WebService, "run", run)
     monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("opened while locked"))
 
-    assert web_service.main([], port=0, open_url=lambda url: None) == 0
+    # The browser opens last, once it serves: stop then, not after a fixed wait (a busy machine).
+    stop = lambda url: running[0].stop()  # noqa: E731
+    assert web_service.main(["--open-browser"], port=0, open_url=stop) == 0
     assert web_service.LOCKED_MESSAGE in capsys.readouterr().out
     assert opened == []
 
