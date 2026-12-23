@@ -112,6 +112,10 @@ Write "pass", or "fail" with what you saw, after each check.
 | 11 | Day formula. On the **Reports** tab, in **Calculator**, choose a loan, set Mode to **Daily**, a rate of **12** and a period of **30** | Interest = amount x rate x 30 / 36000. Example: 1,00,000 at 12% for 30 days gives **1,000.00** (the old formula gave 986.30) |
 | 12 | Demo reset keeps the accounts. Close the FinHive window. Run `.\run_windows.bat demo-reset`. Sign in with the owner's email and password from Part C | The sign-in works, and the demo loans are new again |
 
+FinHive asks the owner to give the key a place at the first sign-in. After that the key is not in
+`data\encryption`: for check 7, **leave out the two `Move-Item` lines** and unplug the key drive,
+or rename the key folder, instead. Plug it in, or rename it back, when the check is done.
+
 Commands for check 7 (PowerShell, in `C:\FHtest\src\Loan Manager`):
 
 ```powershell
@@ -128,7 +132,7 @@ The command picks the newest backup file in Downloads. Type the 6 words **of tha
 | "Nothing was restored: the key in this backup does not read this ledger." Then it names the newest `before-key-rotation-<date>.db` file | **Pass.** The backup is older than the rotation in check 6 | Write "pass" |
 | "Nothing was restored: that passphrase does not open this key backup." | The words do not belong to this file. This is not a result | Run it again with the words of the newest backup |
 | "The key was restored. Start FinHive as usual." | This backup reads the ledger. It was made after the rotation, or check 6 did not rotate | Write "fail", and tell Claude which of the two. Run `Remove-Item "data\encryption\master_key.key"` before you move the old key back |
-| "A key file is already in place, so nothing was written." | The key file was not moved away | Do the `Move-Item` line first |
+| "A key file is already in place, so nothing was written." | The key is still in `data\encryption` or at its saved place | Do the `Move-Item` line, or unplug the key drive, first |
 | "FinHive is already open." | A FinHive window is open | Close it and run the command again |
 | "The backup file could not be read." or "that file is not a FinHive key backup" | `$backup` does not point at a backup file | Run `$backup` to see the path |
 

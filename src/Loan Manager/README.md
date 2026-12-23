@@ -52,7 +52,7 @@ data/
   exports/              ← CSV/XLSX exports
   settings.json         ← AI settings
   auth/                 ← Accounts and the sign-in key
-  encryption/           ← The master key (back it up)
+  encryption/           ← The master key, until the owner gives it a place (back it up)
   approval_recovery.tmp ← Crash recovery marker (auto-deleted after clean approval)
 ```
 

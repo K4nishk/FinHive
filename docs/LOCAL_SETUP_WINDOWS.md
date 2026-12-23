@@ -79,9 +79,11 @@ runs this on a clean Windows machine every night.
 
 ### If the app says there is no key for a ledger
 
-You copied `loans.db` without its key file. Copy `data\encryption\master_key.key` from
-the old machine to the same place on this one. Do not delete it and let the app make a new
-one: a new key cannot read old data.
+You copied `loans.db` without its key file. If the old machine still has
+`data\encryption\master_key.key`, copy it to the same place on this one. If the owner gave the key
+a place, the file is in that folder: restore it here from the key backup and its 6 words
+(`docs/KEY_MANAGEMENT.md`). Do not delete the key and let the app make a new one: a new key
+cannot read old data.
 
 ### If the app says the ledger must be encrypted or migrated
 

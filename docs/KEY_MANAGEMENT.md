@@ -48,7 +48,9 @@ The master key file and the ledger it opens are kept apart. At the first start F
 key in `data/encryption/master_key.key`, as before. After the owner signs in, FinHive asks for a
 new place, and it cannot be used until the key is there. A client who upgrades sees the same step.
 
-`data/key_location.json` holds the kind of store and the folder path. It never holds the key.
+`data/key_location.json` holds the kind of store, the folder path and a check value of the key.
+The check value works one way only: it tells a key apart from another key, and nobody can turn it
+back into the key. The file never holds the key.
 
 ### In plain words
 
@@ -69,13 +71,18 @@ change the copy held the ledger and its key. Now it holds a locked ledger and no
 5. Type word 2 and word 5, then select **Save the key here and check it**.
 
 FinHive writes the new copy, reads it back and proves that it opens the ledger. It then saves
-the location, and only after that it deletes the old copy. If a step fails, the old key stays in
-use and nothing changes. To move the key later: **Account settings**, **Change location**.
+the location, and only after that it deletes the old copy. It reads the new place once more
+after that. One folder can have two names, and then the "old copy" was the new one: FinHive
+writes the key again. If a step fails, the old key stays in use and nothing changes. To move the
+key later: **Account settings**, **Change location**.
 
 FinHive refuses a folder inside the FinHive folder, the data folder or the ledger's folder. This
 includes links, junctions, `..` and another letter case. A network or mapped-drive name is
 refused when Windows reports it as the same folder. It also refuses a folder that holds another
 key.
+
+**CAUTION:** Do not choose a folder that has the FinHive folder inside it. A copy of that folder
+holds the key and the data together. The screen warns about this; FinHive does not refuse it.
 
 **Note:** most pendrives use exFAT, which cannot limit who reads a file. FinHive allows them and
 says so on the screen. Whoever holds such a drive holds the key.
@@ -92,16 +99,33 @@ answers every data request with 423. It **never makes a new key**, because a new
 old data.
 
 - Drive not plugged in: plug it in, then select **Look again**.
+- Drive back under another letter or name: FinHive looks in the same folder on the other drives.
+  It takes a key only if the check value matches, and saves the new path.
 - Drive lost or broken: select **The drive is lost or broken**. Give the backup file, the 6 words
-  and a new place. After 5 wrong tries, wait 15 minutes.
+  and a new place. After 5 wrong tries, wait 15 minutes. A restart also ends the wait.
+
+The restore takes only a backup of your own key. It refuses a backup of another key, and one
+from before your last rotation. It checks the backup and the words before it looks at the folder,
+and it does not accept a network (`\\server\share`) or device path.
+
+The locked screen needs no sign-in. Anyone who can use this PC can read the saved folder and the
+drive names there.
+
+If `key_location.json` is gone but the record of moves is there, FinHive is locked and offers the
+restore. A run on another ledger, such as the demo, never makes a key while your ledger holds
+encrypted rows.
 
 Without the drive, the backup file and its 6 words, nobody can open the data.
 
-A rotation and a key backup use the saved place, so the drive must be plugged in for both.
+A rotation and a key backup use the saved place, so the drive must be plugged in for both. A key
+must hold every key version your ledger names, so an old drive or an old backup is refused while
+some rows are under a newer key.
 
 The command-line restore (`python -m loan_manager.infrastructure.security.key_backup restore
 <backup file>`) still works while FinHive is closed. It refuses when the saved place holds its
-key. Else it puts the key in the data folder, and FinHive asks for a new place again.
+key, and it refuses a backup of another key. Else it puts the key in the data folder, and FinHive
+asks for a new place again. A backup file that asks for more than 128 MiB of memory to open is
+not a FinHive backup, and is refused.
 
 ### Who moved the key
 
