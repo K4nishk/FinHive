@@ -19,6 +19,7 @@ from loan_manager import config
 from loan_manager.api.app import create_app, create_embedded_app, service_routers
 from loan_manager.application.interfaces.identity import Membership, Role
 from loan_manager.container import Container
+from loan_manager.infrastructure.auth import local_provider
 from loan_manager.infrastructure.auth.membership_repo import SqlAlchemyMembershipRepository
 from loan_manager.infrastructure.database.session import DatabaseSession
 
@@ -111,14 +112,42 @@ def test_it_is_refused_when_any_account_exists(stack, role):
     assert _accounts(stack) == ["made.before@example.com"]
 
 
-def test_the_owner_joins_the_organisation_the_ledger_already_has(stack):
-    """A ledger restored on a new PC has memberships and no accounts file."""
-    stack.container.memberships().add(Membership("gone", "org-old", "Old Org", Role.OWNER, True))
+@pytest.mark.parametrize("active", [True, False])
+def test_a_ledger_that_has_a_member_cannot_be_claimed_when_the_accounts_are_gone(stack, active):
+    """`auth/` deleted, or only the ledger restored or copied: the ledger is someone's (review
+    M2). Getting back in takes the account command, which needs access to the files."""
+    stack.container.memberships().add(Membership("gone", "org-old", "Old Org", Role.OWNER, active))
+    client = stack.client()
 
-    assert _make(stack.client(), stack.password).status_code == 204
+    assert client.get(SETUP).json()["needed"] is False
+    got = _make(client, stack.password)
 
-    assert {m.org_id for m in _members(stack)} == {"org-old"}
-    assert len(_members(stack)) == 2
+    assert got.status_code == 409 and got.json()["code"] == "owner_exists"
+    assert _accounts(stack) == []
+    assert [m.user_id for m in _members(stack)] == ["gone"]
+
+
+def test_an_account_file_that_cannot_be_saved_leaves_no_member_so_setup_can_be_tried_again(
+    stack, monkeypatch
+):
+    """Review N1: the membership is written first; a failed save takes it back."""
+    real_write = local_provider._write_private
+
+    def disk_full(path, text):
+        if path.name == "accounts.json":
+            raise OSError(28, "No space left on device")
+        real_write(path, text)
+
+    monkeypatch.setattr(local_provider, "_write_private", disk_full)
+    client = stack.client()
+
+    assert _make(client, stack.password).status_code == 500
+    assert (_accounts(stack), _members(stack)) == ([], [])
+    assert client.get(SETUP).json() == {"needed": True}
+
+    monkeypatch.setattr(local_provider, "_write_private", real_write)
+    assert _make(client, stack.password).status_code == 204
+    assert [m.role for m in _members(stack)] == [Role.OWNER]
 
 
 def test_two_calls_at_the_same_time_make_one_owner(stack, monkeypatch):

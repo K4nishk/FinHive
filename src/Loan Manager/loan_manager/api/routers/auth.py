@@ -67,7 +67,7 @@ from loan_manager.application.interfaces.identity import (
     InvalidTokenError,
     SessionTokens,
 )
-from loan_manager.infrastructure.auth.first_owner import create_first_owner
+from loan_manager.infrastructure.auth.first_owner import create_first_owner, is_unclaimed
 from loan_manager.infrastructure.auth.local_provider import MIN_PASSWORD_LENGTH, REFRESH_TTL_S
 from loan_manager.infrastructure.auth.throttle import SignInThrottle
 
@@ -326,7 +326,7 @@ def read_setup(request: Request, container: ContainerDep) -> SetupStatusResponse
     needed = False
     if _from_this_pc(request):
         provider = container.identity_provider()
-        needed = provider.name == "local" and not provider.has_accounts()
+        needed = provider.name == "local" and is_unclaimed(provider, container.memberships())
     return SetupStatusResponse(needed=needed)
 
 
