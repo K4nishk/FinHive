@@ -1,5 +1,7 @@
 # Loan Manager — Windows User Guide
 
+> **Out of date.** This guide describes the old desktop window, which was removed. The tabs are now in the browser: Loans, Approvals, Import, Export, Reports and Account settings. To start FinHive, follow `docs/LOCAL_SETUP_WINDOWS.md` in the repository.
+
 ## Prerequisites
 
 - Windows 10 or later

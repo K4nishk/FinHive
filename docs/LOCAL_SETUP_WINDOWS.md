@@ -1,15 +1,38 @@
 # Local Setup — Windows
 
-## Desktop app (Loan Manager)
+## FinHive (Loan Manager)
 
-This is what most people need. Run the launcher from `cmd.exe`, or double-click it:
+This is what most people need. FinHive runs on your PC and you use it in the browser. Run the
+launcher from `cmd.exe`, or double-click it:
 
 ```bat
 run_local_windows.bat
 ```
 
 or `src\Loan Manager\run_windows.bat`. Both start the same app. Add `demo` to use the
-synthetic demo ledger, or `demo-reset` to reseed it.
+synthetic demo ledger, or `demo-reset` to make the demo ledger new again. Close FinHive before
+`demo-reset`. The accounts stay.
+
+FinHive starts in a minimised window titled **FinHive Web - close to stop**, and the browser
+opens at http://127.0.0.1:8765/ . Close that window to stop FinHive. Only this PC can reach it.
+
+A checkout needs the web app built once, with Node 22: `cd web`, `npm ci`, `npm run build`.
+A release zip already has it.
+
+### First start: make the owner's account
+
+The first time, the browser shows **Create the owner's account**. Type your email and a
+password of at least 12 characters, two times, then click **Continue**. No command is needed.
+The screen appears only when no account exists, and only on this computer.
+
+To add a bookkeeper and a viewer, run the account command from `src\Loan Manager`:
+
+```bat
+.venv\Scripts\python.exe -m loan_manager.infrastructure.auth.seed
+```
+
+It skips the owner when the ledger has one. It asks for each password; nothing is shown while
+you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
 
 What the launcher does, in order. Each step checks its result. On a failure it stops,
 names the step, and keeps the window open.
@@ -22,9 +45,9 @@ names the step, and keeps the window open.
 3. Reads a `.env` file next to the launcher, if there is one (see below).
 4. Uses the existing `.venv`. If it does not run, the launcher deletes it and builds a new one.
 5. Installs `requirements.txt` and the `finhive` package. pip errors show in the window.
-6. Checks that `PySide6`, `sqlalchemy` and `cryptography` import. If they do not, it
+6. Checks that `sqlalchemy`, `cryptography` and `uvicorn` import. If they do not, it
    rebuilds `.venv` once, then stops.
-7. Starts the app.
+7. Starts FinHive and opens the browser.
 
 Every step is written to `src\Loan Manager\data\logs\launcher.log`. The log holds no
 secrets. If the app does not start, send that file.
@@ -42,14 +65,14 @@ OPENROUTER_API_KEY=your-key-here
 - A variable that is already set in your environment wins over the file.
 - The launcher never prints or logs the values. You do not need `setx`.
 
-### Check a new machine without opening the app
+### Check a new machine without opening FinHive
 
 ```bat
 run_windows.bat --smoke
 ```
 
-This builds `.venv`, installs the packages, then starts the app offscreen against a
-throwaway data folder. It exits 0 if the app starts. It never reads or writes your real
+This builds `.venv`, installs the packages, then starts FinHive against a
+throwaway data folder, on a free port, and stops it again. It exits 0 if the app starts. It never reads or writes your real
 `data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
 runs this on a clean Windows machine every night.
 
@@ -80,7 +103,7 @@ The rest of this page covers the paused MVP2 web app only.
 One command brings up the FinHive web app locally: backend, frontend, and a
 local database.
 
-> **Without `--web` this script starts the Loan Manager desktop app** (MVP1 / MVP1.1), which is what you want for testing Ask FinHive — see `docs/AskFinHive_instructions.md`. This guide covers the paused MVP2 web app only.
+> **Without `--web` this script starts FinHive (the Loan Manager)**, as described at the top of this page. The rest of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites
 

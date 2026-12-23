@@ -1,6 +1,10 @@
 # Ask FinHive — demo and onboarding guide
 
-Ask FinHive is a chat tab in the FinHive Loan Manager desktop app. You type a question
+> **Updated 2026-12-23:** FinHive is a web app now. Ask FinHive is a panel in the browser,
+> opened from the sidebar. Where this guide names a desktop window or tab, use the browser
+> screen of the same name (Pending Approval is **Approvals**).
+
+Ask FinHive is a chat panel in the FinHive Loan Manager. You type a question
 about your loan ledger in plain English, the assistant looks the answer up with
 read-only tools, shows its working step by step, and — only when you ask for a change —
 drafts it for you to approve in the **Pending Approval** tab. Nothing changes in the
@@ -60,7 +64,7 @@ recommended order is: **try the demo first (§4–§6), then move your real ledg
 | Python **3.11 to 3.13** | 3.13 recommended; 3.10 and 3.14 are not supported. **macOS:** check with `python3 --version` — macOS has no `python` command, and you do not need one. **Windows:** install from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"**; check with `py --version`. |
 | Git | To clone or update the repo. |
 | An **OpenRouter API key** | Sign up at openrouter.ai and create a key. The demo uses `qwen/qwen-2.5-72b-instruct` (paid tier): about **$0.0004 per model call**, and one question makes 3–6 calls. A full tour costs well under $0.10. |
-| ~500 MB disk | For the app's environment (PySide6 is large). |
+| ~500 MB disk | For the app's environment. |
 
 ---
 
