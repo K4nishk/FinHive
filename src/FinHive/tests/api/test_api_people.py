@@ -135,11 +135,12 @@ def test_the_owner_adds_reveals_changes_and_removes_and_each_is_recorded(stack):
 
 
 @pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.VIEWER])
-def test_only_the_owner_does_anything_but_look(stack, role):
+def test_only_the_owner_changes_reveals_removes_and_imports(stack, role):
     pid = save(stack, "ravi mehta", A).json()["person_id"]
     before = actions(stack)
     refused = [
-        save(stack, "anil kumar", B, role=role),
+        save(stack, "ravi mehta", B, version=1, role=role),
+        save(stack, "anil kumar", B, role=role, allow_shared=True),
         reveal(stack, pid, role),
         stack.client.delete(
             f"/api/people/{pid}/pan", headers={**stack.auth(role), "If-Match": '"v1"'}
@@ -147,8 +148,45 @@ def test_only_the_owner_does_anything_but_look(stack, role):
         stack.client.get("/api/people/pan-events", headers=stack.auth(role)),
         upload(stack, f"Anil Kumar,{B}", role=role),
     ]
-    assert [r.status_code for r in refused] == [403] * 5
+    assert [r.status_code for r in refused] == [403] * 6
     assert actions(stack) == before
+
+
+def add_person(stack, name, pan, role=Role.BOOKKEEPER, **more):
+    return stack.client.post(
+        "/api/people", json={"name": name, "pan": pan, **more}, headers=stack.auth(role)
+    )
+
+
+def test_a_bookkeeper_adds_a_person_or_a_first_pan_and_each_is_recorded(stack):
+    made = add_person(stack, "  Deepak   Rao ", A)
+    assert made.status_code == 200 and made.json()["close_name"] is None, made.text
+    found = people(stack)["deepak rao"]
+    assert (found["lists"], found["pan_masked"]) == ([], MASK[A])
+    assert save(stack, "ravi mehta", B, role=Role.BOOKKEEPER).status_code == 200
+    assert actions(stack) == [("added", "ravi mehta"), ("added", "deepak rao")]
+    with stack.container.get_uow() as uow:
+        who = uow._session.execute(text("SELECT user_id FROM pan_events")).scalars().all()
+    assert len(set(who)) == 1 and who[0]
+    again = save(stack, "ravi mehta", C, role=Role.BOOKKEEPER)
+    assert (again.status_code, again.json()["code"]) == (409, "edit_conflict")
+
+
+def test_an_added_person_is_refused_when_there_warned_when_close_and_never_shares_a_pan(stack):
+    there = add_person(stack, "RAVI mehta", A)
+    assert (there.status_code, there.json()["code"]) == (409, "person_exists")
+    close = add_person(stack, "Pooja Iyr", A)
+    assert close.json() == {"person_id": None, "close_name": "Pooja Iyer"}
+    assert "pooja iyr" not in people(stack)
+    assert add_person(stack, "Pooja Iyr", A, accept_close=True).json()["person_id"]
+    shared = add_person(stack, "Deepak Rao", A)
+    assert (shared.status_code, shared.json()["code"]) == (409, "pan_used_by_other")
+    assert add_person(stack, "Deepak Rao", A, allow_shared=True).status_code == 403
+    assert save(stack, "ravi mehta", A, role=Role.BOOKKEEPER).json()["code"] == "pan_used_by_other"
+    assert add_person(stack, "Deepak Rao", A, Role.OWNER, allow_shared=True).status_code == 200
+    assert add_person(stack, "Someone Else", B, Role.VIEWER).status_code == 403
+    assert add_person(stack, "   ", B).status_code == 422
+    assert add_person(stack, "Someone Else", "nope").status_code == 422
 
 
 def test_a_save_is_refused_for_a_stranger_a_bad_pan_a_stale_view_and_a_shared_pan(stack):

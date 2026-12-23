@@ -1406,6 +1406,17 @@ function listPeople(): Response {
         if (!person.lists.includes(list)) person.lists.push(list);
         people.set(panKey(name), person);
       }
+  for (const [key, held] of state.pans)
+    // added by hand, in neither list (Q226)
+    if (!people.has(key))
+      people.set(key, {
+        name: key,
+        roles: [],
+        lists: [],
+        person_id: held.id,
+        pan_masked: `${held.pan.slice(0, 3)}xxxxx${held.pan.slice(-2)}`,
+        row_version: held.version,
+      });
   return json(200, { items: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)) });
 }
 
@@ -1429,6 +1440,12 @@ function savePan({ body }: Ctx): Response {
   state.pans.set(key, next);
   panEvent(String(body.name), held ? "changed" : "added");
   return json(200, { person_id: next.id, row_version: next.version });
+}
+
+function addPerson({ body }: Ctx): Response {
+  if (state.pans.has(panKey(String(body?.name))))
+    return problem(409, "person_exists", "This person is already in the list");
+  return savePan({ body: { ...body, row_version: null } } as unknown as Ctx);
 }
 
 function panAction(action: "revealed" | "removed") {
@@ -1470,7 +1487,8 @@ const ROUTES: Route[] = [
   ["POST", /^\/api\/securities\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
   ["GET", /^\/api\/people$/, null, listPeople],
   ["GET", /^\/api\/people\/pan-events$/, "pan.write", () => json(200, { items: state.panEvents })],
-  ["PUT", /^\/api\/people\/pan$/, "pan.write", savePan],
+  ["POST", /^\/api\/people$/, "pan.add", addPerson],
+  ["PUT", /^\/api\/people\/pan$/, "pan.add", savePan],
   ["POST", /^\/api\/people\/(\d+)\/pan\/reveal$/, "pan.write", panAction("revealed")],
   ["DELETE", /^\/api\/people\/(\d+)\/pan$/, "pan.write", panAction("removed")],
   ["POST", /^\/api\/people\/pan-imports$/, "pan.write", () => problem(422, "validation_failed", "Not in the demo")],

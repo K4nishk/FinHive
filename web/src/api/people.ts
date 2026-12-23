@@ -1,4 +1,5 @@
-// The people routes (Q215 to Q217). Everybody reads the masked list; the rest is the owner's.
+// The people routes (Q215 to Q217, Q226). Everybody reads the masked list; a bookkeeper may also
+// add; the rest is the owner's.
 import { etagOf, request, requestJson } from "./client";
 import type { PanEvent, PanImportDone, PanImportPreview, PanSaveBody, Person } from "./types";
 
@@ -10,6 +11,14 @@ export const listPanEvents = async (): Promise<PanEvent[]> =>
 export async function savePan(body: PanSaveBody): Promise<void> {
   await requestJson("/api/people/pan", { method: "PUT", body });
 }
+
+export const addPerson = (body: {
+  name: string;
+  pan: string;
+  accept_close: boolean;
+  allow_shared: boolean;
+}): Promise<{ person_id: number | null; close_name: string | null }> =>
+  requestJson("/api/people", { method: "POST", body });
 
 /** The full PAN. The server records who asked before it answers; keep the answer off any cache. */
 export const revealPan = async (personId: number): Promise<string> =>

@@ -811,7 +811,11 @@ export interface paths {
          */
         get: operations["list_people_api_people_get"];
         put?: never;
-        post?: never;
+        /**
+         * Add Person
+         * @description A new person with their PAN, who may be in neither list (Q226).
+         */
+        post: operations["add_person_api_people_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -828,7 +832,8 @@ export interface paths {
         get?: never;
         /**
          * Save Pan
-         * @description Add or change one person's PAN. The name is in the body, never in a URL (Q36).
+         * @description Add or change one person's PAN; a bookkeeper only adds one to a person with none (Q226).
+         *     The name is in the body, never in a URL (Q36).
          */
         put: operations["save_pan_api_people_pan_put"];
         post?: never;
@@ -2379,6 +2384,36 @@ export interface components {
         PeopleResponse: {
             /** Items */
             items: components["schemas"]["PersonResponse"][];
+        };
+        /** PersonAddRequest */
+        PersonAddRequest: {
+            /** Name */
+            name: string;
+            /** Pan */
+            pan: string;
+            /**
+             * Accept Close
+             * @default false
+             */
+            accept_close: boolean;
+            /**
+             * Allow Shared
+             * @default false
+             */
+            allow_shared: boolean;
+        };
+        /** PersonAddedResponse */
+        PersonAddedResponse: {
+            /**
+             * Person Id
+             * @description Null when nothing was saved
+             */
+            person_id: number | null;
+            /**
+             * Close Name
+             * @description A name already there that is close: send `accept_close` to add anyway
+             */
+            close_name: string | null;
         };
         /** PersonResponse */
         PersonResponse: {
@@ -6240,6 +6275,68 @@ export interface operations {
             };
             /** @description Not signed in */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_person_api_people_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonAddedResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer, or a bookkeeper with `allow_shared` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `person_exists` or `pan_used_by_other` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
