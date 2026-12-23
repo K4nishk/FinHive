@@ -20,6 +20,7 @@ answers and log lines).
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -234,7 +235,9 @@ class FolderKeyStore:
             self._promote_next()
             self._next.unlink(missing_ok=True)
             # A new file or nothing: never through a link someone left under this name.
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            with contextlib.suppress(AttributeError):  # Windows has no such flag
+                flags |= os.O_NOFOLLOW
             fd = os.open(self._next, flags, 0o600)
             try:
                 self._protect(self._next, directory=False)  # still empty: restrict, then write

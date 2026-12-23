@@ -82,7 +82,7 @@ refused when Windows reports it as the same folder. It also refuses a folder tha
 key.
 
 **CAUTION:** Do not choose a folder that has the FinHive folder inside it. A copy of that folder
-holds the key and the data together. The screen warns about this; FinHive does not refuse it.
+holds the key and the data together. The screen warns about this. FinHive does not refuse it.
 
 **Note:** most pendrives use exFAT, which cannot limit who reads a file. FinHive allows them and
 says so on the screen. Whoever holds such a drive holds the key.
