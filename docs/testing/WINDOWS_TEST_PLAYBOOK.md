@@ -103,7 +103,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N15, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N19, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -135,6 +135,10 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
 | N14 | A Deposits report. Do the steps under the N13 steps | The figures match the ones in the steps. After you approve, the **Due on** date of the deposit is the same as before |
 | N15 | PANs. Do the steps under the N14 steps | The PANs save, and only the owner can see a full one |
+| N16 | Extend a deposit through Approvals. On **Deposits**, tick one row and click **Extend deposit**. Type `3` months, `12` for the interest and `0` for the commission. Click **Extend**. Then open **Approvals**, open the report and click **Approve** | Before you approve, **Due on** is the same. After it, **Due on** is 3 months later. On **Approvals**, tab **Approved**, click **Revert**: the old date is back |
+| N17 | Paid off. On a deposit's row, open the menu at the end, click **Mark paid off**, type `12` and send it. Approve the report | The deposit leaves the Deposits list. **Revert** brings it back |
+| N18 | A team member. On **Account settings**, under My team, click **Add a member**. Use a made-up email, the role bookkeeper and your own password. Write down the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else. After that, the member sees Securities and Deposits. When the owner clicks **Switch off**, the member cannot sign in |
+| N19 | A bookkeeper adds a person. Sign in as a bookkeeper. On **People**, click **Add person**, and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. The bookkeeper has no **Show**, **Change** or **Remove** button |
 
 Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
 

@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { countOf, ledgerOf } from "@/features/securities/ledger";
-import { securitiesKey } from "@/features/securities/useSecurities";
+import { depositsKey, matchesKey, securitiesKey } from "@/features/securities/useSecurities";
 import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
@@ -172,7 +172,10 @@ export function ApprovalsTab() {
       setBusy(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: approvalsKey }),
-        client.invalidateQueries({ queryKey: securitiesKey }),
+        // A decision can change either list, and with it the matches and the people.
+        ...[securitiesKey, depositsKey, matchesKey, ["people"]].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
       ]);
     }
   }

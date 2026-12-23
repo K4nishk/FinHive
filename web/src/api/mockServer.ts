@@ -653,9 +653,13 @@ function approve(ctx: Ctx): Response {
   }
   applyReport(report);
   const result = mark(report, "approved", ctx.role);
-  return json(200, hasConflicts(conflicts) ? { ...result, overridden: conflicts } : result, {
-    ETag: etag(result.row_version),
-  });
+  return json(
+    200,
+    { ...result, overridden: conflicts },
+    {
+      ETag: etag(result.row_version),
+    },
+  );
 }
 
 function reject(ctx: Ctx): Response {

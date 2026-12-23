@@ -65,7 +65,7 @@ export function PaidOffDialog(props: {
       open={props.security !== null}
       onOpenChange={props.onOpenChange}
       title={`Mark ${props.security?.reference_id ?? ""} paid off`}
-      description="This goes to an owner for approval. The security stays active until it is approved."
+      description="This goes to an owner for approval. Nothing changes until it is approved."
     >
       <form onSubmit={submit} className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">
@@ -149,7 +149,7 @@ export function ExtendDialog(props: {
       open={count > 0}
       onOpenChange={props.onOpenChange}
       title={count === 1 ? `Extend ${first?.reference_id}` : `Extend ${count} ${nouns}`}
-      description={`The server decides what happens next: the ${nouns} are extended at once, or the request goes to an owner for approval. This page says which, after you send it.${count > 1 ? ` ${securityIdsText(props.securities, 5, nouns)}` : ""}`}
+      description={`${nouns === "deposits" ? "This goes to an owner for approval. The due dates move only after it is approved." : `The server decides what happens next: the ${nouns} are extended at once, or the request goes to an owner for approval. This page says which, after you send it.`}${count > 1 ? ` ${securityIdsText(props.securities, 5, nouns)}` : ""}`}
     >
       <form onSubmit={submit} className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">

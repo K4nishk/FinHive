@@ -3,7 +3,8 @@
 // the print. The stand-in server answers; the sums are checked against the figures worked by hand.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { App } from "@/App";
 import { actOnApproval, getApproval, listApprovals } from "@/api/approvals";
 import { setPrototypeRole } from "@/api/client";
@@ -287,4 +288,19 @@ describe("the math and the paper", () => {
     expect(DEPOSIT_COLUMNS.length).toBe(REPORT_COLUMNS.length);
     expect(ch(DEPOSIT_COLUMNS)).toBeLessThanOrEqual(ch(REPORT_COLUMNS));
   });
+});
+
+it("an approval refreshes the Deposits list too, and claims no conflict when there was none", async () => {
+  const { report_id } = await depositsReport();
+  const refresh = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  const said = vi.spyOn(toast, "success");
+  renderApp();
+  fireEvent.click(await screen.findByTitle("Approvals"));
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(report_id) }));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(said).toHaveBeenCalledWith(`${report_id} approved.`));
+  await waitFor(() => expect(refresh.mock.calls.map(([f]) => f?.queryKey)).toContainEqual(["deposits"]));
+  refresh.mockRestore();
+  said.mockRestore();
 });
