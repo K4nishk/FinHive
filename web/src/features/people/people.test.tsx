@@ -94,7 +94,22 @@ describe("the owner", () => {
   });
 });
 
-it.each(["bookkeeper", "viewer"] as const)("a %s sees the mask and no buttons", async (role) => {
+it("a bookkeeper adds a person or a first PAN, and can do nothing else", async () => {
+  const person = (await api.listPeople())[0]!;
+  await api.savePan({ name: person.name, pan: PAN, row_version: null, allow_shared: false });
+  const { row } = await show("bookkeeper");
+  expect(row(0).queryAllByRole("button")).toEqual([]);
+  expect(row(1).getByRole("button", { name: "Add" })).toBeTruthy();
+  press(screen, "Add person");
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Made Up Person" } });
+  await typePan(PAN, "Add");
+  expect((await screen.findByRole("alert")).textContent).toContain("Another person");
+  expect(screen.queryByRole("button", { name: "Save anyway" })).toBeNull();
+  await typePan("ABCPE5678F", "Add");
+  await waitFor(() => expect(screen.getByText("Neither list")).toBeTruthy());
+});
+
+it.each(["viewer"] as const)("a %s sees the mask and no buttons", async (role) => {
   const person = (await api.listPeople())[0]!;
   await api.savePan({ name: person.name, pan: PAN, row_version: null, allow_shared: false });
   const { row } = await show(role);

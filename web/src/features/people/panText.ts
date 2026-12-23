@@ -28,6 +28,8 @@ export function panErrorText(error: unknown): string {
   const code = error.errors[0]?.code;
   if (error.code === "edit_conflict") return "Someone changed this PAN first. The latest is shown.";
   if (error.code === "ledger_changed") return "The lists changed since the preview. Choose the file again.";
+  if (error.code === "person_exists") return "This person is already in the list.";
+  if (code === "name_required") return "Type a name.";
   if (error.code === "pan_used_by_other") return "Another person has the same PAN.";
   if (code === "pan_invalid") return "A PAN is 5 letters, 4 digits and 1 letter.";
   if (code === "one_pan_per_person") return "Two ticked rows are for the same person. Tick one of them.";

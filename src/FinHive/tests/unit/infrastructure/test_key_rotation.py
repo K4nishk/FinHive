@@ -23,6 +23,7 @@ from finhive_app.infrastructure import file_lock
 from finhive_app.infrastructure.database.models import (
     AgentTurnModel,
     Base,
+    PanEventModel,
     PersonPanModel,
     ReportModel,
     ReportRecordModel,
@@ -169,6 +170,11 @@ def _write_rows(engine) -> None:
             )
         )
         s.add(PersonPanModel(name=borrower, pan="ABCPD1234E", key_version=1))
+        s.add(
+            PanEventModel(
+                at=WHEN, person_id=1, action="added", user_id="u", name=borrower, key_version=1
+            )
+        )
         s.commit()
 
 
@@ -206,6 +212,7 @@ def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
     tables = {t for t, *_ in cells}
     assert tables == {
         "securities", "security_history", "reports", "report_records", "agent_turns", "person_pans",
+        "pan_events",
     }
     for table, base, blob, row_version, index in cells:
         plain = decrypt_field(blob, ring.key_data(version))  # raises if under another key
@@ -236,12 +243,13 @@ def _orm_values(engine) -> tuple:
             turn.react_trace,
             turn.eval_scores,
             s.query(PersonPanModel).one().pan,
+            s.query(PanEventModel).one().name,
         )
 
 
 EXPECTED = (
     *NAMES, 150000, Decimal("1500.00"), "extend asha by a month", "who owes the most",
-    {"steps": ["lookup"]}, {"ok": 1}, "ABCPD1234E",
+    {"steps": ["lookup"]}, {"ok": 1}, "ABCPD1234E", NAMES[0],
 )
 
 

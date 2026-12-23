@@ -5497,6 +5497,94 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Add Person",
+        "description": "A new person with their PAN, who may be in neither list (Q226).",
+        "operationId": "add_person_api_people_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonAddRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonAddedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A viewer, or a bookkeeper with `allow_shared`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`person_exists` or `pan_used_by_other`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/people/pan": {
@@ -5505,7 +5593,7 @@
           "people"
         ],
         "summary": "Save Pan",
-        "description": "Add or change one person's PAN. The name is in the body, never in a URL (Q36).",
+        "description": "Add or change one person's PAN; a bookkeeper only adds one to a person with none (Q226).\nThe name is in the body, never in a URL (Q36).",
         "operationId": "save_pan_api_people_pan_put",
         "parameters": [
           {
@@ -10830,7 +10918,7 @@
               }
             ],
             "title": "Name",
-            "description": "Null once the PAN was removed"
+            "description": "Null only for an old record of a PAN that was removed"
           },
           "action": {
             "type": "string",
@@ -11185,6 +11273,73 @@
           "items"
         ],
         "title": "PeopleResponse"
+      },
+      "PersonAddRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "pan": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Pan"
+          },
+          "accept_close": {
+            "type": "boolean",
+            "title": "Accept Close",
+            "default": false
+          },
+          "allow_shared": {
+            "type": "boolean",
+            "title": "Allow Shared",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "pan"
+        ],
+        "title": "PersonAddRequest"
+      },
+      "PersonAddedResponse": {
+        "properties": {
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id",
+            "description": "Null when nothing was saved"
+          },
+          "close_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Name",
+            "description": "A name already there that is close: send `accept_close` to add anyway"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "close_name"
+        ],
+        "title": "PersonAddedResponse"
       },
       "PersonResponse": {
         "properties": {

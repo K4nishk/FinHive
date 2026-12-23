@@ -1,8 +1,9 @@
 """The people of both lists and their PANs (Q215 to Q217, Q221).
 
 A person is a borrower or depositor name of an active security or deposit; the same name in both
-lists is one person with one PAN. Everybody signed in may see who has a PAN, masked. Only the owner
-adds, changes, reveals or removes one (the routes check it), and each of those writes its line in
+lists is one person with one PAN. Everybody signed in may see who has a PAN, masked. A bookkeeper may
+add a person with a PAN, or a PAN to a person with none (Q226). Only the owner changes, reveals or
+removes one (the routes check it), and each of those writes its line in
 `pan_events` in the same transaction: a PAN that could not be recorded is not shown.
 """
 
@@ -15,13 +16,14 @@ from finhive_app.application.errors import StaleVersionError
 from finhive_app.application.interfaces.clock import Clock
 from finhive_app.application.write_lock import lock_for_write
 from finhive_app.domain.entities.person_pan import PanAction, PanEvent, PersonPan
-from finhive_app.domain.services.people import person_key
+from finhive_app.domain.services.people import NearNames, person_key
 from finhive_app.domain.value_objects.pan import mask_pan, parse_pan
 from finhive_app.domain.value_objects.status import ReportList
 
 
 class PanRefused(Exception):
-    """`code`: `pan_invalid`, `person_not_found` or `pan_used_by_other`. Never a name or a PAN."""
+    """`code`: `pan_invalid`, `name_required`, `person_not_found`, `person_exists`,
+    `pan_used_by_other` or `owner_only`. Never a name or a PAN."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -95,7 +97,7 @@ def store_pan(uow, person: Person, pan: str, clock: Clock, user_id: str) -> Pers
     else:
         saved = uow.people.change(person.held.id, pan, person.held.row_version)
         action = PanAction.CHANGED
-    uow.people.record(PanEvent(_utc(clock), saved.id, action, user_id))
+    uow.people.record(PanEvent(_utc(clock), saved.id, action, user_id, saved.name))
     person.held = saved
     return saved
 
@@ -113,8 +115,12 @@ class SavePan:
         user_id: str,
         *,
         allow_shared: bool = False,
+        add_only: bool = False,
     ) -> PersonPan:
-        """`expected_version` is the version the owner saw, None when they saw no PAN."""
+        """`expected_version` is the version the caller saw, None when they saw no PAN. `add_only`
+        (a bookkeeper) may not change a PAN, nor save one that another person has."""
+        if add_only and (allow_shared or expected_version is not None):
+            raise PanRefused("owner_only")
         pan = parse_pan(pan_text)
         if pan is None:
             raise PanRefused("pan_invalid")
@@ -138,6 +144,50 @@ class SavePan:
             return saved
 
 
+@dataclass(frozen=True)
+class PersonAdded:
+    saved: PersonPan | None = None
+    close_name: str | None = None  # nothing was saved: ask whether this is somebody else
+
+
+class AddPerson:
+    """A new person with their PAN, who may be in neither list (Q226)."""
+
+    def __init__(self, uow_factory: Callable, clock: Clock) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+
+    def execute(
+        self,
+        name: str,
+        pan_text: str,
+        user_id: str,
+        *,
+        accept_close: bool = False,
+        allow_shared: bool = False,
+    ) -> PersonAdded:
+        name = " ".join(name.split())
+        key = person_key(name)
+        if not key:
+            raise PanRefused("name_required")
+        pan = parse_pan(pan_text)
+        if pan is None:
+            raise PanRefused("pan_invalid")
+        with self._uow_factory() as uow:
+            lock_for_write(uow)
+            people = read_people(uow)
+            if key in people:
+                raise PanRefused("person_exists")
+            close = None if accept_close else NearNames(people).find(key)
+            if close is not None:
+                return PersonAdded(close_name=people[close].name)
+            if not allow_shared and any(p.held and p.held.pan == pan for p in people.values()):
+                raise PanRefused("pan_used_by_other")
+            saved = store_pan(uow, Person(name), pan, self._clock, user_id)
+            uow.commit()
+            return PersonAdded(saved=saved)
+
+
 class RevealPan:
     def __init__(self, uow_factory: Callable, clock: Clock) -> None:
         self._uow_factory = uow_factory
@@ -149,7 +199,9 @@ class RevealPan:
             held = uow.people.get(person_id)
             if held is None:
                 raise PanRefused("person_not_found")
-            uow.people.record(PanEvent(_utc(self._clock), held.id, PanAction.REVEALED, user_id))
+            uow.people.record(
+                PanEvent(_utc(self._clock), held.id, PanAction.REVEALED, user_id, held.name)
+            )
             uow.commit()  # recorded first: if this fails, the PAN is not shown
             return held.pan
 
@@ -162,11 +214,12 @@ class RemovePan:
     def execute(self, person_id: int, expected_version: int, user_id: str) -> None:
         with self._uow_factory() as uow:
             lock_for_write(uow)
-            if uow.people.get(person_id) is None:
+            held = uow.people.get(person_id)
+            if held is None:
                 raise PanRefused("person_not_found")
             uow.people.remove(person_id, expected_version)
             uow.people.record(
-                PanEvent(_utc(self._clock), person_id, PanAction.REMOVED, user_id)
+                PanEvent(_utc(self._clock), person_id, PanAction.REMOVED, user_id, held.name)
             )
             uow.commit()
 
@@ -174,7 +227,7 @@ class RemovePan:
 @dataclass(frozen=True)
 class PanEventDTO:
     at: object
-    name: str | None  # None once the PAN was removed: the number no longer leads to a name
+    name: str | None  # None only on an old record (no stored name) of a removed PAN
     action: str
     user_id: str
 
@@ -190,5 +243,6 @@ class ListPanEvents:
             names = {p.id: p.name for p in uow.people.get_all()}
             events = uow.people.recent_events(self.LIMIT)
         return [
-            PanEventDTO(e.at, names.get(e.person_id), e.action.value, e.user_id) for e in events
+            PanEventDTO(e.at, e.name or names.get(e.person_id), e.action.value, e.user_id)
+            for e in events
         ]

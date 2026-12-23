@@ -1,12 +1,13 @@
 // People (Q215 to Q217, Q221): every borrower and depositor of both lists, once each, with the PAN
-// masked. The owner imports, adds, changes, shows and removes PANs. A shown PAN lives in this
+// masked. A bookkeeper may add a person or a first PAN (Q226); the owner also imports, changes, shows
+// and removes. A shown PAN lives in this
 // component's state only, never in the query cache, and hides itself after 30 seconds.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileUp, Search } from "lucide-react";
+import { FileUp, Search, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/client";
-import { listPanEvents, listPeople, previewPans, removePan, revealPan, savePan } from "@/api/people";
+import { addPerson, listPanEvents, listPeople, previewPans, removePan, revealPan, savePan } from "@/api/people";
 import type { PanImportPreview, Person } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
@@ -25,6 +26,8 @@ const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 export function PeopleTab() {
   const { role } = useRole();
   const owner = can(role, "pan.write");
+  const adds = can(role, "pan.add");
+  const [adding, setAdding] = useState(false);
   const client = useQueryClient();
   const people = useQuery({ queryKey: [...peopleKey, "list"], queryFn: listPeople });
   const events = useQuery({ queryKey: [...peopleKey, "events"], queryFn: listPanEvents, enabled: owner });
@@ -86,6 +89,11 @@ export function PeopleTab() {
   return (
     <section className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
       <div className="flex flex-wrap items-center gap-2">
+        {adds ? (
+          <Button onClick={() => setAdding(true)}>
+            <UserPlus /> Add person
+          </Button>
+        ) : null}
         {owner ? (
           <>
             <Button disabled={busy || preview !== null} onClick={() => input.current?.click()}>
@@ -142,7 +150,7 @@ export function PeopleTab() {
                 <th className="w-44 p-2 font-medium">Is a</th>
                 <th className="w-44 p-2 font-medium">In</th>
                 <th className="w-32 p-2 font-medium">PAN</th>
-                {owner ? <th className="w-60 p-2" aria-label="Actions" /> : null}
+                {adds ? <th className="w-60 p-2" aria-label="Actions" /> : null}
               </tr>
             </thead>
             <tbody>
@@ -152,18 +160,18 @@ export function PeopleTab() {
                   <tr key={p.name.toLowerCase()} className="h-12 border-t border-border" data-person={p.name}>
                     <td className="break-words p-2">{p.name}</td>
                     <td className="p-2">{p.roles.map(capital).join(", ") || "-"}</td>
-                    <td className="p-2">{p.lists.map((l) => LIST_NAME[l]).join(", ") || "Neither list now"}</td>
+                    <td className="p-2">{p.lists.map((l) => LIST_NAME[l]).join(", ") || "Neither list"}</td>
                     <td className="p-2 tabular-nums">
                       {open ?? p.pan_masked ?? <span className="text-muted-foreground">Not added</span>}
                     </td>
-                    {owner ? (
+                    {adds ? (
                       <td className="p-2">
                         <div className="flex justify-end gap-1">
                           {p.person_id === null ? (
                             <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
                               Add
                             </Button>
-                          ) : (
+                          ) : owner ? (
                             <>
                               <Button
                                 size="sm"
@@ -180,7 +188,7 @@ export function PeopleTab() {
                                 Remove
                               </Button>
                             </>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                     ) : null}
@@ -199,17 +207,27 @@ export function PeopleTab() {
           <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
             {events.data.map((e, i) => (
               <li key={i}>
-                {formatWhen(e.at)} · {capital(e.action)} · {e.name ?? "a removed PAN"}
+                {formatWhen(e.at)} · {capital(e.action)} · {e.name ?? "name not recorded (PAN removed)"}
               </li>
             ))}
           </ul>
         </details>
       ) : null}
 
+      {adding ? (
+        <AddPersonDialog
+          owner={owner}
+          onClose={() => {
+            setAdding(false);
+            void refresh();
+          }}
+        />
+      ) : null}
       {editing ? (
         <PanDialog
           key={editing.name}
           person={editing}
+          owner={owner}
           onClose={() => {
             setEditing(null);
             setShown(null);
@@ -230,7 +248,7 @@ export function PeopleTab() {
   );
 }
 
-function PanDialog({ person, onClose }: { person: Person; onClose: () => void }) {
+function PanDialog({ person, owner, onClose }: { person: Person; owner: boolean; onClose: () => void }) {
   const [pan, setPan] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [shared, setShared] = useState(false); // the server said somebody else has it
@@ -244,7 +262,7 @@ function PanDialog({ person, onClose }: { person: Person; onClose: () => void })
       onClose();
     } catch (error) {
       setProblem(panErrorText(error));
-      setShared(error instanceof ApiError && error.code === "pan_used_by_other");
+      setShared(owner && error instanceof ApiError && error.code === "pan_used_by_other");
       if (error instanceof ApiError && error.code === "edit_conflict") {
         toast.error(panErrorText(error));
         onClose();
@@ -291,6 +309,92 @@ function PanDialog({ person, onClose }: { person: Person; onClose: () => void })
           </Button>
           <Button type="submit" disabled={busy || pan.trim() === ""}>
             {shared ? "Save anyway" : "Save"}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function AddPersonDialog({ owner, onClose }: { owner: boolean; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [pan, setPan] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [close, setClose] = useState(false); // warned about a close name; the next press adds anyway
+  const [shared, setShared] = useState(false); // the owner may add a PAN that somebody else has
+  const [busy, setBusy] = useState(false);
+
+  const edited = () => {
+    setProblem(null);
+    setClose(false);
+    setShared(false);
+  };
+
+  async function save() {
+    setBusy(true);
+    try {
+      const added = await addPerson({ name, pan, accept_close: close, allow_shared: shared });
+      if (added.close_name) {
+        setClose(true);
+        setProblem(`There is already a close name: "${added.close_name}". Add only if this is another person.`);
+        return;
+      }
+      toast.success("The person was added.");
+      onClose();
+    } catch (error) {
+      setProblem(panErrorText(error));
+      setShared(owner && error instanceof ApiError && error.code === "pan_used_by_other");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => (open ? undefined : onClose())}
+      title="Add a person"
+      description="A name and a PAN."
+    >
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Input
+          aria-label="Name"
+          autoComplete="off"
+          maxLength={200}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            edited();
+          }}
+        />
+        <Input
+          aria-label="PAN"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={20}
+          value={pan}
+          onChange={(e) => {
+            setPan(e.target.value.toUpperCase());
+            edited();
+          }}
+        />
+        {problem ? (
+          <p role="alert" className="text-sm text-destructive">
+            {problem}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || name.trim() === "" || pan.trim() === ""}>
+            {shared ? "Save anyway" : close ? "Add anyway" : "Add"}
           </Button>
         </div>
       </form>

@@ -17,11 +17,12 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from finhive_app.api.concurrency import IfMatchDep
-from finhive_app.api.deps import ContainerDep, OwnerDep, PrincipalDep
+from finhive_app.api.deps import BookkeeperDep, ContainerDep, OwnerDep, PrincipalDep
 from finhive_app.api.errors import problem_response
 from finhive_app.api.import_store import PREVIEW_TTL_SECONDS, GuardedReader, StoreFull
 from finhive_app.api.models.common import FieldProblem, Problem
 from finhive_app.api.routers.imports import ImportIdPath, _BadUpload, _file_part, _upload_refusal
+from finhive_app.application.interfaces.identity import Role
 from finhive_app.application.errors import LedgerBusyError
 from finhive_app.application.use_cases.people.import_pans import (
     ImportPans,
@@ -31,6 +32,7 @@ from finhive_app.application.use_cases.people.import_pans import (
     PanSort,
 )
 from finhive_app.application.use_cases.people.pans import (
+    AddPerson,
     ListPanEvents,
     ListPeople,
     PanRefused,
@@ -90,13 +92,27 @@ class PanSaved(BaseModel):
     row_version: int
 
 
+class PersonAddRequest(Strict):
+    name: str = Field(min_length=1, max_length=200)
+    pan: str = Field(min_length=1, max_length=20)
+    accept_close: bool = False
+    allow_shared: bool = False
+
+
+class PersonAddedResponse(BaseModel):
+    person_id: int | None = Field(description="Null when nothing was saved")
+    close_name: str | None = Field(
+        description="A name already there that is close: send `accept_close` to add anyway"
+    )
+
+
 class PanRevealed(BaseModel):
     pan: str
 
 
 class PanEventResponse(BaseModel):
     at: datetime
-    name: str | None = Field(description="Null once the PAN was removed")
+    name: str | None = Field(description="Null only for an old record of a PAN that was removed")
     action: Literal["added", "changed", "revealed", "removed"]
 
 
@@ -146,6 +162,10 @@ class PanImportDone(BaseModel):
 
 
 def _refused(exc: PanRefused) -> Response:
+    if exc.code == "owner_only":
+        return problem_response(403, "forbidden", "Only the owner may do this")
+    if exc.code == "person_exists":
+        return problem_response(409, exc.code, "This person is already in the list")
     if exc.code == "person_not_found":
         return problem_response(404, "not_found", "Not found")
     if exc.code == "pan_used_by_other":
@@ -154,7 +174,11 @@ def _refused(exc: PanRefused) -> Response:
         422,
         "validation_failed",
         "The request is not valid",
-        errors=[FieldProblem(loc=["body", "pan"], code=exc.code)],
+        errors=[
+            FieldProblem(
+                loc=["body", "name" if exc.code == "name_required" else "pan"], code=exc.code
+            )
+        ],
     )
 
 
@@ -165,9 +189,38 @@ def list_people(principal: PrincipalDep, container: ContainerDep) -> PeopleRespo
     return PeopleResponse(items=[PersonResponse(**asdict(p)) for p in people])
 
 
+@router.post(
+    "",
+    response_model=PersonAddedResponse,
+    responses={
+        401: _AUTH[401],
+        403: {"model": Problem, "description": "A viewer, or a bookkeeper with `allow_shared`"},
+        409: {"model": Problem, "description": "`person_exists` or `pan_used_by_other`"},
+    },
+)
+def add_person(body: PersonAddRequest, principal: BookkeeperDep, container: ContainerDep):
+    """A new person with their PAN, who may be in neither list (Q226)."""
+    if body.allow_shared and principal.role != Role.OWNER:
+        return _refused(PanRefused("owner_only"))
+    try:
+        added = AddPerson(container.get_uow, container.clock).execute(
+            body.name,
+            body.pan,
+            principal.user_id,
+            accept_close=body.accept_close,
+            allow_shared=body.allow_shared,
+        )
+    except PanRefused as exc:
+        return _refused(exc)
+    return PersonAddedResponse(
+        person_id=added.saved.id if added.saved else None, close_name=added.close_name
+    )
+
+
 @router.put("/pan", response_model=PanSaved, responses={**_AUTH, **_NOT_FOUND, **_STALE})
-def save_pan(body: PanSaveRequest, principal: OwnerDep, container: ContainerDep):
-    """Add or change one person's PAN. The name is in the body, never in a URL (Q36)."""
+def save_pan(body: PanSaveRequest, principal: BookkeeperDep, container: ContainerDep):
+    """Add or change one person's PAN; a bookkeeper only adds one to a person with none (Q226).
+    The name is in the body, never in a URL (Q36)."""
     try:
         saved = SavePan(container.get_uow, container.clock).execute(
             body.name,
@@ -175,6 +228,7 @@ def save_pan(body: PanSaveRequest, principal: OwnerDep, container: ContainerDep)
             body.row_version,
             principal.user_id,
             allow_shared=body.allow_shared,
+            add_only=principal.role != Role.OWNER,
         )
     except PanRefused as exc:
         return _refused(exc)

@@ -61,9 +61,13 @@ class SqlAlchemyPersonPanRepository(IPersonPanRepository):
                 person_id=event.person_id,
                 action=event.action.value,
                 user_id=event.user_id,
+                name=event.name,
+                key_version=None if event.name is None else active_key_version(),
             )
         )
 
     def recent_events(self, limit: int) -> list[PanEvent]:
         rows = self._session.query(PanEventModel).order_by(PanEventModel.id.desc()).limit(limit)
-        return [PanEvent(r.at, r.person_id, PanAction(r.action), r.user_id) for r in rows]
+        return [
+            PanEvent(r.at, r.person_id, PanAction(r.action), r.user_id, r.name) for r in rows
+        ]

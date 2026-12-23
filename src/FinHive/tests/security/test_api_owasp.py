@@ -805,6 +805,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # check of a typed folder, both 4 KiB. The restore is served only while locked.
         "POST /api/key/move",
         "POST /api/key/place-check",
+        "POST /api/people",
         "POST /api/people/pan-imports",
         "POST /api/people/pan-imports/{import_id}/commit",
         "POST /api/people/{person_id}/pan/reveal",

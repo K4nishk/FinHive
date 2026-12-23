@@ -13,7 +13,8 @@ export const ACTIONS = [
   "import", // upload, preview, commit, cancel
   "report.write", // generate a report, edit its rows (paid-off requests are reports)
   "approval.decide", // approve, reject, revert
-  "pan.write", // add, change, reveal, remove and import PANs (Q217: the owner only)
+  "pan.add", // add a person with a PAN, or a first PAN (Q226: owner and bookkeeper)
+  "pan.write", // change, reveal, remove and import PANs (Q217: the owner only)
   "export",
   "preferences", // own preferences
   "feedback", // own feedback
@@ -28,6 +29,7 @@ export const WRITE_TABLE: Record<Action, Record<Role, Outcome>> = {
   import: { owner: "yes", bookkeeper: "yes", viewer: "403" },
   "report.write": { owner: "yes", bookkeeper: "yes", viewer: "403" },
   "approval.decide": { owner: "yes", bookkeeper: "403", viewer: "403" },
+  "pan.add": { owner: "yes", bookkeeper: "yes", viewer: "403" },
   "pan.write": { owner: "yes", bookkeeper: "403", viewer: "403" },
   export: { owner: "yes", bookkeeper: "yes", viewer: "yes" },
   preferences: { owner: "yes", bookkeeper: "yes", viewer: "yes" },
