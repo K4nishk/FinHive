@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from finhive_app.application.agent.tools.list_scope import per_list
 from finhive_app.application.agent.tools.observations import ErrorCode, error, ok
 from finhive_app.application.dtos.security_dto import SecurityFilterDTO
 from finhive_app.application.interfaces.clock import Clock
@@ -63,12 +64,20 @@ class QuerySecuritiesTool:
         get_all_securities: GetAllSecurities,
         get_autocomplete: GetAutocompleteValues,
         clock: Clock,
+        deposits: tuple[GetAllSecurities, GetAutocompleteValues] | None = None,
     ) -> None:
-        self._get_all_securities = get_all_securities
-        self._get_autocomplete = get_autocomplete
+        self._securities = (get_all_securities, get_autocomplete)
+        self._deposits = deposits
         self._clock = clock
 
     def execute(self, args: Any) -> dict[str, Any]:
+        return per_list(
+            getattr(args, "list", None), self._securities, self._deposits, lambda readers: self._query(args, *readers)
+        )
+
+    def _query(
+        self, args: Any, get_all: GetAllSecurities, get_autocomplete: GetAutocompleteValues
+    ) -> dict[str, Any]:
         if args.status == "paidoff":
             return error(
                 ErrorCode.UNSUPPORTED_STATUS,
@@ -82,7 +91,7 @@ class QuerySecuritiesTool:
             value = getattr(args, field_name)
             if value is None:
                 continue
-            known = {_normalize(v) for v in self._get_autocomplete.execute(field_name)}
+            known = {_normalize(v) for v in get_autocomplete.execute(field_name)}
             if _normalize(value) not in known:
                 return error(
                     ErrorCode.UNRESOLVED_ENTITY,
@@ -93,7 +102,7 @@ class QuerySecuritiesTool:
                     rejected_value=value,
                 )
 
-        securities = self._get_all_securities.execute(
+        securities = get_all.execute(
             SecurityFilterDTO(
                 borrower_group=args.borrower_group,
                 depositor_group=args.depositor_group,

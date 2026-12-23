@@ -144,6 +144,12 @@ class GetCurrentContext(ToolArgs):
     """No arguments: today's date, quarter and financial-year boundaries."""
 
 
+ListName = Annotated[
+    Literal["security_list", "deposit_list"] | None,
+    Field(description="Which list to read; leave out to get each list on its own"),
+]
+
+
 class ResolveEntity(ToolArgs):
     text: Annotated[
         str,
@@ -153,6 +159,7 @@ class ResolveEntity(ToolArgs):
             description="Free text naming a borrower or group, e.g. as the user typed it",
         ),
     ]
+    list: ListName = None
 
 
 class QuerySecurities(ToolArgs):
@@ -163,6 +170,7 @@ class QuerySecurities(ToolArgs):
     # it the model put the borrower's token under borrower_group and failed.
     borrower_name: Slug | None = None
     depositor_name: Slug | None = None
+    list: ListName = None
 
 
 class GetPortfolioSummary(ToolArgs):
@@ -171,12 +179,14 @@ class GetPortfolioSummary(ToolArgs):
         Field(strict=True, ge=1, le=50, description="number of borrowers"),
         BeforeValidator(_default_when_null(10)),
     ] = 10
+    list: ListName = None
 
 
 class CalculateInterestArgs(ToolArgs):
     ref_id: RefId
     rate: PercentRate
     months: Months
+    list: ListName = None
 
 
 class FormatInr(ToolArgs):
@@ -202,6 +212,7 @@ class FormatInr(ToolArgs):
 
 class ExtendSecurity(ToolArgs):
     ref_id: RefId
+    list: ListName = None
     months: Months
     rate: PercentRate
     tds_flag: Annotated[
@@ -280,5 +291,6 @@ class UpdateSecurity(ToolArgs):
 
 class ExtendOverdueBatch(ToolArgs):
     borrower_group: Slug
+    list: ListName = None
     months: Months
     rate: PercentRate

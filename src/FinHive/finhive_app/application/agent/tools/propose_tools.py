@@ -31,8 +31,12 @@ from finhive_app.application.use_cases.securities.build_entity_resolver import (
 )
 from finhive_app.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
+    GetDepositAutocompleteValues,
 )
-from finhive_app.application.use_cases.securities.get_securities import GetAllSecurities
+from finhive_app.application.use_cases.securities.get_securities import (
+    GetAllDeposits,
+    GetAllSecurities,
+)
 
 
 def build_propose_registry(
@@ -49,11 +53,13 @@ def build_propose_registry(
     get_autocomplete = GetAutocompleteValues(uow_factory)
     build_resolver = BuildEntityResolver(get_autocomplete)
     get_pending_reports = GetPendingReports(uow_factory)
+    get_all_deposits = GetAllDeposits(uow_factory, clock=clock)
+    deposit_autocomplete = GetDepositAutocompleteValues(uow_factory)
     calculate_interest = CalculateInterest(uow_factory)
     generate_report = GenerateReport(uow_factory, event_bus, clock)
 
     extend_tool = ExtendSecurityTool(
-        get_all_securities, get_pending_reports, generate_report, clock, ctx
+        get_all_securities, get_pending_reports, generate_report, clock, ctx, get_all_deposits
     )
     batch_tool = ExtendOverdueBatchTool(
         get_all_securities,
@@ -64,6 +70,11 @@ def build_propose_registry(
         generate_report,
         clock,
         ctx,
+        deposits=(
+            get_all_deposits,
+            deposit_autocomplete,
+            BuildEntityResolver(deposit_autocomplete),
+        ),
     )
     create_tool = CreateSecurityTool(get_autocomplete, build_resolver, generate_report, clock, ctx)
     update_tool = UpdateSecurityTool(

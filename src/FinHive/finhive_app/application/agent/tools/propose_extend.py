@@ -38,11 +38,13 @@ from finhive_app.application.agent.tools.propose_common import (
     pending_ref_ids,
     resolve_group,
     submit,
+    which_list_error,
 )
 from finhive_app.application.dtos.calculation_dto import CalculationRequestDTO
 from finhive_app.application.dtos.report_dto import ReportRecordDTO
 from finhive_app.application.dtos.security_dto import SecurityFilterDTO
 from finhive_app.application.interfaces.clock import Clock
+from finhive_app.application.security_dates import check_within_range
 from finhive_app.application.use_cases.reports.calculate_interest import (
     CalculateInterest,
 )
@@ -55,11 +57,12 @@ from finhive_app.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
 from finhive_app.application.use_cases.securities.get_securities import GetAllSecurities
-from finhive_app.domain.services.interest_calculator import InterestCalculator
+from finhive_app.domain.services.report_figures import work_out
 from finhive_app.domain.services.status_engine import StatusEngine
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
+    ReportList,
     SecurityStatus,
 )
 
@@ -67,6 +70,14 @@ _NEXT_ACTION_PENDING = (
     "a report is now awaiting approval in Pending Approval; do NOT say the "
     "extension is done -- tell the user it is proposed and needs their approval"
 )
+
+
+_LIST_ARGUMENT = {ReportList.SECURITIES: "security_list", ReportList.DEPOSITS: "deposit_list"}
+
+
+def _named(list_name: ReportList) -> dict[str, str]:
+    """Which list a proposal is for, said only for a deposit: the card shows Deposit."""
+    return {"list": "deposit_list"} if list_name is ReportList.DEPOSITS else {}
 
 
 class ExtendSecurityTool:
@@ -77,16 +88,29 @@ class ExtendSecurityTool:
         generate_report: GenerateReport,
         clock: Clock,
         ctx: ProposalContext,
+        get_all_deposits: GetAllSecurities | None = None,
     ) -> None:
         self._get_all_securities = get_all_securities
+        self._get_all_deposits = get_all_deposits
         self._get_pending_reports = get_pending_reports
         self._generate_report = generate_report
         self._clock = clock
         self._ctx = ctx
 
     def execute(self, args: Any) -> dict[str, Any]:
-        securities = self._get_all_securities.execute()
-        security = next((row for row in securities if row.reference_id == args.ref_id), None)
+        readers = {ReportList.SECURITIES: self._get_all_securities}
+        if self._get_all_deposits is not None:
+            readers[ReportList.DEPOSITS] = self._get_all_deposits
+        chosen = args.list
+        found = {}
+        for name, reader in readers.items():
+            if chosen in (None, _LIST_ARGUMENT[name]):
+                row = next((r for r in reader.execute() if r.reference_id == args.ref_id), None)
+                if row is not None:
+                    found[name] = row
+        if len(found) > 1:
+            return which_list_error()
+        list_name, security = next(iter(found.items()), (ReportList.SECURITIES, None))
         if security is None:
             return error(
                 ErrorCode.REF_ID_NOT_FOUND,
@@ -96,7 +120,7 @@ class ExtendSecurityTool:
                 ref_id=args.ref_id,
             )
 
-        if args.ref_id in pending_ref_ids(self._get_pending_reports):
+        if args.ref_id in pending_ref_ids(self._get_pending_reports, list_name):
             return error(
                 ErrorCode.ALREADY_PENDING,
                 "a pending report already proposes a change to this security",
@@ -138,16 +162,17 @@ class ExtendSecurityTool:
             post_giving = security.due_date
             post_due = post_giving + relativedelta(months=args.months)
 
-        interest_amount = InterestCalculator.calculate(
-            security.amount, args.rate, args.months, ExtensionPeriodUnit.MONTHS
+        if list_name is ReportList.DEPOSITS:
+            check_within_range(post_due)
+        figures = work_out(
+            list_name,
+            int(security.amount),
+            args.rate,
+            Decimal("0"),
+            args.months,
+            ExtensionPeriodUnit.MONTHS,
+            args.tds_flag,
         )
-        tds_amount = (
-            InterestCalculator.calculate_tds(interest_amount)
-            if args.tds_flag
-            else Decimal("0.00")
-        )
-        chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
-
         record = ReportRecordDTO(
             id=None,
             report_id="",
@@ -163,10 +188,10 @@ class ExtendSecurityTool:
             interest_rate=args.rate,
             commission_rate=Decimal("0"),
             tds_flag=args.tds_flag,
-            interest_amount=interest_amount,
-            commission_amount=Decimal("0.00"),
-            tds_amount=tds_amount,
-            chq_amount=chq_amount,
+            interest_amount=figures.interest,
+            commission_amount=figures.commission,
+            tds_amount=figures.tds,
+            chq_amount=figures.chq,
             post_extension_giving_date=post_giving,
             post_extension_due_date=post_due,
             paidoff_date=None,
@@ -174,9 +199,12 @@ class ExtendSecurityTool:
             due_period=security.due_period,
         )
 
-        report = submit(self._generate_report, CalculationMode.MONTHLY, [record], self._ctx)
+        report = submit(
+            self._generate_report, CalculationMode.MONTHLY, [record], self._ctx, list_name
+        )
 
         return ok(
+            **_named(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=1,
@@ -184,13 +212,13 @@ class ExtendSecurityTool:
                 {
                     "ref_id": args.ref_id,
                     "new_due_date": post_due.isoformat(),
-                    "interest": interest_amount,
+                    "interest": figures.interest,
                 }
             ],
             months=args.months,
             rate_percent=args.rate,
             total_amount=int(security.amount),
-            total_interest=interest_amount,
+            total_interest=figures.interest,
             next_action=_NEXT_ACTION_PENDING,
         )
 
@@ -206,7 +234,10 @@ class ExtendOverdueBatchTool:
         generate_report: GenerateReport,
         clock: Clock,
         ctx: ProposalContext,
+        deposits: tuple[GetAllSecurities, GetAutocompleteValues, BuildEntityResolver]
+        | None = None,
     ) -> None:
+        self._deposits = deposits
         self._get_all_securities = get_all_securities
         self._get_autocomplete = get_autocomplete
         self._build_resolver = build_resolver
@@ -217,17 +248,39 @@ class ExtendOverdueBatchTool:
         self._ctx = ctx
 
     def execute(self, args: Any) -> dict[str, Any]:
-        resolver = self._build_resolver.execute()
-        group, err = resolve_group(
-            args.borrower_group, "borrower_group", self._get_autocomplete, resolver
-        )
-        if err is not None:
-            return err
+        lists = {
+            ReportList.SECURITIES: (
+                self._get_all_securities,
+                self._get_autocomplete,
+                self._build_resolver,
+            )
+        }
+        if self._deposits is not None:
+            lists[ReportList.DEPOSITS] = self._deposits
+        chosen = args.list
+        resolved, errors = {}, []
+        for name, (_, autocomplete, build_resolver) in lists.items():
+            if chosen not in (None, _LIST_ARGUMENT[name]):
+                continue
+            value, err = resolve_group(
+                args.borrower_group, "borrower_group", autocomplete, build_resolver.execute()
+            )
+            if err is None:
+                resolved[name] = value
+            else:
+                errors.append(err)
+        if not resolved:
+            return errors[0]
+        if len(resolved) > 1:
+            return which_list_error()
+        list_name, group = next(iter(resolved.items()))
+        get_all = lists[list_name][0]
 
         today = self._clock.today()
         calc_result = self._calculate_interest.execute(
             CalculationRequestDTO(
                 mode=CalculationMode.MONTHLY,
+                list_name=list_name,
                 filters=SecurityFilterDTO(borrower_group=group),
                 interest_rate=args.rate,
                 commission_rate=Decimal("0"),
@@ -248,7 +301,7 @@ class ExtendOverdueBatchTool:
         )
         dated_overdue = [line for line in overdue_lines if line.due_date is not None]
 
-        already_pending = pending_ref_ids(self._get_pending_reports)
+        already_pending = pending_ref_ids(self._get_pending_reports, list_name)
         skipped_pending = sorted(
             line.reference_id for line in dated_overdue if line.reference_id in already_pending
         )
@@ -272,7 +325,7 @@ class ExtendOverdueBatchTool:
         # GetAllSecurities call over the same group fills them in.
         by_ref = {
             security.reference_id: security
-            for security in self._get_all_securities.execute(
+            for security in get_all.execute(
                 SecurityFilterDTO(borrower_group=group)
             )
         }
@@ -287,6 +340,16 @@ class ExtendOverdueBatchTool:
                 borrower_group=security.borrower_group if security else group,
                 due_period=security.due_period if security else None,
             )
+            if list_name is ReportList.DEPOSITS:
+                # A deposits calculation moves no date (Q211); an extension does.
+                new_due = line.due_date + relativedelta(months=args.months)
+                check_within_range(new_due)
+                record = record.model_copy(
+                    update={
+                        "post_extension_giving_date": line.due_date,
+                        "post_extension_due_date": new_due,
+                    }
+                )
             records.append(record)
             items.append(
                 {
@@ -296,12 +359,15 @@ class ExtendOverdueBatchTool:
                 }
             )
 
-        report = submit(self._generate_report, CalculationMode.MONTHLY, records, self._ctx)
+        report = submit(
+            self._generate_report, CalculationMode.MONTHLY, records, self._ctx, list_name
+        )
 
         total_amount = sum(line.amount for line in eligible)
         total_interest = sum((line.interest_amount for line in eligible), Decimal("0"))
 
         return ok(
+            **_named(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=len(records),
@@ -313,7 +379,7 @@ class ExtendOverdueBatchTool:
             skipped_undated=skipped_undated,
             skipped_pending=skipped_pending,
             next_action=(
-                f"a report covering {len(records)} securities is now awaiting "
+                f"a report covering {len(records)} entries is now awaiting "
                 "approval in Pending Approval; do NOT say it is done -- tell "
                 "the user how many of the group's overdue securities were "
                 "proposed and, if any were skipped, why (no due date, or "

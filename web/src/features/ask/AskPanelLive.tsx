@@ -13,7 +13,7 @@ import { ApiError } from "@/api/client";
 import { ASK_QUESTION_MAX, FEEDBACK_NOTE_MAX, type AskProposal, type AskResponse, type Rating } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { securitiesKey } from "@/features/securities/useSecurities";
+import { depositsKey, securitiesKey } from "@/features/securities/useSecurities";
 import { cn, formatDate, formatInr } from "@/lib/utils";
 import {
   decisionFailure,
@@ -120,7 +120,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       patch(entry.key, { proposal: action === "confirm" ? "confirmed" : "cancelled" });
       // a confirmed change moved securities and decided the approval; a cancelled one only decided it
       void client.invalidateQueries({ queryKey: approvalsKey });
-      if (action === "confirm") void client.invalidateQueries({ queryKey: securitiesKey });
+      const changed = proposal.list_name === "deposits" ? depositsKey : securitiesKey;
+      if (action === "confirm") void client.invalidateQueries({ queryKey: changed });
     } catch (error) {
       patch(entry.key, {
         proposal: "waiting",
@@ -255,6 +256,7 @@ function ProposalCard({
         {proposal.records.map((record, index) => (
           <li key={record.id ?? index} className="flex flex-wrap justify-between gap-x-2">
             <span>
+              {proposal.list_name === "deposits" ? "Deposit " : ""}
               {record.reference_id ?? "New security"} · {record.borrower_name}
             </span>
             <span className="text-muted-foreground">

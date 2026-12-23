@@ -207,6 +207,7 @@ class FakeUnitOfWork:
         self, securities: list[Security], reports_store: list[Report], report_meta: FakeReportMeta
     ) -> None:
         self.securities = FakeSecurityRepo(securities)
+        self.deposits = FakeSecurityRepo([])  # an empty Deposits list unless a test fills it
         self.reports = FakeReportRepo(reports_store)
         self.report_meta = report_meta
 

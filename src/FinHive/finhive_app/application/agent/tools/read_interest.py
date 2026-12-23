@@ -16,18 +16,45 @@ from typing import Any
 
 from finhive_app.application.agent.tools.observations import ErrorCode, error, ok
 from finhive_app.application.use_cases.securities.get_securities import GetAllSecurities
-from finhive_app.domain.services.interest_calculator import InterestCalculator
-from finhive_app.domain.value_objects.status import ExtensionPeriodUnit
+from finhive_app.domain.services.report_figures import work_out
+from finhive_app.domain.value_objects.status import ExtensionPeriodUnit, ReportList
 
 _TWO_PLACES = Decimal("0.01")
 
 
 class CalculateInterestTool:
-    def __init__(self, get_all_securities: GetAllSecurities) -> None:
+    def __init__(
+        self,
+        get_all_securities: GetAllSecurities,
+        get_all_deposits: GetAllSecurities | None = None,
+    ) -> None:
         self._get_all_securities = get_all_securities
+        self._get_all_deposits = get_all_deposits
 
     def execute(self, args: Any) -> dict[str, Any]:
-        securities = self._get_all_securities.execute()
+        chosen = getattr(args, "list", None)
+        if self._get_all_deposits is None or chosen == "security_list":
+            return self._security(args)
+        if chosen == "deposit_list":
+            return self._deposit(args)
+        # No list named: the same reference_id may be in both, as two separate answers.
+        security, deposit = self._security(args), self._deposit(args)
+        if not deposit["ok"]:
+            return security
+        if not security["ok"]:
+            return ok(deposit_list=deposit)
+        return ok(security_list=security, deposit_list=deposit)
+
+    def _security(self, args: Any) -> dict[str, Any]:
+        return self._calculate(args, self._get_all_securities, ReportList.SECURITIES)
+
+    def _deposit(self, args: Any) -> dict[str, Any]:
+        return self._calculate(args, self._get_all_deposits, ReportList.DEPOSITS)
+
+    def _calculate(
+        self, args: Any, get_all: GetAllSecurities, list_name: ReportList
+    ) -> dict[str, Any]:
+        securities = get_all.execute()
         security = next(
             (security for security in securities if security.reference_id == args.ref_id), None
         )
@@ -40,9 +67,15 @@ class CalculateInterestTool:
                 ref_id=args.ref_id,
             )
 
-        interest = InterestCalculator.calculate(
-            security.amount, args.rate, args.months, ExtensionPeriodUnit.MONTHS
-        )
+        interest = work_out(
+            list_name,
+            security.amount,
+            args.rate,
+            Decimal("0"),
+            args.months,
+            ExtensionPeriodUnit.MONTHS,
+            tds_flag=False,
+        ).interest
         principal = Decimal(security.amount).quantize(_TWO_PLACES)
         rate_percent = args.rate.quantize(_TWO_PLACES)
 
@@ -52,5 +85,6 @@ class CalculateInterestTool:
             rate_percent=rate_percent,
             months=args.months,
             interest=interest,
-            basis="amount×rate×months/1200",
+            basis="amount×rate×months/1200"
+            + (", to the nearest rupee" if list_name is ReportList.DEPOSITS else ""),
         )

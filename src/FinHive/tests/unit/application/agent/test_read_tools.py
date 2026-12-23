@@ -43,7 +43,7 @@ def test_handlers_dispatch_parsed_args() -> None:
     query_args = parse_args("query_securities", {"status": "active"})
     query_result = registry.handler("query_securities")(query_args)
     assert query_result["ok"] is True
-    assert query_result["count"] == 1
+    assert query_result["security_list"]["count"] == 1
 
     format_args = parse_args("format_inr", {"amount": "1500"})
     format_result = registry.handler("format_inr")(format_args)

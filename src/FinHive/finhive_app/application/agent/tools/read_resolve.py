@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from finhive_app.application.agent.tools.list_scope import per_list
 from finhive_app.application.agent.tools.observations import ok
 from finhive_app.application.use_cases.securities.build_entity_resolver import (
     BuildEntityResolver,
@@ -49,15 +50,28 @@ def _select_candidates(candidates: tuple[Candidate, ...]) -> list[Candidate]:
 
 
 class ResolveEntityTool:
-    def __init__(self, build_resolver: BuildEntityResolver) -> None:
+    def __init__(
+        self,
+        build_resolver: BuildEntityResolver,
+        build_deposit_resolver: BuildEntityResolver | None = None,
+    ) -> None:
         self._build_resolver = build_resolver
+        self._build_deposit_resolver = build_deposit_resolver
 
     def execute(self, args: Any) -> dict[str, Any]:
+        return per_list(
+            getattr(args, "list", None),
+            self._build_resolver,
+            self._build_deposit_resolver,
+            lambda build: self._resolve(args, build),
+        )
+
+    def _resolve(self, args: Any, build_resolver: BuildEntityResolver) -> dict[str, Any]:
         # Rebuilt on every call, never cached: a borrower/group added or
         # renamed since the resolver was last built must be resolvable on
         # the very next turn, and this is a bounded read (autocomplete over
         # active securities), not a hot loop.
-        resolver = self._build_resolver.execute()
+        resolver = build_resolver.execute()
         resolution = resolver.resolve(args.text)
 
         candidates = [
