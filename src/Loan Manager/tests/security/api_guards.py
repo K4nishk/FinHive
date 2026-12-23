@@ -30,10 +30,16 @@ SIGN_IN_ROUTES = {
     ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/sign-out"),
 }
-PUBLIC_ROUTES = {("GET", "/api/admin/health")} | SIGN_IN_ROUTES
+# Q208: the first owner is made before anyone can hold a token. The route refuses every caller but
+# one on this PC, on the local service, while no account exists (tests/api/test_api_first_owner.py).
+FIRST_OWNER_ROUTES = {("GET", "/api/auth/setup"), ("POST", "/api/auth/setup")}
+PUBLIC_ROUTES = {("GET", "/api/admin/health")} | SIGN_IN_ROUTES | FIRST_OWNER_ROUTES
 # The one body field that names an account on a public route: the email a person signs in as.
 # It is how they say WHO is signing in, not a second way to say who the caller is.
-SIGN_IN_IDENTITY_FIELDS = {("POST", "/api/auth/token"): {"email"}}
+SIGN_IN_IDENTITY_FIELDS = {
+    ("POST", "/api/auth/token"): {"email"},
+    ("POST", "/api/auth/setup"): {"email"},  # the address the new account signs in with
+}
 # FastAPI also mounts the Swagger OAuth redirect at /docs/oauth2-redirect, outside /api (see
 # test_gap_every_route_lives_under_api).
 FRAMEWORK_PATHS = {"/api/openapi.json", "/api/docs", "/docs/oauth2-redirect"}
@@ -84,6 +90,8 @@ SECRET_FIELD = re.compile(
 # "field") here, in the same PR, with a reason. Wave 4, lane W-S: the three sign-in routes
 # (api/routers/auth.py). Nothing else may carry a secret-looking field.
 ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
+    ("FirstOwnerRequest", "email"),  # Q208: the first owner's sign-in address
+    ("FirstOwnerRequest", "password"),  # Q208: stored only as its argon2 hash
     ("SignInRequest", "email"),  # who is signing in
     ("SignInRequest", "password"),  # what they prove it with
     ("RefreshRequest", "refresh_token"),  # the token being exchanged
