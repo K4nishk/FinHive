@@ -132,12 +132,14 @@ def _not_locked() -> JSONResponse:
 
 def _restore(body: RestoreRequest) -> JSONResponse | None:
     """The restore itself: None when the key is at its new place."""
+    if key_location.is_network_or_device(body.folder):  # nobody is signed in here
+        return place_refused(key_location.PlaceRefused("not_a_folder_path"))
     try:
-        folder = key_location.check_new_place(body.folder)
         key_move.restore(
             backup_text=body.backup,
             words=body.words,
-            folder=folder,
+            folder=body.folder,
+            check_folder=key_location.check_new_place,
             location_file=config.key_location_file(),
             dbs=[config.DB_PATH],
             key_file=config.KEY_FILE,

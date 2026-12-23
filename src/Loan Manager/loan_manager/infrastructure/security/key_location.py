@@ -172,6 +172,12 @@ def _samefile(pathmod: ModuleType, a: str, b: str) -> bool:
         return False
 
 
+def is_network_or_device(text: str) -> bool:
+    """A UNC or device path (`\\\\server\\share`, `\\\\?\\...`, `\\??\\...`), however it is
+    slashed. On Windows merely looking at one can send the account's sign-in to that server."""
+    return text.strip().replace("/", "\\").startswith(("\\\\", "\\??\\"))
+
+
 def forbidden_folders() -> list[Path]:
     """Where the key may not be: FinHive's own folder, its data folder, and the folder of the
     ledger this run opens (`FINHIVE_DB_PATH` can put it elsewhere)."""

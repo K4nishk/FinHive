@@ -138,3 +138,53 @@ def test_saving_the_location_flushes_its_folder(tmp_path, monkeypatch):
     key_location.save(target, key_location.KeyLocation("folder", str(tmp_path / "pen")))
 
     assert flushed == [target.parent]
+
+
+# ---- S5: the restore proves the backup before it looks at any folder -------------------------
+
+
+@pytest.fixture
+def locked_drive(drive, claimed):
+    """A locked FinHive, its client, and the owner's key values."""
+    held = FolderKeyStore(drive.folder).read()
+    drive.unplug()
+    gate = _gate()
+    yield _client(gate), held
+    gate.close()
+
+
+@pytest.mark.parametrize("over", [{"backup": "junk"}, {"words": "not the words"}])
+def test_without_a_backup_and_its_words_every_folder_answers_alike(locked_drive, tmp_path, over):
+    client, held = locked_drive
+    (tmp_path / "a-file").write_text("x")
+    folders = [tmp_path / "a-file", tmp_path / "nothing", config.DATA_DIR]
+
+    answers = {
+        _restore(client, folder, held, **over).json()["code"] for folder in folders
+    }
+
+    assert len(answers) == 1 and answers <= {"not_a_backup", "wrong_words"}
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        r"\\server\share\key",
+        "//server/share/key",
+        r"\\?\UNC\server\share",
+        r"\\.\pipe\finhive",
+        r"\??\UNC\server\share",
+        r"  \/server\share",
+    ],
+)
+def test_a_network_or_device_path_is_refused_before_any_file_access(
+    locked_drive, monkeypatch, folder
+):
+    client, held = locked_drive
+    looked: list[str] = []
+    monkeypatch.setattr(key_location, "check_new_place", looked.append)
+
+    got = _restore(client, folder, held)
+
+    assert (got.status_code, got.json()["code"]) == (400, "not_a_folder_path")
+    assert looked == []

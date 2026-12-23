@@ -249,8 +249,10 @@ def restore(
     location_file: Path,
     dbs: list[Path],
     key_file: Path | None = None,
+    check_folder: Callable[[str], str] | None = None,
 ) -> None:
-    """A lost drive: the key backup and its words put the key at a new place (already checked).
+    """A lost drive: the key backup and its words put the key at a new place. `check_folder`
+    looks at the folder only after the backup is proven, so junk learns nothing about a path.
     `MoveRefused`: `wrong_words`, `not_a_backup`, `does_not_open_ledger`, or one of the write's
     own codes. The saved place changes only once the new one is proven."""
     try:
@@ -268,6 +270,8 @@ def restore(
         raise MoveRefused("not_a_backup") from None
     except KeyConfigurationError:
         raise MoveRefused("does_not_open_ledger") from None
+    if check_folder is not None:
+        folder = check_folder(folder)
     write_and_prove(
         FolderKeyStore(folder),
         values,
