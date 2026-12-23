@@ -317,12 +317,16 @@ def _too_many(wait: int) -> JSONResponse:
 
 
 # A request that carries one of these came through something that stands in front of the service.
-_FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+# (and any `X-Forwarded-*`). A plain port forward adds no header and cannot be seen here.
+_FORWARDING_HEADERS = ("forwarded", "via", "x-real-ip", "cf-connecting-ip", "true-client-ip")
 
 
 def _from_this_pc(request: Request) -> bool:
     """True only for the local (not hosted) service, called from this PC by a loopback name."""
-    if config.hosted_mode() or any(h in request.headers for h in _FORWARDING_HEADERS):
+    forwarded = any(
+        h in _FORWARDING_HEADERS or h.startswith("x-forwarded-") for h in request.headers
+    )
+    if config.hosted_mode() or forwarded:
         return False
     try:
         if not ipaddress.ip_address(_client_of(request)).is_loopback:

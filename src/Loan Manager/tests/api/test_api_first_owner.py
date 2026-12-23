@@ -199,6 +199,11 @@ def test_hosted_mode_never_offers_or_makes_an_owner(stack, monkeypatch):
         ("127.0.0.1", "http://192.168.1.20:8765", {}),
         ("127.0.0.1", HERE, {"X-Forwarded-For": "203.0.113.9"}),  # something stands in front
         ("127.0.0.1", HERE, {"Forwarded": "for=203.0.113.9"}),
+        ("127.0.0.1", HERE, {"Via": "1.1 proxy.example"}),
+        ("127.0.0.1", HERE, {"CF-Connecting-IP": "203.0.113.9"}),
+        ("127.0.0.1", HERE, {"True-Client-IP": "203.0.113.9"}),
+        ("127.0.0.1", HERE, {"X-Forwarded-Proto": "https"}),
+        ("127.0.0.1", HERE, {"X-Forwarded-Port": "443"}),
     ],
 )
 def test_only_a_call_from_this_pc_by_a_loopback_name_is_answered(stack, host, base_url, extra):
