@@ -92,6 +92,7 @@ ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/auth/setup": 4 * 1024,  # the first owner: an email and a password
     # Lane W-ACCT: the current password and a kind, a few hundred bytes.
     "/api/account/password": 4 * 1024,
+    "/api/account/team": 4 * 1024,  # add a member: an email, a role, the adder's password
     # Fix cycle (Q182): the owner's current password before the key backup.
     "/api/account/key/backup": 4 * 1024,
 }

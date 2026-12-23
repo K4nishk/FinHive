@@ -53,6 +53,13 @@ _ALGORITHM = "HS256"
 _hasher = PasswordHasher()  # argon2id by default
 # Verified against when the email is unknown, so both failures take the same time.
 _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
+# One per process, not per provider object (two first requests may each build a provider): every
+# read-change-write of the accounts file holds it, so two adds at once lose no account (Q160).
+_ACCOUNTS_LOCK = threading.Lock()
+
+
+class AccountExistsError(ValueError):
+    """An account with that email is there already."""
 
 
 def _write_private(path: Path, data: str) -> None:
@@ -96,7 +103,7 @@ class LocalIdentityProvider:
         self._dir = Path(auth_dir)
         self._sessions = session_factory
         self._now = now
-        self._lock = threading.Lock()
+        self._lock = _ACCOUNTS_LOCK
         self._key: bytes | None = None
 
     @property
@@ -177,11 +184,17 @@ class LocalIdentityProvider:
         return bool(self._load(self.accounts_file, {"accounts": []})["accounts"])
 
     def add_account(
-        self, email: str, password: str, *, before_saving: Callable[[str], None] | None = None
+        self,
+        email: str,
+        password: str,
+        *,
+        before_saving: Callable[[str], None] | None = None,
+        temporary: bool = False,
     ) -> str:
         """Create an account and return its user id. Refuses a duplicate email, an
         empty password and a short one. `before_saving` gets the new user id first: if it
-        raises, no account is written."""
+        raises, no account is written. `temporary`: someone else saw the password, so its owner
+        must choose a new one before anything else (Q226)."""
         if len(password) < MIN_PASSWORD_LENGTH:
             raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
         email = email.strip().lower()
@@ -189,13 +202,18 @@ class LocalIdentityProvider:
             self._ensure_dir()
             accounts = self._load(self.accounts_file, {"accounts": []})
             if any(a["email"] == email for a in accounts["accounts"]):
-                raise ValueError("account already exists")
+                raise AccountExistsError("account already exists")
             user_id = str(uuid.uuid4())
             if before_saving is not None:
                 before_saving(user_id)
-            accounts["accounts"].append(
-                {"user_id": user_id, "email": email, "password_hash": _hasher.hash(password)}
-            )
+            account = {
+                "user_id": user_id,
+                "email": email,
+                "password_hash": _hasher.hash(password),
+            }
+            if temporary:
+                account["temporary"] = True
+            accounts["accounts"].append(account)
             _write_private(self.accounts_file, json.dumps(accounts, indent=2))
             return user_id
 
@@ -342,6 +360,29 @@ class LocalIdentityProvider:
             pending = self._live_pending(account)
             return pending["expires_at"] if pending else None
 
+    def must_change_password(self, user_id: str) -> bool:
+        """True while the account still has a password that someone else gave it (Q226)."""
+        account = self._by_id(self._accounts(), user_id)
+        return account is not None and account.get("temporary") is True
+
+    def set_switched_off(self, user_id: str, off: bool) -> None:
+        """Q226: a switched-off account cannot sign in (the same answer as a wrong password).
+        Both ways end every session and drop a pending password, so nothing issued or started
+        before the switch works after it."""
+        with self._lock:
+            accounts = self._accounts()
+            account = self._by_id(accounts, user_id)
+            if account is None:
+                raise LookupError("no such account")
+            if off:
+                account["off"] = True
+            else:
+                account.pop("off", None)
+            account.pop("pending", None)
+            account["session"] = int(account.get("session", 0)) + 1
+            _write_private(self.accounts_file, json.dumps(accounts, indent=2))
+        self._end_sessions(user_id)
+
     def reset_password(self, user_id: str, new_password: str) -> None:
         """Q153: the owner's reset is immediate. The old password stops, any pending one is
         dropped and every session of that user ends. The caller checks who may be reset."""
@@ -354,6 +395,7 @@ class LocalIdentityProvider:
             if account is None:
                 raise LookupError("no such account")
             account["password_hash"] = new_hash
+            account["temporary"] = True  # the owner saw it: the member must choose their own
             account.pop("pending", None)
             account["session"] = int(account.get("session", 0)) + 1
             _write_private(self.accounts_file, json.dumps(accounts, indent=2))
@@ -367,9 +409,15 @@ class LocalIdentityProvider:
             accounts = self._accounts()
             account = self._by_id(accounts, user_id)
             pending = self._live_pending(account) if account else None
-            if account is None or pending is None or pending["password_hash"] != pending_hash:
+            if (
+                account is None
+                or account.get("off")
+                or pending is None
+                or pending["password_hash"] != pending_hash
+            ):
                 raise InvalidCredentialsError("invalid credentials")  # changed under us
             account["password_hash"] = pending_hash
+            account.pop("temporary", None)
             del account["pending"]
             account["session"] = int(account.get("session", 0)) + 1
             _write_private(self.accounts_file, json.dumps(accounts, indent=2))
@@ -415,6 +463,8 @@ class LocalIdentityProvider:
         failure always costs two argon2 checks (the second against a dummy hash when nothing is
         pending, or for an unknown email), so the time taken says neither."""
         account = self._find(email)
+        if account is not None and account.get("off"):
+            account = None  # switched off: the same work and the same answer as an unknown email
         if not _matches(account["password_hash"] if account else _DUMMY_HASH, password):
             pending = self._live_pending(account) if account else None
             usable = pending is not None and pending.get("saved") is True
@@ -470,7 +520,7 @@ class LocalIdentityProvider:
                 ),
                 None,
             )
-            if account is None:
+            if account is None or account.get("off"):
                 raise InvalidTokenError("unknown account")
             return self._issue(session, account)
         finally:
@@ -500,7 +550,11 @@ class LocalIdentityProvider:
         # a token issued before it no longer verifies. A token with no number (issued by the build
         # before W-ACCT) counts as session 0.
         account = self._by_id(self._accounts(), claims["sub"])
-        if account is None or claims.get(SESSION_CLAIM, 0) != int(account.get("session", 0)):
+        if (
+            account is None
+            or account.get("off")
+            or claims.get(SESSION_CLAIM, 0) != int(account.get("session", 0))
+        ):
             raise InvalidTokenError("invalid token")
         return VerifiedIdentity(user_id=claims["sub"], email=claims["email"], provider=self.name)
 

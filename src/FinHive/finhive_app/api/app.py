@@ -164,6 +164,7 @@ def read_me(principal: PrincipalDep) -> MeResponse:
         org_id=principal.org_id,
         org_name=principal.org_name,
         role=principal.role,
+        must_change=principal.must_change_password,
     )
 
 

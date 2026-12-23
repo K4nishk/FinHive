@@ -44,6 +44,9 @@ PUBLIC_ROUTES = (
 SIGN_IN_IDENTITY_FIELDS = {
     ("POST", "/api/auth/token"): {"email"},
     ("POST", "/api/auth/setup"): {"email"},  # the address the new account signs in with
+    # Q226: the OWNER names the person to add. Their email and role, never the caller's: the
+    # caller comes from the principal, and the role cannot be "owner".
+    ("POST", "/api/account/team"): {"email", "role"},
 }
 # FastAPI also mounts the Swagger OAuth redirect at /docs/oauth2-redirect, outside /api (see
 # test_gap_every_route_lives_under_api).
@@ -118,6 +121,12 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     # Lane KEY (Q214, step-up): the same check before the key moves. The restore takes no
     # password: it is served only while locked, so it is not in this app's schema.
     ("MoveRequest", "current_password"),
+    # Q226: the owner adds a member (step-up, as for a reset) and switches one off or on. The
+    # email and role are the new member's; the role is bookkeeper or viewer only.
+    ("MemberAddRequest", "current_password"),
+    ("MemberAddRequest", "email"),
+    ("MemberAddRequest", "role"),
+    ("MemberSwitchRequest", "current_password"),
 }
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(

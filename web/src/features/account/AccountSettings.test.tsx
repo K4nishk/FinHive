@@ -36,9 +36,33 @@ const problem = (status: number, code: string) =>
   json({ type: "about:blank", title: "x", status, code, detail: "server detail text" }, status);
 
 const TEAM: TeamMember[] = [
-  { user_id: "u-owner", user_number: 1, email: "owner@finhive.local", role: "owner", can_reset: false },
-  { user_id: "u-keeper", user_number: 2, email: "bookkeeper@finhive.local", role: "bookkeeper", can_reset: true },
-  { user_id: "u-viewer", user_number: 3, email: HOSTILE, role: "viewer", can_reset: true },
+  {
+    user_id: "u-owner",
+    user_number: 1,
+    email: "owner@finhive.local",
+    role: "owner",
+    can_reset: false,
+    active: true,
+    can_switch: false,
+  },
+  {
+    user_id: "u-keeper",
+    user_number: 2,
+    email: "bookkeeper@finhive.local",
+    role: "bookkeeper",
+    can_reset: true,
+    active: true,
+    can_switch: true,
+  },
+  {
+    user_id: "u-viewer",
+    user_number: 3,
+    email: HOSTILE,
+    role: "viewer",
+    can_reset: true,
+    active: false,
+    can_switch: true,
+  },
 ];
 const KEY: KeyStatus = {
   source: "file",
@@ -150,14 +174,14 @@ describe("what each role sees", () => {
     show(role);
     expect(await screen.findByText("You are user 2 (bookkeeper).")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your password" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Team passwords" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "My team" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Encryption key" })).toBeNull();
     expect(calls.map((c) => c.url)).toEqual(["/api/account"]);
   });
 
   it("the owner sees the three sections", async () => {
     show("owner");
-    for (const name of ["Your password", "Team passwords", "Encryption key"]) {
+    for (const name of ["Your password", "My team", "Encryption key"]) {
       expect(await screen.findByRole("heading", { name })).toBeTruthy();
     }
   });
@@ -451,5 +475,60 @@ describe("the app-wide key banner (owner)", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("button", { name: "Account settings" })).toBeNull();
+  });
+});
+
+describe("my team (Q226)", () => {
+  it("adds a member and shows the temporary password once, with Copy", async () => {
+    answers["POST /api/account/team"] = () => json({ password: NEW_PASSWORD, expires_at: null }, 201);
+    show("owner");
+    fireEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const form = screen.getByRole("dialog");
+    fireEvent.change(within(form).getByLabelText("Their email"), { target: { value: "new@finhive.local" } });
+    fireEvent.change(within(form).getByLabelText("Their role"), { target: { value: "bookkeeper" } });
+    fireEvent.change(within(form).getByLabelText("Your password"), { target: { value: "my-own-password" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add member" }));
+    const once = await screen.findByRole("dialog", { name: "New password for new@finhive.local" });
+    expect(within(once).getByRole("button", { name: "Copy" })).toBeTruthy();
+    expect(within(once).getByLabelText("New password").textContent).toBe(MASK);
+    expect(posted("/api/account/team")[0]!.body).toEqual({
+      email: "new@finhive.local",
+      role: "bookkeeper",
+      current_password: "my-own-password",
+      kind: "words",
+    });
+    fireEvent.click(within(once).getByRole("button", { name: "Close" }));
+    expect(document.body.textContent).not.toContain(NEW_PASSWORD);
+  });
+
+  it("says so when the email has an account", async () => {
+    answers["POST /api/account/team"] = () => problem(409, "email_exists");
+    show("owner");
+    fireEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const form = screen.getByRole("dialog");
+    fireEvent.change(within(form).getByLabelText("Their email"), { target: { value: "new@finhive.local" } });
+    fireEvent.change(within(form).getByLabelText("Your password"), { target: { value: "my-own-password" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add member" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("That email already has an account.");
+  });
+
+  it("switches off only after the confirm box", async () => {
+    answers["POST /api/account/team/u-keeper/off"] = () => json(null, 204);
+    show("owner");
+    fireEvent.click(await screen.findByRole("button", { name: "Switch off" }));
+    expect(posted("/api/account/team/u-keeper/off")).toHaveLength(0);
+    const box = screen.getByRole("dialog");
+    fireEvent.change(within(box).getByLabelText("Your password"), { target: { value: "my-own-password" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(posted("/api/account/team/u-keeper/off")).toHaveLength(1));
+    expect(posted("/api/account/team/u-keeper/off")[0]!.body).toEqual({ current_password: "my-own-password" });
+    expect(screen.getByRole("button", { name: "Switch on" })).toBeTruthy();
+  });
+
+  it("shows a bookkeeper no team, as before", async () => {
+    show("bookkeeper");
+    await screen.findByRole("heading", { name: "Your password" });
+    expect(screen.queryByRole("button", { name: "Add a member" })).toBeNull();
+    expect(calls.some((c) => c.url === "/api/account/team")).toBe(false);
   });
 });

@@ -88,6 +88,11 @@ class MeResponse(BaseModel):
     org_name: str
     role: Role
     features: list[str] = Field(default_factory=list)
+    must_change: bool = Field(
+        default=False,
+        description="A temporary password: every other route is 403 `password_change_required` "
+        "until a new password is chosen",
+    )
 
 
 class Page(BaseModel, Generic[T]):

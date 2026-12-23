@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Gate } from "./Gate";
@@ -9,15 +10,17 @@ const json = (body: unknown, status = 200) =>
 
 let calls: { url: string; body: unknown }[];
 let signInAnswer: () => Response;
+let meAnswer: () => Response;
 
 beforeEach(() => {
   calls = [];
   signInAnswer = () => json({ access_token: "tok", expires_in: 3600, token_type: "bearer" });
+  meAnswer = () => json({ role: "viewer" });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : undefined });
     if (url === "/api/auth/refresh") return json({ code: "invalid_token" }, 401);
     if (url === "/api/auth/token") return signInAnswer();
-    if (url === "/api/me") return json({ role: "viewer" });
+    if (url === "/api/me") return meAnswer();
     return json({}, 404);
   });
   resetSessionForTests();
@@ -69,6 +72,26 @@ describe("the gate in front of the app", () => {
     });
   });
 
+  it("shows only the change screen for a temporary password, never the app (Q226)", async () => {
+    meAnswer = () => json({ role: "viewer", must_change: true });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Gate mock={false}>
+          <p>the app</p>
+        </Gate>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "new@finhive.local" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "temporary-pass-1" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    });
+
+    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(screen.queryByText("the app")).toBeNull();
+  });
+
   it("shows one message for a refusal, keeps the form, and empties the password", async () => {
     signInAnswer = () => json({ code: "invalid_credentials" }, 401);
     render(
@@ -93,6 +116,7 @@ describe("the gate in front of the app", () => {
 describe("a server that cannot be reached", () => {
   it("does not show the sign-in form: it says to try again, and the retry signs in", async () => {
     let up = false;
+    meAnswer = () => json({ role: "viewer" });
     vi.stubGlobal("fetch", async (url: string) => {
       if (!up) throw new TypeError("network down");
       if (url === "/api/auth/refresh") return json({ access_token: "tok", expires_in: 3600, token_type: "bearer" });

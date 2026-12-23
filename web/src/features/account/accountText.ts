@@ -112,6 +112,8 @@ const MESSAGES: Record<string, string> = {
   mail_failed: "The email could not be sent. Try again in a minute.",
   not_on_list: "That address is no longer on the list.",
   already_confirmed: "That address is already confirmed.",
+  email_exists: "That email already has an account.",
+  not_switchable: "The owner cannot be switched off.",
 };
 
 /** One plain sentence for a failed request. Never the server's detail text or the input. */

@@ -23,6 +23,7 @@ from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
     InvalidTokenError,
     NoMembershipError,
+    PasswordChangeRequiredError,
     TokenExpiredError,
 )
 from finhive_app.infrastructure.database.session import is_lock_timeout
@@ -33,6 +34,7 @@ _IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
     InvalidTokenError: (401, "invalid_token", "Not signed in"),
     NoMembershipError: (403, "no_membership", "No access to this organisation"),
     ForbiddenError: (403, "forbidden", "Your role cannot do this"),
+    PasswordChangeRequiredError: (403, "password_change_required", "Choose a new password first"),
 }
 
 # The framework raises HTTPException for a route it cannot find (404) or a method it does not

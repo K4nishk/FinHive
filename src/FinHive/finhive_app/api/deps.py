@@ -14,6 +14,7 @@ from finhive_app.api.paging import RequestCursors
 from finhive_app.application.interfaces.identity import (
     InvalidTokenError,
     NoMembershipError,
+    PasswordChangeRequiredError,
     Principal,
     Role,
     require,
@@ -32,23 +33,45 @@ def get_container(request: Request) -> Any:
 ContainerDep = Annotated[Any, Depends(get_container)]
 
 
+# All that a person with a temporary password may call (Q226), besides the public sign-in routes
+# (sign in, refresh, sign out). Everything else that asks who is calling refuses them.
+ALLOWED_BEFORE_PASSWORD_CHANGE = frozenset(
+    {
+        ("GET", "/api/me"),
+        ("GET", "/api/account"),
+        ("POST", "/api/account/password"),
+        ("POST", "/api/account/password/saved"),
+    }
+)
+
+
 def get_principal(
+    request: Request,
     container: ContainerDep,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Principal:
     """Bearer token -> IdentityProvider.verify -> MembershipRepository.for_user -> Principal."""
     if not authorization or not authorization.lower().startswith("bearer "):
         raise InvalidTokenError("missing bearer token")
-    identity = container.identity_provider().verify(authorization[7:].strip())
+    provider = container.identity_provider()
+    identity = provider.verify(authorization[7:].strip())
     membership = container.memberships().for_user(identity.user_id)
     if membership is None or not membership.active:
         raise NoMembershipError(identity.user_id)
+    # Only the app's own sign-in makes temporary passwords.
+    check = getattr(provider, "must_change_password", None)
+    must_change = check is not None and check(identity.user_id)
+    if must_change:
+        template = getattr(request.scope.get("route"), "path_format", None)
+        if (request.method, template) not in ALLOWED_BEFORE_PASSWORD_CHANGE:
+            raise PasswordChangeRequiredError(identity.user_id)
     return Principal(
         user_id=identity.user_id,
         email=identity.email,
         org_id=membership.org_id,
         org_name=membership.org_name,
         role=membership.role,
+        must_change_password=must_change,
     )
 
 

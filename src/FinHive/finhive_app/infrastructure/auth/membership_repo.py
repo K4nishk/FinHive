@@ -67,6 +67,18 @@ class SqlAlchemyMembershipRepository:
         finally:
             session.close()
 
+    def set_active(self, user_id: str, org_id: str, active: bool) -> None:
+        session = self._session_factory()
+        try:
+            row = session.get(MembershipModel, (user_id, org_id))
+            if row is None:
+                raise LookupError("no such membership")
+            row.active = active
+            row.updated_at = _now()
+            session.commit()
+        finally:
+            session.close()
+
     def add(self, membership: Membership) -> None:
         """Insert a membership. Refuses a duplicate (user_id, org_id)."""
         session = self._session_factory()

@@ -37,6 +37,29 @@ export async function getTeam(): Promise<TeamMember[]> {
   return (await requestJson<{ members: TeamMember[] }>("/api/account/team")).members;
 }
 
+export type NewMemberRole = Schemas["MemberAddRequest"]["role"];
+
+/** Owner only (Q226). The answer is the temporary password, once. 409 `email_exists`. */
+export function addMember(
+  email: string,
+  role: NewMemberRole,
+  ownerPassword: string,
+  kind: PasswordKind,
+): Promise<GeneratedPassword> {
+  return requestJson<GeneratedPassword>("/api/account/team", {
+    method: "POST",
+    body: { email, role, current_password: ownerPassword, kind },
+  });
+}
+
+/** Owner only, 204. Off ends that person's sessions at once and stops their sign-in. */
+export async function setMemberActive(userId: string, active: boolean, ownerPassword: string): Promise<void> {
+  await request(`/api/account/team/${encodeURIComponent(userId)}/${active ? "on" : "off"}`, {
+    method: "POST",
+    body: { current_password: ownerPassword },
+  });
+}
+
 /** Owner only: immediate; that member's sessions end. The OWNER's own password first (Q182): a wrong one
  * is 400 `wrong_password`, counted like a failed sign-in. */
 export function resetMemberPassword(

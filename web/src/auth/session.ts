@@ -24,6 +24,8 @@ export interface SessionState {
   role: Role | null;
   /** Why the sign-in screen is showing, when it is not just "not signed in yet". */
   notice: string | null;
+  /** From `GET /api/me` (Q226): a temporary password, so only the change screen shows. */
+  mustChangePassword?: boolean;
 }
 
 /** What the page says when the server could not be asked. The session is kept. */
@@ -33,12 +35,13 @@ export const SESSION_HEADER = "X-FinHive-Session";
 const JSON_HEADERS = { Accept: "application/json, application/problem+json", [SESSION_HEADER]: "cookie" };
 
 let accessToken: string | null = null; // memory only
+let mustChange = false; // the last answer of `/api/me`
 let state: SessionState = { status: "loading", role: null, notice: null };
 const listeners = new Set<() => void>();
 const signedOutHooks = new Set<() => void>();
 
 function publish(next: SessionState): void {
-  state = next;
+  state = next.status === "signedIn" && mustChange ? { ...next, mustChangePassword: true } : next;
   listeners.forEach((listener) => listener());
 }
 
@@ -128,8 +131,9 @@ async function readRole(token: string): Promise<Role | "forbidden" | "unavailabl
     });
     if (response.status === 403) return "forbidden";
     if (!response.ok) return "unavailable";
-    const role = ((await response.json()) as { role?: Role }).role;
-    return role ?? "unavailable";
+    const me = (await response.json()) as { role?: Role; must_change?: boolean };
+    mustChange = me.must_change === true;
+    return me.role ?? "unavailable";
   } catch {
     return "unavailable";
   }

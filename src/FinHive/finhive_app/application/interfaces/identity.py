@@ -80,6 +80,7 @@ class Principal:
     org_id: str
     org_name: str
     role: Role
+    must_change_password: bool = False  # a password someone else gave: nothing else until changed
 
 
 class IdentityProvider(Protocol):
@@ -122,6 +123,10 @@ class TokenExpiredError(InvalidTokenError):
 
 class NoMembershipError(IdentityError):
     """403 no_membership. A valid identity with no active membership row."""
+
+
+class PasswordChangeRequiredError(IdentityError):
+    """403 password_change_required. A temporary password: choose your own first (Q226)."""
 
 
 class ForbiddenError(IdentityError):

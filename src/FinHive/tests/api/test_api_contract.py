@@ -91,6 +91,7 @@ def test_me_returns_the_role_from_memberships_not_from_the_token():
         "org_name": "Demo org",
         "role": "viewer",
         "features": [],
+        "must_change": False,
     }
 
 

@@ -2,13 +2,14 @@
 //
 // 1. Your password (every role): FinHive makes a new password; it waits until you say you saved it
 //    and sign in with it once (Q136). The old one works until then.
-// 2. Team passwords (owner): an immediate reset of a bookkeeper's or a viewer's password (Q153).
+// 2. My team (owner): add a member, switch one off or on (Q226), and an immediate password reset (Q153).
 // 3. Encryption key (owner): its status and banner, "Rotate now" and "Download key backup" (Q139-Q151).
 //
 // A new password or passphrase is held in this page's state only while its dialog is open.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import {
+  addMember,
   changeMyPassword,
   confirmKeyBackupSaved,
   confirmPasswordSaved,
@@ -18,6 +19,8 @@ import {
   getTeam,
   resetMemberPassword,
   rotateKey,
+  setMemberActive,
+  type NewMemberRole,
   type PasswordKind,
   type TeamMember,
 } from "@/api/accountSettings";
@@ -38,6 +41,7 @@ import {
   ROTATION_GUIDE_URL,
   type Banner,
 } from "./accountText";
+import { AddMemberDialog } from "./AddMemberDialog";
 import { PasswordCheckDialog } from "./PasswordCheckDialog";
 import { ReminderAddresses } from "./ReminderAddresses";
 import { ShowOnceDialog } from "./ShowOnceDialog";
@@ -120,7 +124,7 @@ function KindChoice({
 
 // ---- 1. Your password ------------------------------------------------------------------------------
 
-function YourPassword() {
+export function YourPassword() {
   const client = useQueryClient();
   const me = useQuery({ queryKey: accountKeys.me, queryFn: getAccount });
   const [current, setCurrent] = useState("");
@@ -236,7 +240,7 @@ function YourPassword() {
   );
 }
 
-// ---- 2. Team passwords (owner) ---------------------------------------------------------------------
+// ---- 2. My team (owner) ------------------------------------------------------------------------------
 
 function TeamPasswords() {
   const team = useQuery({ queryKey: accountKeys.team, queryFn: getTeam });
@@ -244,6 +248,30 @@ function TeamPasswords() {
   const [kind, setKind] = useState<PasswordKind>("words");
   const [failure, setFailure] = useState<string | null>(null);
   const [made, setMade] = useState<{ email: string; password: string } | null>(null);
+
+  const [adding, setAdding] = useState(false);
+  const [switching, setSwitching] = useState<TeamMember | null>(null);
+
+  async function add(email: string, role: NewMemberRole, ownerPassword: string) {
+    setFailure(null);
+    try {
+      const answer = await addMember(email, role, ownerPassword, kind);
+      setMade({ email, password: answer.password });
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    void team.refetch();
+  }
+
+  async function switchMember(member: TeamMember, ownerPassword: string) {
+    setFailure(null);
+    try {
+      await setMemberActive(member.user_id, !member.active, ownerPassword);
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    void team.refetch();
+  }
 
   async function reset(member: TeamMember, ownerPassword: string) {
     setFailure(null);
@@ -257,10 +285,16 @@ function TeamPasswords() {
 
   return (
     <div className="flex max-w-xl flex-col gap-3">
-      <Heading>Team passwords</Heading>
+      <Heading>My team</Heading>
       <p className="text-sm text-muted-foreground">
         A reset works at once: the old password stops and that person is signed out. Give them the new one yourself.
+        They must change it when they sign in.
       </p>
+      <div>
+        <Button size="sm" onClick={() => setAdding(true)}>
+          Add a member
+        </Button>
+      </div>
       <KindChoice kind={kind} onChange={setKind} name="team-kind" />
       {team.isError ? <Failure text={failureText(team.error)} /> : null}
       <table className="w-full text-left text-sm">
@@ -279,11 +313,19 @@ function TeamPasswords() {
             <tr key={m.user_id} className="border-t border-border">
               <td className="py-2 pr-3">{m.user_number}</td>
               <td className="py-2 pr-3">{m.email}</td>
-              <td className="py-2 pr-3">{m.role}</td>
+              <td className="py-2 pr-3">
+                {m.role}
+                {m.active ? null : " (switched off)"}
+              </td>
               <td className="py-2 text-right">
                 {m.can_reset ? (
                   <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
                     Reset password
+                  </Button>
+                ) : null}
+                {m.can_switch ? (
+                  <Button variant="outline" size="sm" className="ml-2" onClick={() => setSwitching(m)}>
+                    {m.active ? "Switch off" : "Switch on"}
                   </Button>
                 ) : null}
               </td>
@@ -292,6 +334,32 @@ function TeamPasswords() {
         </tbody>
       </table>
       <Failure text={failure} />
+      {adding ? (
+        <AddMemberDialog
+          onCancel={() => setAdding(false)}
+          onAdd={(email, role, ownerPassword) => {
+            void add(email, role, ownerPassword);
+            setAdding(false);
+          }}
+        />
+      ) : null}
+      {switching ? (
+        <PasswordCheckDialog
+          title={`Switch ${switching.active ? "off" : "on"} ${switching.email}?`}
+          description={
+            switching.active
+              ? "They are signed out now and cannot sign in until you switch them on. Type your own password to go on."
+              : "They can sign in again with their password. Type your own password to go on."
+          }
+          confirmLabel={switching.active ? "Switch off" : "Switch on"}
+          destructive={switching.active}
+          onCancel={() => setSwitching(null)}
+          onConfirm={(ownerPassword) => {
+            void switchMember(switching, ownerPassword);
+            setSwitching(null);
+          }}
+        />
+      ) : null}
       {target ? (
         <PasswordCheckDialog
           title={`Reset the password of ${target.email}?`}
@@ -308,7 +376,7 @@ function TeamPasswords() {
       {made ? (
         <ShowOnceDialog
           title={`New password for ${made.email}`}
-          description="Give it to them in person or by phone. It works now."
+          description="Give it to them in person or by phone. It works now, and they must change it when they sign in."
           label="New password"
           secret={made.password}
           onClose={() => setMade(null)}

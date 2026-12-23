@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { SignedOut } from "./SignedOut";
+import { ChangeTemporaryPassword } from "@/features/account/ChangeTemporaryPassword";
 import { Button } from "@/components/ui/button";
 import { retrySession, startSession, useSession } from "./session";
 
@@ -13,6 +14,7 @@ export function Gate({ mock, children }: { mock: boolean; children: ReactNode })
   useEffect(() => {
     if (!mock) void startSession();
   }, [mock]);
+  if (!mock && session.status === "signedIn" && session.mustChangePassword) return <ChangeTemporaryPassword />;
   if (mock || session.status === "signedIn") return <>{children}</>;
   if (session.status === "loading") return <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
   if (session.status === "unavailable") {

@@ -8,6 +8,12 @@
 - `POST /api/account/password/saved`: the user confirms they saved it. Its first sign-in then
   makes it current and ends the user's other sessions (Q152); unconfirmed, it goes after 24 h.
 - `GET  /api/account/team` (owner): the members of the owner's organisation.
+- `POST /api/account/team` (owner; Q226): add a bookkeeper or a viewer, never an
+  owner. The server makes a temporary password, answered ONCE; its first use must change it (as
+  must a reset one). An email that exists is 409 `email_exists`.
+- `POST /api/account/team/{user_id}/off` and `/on` (owner; Q226): switch a bookkeeper or a
+  viewer off or on. Off ends their sessions at once and their sign-in answers like a wrong password.
+  Add and switch ask for the owner's own password, with the reset's limit on tries (step-up).
 - `POST /api/account/team/{user_id}/password` (owner): an immediate reset of the bookkeeper's or
   the viewer's password (Q153), answered ONCE. The owner's own password changes under "Your
   password"; a user of another organisation is 404. The owner's current password comes first
@@ -69,9 +75,16 @@ from finhive_app.api.routers.auth import (
     sign_in_throttle,
     throttle_client,
 )
-from finhive_app.application.interfaces.identity import InvalidCredentialsError, Role
+from finhive_app.application.interfaces.identity import (
+    InvalidCredentialsError,
+    Membership,
+    Role,
+)
 from finhive_app.infrastructure.auth import passphrase
-from finhive_app.infrastructure.auth.local_provider import LocalIdentityProvider
+from finhive_app.infrastructure.auth.local_provider import (
+    AccountExistsError,
+    LocalIdentityProvider,
+)
 
 router = APIRouter(prefix="/api/account", tags=["account"])
 logger = logging.getLogger(__name__)
@@ -121,12 +134,33 @@ class GeneratedPasswordResponse(BaseModel):
     )
 
 
+class MemberAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$")
+    role: Literal["bookkeeper", "viewer"] = Field(description="Never owner: there is one")
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The OWNER's own password"
+    )
+    kind: Kind = "words"
+
+
+class MemberSwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The OWNER's own password"
+    )
+
+
 class TeamMember(BaseModel):
     user_id: str
     user_number: int = Field(ge=1)
     email: str
     role: Role
     can_reset: bool
+    active: bool = Field(description="False when switched off: they cannot sign in")
+    can_switch: bool = Field(description="True when they can be switched off or on")
 
 
 class TeamResponse(BaseModel):
@@ -310,9 +344,156 @@ def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JS
                 email=email,
                 role=membership.role,
                 can_reset=membership.role in RESETTABLE and membership.active,
+                active=membership.active,
+                can_switch=membership.role in RESETTABLE,
             )
         )
     return TeamResponse(members=sorted(members, key=lambda m: m.user_number))
+
+
+@router.post(
+    "/team",
+    status_code=201,
+    response_model=GeneratedPasswordResponse,
+    responses={
+        **_AUTH,
+        400: _WRONG_PASSWORD,
+        409: {
+            "model": Problem,
+            "description": "That email has an account (`email_exists`), or another sign-in "
+            "provider is used",
+        },
+        429: _THROTTLED,
+    },
+    summary="Add a team member (owner)",
+)
+def add_member(
+    body: MemberAddRequest,
+    request: Request,
+    principal: OwnerDep,
+    container: ContainerDep,
+) -> GeneratedPasswordResponse | JSONResponse:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        body.current_password,
+        "member add refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
+    memberships = container.memberships()
+    joined: list[str] = []
+
+    def join(user_id: str) -> None:
+        memberships.add(
+            Membership(user_id, principal.org_id, principal.org_name, Role(body.role), True)
+        )
+        joined.append(user_id)
+
+    new = passphrase.generate_password(body.kind)
+    try:
+        user_id = provider.add_account(body.email, new, before_saving=join, temporary=True)
+    except AccountExistsError:
+        return problem_response(409, "email_exists", "That email already has an account")
+    except Exception:
+        for user_id in joined:  # no account was saved: take the membership back
+            memberships.remove(user_id, principal.org_id)
+        raise
+    logger.warning(
+        "team member %d added as %s by %s",
+        provider.user_number(user_id) or 0,
+        body.role,
+        _who(container, principal),
+    )
+    return GeneratedPasswordResponse(password=new, expires_at=None)
+
+
+_SWITCH_RESPONSES: dict[int | str, dict] = {
+    **_AUTH,
+    400: _WRONG_PASSWORD,
+    404: {"model": Problem, "description": "No such member of your organisation"},
+    409: {
+        "model": Problem,
+        "description": "The owner and yourself are never switched (`not_switchable`), or "
+        "another sign-in provider is used",
+    },
+    429: _THROTTLED,
+}
+
+
+def _switch_member(
+    user_id: str, active: bool, password: str, request: Request, principal, container
+) -> Response:
+    provider = _local(container)
+    if provider is None:
+        return _unsupported()
+    memberships = container.memberships()
+    members = memberships.members_of(principal.org_id)
+    member = next((m for m in members if m.user_id == user_id), None)
+    if member is None or provider.user_number(user_id) is None:
+        return problem_response(404, "not_found", "No such member")  # another org's id (API1)
+    if member.role not in RESETTABLE or user_id == principal.user_id:
+        return problem_response(409, "not_switchable", "The owner cannot be switched off")
+    refusal = _step_up(
+        request,
+        principal,
+        provider,
+        password,
+        "member switch refused for user %d: wrong password",
+    )
+    if refusal is not None:
+        return refusal
+    # Fails closed both ways: the membership stops every request first when switching off, and is
+    # restored last when switching on.
+    if active:
+        provider.set_switched_off(user_id, False)
+        memberships.set_active(user_id, principal.org_id, True)
+    else:
+        memberships.set_active(user_id, principal.org_id, False)
+        provider.set_switched_off(user_id, True)
+    logger.warning(
+        "team member %d switched %s by %s",
+        provider.user_number(user_id) or 0,
+        "on" if active else "off",
+        _who(container, principal),
+    )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/team/{user_id}/off",
+    status_code=204,
+    responses=_SWITCH_RESPONSES,
+    summary="Switch a team member off (owner)",
+)
+def switch_member_off(
+    user_id: str,
+    body: MemberSwitchRequest,
+    request: Request,
+    principal: OwnerDep,
+    container: ContainerDep,
+) -> Response:
+    return _switch_member(user_id, False, body.current_password, request, principal, container)
+
+
+@router.post(
+    "/team/{user_id}/on",
+    status_code=204,
+    responses=_SWITCH_RESPONSES,
+    summary="Switch a team member on again (owner)",
+)
+def switch_member_on(
+    user_id: str,
+    body: MemberSwitchRequest,
+    request: Request,
+    principal: OwnerDep,
+    container: ContainerDep,
+) -> Response:
+    return _switch_member(user_id, True, body.current_password, request, principal, container)
 
 
 @router.post(
