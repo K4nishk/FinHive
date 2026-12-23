@@ -117,7 +117,7 @@ def test_two_processes_started_together_both_reach_head(tmp_path: Path, round_: 
     assert {"modified_by", "modified_at", "decided_by"} <= _columns(db, "reports")
     # one process upgraded and backed up; the other found the ledger at head and did neither
     (copy,) = _backups(tmp_path)
-    assert copy.name.startswith("pre-migration-0008-to-0016-")
+    assert copy.name.startswith("pre-migration-0008-to-0017-")
 
 
 def test_three_processes_started_together_still_upgrade_once(tmp_path: Path) -> None:

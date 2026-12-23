@@ -141,7 +141,7 @@ def test_the_service_and_the_desktop_starting_together_upgrade_the_ledger_once(t
         assert (desktop["code"], desktop["ok"]) == (0, True), (round_, desktop)
         assert _revision(db) == HEAD
         backups = sorted((folder / "data" / "backups").glob("pre-migration-*"))
-        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0016"]]  # one
+        assert [b.name.split("-")[2:5] for b in backups] == [["0008", "to", "0017"]]  # one
 
 
 # ---- the purge -------------------------------------------------------------------------------
