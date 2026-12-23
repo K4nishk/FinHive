@@ -1,5 +1,7 @@
 import { etagOf, request, requestJson } from "./client";
 import type {
+  DepositExtend,
+  Matches,
   ExtendRequest,
   Loan,
   LoanCreate,
@@ -10,32 +12,34 @@ import type {
   PendingApproval,
 } from "./types";
 
+/** The securities (the default) and the Deposits list answer the same routes (Q209). */
 const BASE = "/api/loans";
+type Base = "/api/loans" | "/api/deposits";
 const PAGE_SIZE = 500;
 
 /** Every loan, page by page through the cursor (decision Q30: client-side grid to about 10,000). */
-export async function listAllLoans(signal?: AbortSignal): Promise<Loan[]> {
+export async function listAllLoans(signal?: AbortSignal, base: Base = BASE): Promise<Loan[]> {
   const loans: Loan[] = [];
   let cursor: string | null = null;
   do {
     const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
     if (cursor) query.set("cursor", cursor);
-    const page: Page<Loan> = await requestJson<Page<Loan>>(`${BASE}?${query}`, { signal });
+    const page: Page<Loan> = await requestJson<Page<Loan>>(`${base}?${query}`, { signal });
     loans.push(...page.items);
     cursor = page.next_cursor ?? null;
   } while (cursor);
   return loans;
 }
 
-export function getLoan(referenceId: string): Promise<LoanDetail> {
-  return requestJson<LoanDetail>(`${BASE}/${encodeURIComponent(referenceId)}`);
+export function getLoan(referenceId: string, base: Base = BASE): Promise<LoanDetail> {
+  return requestJson<LoanDetail>(`${base}/${encodeURIComponent(referenceId)}`);
 }
 
 type Versioned = Pick<Loan, "reference_id" | "row_version">;
 
 /** A single edit goes straight through, guarded by If-Match: the row's version (W0). */
-export function patchLoan(loan: Versioned, patch: LoanPatch): Promise<LoanDetail> {
-  return requestJson<LoanDetail>(`${BASE}/${encodeURIComponent(loan.reference_id)}`, {
+export function patchLoan(loan: Versioned, patch: LoanPatch, base: Base = BASE): Promise<LoanDetail> {
+  return requestJson<LoanDetail>(`${base}/${encodeURIComponent(loan.reference_id)}`, {
     method: "PATCH",
     body: patch,
     ifMatch: etagOf(loan.row_version),
@@ -43,12 +47,12 @@ export function patchLoan(loan: Versioned, patch: LoanPatch): Promise<LoanDetail
 }
 
 /** The server mints the reference id (lane L: a clash gets the next one). */
-export function createLoan(body: LoanCreate): Promise<LoanDetail> {
-  return requestJson<LoanDetail>(BASE, { method: "POST", body });
+export function createLoan(body: LoanCreate, base: Base = BASE): Promise<LoanDetail> {
+  return requestJson<LoanDetail>(base, { method: "POST", body });
 }
 
-export async function deleteLoan(loan: Versioned): Promise<void> {
-  await request(`${BASE}/${encodeURIComponent(loan.reference_id)}`, {
+export async function deleteLoan(loan: Versioned, base: Base = BASE): Promise<void> {
+  await request(`${base}/${encodeURIComponent(loan.reference_id)}`, {
     method: "DELETE",
     ifMatch: etagOf(loan.row_version),
   });
@@ -89,7 +93,21 @@ export async function requestPaidOff(referenceId: string, body: PaidOffRequest):
 }
 
 /** The server's export (Q35): the CSV text, with the formula guard already applied. */
-export async function fetchLoansExport(): Promise<string> {
-  const response = await request(`${BASE}/export?format=csv`);
+export async function fetchLoansExport(base: Base = BASE): Promise<string> {
+  const response = await request(`${base}/export?format=csv`);
   return response.text();
+}
+
+/** One deposit, extended at once (no approvals on the Deposits list yet). */
+export function extendDeposit(deposit: Versioned, body: DepositExtend): Promise<LoanDetail> {
+  return requestJson<LoanDetail>(`/api/deposits/${encodeURIComponent(deposit.reference_id)}/extend`, {
+    method: "POST",
+    body,
+    ifMatch: etagOf(deposit.row_version),
+  });
+}
+
+/** The reference ids of each list that have a twin in the other (Q209). */
+export function fetchMatches(): Promise<Matches> {
+  return requestJson<Matches>("/api/deposits/matches");
 }

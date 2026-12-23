@@ -5,39 +5,58 @@ import { ApiError } from "@/api/client";
 import {
   createLoan,
   deleteLoan,
+  extendDeposit,
   extendLoans,
+  fetchMatches,
   getLoan,
   listAllLoans,
   patchLoan,
   requestBulkDelete,
   requestPaidOff,
 } from "@/api/loans";
-import type { ExtendRequest, Loan, LoanCreate, LoanPatch, PaidOffRequest } from "@/api/types";
+import type { DepositExtend, ExtendRequest, Loan, LoanCreate, LoanPatch, PaidOffRequest } from "@/api/types";
 import { approvalsKey } from "@/features/approvals/useApprovals";
 import { EditBatcher } from "./editBatcher";
+import { SECURITIES, type Ledger } from "./ledger";
 
 export const loansKey = ["loans"] as const;
+export const depositsKey = ["deposits"] as const;
+export const matchesKey = ["matches"] as const;
 
-/** All loans, held in memory only: no persister, no localStorage (decision Q36). */
-export function useLoans() {
+const keyOf = (ledger: Ledger) => (ledger.list === "loans" ? loansKey : depositsKey);
+
+/** Every row of one list, held in memory only: no persister, no localStorage (decision Q36). */
+export function useLoans(ledger: Ledger = SECURITIES) {
   return useQuery({
-    queryKey: loansKey,
-    queryFn: ({ signal }) => listAllLoans(signal),
+    queryKey: keyOf(ledger),
+    queryFn: ({ signal }) => listAllLoans(signal, ledger.base),
     staleTime: 30_000,
   });
 }
 
-function setLoans(client: QueryClient, update: (loans: Loan[]) => Loan[]): void {
-  client.setQueryData<Loan[]>(loansKey, (loans) => (loans ? update(loans) : loans));
+/** The marks both grids show. Read again after any write, since it is worked out from the rows. */
+export function useMatches() {
+  return useQuery({ queryKey: matchesKey, queryFn: fetchMatches, staleTime: 30_000 });
 }
 
-function replaceLoan(client: QueryClient, loan: Loan): void {
-  setLoans(client, (loans) => loans.map((l) => (l.reference_id === loan.reference_id ? loan : l)));
+const rematch = (client: QueryClient) => void client.invalidateQueries({ queryKey: matchesKey });
+
+function setLoans(client: QueryClient, key: readonly string[], update: (loans: Loan[]) => Loan[]): void {
+  client.setQueryData<Loan[]>(key, (loans) => (loans ? update(loans) : loans));
+}
+
+function replaceLoan(client: QueryClient, key: readonly string[], loan: Loan): void {
+  setLoans(client, key, (loans) => loans.map((l) => (l.reference_id === loan.reference_id ? loan : l)));
 }
 
 /** Plain words for the user. Never a name or an amount: the reference id is enough. */
-export function describeError(error: unknown, referenceId?: string, outcome = "The edit was undone."): string {
-  const ref = referenceId ? `Loan ${referenceId}: ` : "";
+export function describeError(
+  error: unknown,
+  referenceId?: string,
+  outcome = "The edit was undone.",
+  ledger: Ledger = SECURITIES,
+): string {
+  const ref = referenceId ? `${ledger.Noun} ${referenceId}: ` : "";
   if (!(error instanceof ApiError)) return `${ref}the server could not be reached. ${outcome}`;
   switch (error.code) {
     case "edit_conflict":
@@ -45,9 +64,9 @@ export function describeError(error: unknown, referenceId?: string, outcome = "T
     case "validation_failed":
       return `${ref}the server did not accept that value. ${outcome}`;
     case "loan_not_active":
-      return `${ref}the loan is paid off and archived, so it refuses changes. ${outcome}`;
+      return `${ref}the ${ledger.noun} is paid off and archived, so it refuses changes. ${outcome}`;
     case "loan_not_found":
-      return `${ref}the loan is no longer in the ledger. ${outcome}`;
+      return `${ref}the ${ledger.noun} is no longer in the ledger. ${outcome}`;
     case "if_match_required":
       return `${ref}the edit carried no version, so the server would not take it. ${outcome}`;
     case "forbidden":
@@ -66,8 +85,9 @@ export function describeError(error: unknown, referenceId?: string, outcome = "T
  * Single-cell edits: shown at once (decision Q32), batched per loan, sent with If-Match.
  * 409: the server's version replaces the row. Any other failure: the edited fields roll back.
  */
-export function useCellEdits() {
+export function useCellEdits(ledger: Ledger = SECURITIES) {
   const client = useQueryClient();
+  const key = keyOf(ledger);
   const originals = useRef(new Map<string, LoanPatch>());
   const [saving, setSaving] = useState(0);
 
@@ -75,34 +95,37 @@ export function useCellEdits() {
     () =>
       new EditBatcher<LoanPatch>({
         async send(ref, change) {
-          const current = client.getQueryData<Loan[]>(loansKey)?.find((l) => l.reference_id === ref);
+          const current = client.getQueryData<Loan[]>(key)?.find((l) => l.reference_id === ref);
           if (!current) return;
           setSaving((n) => n + 1);
           try {
-            const saved = await patchLoan(current, change);
+            const saved = await patchLoan(current, change, ledger.base);
             // Keep edits made while this request was in flight on screen.
-            replaceLoan(client, { ...saved, ...(batcher.pendingFor(ref) ?? {}) });
+            replaceLoan(client, key, { ...saved, ...(batcher.pendingFor(ref) ?? {}) });
             forgetOriginals(ref, change);
+            rematch(client);
           } catch (error) {
             if (error instanceof ApiError && error.code === "edit_conflict") {
               batcher.discard(ref);
               originals.current.delete(ref);
               try {
-                replaceLoan(client, await getLoan(ref));
+                replaceLoan(client, key, await getLoan(ref, ledger.base));
               } catch {
-                void client.invalidateQueries({ queryKey: loansKey });
+                void client.invalidateQueries({ queryKey: key });
               }
             } else {
               rollback(ref, change);
             }
             const conflict = error instanceof ApiError && error.code === "edit_conflict";
-            toast.error(describeError(error, ref, conflict ? "Your edit was not saved." : "The edit was undone."));
+            const outcome = conflict ? "Your edit was not saved." : "The edit was undone.";
+            toast.error(describeError(error, ref, outcome, ledger));
           } finally {
             setSaving((n) => n - 1);
           }
         },
       }),
-    [client],
+    // `key` and `ledger` are fixed for the life of a grid: each list has its own.
+    [client, key, ledger],
   );
 
   function forgetOriginals(ref: string, change: LoanPatch): void {
@@ -118,7 +141,7 @@ export function useCellEdits() {
     for (const key of Object.keys(change) as (keyof LoanPatch)[]) {
       if (key in saved) Object.assign(restore, { [key]: saved[key] });
     }
-    setLoans(client, (loans) => loans.map((l) => (l.reference_id === ref ? { ...l, ...restore } : l)));
+    setLoans(client, key, (loans) => loans.map((l) => (l.reference_id === ref ? { ...l, ...restore } : l)));
     forgetOriginals(ref, change);
   }
 
@@ -128,7 +151,7 @@ export function useCellEdits() {
       if (!(key in saved)) Object.assign(saved, { [key]: loan[key] });
     }
     originals.current.set(loan.reference_id, saved);
-    setLoans(client, (loans) => loans.map((l) => (l.reference_id === loan.reference_id ? { ...l, ...patch } : l)));
+    setLoans(client, key, (loans) => loans.map((l) => (l.reference_id === loan.reference_id ? { ...l, ...patch } : l)));
     batcher.add(loan.reference_id, patch);
   }
 
@@ -139,29 +162,31 @@ export function useCellEdits() {
 }
 
 /** Deletes, duplicates and creates wait for the server (decision Q32). */
-export function useLoanWrites() {
+export function useLoanWrites(ledger: Ledger = SECURITIES) {
   const client = useQueryClient();
+  const key = keyOf(ledger);
 
   const remove = useMutation({
-    mutationFn: (loan: Loan) => deleteLoan(loan),
+    mutationFn: (loan: Loan) => deleteLoan(loan, ledger.base),
     onSuccess: (_void, loan) => {
-      setLoans(client, (loans) => loans.filter((l) => l.reference_id !== loan.reference_id));
-      toast.success(`Loan ${loan.reference_id} deleted.`);
+      setLoans(client, key, (loans) => loans.filter((l) => l.reference_id !== loan.reference_id));
+      rematch(client);
+      toast.success(`${ledger.Noun} ${loan.reference_id} deleted.`);
     },
     onError: (error, loan) => {
-      toast.error(describeError(error, loan.reference_id, "Nothing was deleted."));
-      if (error instanceof ApiError && error.code === "edit_conflict")
-        void client.invalidateQueries({ queryKey: loansKey });
+      toast.error(describeError(error, loan.reference_id, "Nothing was deleted.", ledger));
+      if (error instanceof ApiError && error.code === "edit_conflict") void client.invalidateQueries({ queryKey: key });
     },
   });
 
   const create = useMutation({
-    mutationFn: (body: LoanCreate) => createLoan(body),
+    mutationFn: (body: LoanCreate) => createLoan(body, ledger.base),
     onSuccess: (loan) => {
-      setLoans(client, (loans) => [loan, ...loans]);
-      toast.success(`Loan ${loan.reference_id} created.`);
+      setLoans(client, key, (loans) => [loan, ...loans]);
+      rematch(client);
+      toast.success(`${ledger.Noun} ${loan.reference_id} created.`);
     },
-    onError: (error) => toast.error(describeError(error, undefined, "Nothing was created.")),
+    onError: (error) => toast.error(describeError(error, undefined, "Nothing was created.", ledger)),
   });
 
   const bulkDelete = useMutation({
@@ -181,7 +206,8 @@ export function useLoanWrites() {
       extendLoans(loans, terms),
     onSuccess: (outcome, { loans }) => {
       if (outcome.kind === "applied") {
-        replaceLoan(client, outcome.loan);
+        replaceLoan(client, key, outcome.loan);
+        rematch(client);
         toast.success(`Loan ${outcome.loan.reference_id} extended.`);
       } else {
         void client.invalidateQueries({ queryKey: approvalsKey });
@@ -196,8 +222,7 @@ export function useLoanWrites() {
       toast.error(
         describeError(error, loans.length === 1 ? loans[0]!.reference_id : undefined, "Nothing was extended."),
       );
-      if (error instanceof ApiError && error.code === "edit_conflict")
-        void client.invalidateQueries({ queryKey: loansKey });
+      if (error instanceof ApiError && error.code === "edit_conflict") void client.invalidateQueries({ queryKey: key });
     },
   });
 
@@ -211,7 +236,21 @@ export function useLoanWrites() {
     onError: (error, { loan }) => toast.error(describeError(error, loan.reference_id, "Nothing was sent.")),
   });
 
-  return { remove, create, bulkDelete, extend, paidOff };
+  /** The Deposits list: applied at once, one row. */
+  const extendNow = useMutation({
+    mutationFn: ({ loan, body }: { loan: Loan; body: DepositExtend }) => extendDeposit(loan, body),
+    onSuccess: (saved) => {
+      replaceLoan(client, key, saved);
+      rematch(client);
+      toast.success(`${ledger.Noun} ${saved.reference_id} extended.`);
+    },
+    onError: (error, { loan }) => {
+      toast.error(describeError(error, loan.reference_id, "Nothing was extended.", ledger));
+      if (error instanceof ApiError && error.code === "edit_conflict") void client.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  return { remove, create, bulkDelete, extend, extendNow, paidOff };
 }
 
 /** A copy of a loan's fields, for the server to save under a new reference id it mints itself. */

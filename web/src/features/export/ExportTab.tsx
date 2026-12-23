@@ -6,12 +6,17 @@ import { Copy, Download } from "lucide-react";
 import { useRef } from "react";
 import { toast } from "sonner";
 import { fetchLoansExport } from "@/api/loans";
+import { SECURITIES, type Ledger } from "@/features/loans/ledger";
 import { Button } from "@/components/ui/button";
 import { canDownload, countGuardedInCsv } from "@/lib/csv";
 
-export function ExportTab() {
+export function ExportTab({ ledger = SECURITIES }: { ledger?: Ledger }) {
   const area = useRef<HTMLTextAreaElement>(null);
-  const exported = useQuery({ queryKey: ["export"], queryFn: fetchLoansExport, gcTime: 0 });
+  const exported = useQuery({
+    queryKey: ["export", ledger.list],
+    queryFn: () => fetchLoansExport(ledger.base),
+    gcTime: 0,
+  });
   const csv = exported.data;
 
   async function copy() {
@@ -32,7 +37,7 @@ export function ExportTab() {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "loans.csv";
+    link.download = `${ledger.nouns}.csv`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0); // after the click has started the download
   }
@@ -45,7 +50,7 @@ export function ExportTab() {
         </Button>
         {canDownload() ? (
           <Button variant="outline" disabled={!csv} onClick={download}>
-            <Download /> Download loans.csv
+            <Download /> Download {ledger.nouns}.csv
           </Button>
         ) : (
           <span className="text-sm text-muted-foreground">This page cannot save a file here, so use Copy CSV.</span>

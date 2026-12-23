@@ -133,6 +133,8 @@ export const MESSAGE_TEXT: Record<string, string> = {
   reference_id_repeated: "The file names this reference id twice.",
   reference_id_retired: "This id belonged to a deleted loan and is never reused.",
   loan_not_active: "This loan is paid off (archived) and refuses changes.",
+  reference_id_other_list: "This reference id belongs to the other list. Is this the right file for this list?",
+  replacement_not_supported: "This deposit exists. Replacing by import is not available yet: edit it in Deposits.",
   value_out_of_range: "A value is longer or larger than any loan could hold.",
   giving_date_blank: "No giving date; the loan is added without one.",
   legacy_reference_id: "The id is not in the form YYYY_MM_NNN; a new one is assigned.",

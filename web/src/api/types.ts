@@ -16,6 +16,9 @@ export type LoanStatus = Schemas["LoanStatus"];
 export type Loan = Schemas["LoanSummary"];
 export type LoanDetail = Schemas["LoanDetail"];
 export type LoanCreate = Schemas["LoanCreateRequest"];
+export type DepositExtend = Schemas["DepositExtendRequest"];
+export type Matches = Schemas["MatchesResponse"];
+export type ImportTarget = Schemas["ImportCreated"]["target"];
 
 /** The fields a cell edit may change (a subset of LoanPatchRequest the grid exposes). */
 export type LoanPatch = Partial<

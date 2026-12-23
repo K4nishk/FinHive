@@ -1,4 +1,4 @@
-// The Loans tab: an Excel-style grid over every loan, for the owner and the bookkeeper to edit
+// The Loans and Deposits tabs (`ledger`): an Excel-style grid over every row of one list, for the owner and the bookkeeper to edit
 // and for a viewer to read. Decisions it carries (wave-2/DECISIONS_2026-12-02.md):
 //   Q29 AG Grid Community; the desktop's exact and month filters; a "⋯" menu, not right-click.
 //   Q30 every page through the cursor, then client-side sort and filter (to about 10,000 loans).
@@ -9,6 +9,7 @@ import {
   AllCommunityModule,
   ModuleRegistry,
   themeQuartz,
+  type CellClassParams,
   type CellClassRules,
   type CellEditRequestEvent,
   type ColDef,
@@ -18,6 +19,7 @@ import {
   type RowClassRules,
   type SelectionChangedEvent,
   type ValueFormatterParams,
+  type ValueGetterParams,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { CalendarPlus, Download, FlaskConical, Plus, Search, Trash2 } from "lucide-react";
@@ -35,10 +37,12 @@ import { AMOUNT_PROBLEM, MAX_AMOUNT, wholeNumber } from "@/lib/money";
 import { formatInr } from "@/lib/utils";
 import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, loanIdsText, PaidOffDialog } from "./ActionDialogs";
+import { DepositExtendDialog } from "./DepositExtendDialog";
 import { ExactValueFilter } from "./ExactValueFilter";
+import { SECURITIES, type Ledger } from "./ledger";
 import { NewLoanDialog } from "./NewLoanDialog";
 import { RowActions, type LoanGridContext } from "./RowActions";
-import { duplicateOf, useCellEdits, useLoanWrites, useLoans } from "./useLoans";
+import { duplicateOf, useCellEdits, useLoanWrites, useLoans, useMatches } from "./useLoans";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -119,18 +123,24 @@ export function dropHiddenSelection(api: GridApi<Loan>): number {
 }
 
 /** The grid's empty state, as a component: AG Grid's own empty-overlay option takes an HTML string, which the sink scan refuses. */
-export function NoLoansOverlay() {
-  return <span className="ag-overlay-no-rows-center">No loans match these filters.</span>;
+export function NoLoansOverlay({ nouns = "loans" }: { nouns?: string }) {
+  return <span className="ag-overlay-no-rows-center">No {nouns} match these filters.</span>;
 }
 
-export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
+/** Ids compared by their numbers: a deposit id is not zero-padded (D2026_12_10 after D2026_12_2). */
+export const byReference = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
+export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenExport: () => void; ledger?: Ledger }) {
   const { role } = useRole();
   const canWrite = can(role, "loan.write");
-  const loansQuery = useLoans();
+  const loansQuery = useLoans(ledger);
   const awaitingQuery = useAwaitingRefs();
-  const awaitingApproval = awaitingQuery.data ?? EMPTY;
-  const { editCell, saving } = useCellEdits();
-  const { remove, create, bulkDelete, extend, paidOff } = useLoanWrites();
+  const awaitingApproval = (ledger.approvals ? awaitingQuery.data : undefined) ?? EMPTY;
+  const matchesQuery = useMatches();
+  const matched = ledger.list === "loans" ? matchesQuery.data?.securities : matchesQuery.data?.deposits;
+  const twins = useMemo<ReadonlySet<string>>(() => new Set(matched ?? []), [matched]);
+  const { editCell, saving } = useCellEdits(ledger);
+  const { remove, create, bulkDelete, extend, extendNow, paidOff } = useLoanWrites(ledger);
   const gridRef = useRef<AgGridReact<Loan>>(null);
 
   const [quickFilter, setQuickFilter] = useState(""); // in state only, never in the URL (Q36)
@@ -142,6 +152,8 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
   const [confirm, setConfirm] = useState<{ loans: Loan[] } | null>(null);
   const [extendPreset, setExtendPreset] = useState<{ period: string } | undefined>(undefined);
 
+  const [extendRow, setExtendRow] = useState<Loan | null>(null); // Deposits: one row, at once
+
   const askDelete = useCallback((loans: Loan[]) => setConfirm({ loans }), []);
 
   const context = useMemo<LoanGridContext>(
@@ -150,15 +162,40 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
       awaitingApproval,
       onDuplicate: (loan) => create.mutate(duplicateOf(loan)),
       onDelete: (loan) => askDelete([loan]),
-      onExtend: (loan) => setExtendLoans([loan]),
-      onPaidOff: (loan) => setPaidOffLoan(loan),
+      onExtend: (loan) => (ledger.approvals ? setExtendLoans([loan]) : setExtendRow(loan)),
+      onPaidOff: ledger.approvals ? (loan) => setPaidOffLoan(loan) : undefined,
+      noun: ledger.noun,
     }),
-    [canWrite, awaitingApproval, create, askDelete],
+    [canWrite, awaitingApproval, create, askDelete, ledger],
   );
 
   const columnDefs = useMemo<ColDef<Loan>[]>(
     () => [
-      { field: "reference_id", headerName: "Reference", pinned: "left", width: 130, ...exactFilter },
+      {
+        field: "reference_id",
+        headerName: "Reference",
+        pinned: "left",
+        width: 130,
+        comparator: byReference,
+        ...exactFilter,
+      },
+      // Shown only when some row has a twin: nothing is linked, the two rows are edited apart.
+      ...(twins.size > 0
+        ? [
+            {
+              colId: "twin",
+              headerName: "Match",
+              width: 180,
+              pinned: "left" as const,
+              sortable: true,
+              filter: false,
+              editable: false,
+              valueGetter: (p: ValueGetterParams<Loan>) =>
+                p.data && twins.has(p.data.reference_id) ? ledger.twinLabel : "",
+              cellClassRules: { "status-pending": (p: CellClassParams<Loan>) => p.value === ledger.twinLabel },
+            },
+          ]
+        : []),
       { field: "borrower_name", headerName: "Borrower", minWidth: 160, ...exactFilter },
       { field: "borrower_group", headerName: "Borrower group", width: 140, ...exactFilter },
       { field: "depositor_name", headerName: "Depositor", minWidth: 160, ...exactFilter },
@@ -189,18 +226,24 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
         width: 120,
         cellClassRules: statusClass,
         cellEditor: "agSelectCellEditor",
-        cellEditorParams: { values: [...LOAN_STATUSES] },
+        // A list with no paid off does not offer it (the server refuses it by edit anyway).
+        cellEditorParams: { values: LOAN_STATUSES.filter((s) => ledger.approvals || s !== "Paidoff") },
         ...exactFilter,
       },
-      {
-        colId: "approval",
-        headerName: "Approval",
-        width: 150,
-        sortable: false,
-        filter: false,
-        editable: false,
-        valueGetter: (p) => (p.data && awaitingApproval.has(p.data.reference_id) ? "Awaiting approval" : ""),
-      },
+      ...(ledger.approvals
+        ? [
+            {
+              colId: "approval",
+              headerName: "Approval",
+              width: 150,
+              sortable: false,
+              filter: false,
+              editable: false,
+              valueGetter: (p: ValueGetterParams<Loan>) =>
+                p.data && awaitingApproval.has(p.data.reference_id) ? "Awaiting approval" : "",
+            },
+          ]
+        : []),
       ...(canWrite
         ? [
             {
@@ -215,7 +258,7 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
           ]
         : []),
     ],
-    [canWrite, awaitingApproval],
+    [canWrite, awaitingApproval, ledger, twins],
   );
 
   const defaultColDef = useMemo<ColDef<Loan>>(
@@ -240,12 +283,12 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
       if (!event.data || !field || !canEditCell(field, event.data) || event.newValue === event.oldValue) return;
       const patch = toPatch(field, event.newValue);
       if (typeof patch === "string") {
-        toast.error(`Loan ${event.data.reference_id}: ${patch}`);
+        toast.error(`${ledger.Noun} ${event.data.reference_id}: ${patch}`);
         return;
       }
       editCell(event.data, patch);
     },
-    [editCell],
+    [editCell, ledger],
   );
 
   const onSelectionChanged = useCallback((event: SelectionChangedEvent<Loan>) => {
@@ -301,7 +344,7 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
 
   useDemoTarget(
     "loans",
-    __API_MOCK__
+    __API_MOCK__ && ledger.list === "loans"
       ? async (command, arg) => {
           const api = await gridApi();
           await until(() => live.current.loans.length > 0, "The loans");
@@ -404,8 +447,12 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
         {canWrite ? (
           <>
             <Button onClick={() => setNewLoanOpen(true)}>
-              <Plus /> New loan
+              <Plus /> {ledger.list === "loans" ? "New loan" : "New Deposit"}
             </Button>
+          </>
+        ) : null}
+        {canWrite && ledger.approvals ? (
+          <>
             <Button variant="outline" disabled={actionable.length === 0} onClick={() => setExtendLoans(actionable)}>
               <CalendarPlus /> {actionable.length > 1 ? `Extend ${actionable.length} loans` : "Extend loan"}
             </Button>
@@ -442,7 +489,9 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
         {loansQuery.isError ? (
           // An unreadable loan book must never look like an empty one (CLAUDE.md).
           <div className="flex h-full flex-col items-center justify-center gap-3 rounded-md border border-border">
-            <p className="text-sm">The loans could not be loaded. Nothing is shown rather than a partial list.</p>
+            <p className="text-sm">
+              The {ledger.nouns} could not be loaded. Nothing is shown rather than a partial list.
+            </p>
             <Button variant="outline" onClick={() => void loansQuery.refetch()}>
               Try again
             </Button>
@@ -460,7 +509,10 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
             rowClassRules={rowClassRules}
             // selectAll "filtered": the header box takes only rows that pass the filters and the quick search (Q80).
             rowSelection={
-              canWrite ? { mode: "multiRow", checkboxes: true, headerCheckbox: true, selectAll: "filtered" } : undefined
+              // Rows are selected for bulk actions only, which a list without approvals does not have.
+              canWrite && ledger.approvals
+                ? { mode: "multiRow", checkboxes: true, headerCheckbox: true, selectAll: "filtered" }
+                : undefined
             }
             quickFilterText={quickFilter}
             readOnlyEdit
@@ -471,14 +523,16 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
             onFilterChanged={onFilterChanged}
             onModelUpdated={(e) => setShown(e.api.getDisplayedRowCount())}
             noRowsOverlayComponent={NoLoansOverlay}
+            noRowsOverlayComponentParams={{ nouns: ledger.nouns }}
           />
         )}
       </div>
 
       <footer className="flex items-center justify-between text-xs text-muted-foreground">
         <span>
-          {loansQuery.isPending ? "Loading loans…" : `Showing ${shown ?? total} of ${total} loans`}
+          {loansQuery.isPending ? `Loading ${ledger.nouns}…` : `Showing ${shown ?? total} of ${total} ${ledger.nouns}`}
           {awaitingApproval.size > 0 ? <span> · {awaitingApproval.size} awaiting approval</span> : null}
+          {matchesQuery.isError ? <span> · matches with the other list could not be checked</span> : null}
         </span>
         <span aria-live="polite">{saving ? "Saving…" : canWrite ? "All changes saved" : "Read only"}</span>
       </footer>
@@ -488,6 +542,17 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
         onOpenChange={setNewLoanOpen}
         onCreate={(loan) => create.mutateAsync(loan)}
         busy={create.isPending}
+        noun={ledger.noun}
+      />
+      <DepositExtendDialog
+        deposit={extendRow}
+        onOpenChange={(open) => (open ? undefined : setExtendRow(null))}
+        busy={extendNow.isPending}
+        onSubmit={(body) => {
+          const loan = extendRow!;
+          setExtendRow(null);
+          extendNow.mutate({ loan, body });
+        }}
       />
       <ExtendDialog
         loans={extendLoans}
@@ -513,11 +578,13 @@ export function SpreadsheetTab({ onOpenExport }: { onOpenExport: () => void }) {
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(open) => (open ? undefined : setConfirm(null))}
-        title={confirm && confirm.loans.length > 1 ? `Delete ${confirm.loans.length} loans?` : "Delete this loan?"}
+        title={
+          confirm && confirm.loans.length > 1 ? `Delete ${confirm.loans.length} loans?` : `Delete this ${ledger.noun}?`
+        }
         description={
           confirm && confirm.loans.length > 1
             ? `Deleting several loans needs an owner's approval. They stay in the ledger until it is approved. ${loanIdsText(confirm.loans)}`
-            : `Loan ${confirm?.loans[0]?.reference_id ?? ""} will be deleted. This cannot be undone here.`
+            : `${ledger.Noun} ${confirm?.loans[0]?.reference_id ?? ""} will be deleted. This cannot be undone here.`
         }
         confirmLabel={confirm && confirm.loans.length > 1 ? "Send for approval" : "Delete"}
         destructive

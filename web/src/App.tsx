@@ -4,6 +4,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Download,
+  Landmark,
   MessageSquare,
   Presentation,
   Settings,
@@ -27,6 +28,7 @@ import { AccountSettings } from "@/features/account/AccountSettings";
 import { KeyBanner } from "@/features/account/KeyBanner";
 import { ExportTab } from "@/features/export/ExportTab";
 import { ImportTab } from "@/features/imports/ImportTab";
+import { DEPOSITS } from "@/features/loans/ledger";
 import { SpreadsheetTab } from "@/features/loans/SpreadsheetTab";
 import { applyStatusColours, applyTheme } from "@/features/settings/preferences";
 import { useApplySavedPreferences } from "@/features/settings/usePreferences";
@@ -74,6 +76,9 @@ interface Screen {
 
 const SCREENS: Screen[] = [
   { id: "loans", label: "Loans", icon: Table2, ready: true },
+  { id: "deposits", label: "Deposits", icon: Landmark, ready: true },
+  // Opened from the Deposits grid's Export button.
+  { id: "deposits-export", label: "Export Deposits", icon: Download, ready: true, needs: "export", sidebar: false },
   { id: "approvals", label: "Approvals", icon: CheckSquare, ready: true },
   { id: "import", label: "Import", icon: Upload, ready: true, needs: "import" },
   { id: "export", label: "Export", icon: Download, ready: true, needs: "export" },
@@ -310,6 +315,10 @@ export function App() {
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
             {active === "loans" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
+            {active === "deposits" ? (
+              <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} />
+            ) : null}
+            {active === "deposits-export" ? <ExportTab ledger={DEPOSITS} /> : null}
             <Suspense fallback={null}>
               {active === "approvals" ? <ApprovalsTab /> : null}
               {active === "reports" ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}

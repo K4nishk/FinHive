@@ -26,6 +26,8 @@ export function NewLoanDialog(props: {
   onOpenChange: (open: boolean) => void;
   onCreate: (loan: LoanCreate) => Promise<unknown>;
   busy: boolean;
+  /** "loan" (the default) or "deposit". */
+  noun?: string;
 }) {
   const [form, setForm] = useState(empty);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +80,7 @@ export function NewLoanDialog(props: {
     <Dialog
       open={props.open}
       onOpenChange={props.onOpenChange}
-      title="New loan"
+      title={`New ${props.noun ?? "loan"}`}
       description="The reference id is assigned when you save."
     >
       <form onSubmit={submit} className="grid gap-3">
@@ -98,7 +100,7 @@ export function NewLoanDialog(props: {
             Cancel
           </Button>
           <Button type="submit" disabled={props.busy}>
-            {props.busy ? "Saving…" : "Save loan"}
+            {props.busy ? "Saving…" : `Save ${props.noun ?? "loan"}`}
           </Button>
         </div>
       </form>

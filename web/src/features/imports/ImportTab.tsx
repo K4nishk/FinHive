@@ -1,23 +1,27 @@
 // Import, as W-I's routes answer it: choose a CSV, the server (here the stand-in) answers with
 // COUNTS and a list of problems (a code, a line and a field; never cell text), then Commit or
 // Cancel. New rows apply at once; rows that replace a loan wait together in one approval.
+// Two buttons, one per list (Q209): a file fills the list it was chosen for and no other.
 import { useQueryClient } from "@tanstack/react-query";
 import { FileUp, FlaskConical } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 import { toast } from "sonner";
 import { cancelImport, commitImport, createImport } from "@/api/imports";
 import { ApiError } from "@/api/client";
-import type { ImportCreated, ImportItem } from "@/api/types";
+import type { ImportCreated, ImportItem, ImportTarget } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { approvalsKey } from "@/features/approvals/useApprovals";
-import { loansKey, useLoans } from "@/features/loans/useLoans";
+import { depositsKey, loansKey, matchesKey, useLoans } from "@/features/loans/useLoans";
 import { cn } from "@/lib/utils";
 import { messageText } from "./importPreview";
 
 const MAX_BYTES = 5 * 1024 * 1024; // the route's 5 MiB cap
+
+/** What each list is called on this screen. */
+const TARGET_NAME: Record<ImportTarget, string> = { securities: "Securities", deposits: "Deposits" };
 
 /** What a refused upload or commit says, from the status and the codes only. */
 export function importErrorText(error: unknown): string {
@@ -26,6 +30,8 @@ export function importErrorText(error: unknown): string {
   if (error.status === 413) return "That file is over 5 MB, the most an import accepts.";
   if (error.status === 415) return "The upload must be a file (415).";
   if (error.status === 429) return "Too many previews are waiting. Commit or cancel one first.";
+  if (error.code === "import_target_mismatch")
+    return "That preview was made for the other list, so nothing was imported. Choose the file again.";
   if (error.status === 409)
     return "The loan book changed since the preview, so nothing was imported. Choose the file again.";
   if (error.status === 404) return "That preview is gone (it expires after 30 minutes). Choose the file again.";
@@ -42,11 +48,13 @@ export function ImportTab() {
   const [created, setCreated] = useState<ImportCreated | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const picking = useRef<ImportTarget>("securities"); // whose button opened the file picker
+  const [dropped, setDropped] = useState<File | null>(null); // a dropped file waits for its list
 
-  async function start(filename: string, file: Blob) {
+  async function start(filename: string, file: Blob, target: ImportTarget) {
     setBusy(true);
     try {
-      const result = await createImport(file, filename);
+      const result = await createImport(file, filename, target);
       setName(filename);
       setCreated(result);
     } catch (error) {
@@ -56,24 +64,39 @@ export function ImportTab() {
     }
   }
 
-  async function readFile(file: File | undefined) {
-    if (!file) return;
-    if (file.size > MAX_BYTES) {
-      toast.error("That file is over 5 MB, the most an import accepts.");
+  function tooLarge(file: File): boolean {
+    if (file.size <= MAX_BYTES) return false;
+    toast.error("That file is over 5 MB, the most an import accepts.");
+    return true;
+  }
+
+  async function readFile(file: File | undefined, target: ImportTarget) {
+    if (!file || tooLarge(file)) return;
+    setDropped(null);
+    await start(file.name, file, target);
+  }
+
+  /** The two buttons: a dropped file goes to the list pressed, otherwise the picker opens for it. */
+  function choose(target: ImportTarget) {
+    if (dropped) {
+      void readFile(dropped, target);
       return;
     }
-    await start(file.name, file);
+    picking.current = target;
+    input.current?.click();
   }
 
   function onDrop(event: DragEvent) {
     event.preventDefault();
     setDragging(false);
-    void readFile(event.dataTransfer.files[0]);
+    const file = event.dataTransfer.files[0];
+    if (file && !tooLarge(file)) setDropped(file); // nothing is read until a list is chosen
   }
 
   function reset() {
     setName(null);
     setCreated(null);
+    setDropped(null);
     if (input.current) input.current.value = "";
   }
 
@@ -87,16 +110,18 @@ export function ImportTab() {
     if (!created) return;
     setBusy(true);
     try {
-      const result = await commitImport(created.import_id);
+      const target = created.target;
+      const result = await commitImport(created.import_id, target);
       const skipped = result.skipped ? ` ${result.skipped} skipped.` : "";
       toast.success(
         result.report_id
           ? `${result.inserted} new loans added. ${result.queued} replacements wait for approval as ${result.report_id}.${skipped}`
-          : `${result.inserted} new loans added.${skipped}`,
+          : `${result.inserted} new ${target === "deposits" ? "deposits" : "loans"} added.${skipped}`,
       );
       reset();
       await Promise.all([
-        client.invalidateQueries({ queryKey: loansKey }),
+        client.invalidateQueries({ queryKey: target === "deposits" ? depositsKey : loansKey }),
+        client.invalidateQueries({ queryKey: matchesKey }),
         client.invalidateQueries({ queryKey: approvalsKey }),
       ]);
     } catch (error) {
@@ -122,6 +147,7 @@ export function ImportTab() {
       new Blob([buildSampleCsv({ active: active.reference_id, archived: archived.reference_id })], {
         type: "text/csv",
       }),
+      "securities",
     );
   }
 
@@ -170,18 +196,23 @@ export function ImportTab() {
             )}
           >
             <FileUp className="size-8 text-muted-foreground" />
-            <p className="text-sm">Drop a CSV file here, or choose one. It is read in your browser first.</p>
+            <p className="text-sm">
+              {dropped ? `${dropped.name}: which list is it for?` : "Drop a CSV file here, or choose one for a list."}
+            </p>
             <input
               ref={input}
               type="file"
               accept=".csv,text/csv"
               className="sr-only"
               aria-label="Choose a CSV file"
-              onChange={(e) => void readFile(e.target.files?.[0])}
+              onChange={(e) => void readFile(e.target.files?.[0], picking.current)}
             />
             <div className="flex flex-wrap justify-center gap-2">
-              <Button disabled={busy} onClick={() => input.current?.click()}>
-                Choose a file
+              <Button disabled={busy} onClick={() => choose("securities")}>
+                Import Securities
+              </Button>
+              <Button disabled={busy} onClick={() => choose("deposits")}>
+                Import Deposits
               </Button>
               {__API_MOCK__ ? (
                 <Button variant="outline" disabled={busy || loans.isPending} onClick={() => void loadSample()}>
@@ -192,14 +223,17 @@ export function ImportTab() {
             <p className="max-w-md text-xs text-muted-foreground">
               Columns: reference_id (optional), borrower_name, borrower_group, depositor_name, depositor_group, amount,
               giving_date, due_date. A row that names a loan replaces it, and replacements wait together for the owner.
-              A row with no id is a new loan.
+              A row with no id is a new loan. For deposits, a row that names one that exists is skipped: replacing by
+              import is not available yet.
             </p>
           </div>
         </>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold">Preview of {name}</h2>
+            <h2 className="text-base font-semibold">
+              Preview of {name} for {TARGET_NAME[created.target]}
+            </h2>
             <span className="text-sm text-muted-foreground">
               {preview.total_new} new · {preview.total_replace} replace · {preview.total_invalid} skipped
             </span>

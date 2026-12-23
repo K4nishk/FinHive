@@ -18,7 +18,10 @@ export interface LoanGridContext {
   onDuplicate: (loan: Loan) => void;
   onDelete: (loan: Loan) => void;
   onExtend: (loan: Loan) => void;
-  onPaidOff: (loan: Loan) => void;
+  /** Absent on a list that has no paid off (Deposits). */
+  onPaidOff?: (loan: Loan) => void;
+  /** "loan" or "deposit", for the menu's accessible name. */
+  noun: string;
 }
 
 /** The "⋯" row menu (decision Q29: AG Grid Community has no right-click context menu). */
@@ -28,7 +31,7 @@ export function RowActions({ data, context }: CustomCellRendererProps<Loan, unkn
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={`Actions for loan ${data.reference_id}`}>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${context.noun} ${data.reference_id}`}>
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
@@ -39,9 +42,11 @@ export function RowActions({ data, context }: CustomCellRendererProps<Loan, unkn
         <DropdownMenuItem onSelect={() => context.onExtend(data)}>
           <CalendarPlus /> Extend
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => context.onPaidOff(data)}>
-          <CheckCheck /> Mark paid off
-        </DropdownMenuItem>
+        {context.onPaidOff ? (
+          <DropdownMenuItem onSelect={() => context.onPaidOff!(data)}>
+            <CheckCheck /> Mark paid off
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={awaiting} className="text-destructive" onSelect={() => context.onDelete(data)}>
           <Trash2 /> {awaiting ? "Awaiting approval" : "Delete"}

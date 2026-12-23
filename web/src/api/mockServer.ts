@@ -18,7 +18,7 @@ import { outcomeFor, type Action } from "@/auth/permissions";
 import { addMonthsIst } from "@/features/reports/ReportLifecycle";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
-import { todayIso } from "@/lib/dates";
+import { addToDate, todayIso } from "@/lib/dates";
 import { calcRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
 import { DEMO_DELETED_ID, seedLoans, type Stored } from "./mockSeed";
 import {
@@ -80,11 +80,12 @@ interface MockReport {
 
 interface MockState {
   loans: Stored[];
+  deposits: Stored[];
   deleted: Set<string>;
   reports: MockReport[];
   reportCounter: number;
   prefs: Preferences;
-  imports: Map<string, { table: string[][]; counts: [number, number, number] }>;
+  imports: Map<string, { table: string[][]; target: "securities" | "deposits"; counts: [number, number, number] }>;
   turns: Map<string, { answered: boolean }>;
 }
 
@@ -93,6 +94,7 @@ let state: MockState; // filled by resetMock() at the foot of the file, once eve
 function initialState(): MockState {
   state = {
     loans: seedLoans(600),
+    deposits: [],
     deleted: new Set([DEMO_DELETED_ID]),
     reports: [],
     reportCounter: 0,
@@ -110,6 +112,7 @@ function initialState(): MockState {
   mark(approved, "approved");
   const rejected = queuePaidoff(at(16), { paidoff_date: todayIso(), interest_rate: "2" });
   mark(rejected, "rejected");
+  seedDeposits();
   return state;
 }
 
@@ -959,7 +962,12 @@ export function simulateOtherReportEdit(reportId: string): boolean {
 
 // ---- Import ----------------------------------------------------------------------------------
 
-function ledgerView() {
+/** The deposits stand-in knows only which ids exist: a row naming one is refused, as the API does. */
+function ledgerView(target: "securities" | "deposits") {
+  if (target === "deposits") {
+    const held = new Set(state.deposits.map((d) => d.reference_id));
+    return { active: new Set<string>(), archived: held, deleted: state.deleted };
+  }
   return {
     active: new Set(state.loans.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
     archived: new Set(state.loans.filter(isArchived).map((l) => l.reference_id)),
@@ -970,28 +978,32 @@ function ledgerView() {
 const FILE_ERROR = (code: string, title: string) =>
   problem(422, "validation_failed", title, { errors: [{ loc: ["body", "file"], code }] });
 
-function createImport({ body }: Ctx): Response {
+function createImport({ body, query }: Ctx): Response {
   if (state.imports.size >= 5) return problem(429, "too_many_previews", "Too many previews are waiting", {});
   if (body === undefined || !("file" in body)) return problem(415, "unsupported_media_type", "Unsupported media type"); // the upload must be multipart
   if (typeof body.file !== "string") return FILE_ERROR("file_unreadable", "The file cannot be imported"); // .xlsx is not mocked
   const table = parseCsv(body.file);
-  const result = previewImport(table, ledgerView());
+  const target = query.get("target") === "deposits" ? "deposits" : "securities";
+  const result = previewImport(table, ledgerView(target));
   if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
   const created: ImportCreated = {
     import_id: crypto.randomUUID().replace(/-/g, ""),
     expires_in: 1800,
+    target,
     preview: result.preview,
   };
   const { total_new, total_replace, total_invalid } = result.preview;
-  state.imports.set(created.import_id, { table, counts: [total_new, total_replace, total_invalid] });
+  state.imports.set(created.import_id, { table, target, counts: [total_new, total_replace, total_invalid] });
   return json(201, created, { Location: `/api/imports/${created.import_id}` });
 }
 
-function commitImport({ params }: Ctx): Response {
+function commitImport({ params, query }: Ctx): Response {
   const entry = state.imports.get(params[0]!);
   if (!entry) return problem(404, "not_found", "Not found");
+  if (query.get("target") && query.get("target") !== entry.target)
+    return problem(409, "import_target_mismatch", "That preview was made for the other list");
   state.imports.delete(params[0]!); // a preview commits once
-  const result = previewImport(entry.table, ledgerView());
+  const result = previewImport(entry.table, ledgerView(entry.target));
   if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
   const now = result.preview;
   if (
@@ -1025,7 +1037,10 @@ function commitImport({ params }: Ctx): Response {
       giving_date: cell(row, "giving_date") || todayIso(), // a blank giving date is only a note in the preview
       due_date: cell(row, "due_date") || null,
     };
-    if (reference && replaceIds.has(reference)) {
+    if (entry.target === "deposits") {
+      insertDeposit(fields); // the stand-in mints every deposit id
+      inserted += 1;
+    } else if (reference && replaceIds.has(reference)) {
       const normal = normalise(fields);
       replacements.push({
         ref: reference,
@@ -1188,9 +1203,151 @@ export async function askFinHive(question: string): Promise<MockTurn> {
       };
 }
 
+// ---- Deposits (Q209): a second list with the same rows, kept apart ------------------------------
+// No approvals: an extension applies at once. The real API's rules, in small.
+
+const findDeposit = (ref: string) => state.deposits.find((d) => d.reference_id === ref);
+const noDeposit = () => problem(404, "loan_not_found", "Loan not found");
+
+function listDeposits({ query }: Ctx): Response {
+  const limit = Math.min(Number(query.get("limit") ?? 100), 1000);
+  const offset = query.get("cursor") ? Number(atob(query.get("cursor")!)) : 0;
+  const items = state.deposits.slice(offset, offset + limit).map(summary);
+  const next = offset + limit < state.deposits.length ? btoa(String(offset + limit)) : null;
+  return json(200, { items, total: state.deposits.length, next_cursor: next });
+}
+
+const depositResponse = (status: number, deposit: Stored) =>
+  json(
+    status,
+    {
+      ...summary(deposit),
+      is_active: true,
+      created_at: deposit.created_at,
+      updated_at: deposit.updated_at,
+      paidoff_pending: false,
+    },
+    { ETag: etag(deposit.row_version) },
+  );
+
+function readDeposit({ params }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  return deposit ? depositResponse(200, deposit) : noDeposit();
+}
+
+function patchDeposit({ params, body, ifMatch }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  if (!deposit) return noDeposit();
+  const stale = checkVersion(ifMatch, deposit.row_version);
+  if (stale) return stale;
+  const change = body as LoanPatch;
+  if (change.status === "Paidoff" || (change.amount != null && change.amount < 0))
+    return problem(422, "validation_failed", "The request is not valid");
+  touch(deposit, normalise(change));
+  return depositResponse(200, deposit);
+}
+
+function deleteDeposit({ params, ifMatch }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  if (!deposit) return noDeposit();
+  const stale = checkVersion(ifMatch, deposit.row_version);
+  if (stale) return stale;
+  state.deposits.splice(state.deposits.indexOf(deposit), 1);
+  state.deleted.add(deposit.reference_id);
+  return new Response(null, { status: 204 });
+}
+
+function extendDeposit({ params, body, ifMatch }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  if (!deposit) return noDeposit();
+  const stale = checkVersion(ifMatch, deposit.row_version);
+  if (stale) return stale;
+  if (!deposit.due_date) return problem(422, "due_date_required", "The deposit has no due date");
+  const due = addToDate(deposit.due_date, body.extension_period, body.extension_period_unit ?? "months");
+  touch(deposit, { giving_date: deposit.due_date, due_date: due, status: "Active" });
+  return depositResponse(200, deposit);
+}
+
+/** `D2026_12_1`: the next free number in the giving month, not zero-padded. */
+function mintDepositId(givingDate: string): string {
+  const prefix = `D${givingDate.slice(0, 7).replace("-", "_")}_`;
+  const used = [...state.deposits.map((d) => d.reference_id), ...state.deleted]
+    .filter((id) => id.startsWith(prefix))
+    .map((id) => Number(id.slice(prefix.length)));
+  return `${prefix}${Math.max(0, ...used) + 1}`;
+}
+
+function insertDeposit(input: LoanCreate, referenceId = mintDepositId(input.giving_date)): Stored {
+  const now = new Date().toISOString();
+  const normal = normalise(input);
+  const deposit: Stored = {
+    reference_id: referenceId,
+    borrower_name: normal.borrower_name,
+    borrower_group: normal.borrower_group,
+    depositor_name: normal.depositor_name,
+    depositor_group: normal.depositor_group ?? null,
+    amount: input.amount,
+    giving_date: input.giving_date,
+    due_period: input.due_period ?? null,
+    due_date: input.due_date ?? null,
+    status: "Active",
+    row_version: 1,
+    created_at: now,
+    updated_at: now,
+  };
+  state.deposits.unshift(deposit);
+  return deposit;
+}
+
+function createDeposit({ body }: Ctx): Response {
+  const input = body as LoanCreate;
+  if (!input.borrower_name || !input.borrower_group || !input.depositor_name || input.amount < 0) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  return depositResponse(201, insertDeposit(input));
+}
+
+function exportDeposits(): Response {
+  const csv = toCsv(IMPORT_COLUMNS, state.deposits as unknown as Record<string, unknown>[]);
+  return new Response(csv, {
+    status: 200,
+    headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="deposits.csv"' },
+  });
+}
+
+/** Borrower, depositor, amount, giving date and due date all equal. */
+const twinKey = (row: Stored) =>
+  JSON.stringify([row.borrower_name, row.depositor_name, row.amount, row.giving_date, row.due_date]);
+
+function matches(): Response {
+  const securities = new Set(state.loans.map(twinKey));
+  const deposits = new Set(state.deposits.map(twinKey));
+  return json(200, {
+    securities: state.loans.filter((l) => deposits.has(twinKey(l))).map((l) => l.reference_id),
+    deposits: state.deposits.filter((d) => securities.has(twinKey(d))).map((d) => d.reference_id),
+  });
+}
+
+/** A few deposits to start with: two are twins of securities, the rest are their own. */
+function seedDeposits(): void {
+  for (const n of [1, 3]) insertDeposit({ ...state.loans[n]! });
+  for (let n = 1; n <= 10; n += 1) {
+    const like = state.loans[n * 5]!;
+    insertDeposit({ ...like, amount: like.amount + 1_000 * n });
+  }
+}
+
 // ---- Routes ------------------------------------------------------------------------------------
 
 const ROUTES: Route[] = [
+  ["GET", /^\/api\/deposits$/, null, listDeposits],
+  ["POST", /^\/api\/deposits$/, "loan.write", createDeposit],
+  ["GET", /^\/api\/deposits\/export$/, "export", exportDeposits],
+  ["GET", /^\/api\/deposits\/matches$/, null, matches],
+  ["GET", /^\/api\/deposits\/([^/]+)$/, null, readDeposit],
+  ["PATCH", /^\/api\/deposits\/([^/]+)$/, "loan.write", patchDeposit],
+  ["DELETE", /^\/api\/deposits\/([^/]+)$/, "loan.delete", deleteDeposit],
+  ["POST", /^\/api\/deposits\/([^/]+)\/extend$/, "loan.write", extendDeposit],
   ["GET", /^\/api\/loans$/, null, listPage],
   ["POST", /^\/api\/loans$/, "loan.write", createLoan],
   ["GET", /^\/api\/loans\/export$/, "export", exportLoans],
