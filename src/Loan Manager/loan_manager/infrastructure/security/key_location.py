@@ -86,13 +86,17 @@ def load(file: Path) -> KeyLocation | None:
 
 
 def save(file: Path, location: KeyLocation) -> None:
+    body = json.dumps({"version": VERSION, "store": location.store, "path": location.path})
+    write_atomically(file, body.encode("utf-8"))
+
+
+def write_atomically(file: Path, body: bytes) -> None:
     """Write the file in one step (temporary file, flush, `os.replace`)."""
     file = Path(file)
     file.parent.mkdir(parents=True, exist_ok=True)
     tmp = file.with_name(f".{file.name}.{secrets.token_hex(4)}.tmp")
-    body = json.dumps({"version": VERSION, "store": location.store, "path": location.path})
     try:
-        with open(tmp, "w", encoding="utf-8") as handle:  # noqa: PTH123 - flushed to disk
+        with open(tmp, "wb") as handle:  # noqa: PTH123 - flushed to disk
             handle.write(body)
             handle.flush()
             os.fsync(handle.fileno())

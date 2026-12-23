@@ -142,15 +142,27 @@ def put_back(store: KeyStore, values: Mapping[str, str]) -> bool:
     return _holds(store, values)
 
 
-def _restore_location(location_file: Path, previous: bytes | None) -> None:
+def _location_bytes(location_file: Path) -> bytes | None:
+    try:
+        return location_file.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _restore_location(location_file: Path, previous: bytes | None) -> bool:
+    """True when what is at `location_file` is what was there before."""
     try:
         if previous is None:
             location_file.unlink(missing_ok=True)
         else:
-            location_file.write_bytes(previous)
+            key_location.write_atomically(location_file, previous)
         _fsync_dir(location_file.parent)
     except OSError as exc:
         logger.error("the saved key location could not be put back (%s)", type(exc).__name__)
+    try:
+        return _location_bytes(location_file) == previous
+    except OSError:
+        return False
 
 
 def write_and_prove(
@@ -195,18 +207,20 @@ def write_and_prove(
         undo()
         raise
 
-    previous = None
     try:
-        with contextlib.suppress(FileNotFoundError):
-            previous = location_file.read_bytes()
+        previous = _location_bytes(location_file)
+    except OSError:  # what is there now could not be put back, so it is not replaced
+        undo()
+        raise MoveRefused("location_not_saved") from None
+    try:
         location = key_location.KeyLocation("folder", str(destination.folder))
         key_location.save(location_file, location)
         saved = key_location.load(location_file)
         if saved is None or key_location.open_store(saved).read() != values:
             raise MoveRefused("location_not_saved")
     except (OSError, KeyStoreError, MoveRefused):
-        _restore_location(location_file, previous)
-        undo()
+        if _restore_location(location_file, previous):
+            undo()  # only now: while the new place is still the saved one, its key stays
         raise MoveRefused("location_not_saved") from None
     return previous
 

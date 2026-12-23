@@ -119,3 +119,71 @@ def test_a_leftover_removal_that_cannot_write_back_keeps_the_key_in_the_data_fol
     assert w.ledger.key_file.exists() and not w.location.exists()
     assert w.next_start().masters == ring.masters
     assert "written back" in caplog.text and str(tmp_path) not in caplog.text
+
+
+# ---- S3: undo only when the old place is really saved again -----------------------------------
+
+
+def _saved_but_not_readable_back(monkeypatch):
+    def load(_file):
+        raise key_location.LocationUnreadableError
+
+    monkeypatch.setattr(key_location, "load", load)
+
+
+def test_the_new_key_stays_when_the_old_location_cannot_be_put_back(tmp_path, monkeypatch):
+    w = World(tmp_path, start="data folder")
+    _saved_but_not_readable_back(monkeypatch)
+    real = type(w.location).unlink
+
+    def unlink(self, *args, **kwargs):
+        if self == w.location:
+            raise PermissionError
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(w.location), "unlink", unlink)
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        w.move()
+
+    assert refused.value.code == "location_not_saved"
+    assert w.location.exists()
+    assert FolderKeyStore(w.new).read()  # the saved place has its key
+    assert w.old_file.read_bytes() == w.old_key
+
+
+def test_putting_the_old_location_back_never_leaves_half_a_file(tmp_path, monkeypatch):
+    w = World(tmp_path, start="drive")
+    _saved_but_not_readable_back(monkeypatch)
+
+    def half(self, data):
+        with open(self, "wb") as handle:
+            handle.write(data[: len(data) // 2])
+        raise OSError
+
+    monkeypatch.setattr(type(w.location), "write_bytes", half)
+
+    with pytest.raises(key_move.MoveRefused):
+        w.move()
+
+    assert w.location.read_bytes() == w.old_location
+
+
+def test_a_location_that_cannot_be_read_first_is_left_alone(tmp_path, monkeypatch):
+    w = World(tmp_path, start="drive")
+    real = type(w.location).read_bytes
+
+    def read_bytes(self):
+        if self == w.location:
+            raise PermissionError
+        return real(self)
+
+    monkeypatch.setattr(type(w.location), "read_bytes", read_bytes)
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        w.move()
+    monkeypatch.undo()
+
+    assert refused.value.code == "location_not_saved"
+    assert w.location.read_bytes() == w.old_location
+    assert not (w.new / "master_key.key").exists()
