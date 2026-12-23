@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from fastapi import FastAPI
 from loan_manager import housekeeping
 from loan_manager.api import lifecycle
 
+from tests.sqlite_support import committed_connection
 from tests.unit.test_report_proposal_migration import M1, _pre_kch242_db, _ring
 
 APP_DIR = Path(loan_manager.__file__).resolve().parent.parent
@@ -71,9 +71,8 @@ def test_a_ledger_before_report_proposals_is_refused_with_the_command_and_left_a
     assert _expected_cd() in said
     assert "backup" in said.lower()
     # The migration never ran: the old shape is still there, and it made no backup of its own.
-    with sqlite3.connect(db_path) as conn:
+    with committed_connection(db_path) as conn:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(reports)")}
-    conn.close()
     assert "actor" not in columns
     assert not (tmp_path / "loans.db.pre-kch242-backup").exists()
     assert not any(PROPOSALS in record.getMessage() for record in caplog.records)

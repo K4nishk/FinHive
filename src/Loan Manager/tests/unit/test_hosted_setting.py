@@ -48,10 +48,9 @@ def test_only_config_names_the_setting_in_the_application():
     assert named == ["config.py"]
 
 
-def test_no_desktop_or_web_start_path_sets_the_hosted_setting():
-    """The desktop (`main.py`), FinHive Web (`web_service.py`, its launchers) never set it."""
+def test_no_start_path_sets_the_hosted_setting():
+    """FinHive Web (`web_service.py`, `embedded_api.py`, the launchers) never sets it."""
     paths = [
-        SRC / "main.py",
         SRC / "web_service.py",
         SRC / "embedded_api.py",
         SRC.parent / "run_mac.sh",
