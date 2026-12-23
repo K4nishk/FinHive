@@ -7,6 +7,7 @@ can run for days, so the hourly job (the report purge) recomputes them when the 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -15,10 +16,16 @@ import pytest
 from fastapi.testclient import TestClient
 from loan_manager import config, housekeeping
 from loan_manager.api.app import create_app
+from loan_manager.application.errors import LedgerBusyError
+from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
 from loan_manager.container import Container
+from loan_manager.domain.repositories.loan_repository import LoanNotFoundError
+from loan_manager.domain.services.status_engine import StatusEngine
+from loan_manager.domain.value_objects.status import LoanStatus
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.seed.demo_fixture import DEMO_LOANS
 from loan_manager.infrastructure.seed.demo_seed import seed
+from sqlalchemy.exc import OperationalError
 
 DUE = date(2027, 3, 10)
 
@@ -133,3 +140,60 @@ def test_the_hosted_service_is_left_as_it_was(ledger, monkeypatch):
         time.sleep(0.2)
 
     assert ran == []
+
+
+# ---- a user writes while the recompute runs (review M1) ----------------------------------------
+
+
+def _move_the_due_date(loan):
+    return replace(loan, due_date=date(2041, 1, 1), status=LoanStatus.ACTIVE)
+
+
+def _pay_it_off(loan):
+    return replace(loan, status=LoanStatus.PAIDOFF, is_active=False)
+
+
+@pytest.mark.parametrize("edit", [_move_the_due_date, _pay_it_off])
+def test_a_write_made_while_the_recompute_runs_is_not_overwritten(ledger, monkeypatch, edit):
+    """The recompute runs while people work: whatever a user writes between its read and its
+    update must be what the ledger holds afterwards."""
+    container, _status = ledger
+    with container.get_uow() as uow:
+        ref = str(uow.loans.get_all_active()[0].reference_id)
+    wanted = None
+
+    def user_writes() -> None:
+        nonlocal wanted
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                with container.get_uow() as uow:
+                    changed = edit(uow.loans.get_by_reference_id(ref))
+                    uow.loans.update(changed)
+                    uow.commit()
+                wanted = (changed.status, changed.due_date, changed.is_active)
+                return
+            # busy, or "changed by someone else": the person reloads and clicks again
+            except (OperationalError, LedgerBusyError, LoanNotFoundError):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+
+    writer = threading.Thread(target=user_writes)
+    compute = StatusEngine.compute
+
+    def compute_after_the_user_writes(*args):
+        if writer.ident is None:  # once, after the recompute has read the loans
+            writer.start()
+            writer.join(timeout=1.0)  # a locked-out writer is still waiting after this
+        return compute(*args)
+
+    monkeypatch.setattr(StatusEngine, "compute", staticmethod(compute_after_the_user_writes))
+    container.clock.day = DUE
+
+    RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
+    writer.join(timeout=40)
+
+    with container.get_uow() as uow:
+        got = uow.loans.get_by_reference_id(ref)
+    assert (got.status, got.due_date, got.is_active) == wanted
