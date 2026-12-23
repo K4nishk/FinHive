@@ -103,7 +103,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N13, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N14, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -132,8 +132,8 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N10 | The other roles. Sign in as the viewer, then as the bookkeeper. Open **Deposits**, then Account settings | The viewer sees deposits and cannot add one. Neither role sees where the key is kept |
 | N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
 | N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
-
 | N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
+| N14 | A Deposits report. Do the steps under the N13 steps | The figures match the ones in the steps. After you approve, the **Due on** date of the deposit is the same as before |
 
 Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
 
@@ -151,6 +151,18 @@ Test-Path "..\Loan Manager\data\loans.db"
 ```
 
 If "Update Test" is missing, stop and tell Claude. Do not delete anything.
+
+Steps for N14 (sign in as the owner):
+
+1. Open **Deposits**. Click **New Deposit**. Use any made-up names, with the amount `125000`. Save it.
+2. Tick that deposit. Click **Report on 1 ticked**.
+3. Type `12` for the interest rate and `0.15` for the commission rate. Keep **a month** and `90` days. Tick **TDS**.
+4. Check the row: Interest 3,699, TDS 370, CHQ 3,329, Commission 555, Balance 3,144.
+5. Click **The math**. Each sum is written out.
+6. Click **Send for approval**, then **Open Approvals**. Open the report and click **Modify**.
+7. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
+8. Click **Print**. The page shows the same figures. Click **Back**.
+9. Click **Approve**, and approve again in the box. Then look at the deposit's **Due on** date.
 
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 

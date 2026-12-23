@@ -290,7 +290,7 @@ function SectionBody(props: {
                       <span>no new interest or commission</span>
                     </p>
                   ) : null}
-                  {editing.unit === "days" && days !== null && days > 30 ? (
+                  {!deposits && editing.unit === "days" && days !== null && days > 30 ? (
                     <p className="mt-1 text-xs text-muted-foreground">more than a month: check the unit?</p>
                   ) : null}
                 </td>

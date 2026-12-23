@@ -521,7 +521,7 @@ export function ReportsTab({
             </div>
           </div>
           {rows.length > 0 ? (
-            <div className="flex max-h-96 min-h-0 flex-col">
+            <div className={cn("flex min-h-0 flex-col", deposits ? "max-h-[40rem]" : "max-h-96")}>
               <ReportTable records={rows} list={list} label="Calculated rows" />
             </div>
           ) : (
