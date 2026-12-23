@@ -1,8 +1,8 @@
 """Launcher self-check (`python -m loan_manager.selfcheck`).
 
-`run_windows.bat --smoke` and `run_mac.sh --smoke` call it. It must start the
-real startup path offscreen, exit 0, and never touch a real data folder, key or
-ledger.
+`run_windows.bat --smoke` and `run_mac.sh --smoke` call it. It must start the web
+service's real startup path, hear it answer, stop it, exit 0, and never touch a real
+data folder, key or ledger.
 """
 from __future__ import annotations
 
@@ -146,3 +146,48 @@ def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_poi
     port, main_loaded = result.stdout.split()
     assert port == "0"  # the self-check's free port
     assert main_loaded == "False"
+
+
+def _run_code(code: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    env = {name: value for name, value in os.environ.items() if not name.startswith("FINHIVE_")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(APP_DIR), str(APP_DIR.parents[1]), os.environ.get("PYTHONPATH", "")]
+    )
+    return subprocess.run(  # noqa: S603 - our own interpreter and our own code
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_the_self_check_runs_the_web_service_and_loads_no_desktop(tmp_path):
+    result = _run_code(
+        "import sys\n"
+        "from loan_manager import selfcheck\n"
+        "code = selfcheck.run()\n"
+        "loaded = [m for m in ('loan_manager.main', 'PySide6') if m in sys.modules]\n"
+        "served = 'loan_manager.web_service' in sys.modules\n"
+        "print('RESULT', code, served, loaded)\n",
+        tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "RESULT 0 True []" in result.stdout, result.stdout[-2000:]
+
+
+def test_the_self_check_fails_when_the_service_does_not_answer(tmp_path):
+    result = _run_code(
+        "import sys\n"
+        "from loan_manager import selfcheck, web_service\n"
+        "web_service.finhive_answers = lambda port, timeout=None: False\n"
+        "sys.exit(selfcheck.run())\n",
+        tmp_path,
+    )
+
+    assert result.returncode == 1, result.stdout[-2000:] + result.stderr[-2000:]
+    assert "SELFCHECK FAILED" in result.stderr
+    assert "SELFCHECK OK" not in result.stdout

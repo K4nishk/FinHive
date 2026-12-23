@@ -21,7 +21,7 @@ for arg in "$@"; do
     fi
 done
 
-# Default: start the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive),
+# Default: start FinHive on this Mac (the web app, with Ask FinHive),
 # which is what people test today. The paused MVP2 web flow below runs only
 # with --web. Arguments pass through, so `./run_local_mac.sh demo` works.
 RUN_WEB=0
@@ -31,7 +31,7 @@ for arg in "$@"; do
     fi
 done
 if [ "$RUN_WEB" = "0" ]; then
-    echo "Starting the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive)."
+    echo "Starting FinHive on this Mac, in your browser."
     echo "For the paused MVP2 web app instead: ./run_local_mac.sh --web"
     echo
     exec bash "$(cd "$(dirname "$0")" && pwd)/src/Loan Manager/run_mac.sh" "$@"
@@ -40,7 +40,7 @@ fi
 echo "=== FinHive — macOS/Linux Local Setup (MVP2 web app, paused) ==="
 echo
 echo "NOTE: --web starts the FinHive WEB app, which is not runnable yet."
-echo "      For the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive) run without --web, or:"
+echo "      For FinHive on this Mac run without --web, or:"
 echo "          src/Loan Manager/run_mac.sh"
 echo "      Guide: docs/AskFinHive_instructions.md"
 echo
@@ -142,7 +142,7 @@ if [ "${#MISSING_STAGES[@]}" -gt 0 ]; then
         echo "Re-run once those land, or pass --allow-partial (or"
         echo "ALLOW_PARTIAL_SETUP=1) to launch the SPA-only subset."
         echo
-        echo "Testing the Loan Manager desktop app (MVP1 / MVP1.1)? Run"
+        echo "Testing FinHive on this Mac? Run"
         echo "    src/Loan Manager/run_mac.sh"
         exit 1
     fi
