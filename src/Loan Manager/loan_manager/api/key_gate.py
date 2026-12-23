@@ -181,11 +181,12 @@ async def restore_key(
     if (refusal := not_from_this_page(request, session_mode)) is not None:
         return refusal
     gate = gate_of(request)
-    if not gate.locked:
-        return _not_locked()
-    if (refusal := await asyncio.to_thread(_restore_throttled, request, body)) is not None:
-        return refusal
-    await gate.look_again()
+    async with gate.restoring:
+        if not gate.locked:
+            return _not_locked()
+        if (refusal := await asyncio.to_thread(_restore_throttled, request, body)) is not None:
+            return refusal
+        await gate.look_again()
     return await asyncio.to_thread(_locked_state, gate)
 
 
@@ -239,6 +240,7 @@ class KeyGateApp:
         self._lifespan: Any = None
         self._serving = False
         self._unlocking = asyncio.Lock()
+        self.restoring = asyncio.Lock()  # one restore at a time, so one new copy of the key
         self._guarded = LoopbackHostGuard(self._route, port=port)
 
     @property

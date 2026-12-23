@@ -6,6 +6,7 @@ Lane KEY items 5 to 8 (Q214). Real Container, real local sign-in, throwaway ledg
 from __future__ import annotations
 
 import logging
+import threading
 
 import pytest
 from loan_manager import config
@@ -322,6 +323,41 @@ def test_a_drive_that_cannot_be_written_does_not_use_up_a_try(lost, monkeypatch)
     monkeypatch.setattr(FolderKeyStore, "write", full)
     for _ in range(6):
         assert _restore(lost).json()["code"] == "not_saved"
+
+
+def test_two_restores_at_once_make_one_copy_of_the_key(lost, monkeypatch, tmp_path):
+    from loan_manager.infrastructure.security import key_move
+
+    real = key_move.restore
+    first_in, second_done = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def slow_first(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            first_in.set()
+            second_done.wait(2)  # the second cannot finish while the first holds the lock
+        real(**kwargs)
+
+    monkeypatch.setattr(key_move, "restore", slow_first)
+    other = tmp_path / "a second place" / "key"
+    answers: dict[str, int] = {}
+    with lost["client"] as client:  # one event loop for both requests
+
+        def send(name, folder):
+            body = {"backup": lost["text"], "words": WORDS, "folder": str(folder)}
+            got = client.post("/api/key/restore", headers=_locked.PAGE, json=body)
+            answers[name] = got.status_code
+
+        first = threading.Thread(target=send, args=("first", lost["new"]))
+        first.start()
+        assert first_in.wait(5)
+        send("second", other)
+        second_done.set()
+        first.join(15)
+
+    assert answers == {"first": 200, "second": 409}
+    assert not other.exists()
 
 
 @pytest.mark.parametrize("path", ["/api/key/restore", "/api/key/restore/places"])
