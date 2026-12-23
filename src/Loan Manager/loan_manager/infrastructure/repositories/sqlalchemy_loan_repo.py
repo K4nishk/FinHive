@@ -356,6 +356,35 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         )
         self._session.flush()
 
+    def match_keys(self) -> dict[str, tuple]:
+        m = self._model
+        rows = (
+            self._session.query(
+                m.reference_id,
+                m.borrower_name_bidx,
+                m.depositor_name_bidx,
+                m.giving_date,
+                m.due_date,
+            )
+            .filter(m.is_active == True)  # noqa: E712
+            .all()
+        )
+        return {r[0]: (bytes(r[1]), bytes(r[2]), r[3], r[4]) for r in rows}
+
+    def amounts_of(self, reference_ids: list[str]) -> dict[str, int]:
+        m = self._model
+        found: dict[str, int] = {}
+        try:
+            for start in range(0, len(reference_ids), _BULK_STATUS_CHUNK):
+                chunk = reference_ids[start : start + _BULK_STATUS_CHUNK]
+                query = self._session.query(m.reference_id, m.amount).filter(
+                    m.reference_id.in_(chunk)
+                )
+                found.update({ref: int(amount) for ref, amount in query.all()})
+        except DecryptionError as exc:
+            raise DataUnreadableError("while comparing the two lists") from exc
+        return found
+
     def get_unique_values(self, field: str, active_only: bool = True) -> list[str]:
         """Distinct values of an identity/plaintext column.
 

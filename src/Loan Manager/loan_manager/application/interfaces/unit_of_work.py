@@ -13,6 +13,9 @@ class IUnitOfWork(ABC):
     reports: IReportRepository
     loan_meta: ILoanMetaRepository
     history: ILoanHistoryRepository
+    # The Deposits list (Q209): the same interfaces over its own rows and counter.
+    deposits: ILoanRepository
+    deposit_meta: ILoanMetaRepository
 
     @abstractmethod
     def __enter__(self) -> "IUnitOfWork": ...

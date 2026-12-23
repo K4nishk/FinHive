@@ -25,8 +25,10 @@ class DeleteLoan:
     with explicit ids) cannot hand the id out a second time.
     """
 
-    def __init__(self, uow_factory: Callable) -> None:
+    def __init__(self, uow_factory: Callable, ids: type[ReferenceIdService] = ReferenceIdService):
+        """`ids` is the numbering of the list `uow_factory` opens (loans, or deposits)."""
         self._uow_factory = uow_factory
+        self._ids = ids
 
     def execute(
         self,
@@ -55,15 +57,17 @@ class DeleteLoan:
                 uow.loans.delete(reference_id)
             else:
                 uow.loans.delete(reference_id, expected_version)
-            hold_reference_id(uow, reference_id)
+            hold_reference_id(uow, reference_id, self._ids)
             uow.commit()
 
 
-def hold_reference_id(uow, reference_id: str) -> None:
+def hold_reference_id(
+    uow, reference_id: str, ids: type[ReferenceIdService] = ReferenceIdService
+) -> None:
     """Raise the month's counter to at least this id's order, so it is never minted again."""
     try:
-        year, month, order = ReferenceIdService.parse(reference_id)
+        year, month, order = ids.parse(reference_id)
     except ValueError:  # not a minted-style id: no counter to hold
         return
-    key = ReferenceIdService.year_month_key(year, month)
+    key = ids.year_month_key(year, month)
     uow.loan_meta.raise_last_order(key, order)  # only ever up: a stale read cannot lower it

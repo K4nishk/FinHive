@@ -18,7 +18,6 @@ from loan_manager.domain.events.loan_events import LoanCreated
 from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
-from loan_manager.domain.value_objects.reference_id import ReferenceId
 
 
 class CreateLoan:
@@ -67,10 +66,10 @@ class CreateLoan:
         for attempt in range(MAX_MINT_ATTEMPTS):
             last_order = uow.loan_meta.get_last_order(year_month_key)
             order = 1 if last_order is None else last_order + 1
-            reference_id = ReferenceId.build(year, month, order)
+            reference_id = self._ref_id_service.build(year, month, order)
             while uow.loans.get_by_reference_id(str(reference_id)) is not None:
                 order += 1
-                reference_id = ReferenceId.build(year, month, order)
+                reference_id = self._ref_id_service.build(year, month, order)
 
             loan = Loan(
                 id=None,

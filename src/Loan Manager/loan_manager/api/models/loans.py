@@ -222,3 +222,22 @@ class PaidOffResponse(BaseModel):
     """The Daily paid-off report that now waits for the owner (R3.3). `Location` is its URL."""
 
     report_id: str
+
+
+# ---- the Deposits list (Q209): the loan models above, plus these two ------------------------
+
+
+class DepositExtendRequest(_WriteBody):
+    """`POST /api/deposits/{reference_id}/extend`. Applied at once (there are no Deposits
+    approvals yet). `new_due_date` is only for a deposit that has no due date."""
+
+    extension_period: Annotated[StrictInt, Field(ge=1, le=3650)]
+    extension_period_unit: ExtensionPeriodUnit = ExtensionPeriodUnit.MONTHS
+    new_due_date: LoanDate | None = None
+
+
+class MatchesResponse(BaseModel):
+    """Reference ids of each list that have a twin in the other. Ids only."""
+
+    securities: list[str]
+    deposits: list[str]

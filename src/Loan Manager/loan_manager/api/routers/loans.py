@@ -93,7 +93,8 @@ CursorQuery = Annotated[str | None, Query(max_length=512)]
 
 
 def _page(
-    container,
+    uow_factory,
+    clock,
     cursors,
     *,
     filters: LoanFilterDTO,
@@ -124,7 +125,7 @@ def _page(
         "order": order,
     }
     after = cursors.decode(cursor, **bound)
-    result = GetLoanPage(container.get_uow, container.clock).execute(
+    result = GetLoanPage(uow_factory, clock).execute(
         LoanPageQueryDTO(
             filters=filters,
             status=status,
@@ -173,7 +174,8 @@ def list_loans(
 ) -> Page[LoanSummary]:
     """Active loans, one page. Only non-NPI filters; names and groups: `POST /api/loans/search`."""
     return _page(
-        container,
+        container.get_uow,
+        container.clock,
         cursors,
         filters=LoanFilterDTO(by_months=due_month or None),
         status=status,
@@ -206,7 +208,8 @@ def search_loans(
         by_months=body.due_month or None,
     )
     return _page(
-        container,
+        container.get_uow,
+        container.clock,
         cursors,
         filters=filters,
         status=body.status,
@@ -316,10 +319,10 @@ def _with_etag(dto: LoanDTO, response: Response) -> LoanDetail:
     return LoanDetail(**dto.model_dump(exclude={"id"}), paidoff_pending=False)
 
 
-def _read_back(container, saved: LoanDTO, response: Response) -> LoanDetail:
+def _read_back(uow_factory, saved: LoanDTO, response: Response) -> LoanDetail:
     """The edit is committed; read the loan back so `paidoff_pending` is the current answer (as
     `GET` gives it), not a guess."""
-    detail = GetLoan(container.get_uow).execute(saved.reference_id)
+    detail = GetLoan(uow_factory).execute(saved.reference_id)
     if detail is None:  # deleted by someone else in the instant between the two calls
         return _with_etag(saved, response)
     response.headers["ETag"] = etag_for(detail.row_version)
@@ -467,7 +470,7 @@ def patch_loan(
         )
     except LoanWriteRefused as exc:
         return _refused(exc)
-    return _read_back(container, saved, response)
+    return _read_back(container.get_uow, saved, response)
 
 
 @router.delete(

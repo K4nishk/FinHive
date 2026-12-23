@@ -12,7 +12,9 @@ XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 class ExportLoans:
-    def __init__(self, uow_factory: Callable) -> None:
+    def __init__(self, uow_factory: Callable, list_name: str = "loans") -> None:
+        """`list_name` names the file (and the sheet): `loans`, or `deposits`."""
+        self._list_name = list_name
         self._get_loans = GetAllLoans(uow_factory)
         self._export_service = CsvExportService()
 
@@ -22,11 +24,11 @@ class ExportLoans:
         loans = self._get_loans.execute()
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         xlsx = format == "xlsx"
-        name = f"loans_export_{timestamp}.{'xlsx' if xlsx else 'csv'}"
+        name = f"{self._list_name}_export_{timestamp}.{'xlsx' if xlsx else 'csv'}"
         # Built in memory by the one writer that guards every cell (CWE-1236); the desktop and
         # the API both come through here, so neither can skip the guard.
         data = (
-            self._export_service.loans_xlsx(loans)
+            self._export_service.loans_xlsx(loans, self._list_name.capitalize())
             if xlsx
             else self._export_service.loans_csv(loans)
         )

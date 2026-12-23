@@ -85,7 +85,7 @@ class CsvExportService:
             writer.writerow({f: _cell(getattr(loan, f, None)) for f in self.LOAN_FIELDS})
         return buffer.getvalue().encode("utf-8")
 
-    def loans_xlsx(self, loans: list) -> bytes:
+    def loans_xlsx(self, loans: list, sheet: str = "Loans") -> bytes:
         """The loans as an XLSX workbook, in memory (openpyxl)."""
         try:
             from openpyxl import Workbook
@@ -94,7 +94,7 @@ class CsvExportService:
 
         wb = Workbook()
         ws = wb.active
-        ws.title = "Loans"
+        ws.title = sheet
         ws.append(self.LOAN_FIELDS)
         for loan in loans:
             ws.append([_text(getattr(loan, f, None)) for f in self.LOAN_FIELDS])

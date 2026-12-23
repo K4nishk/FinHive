@@ -87,6 +87,16 @@ class ILoanRepository(ABC):
     @abstractmethod
     def bulk_update_status(self, updates: list[tuple[str, LoanStatus]]) -> None: ...
 
+    def match_keys(self) -> dict[str, tuple]:
+        """Every active row by reference id, as what can be compared without decrypting a
+        value: (borrower blind index, depositor blind index, giving date, due date). For the
+        "also in the other list" mark (Q209)."""
+        raise NotImplementedError
+
+    def amounts_of(self, reference_ids: list[str]) -> dict[str, int]:
+        """The decrypted amounts of these rows, and of no others."""
+        raise NotImplementedError
+
     @abstractmethod
     def get_unique_values(self, field: str, active_only: bool = True) -> list[str]: ...
 
