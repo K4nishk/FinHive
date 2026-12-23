@@ -45,6 +45,9 @@ CIPHER = "AES-256-GCM"
 KDF = {"time_cost": 3, "memory_kib": 65536, "parallelism": 4}
 _SALT_BYTES = 16
 _NONCE_BYTES = 12
+# The most a backup file may ask argon2 for. The web's restore takes an uploaded file, and its
+# settings are read before anything proves it: without a limit one upload takes all memory.
+_KDF_LIMITS = {"time_cost": 10, "memory_kib": 1024 * 1024, "parallelism": 16}
 
 
 class KeyBackupError(Exception):
@@ -122,6 +125,8 @@ def open_backup(text: str, words: str) -> dict[str, str]:
             raise NotAKeyBackupError
         if not isinstance(kdf, dict) or kdf.get("name") != "argon2id":
             raise NotAKeyBackupError
+        if not all(1 <= int(kdf[name]) <= limit for name, limit in _KDF_LIMITS.items()):
+            raise NotAKeyBackupError
         salt, nonce = b64decode(kdf["salt"]), b64decode(header["nonce"])
         sealed = b64decode(doc["ciphertext"])
     except NotAKeyBackupError:
@@ -197,9 +202,14 @@ def main(
     key_file: Path | None = None,
     db_paths: Iterable[Path | str] | None = None,
     backup_dir: Path | None = None,
+    location_file: Path | None = None,
 ) -> int:
     from loan_manager import config
     from loan_manager.infrastructure import single_instance
+    from loan_manager.infrastructure.security import key_location
+
+    if location_file is None and key_file is None:
+        location_file = config.key_location_file()
 
     if len(argv) != 2 or argv[0] != "restore":
         print(USAGE, file=sys.stderr)
@@ -215,13 +225,19 @@ def main(
         except OSError:
             print("The backup file could not be read.", file=sys.stderr)
             return 1
+        target = Path(config.KEY_FILE if key_file is None else key_file)
+        saved = location_file is not None and key_location.is_saved(location_file)
         try:
+            if saved:
+                _refuse_when_the_saved_place_has_it(location_file, target)
             restore(
                 text,
                 _ask_passphrase(),
-                key_file=Path(config.KEY_FILE if key_file is None else key_file),
+                key_file=target,
                 db_paths=[config.DB_PATH] if db_paths is None else db_paths,
             )
+            if saved:  # the key is in the data folder again: FinHive asks for a new place
+                location_file.unlink(missing_ok=True)
         except KeyFileExistsError:
             print(
                 "A key file is already in place, so nothing was written. Restore only "
@@ -253,6 +269,18 @@ def main(
         return 0
     finally:
         slot.release()
+
+
+def _refuse_when_the_saved_place_has_it(location_file: Path, key_file: Path) -> None:
+    from loan_manager.infrastructure.security import key_custody
+    from loan_manager.infrastructure.security.key_store import KeyStoreError
+
+    try:
+        there = key_custody.current_store(location_file, key_file).exists()
+    except KeyStoreError:
+        return
+    if there:
+        raise KeyFileExistsError
 
 
 if __name__ == "__main__":  # pragma: no cover - the command line

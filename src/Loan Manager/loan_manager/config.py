@@ -49,6 +49,18 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 KEY_FILE = DATA_DIR / "encryption" / "master_key.key"
 EXPORT_DIR = DATA_DIR / "exports"
 
+
+def key_location_file() -> Path:
+    """Where the chosen place of the master key is written (lane KEY, Q212): the store kind and
+    the folder, never the key. A function, so that it follows `DATA_DIR`."""
+    return DATA_DIR / "key_location.json"
+
+
+def finhive_folder() -> Path:
+    """The folder FinHive is installed in: the release or repository root when the app is under
+    `src/`, else the app folder. The master key may not be kept inside it."""
+    return BASE_DIR.parent.parent if BASE_DIR.parent.name == "src" else BASE_DIR
+
 # Derived from DB_PATH, not DEFAULT_DB_PATH, so this stays consistent with
 # whichever database FINHIVE_DB_PATH actually selected.
 DATABASE_URL = f"sqlite:///{DB_PATH}"

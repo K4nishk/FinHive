@@ -611,7 +611,7 @@ _HOSTED_KEY_HELP = (
 def _announce_new_key(path: Path) -> None:
     from loan_manager.infrastructure.logging.logger import get_logger
 
-    get_logger(__name__).warning("Created a new master encryption key at %s", path)
+    get_logger(__name__).warning("Created a new master encryption key")  # no path (rule 9)
     rule = "=" * 72
     print(
         f"\n{rule}\n"
@@ -631,8 +631,15 @@ def load_or_create_keys(
     db_paths: Iterable[Path | str] | None = None,
     engine: Engine | None = None,
     server: bool = False,
+    location_file: Path | str | None = None,
 ) -> KeyRing:
-    """The app's key ring: environment, else key file, else a new key file.
+    """The app's key ring: environment, else the owner's saved place, else key file, else a new
+    key file.
+
+    Once a place has been saved (`key_location.json`, lane KEY, Q212) the key is read from there
+    and from nowhere else, and NO new key is ever made: a missing drive or a damaged location
+    file is a `KeyStoreError`. `location_file` defaults to the data folder's when `key_file` is
+    not given; a caller that names its own key file is not asking about the app's.
 
     `db_paths` are the databases this key will be used with (default: the
     app's `DB_PATH`). A new key is created only when none of them holds
@@ -663,6 +670,16 @@ def load_or_create_keys(
         raise KeyConfigurationError(_HOSTED_KEY_HELP)
     path = Path(config.KEY_FILE if key_file is None else key_file)
     dbs = [Path(p) for p in ((config.DB_PATH,) if db_paths is None else db_paths)]
+    if location_file is None and key_file is None:
+        location_file = config.key_location_file()
+    if location_file is not None and not _key_vars(env):
+        # lazy: `key_custody` builds on this module
+        from loan_manager.infrastructure.security import key_custody, key_location
+
+        if key_location.is_saved(Path(location_file)):
+            return key_custody.load_saved_key(
+                Path(location_file), dbs=dbs, engine=engine, local_key_file=path
+            )
     if path.exists():
         # Q92: a key file that already exists (made by an older version, on an older Python, or
         # copied in) has the access list of its folder. Fix it on every launch, never delete it.

@@ -472,6 +472,9 @@ _KEY_REFUSALS = {
     "key_from_environment": (409, "Your key is set in .env: change it there"),
     "another_finhive_open": (409, "Close the desktop app first"),
     # Lane KEYROT (H-Q31): a hosted or server ledger is rotated by the owner's job, not here.
+    # Lane KEY (Q212): the key's saved place did not give it, or did not take the new one.
+    "key_not_there": (409, "The key is not at its saved place: plug in your key drive"),
+    "key_not_saved": (503, "The new key could not be saved at its place, so nothing changed"),
     "server_ledger": (
         409,
         "This ledger is hosted: its key is rotated with the rotation job, not here. "
