@@ -51,14 +51,10 @@ from finhive.db.encryption import DecryptionError, decrypt_field, encrypt_field
 from finhive.db.keys import KeyRing
 from loan_manager.infrastructure.alembic_migrations import ledger_upgrade_lock
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK
-from loan_manager.infrastructure.security import hosted_key_state
+from loan_manager.infrastructure.security import hosted_key_state, key_custody
 from loan_manager.infrastructure.security.hosted_key_state import HostedKeyState
-from loan_manager.infrastructure.security.key_provider import (
-    key_source,
-    load_keys,
-    read_key_file_vars,
-    replace_key_file,
-)
+from loan_manager.infrastructure.security.key_provider import key_source, load_keys
+from loan_manager.infrastructure.security.key_store import KeyStore, KeyStoreError, LocalKeyFile
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +77,8 @@ class RotationRefused(RuntimeError):
     """A rotation that did not start, or did not finish. `code` is one of
     `key_from_environment`, `another_finhive_open`, `server_ledger` (a hosted ledger is rotated
     with `tools.rotate_server_key`, never here; raised by `Container.rotate_key`),
-    `backup_failed` (nothing changed), or
+    `backup_failed` (nothing changed), `key_not_there` or `key_not_saved` (the key's place did
+    not give it, or did not take the new one; no row changed), or
     `reencrypt_pending` (the new key is in place but the rows did not move; the next start
     finishes it). The message is the code, nothing else."""
 
@@ -320,23 +317,39 @@ def rotate(
     others_alive: Callable[[], bool],
     adopt_ring: Callable[[KeyRing], None],
     after: Callable[[], None],
+    store: KeyStore | None = None,
+    in_use: KeyRing | None = None,
 ) -> int:
-    """Rotate now. Returns the new version. Raises `RotationRefused` when it did not start."""
+    """Rotate now. Returns the new version. Raises `RotationRefused` when it did not start.
+
+    `store` is where the key is kept (default: `key_file` itself); `key_file` stays the anchor of
+    `rotation.json`, which never leaves the data folder. `in_use` is the ring FinHive opened
+    with: a store that holds another key is refused."""
     if key_source(env) == "environment":
         raise RotationRefused("key_from_environment")
     if others_alive():
         raise RotationRefused("another_finhive_open")
     key_file = Path(key_file)
     state_path = _state_path(key_file)
+    store = store if store is not None else LocalKeyFile(key_file)
     with ledger_upgrade_lock(engine):
+        try:
+            held = key_custody.read_matching(store, in_use)
+        except KeyStoreError:
+            raise RotationRefused("key_not_there") from None
         try:
             backup()
         except Exception as exc:  # noqa: BLE001 - replaced by a fixed code
             # Q150's audit wording; the exception type only, never its text.
             logger.warning("rotation skipped: backup failed (%s)", type(exc).__name__)
             raise RotationRefused("backup_failed") from None
-        values, new = _next_values(read_key_file_vars(key_file))
-        replace_key_file(key_file, values)
+        values, new = _next_values(held)
+        try:
+            store.write(values)
+            if store.read() != values:  # before one row moves to a key only memory holds
+                raise RotationRefused("key_not_saved")
+        except KeyStoreError:
+            raise RotationRefused("key_not_saved") from None
         ring = load_keys(values)
         adopt_ring(ring)
         state = _load_state(state_path) or {"started_on": today.isoformat()}
@@ -370,6 +383,7 @@ def at_start_up(
     others_alive: Callable[[], bool],
     adopt_ring: Callable[[KeyRing], None],
     after: Callable[[], None],
+    store: KeyStore | None = None,
 ) -> str:
     """Finish a rotation that was cut off, then rotate if one is due. Never raises.
 
@@ -415,6 +429,8 @@ def at_start_up(
             others_alive=others_alive,
             adopt_ring=adopt_ring,
             after=after,
+            store=store,
+            in_use=ring,
         )
         return "rotated"
     except RotationRefused as refused:

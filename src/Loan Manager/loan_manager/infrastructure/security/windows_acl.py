@@ -187,4 +187,39 @@ class Win32AclBackend:
             kernel32.LocalFree(descriptor)
 
 
-__all__ = ["KeyAccessError", "Win32AclBackend", "restrict_to_current_user"]
+_FILE_PERSISTENT_ACLS = 0x00000008  # GetVolumeInformationW: the file system keeps access lists
+_MAX_PATH_CHARS = 1024
+
+
+def volume_keeps_access_rules(
+    path: Path | str, *, platform: str | None = None, kernel32: object = None
+) -> bool:
+    """False when the drive under `path` cannot keep a Windows access list (FAT, exFAT: most
+    pendrives). Elsewhere, and when Windows does not answer, True: the restriction is then tried,
+    and its failure is what stops. `platform` and `kernel32` are for tests."""
+    if (platform or sys.platform) != "win32":
+        return True
+    try:
+        import ctypes
+
+        if kernel32 is None:  # pragma: no cover - the real Windows object
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        root = ctypes.create_unicode_buffer(_MAX_PATH_CHARS)
+        if not kernel32.GetVolumePathNameW(str(path), root, _MAX_PATH_CHARS):
+            return True
+        flags = ctypes.c_uint32(0)
+        if not kernel32.GetVolumeInformationW(
+            root.value, None, 0, None, None, ctypes.byref(flags), None, 0
+        ):
+            return True
+    except Exception:  # noqa: BLE001 - no answer: try the restriction, which fails loudly
+        return True
+    return bool(flags.value & _FILE_PERSISTENT_ACLS)
+
+
+__all__ = [
+    "KeyAccessError",
+    "Win32AclBackend",
+    "restrict_to_current_user",
+    "volume_keeps_access_rules",
+]

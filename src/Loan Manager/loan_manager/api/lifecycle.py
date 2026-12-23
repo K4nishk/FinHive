@@ -47,6 +47,7 @@ ALREADY_OPEN_STEP = "FinHive is already open: close it first"
 # Q198: a server database is migrated only by the command, after the owner's backup. The service
 # never runs a pending migration on it by itself: it refuses, and a deploy that forgot the step
 # fails its start while Cloud Run keeps traffic on the previous revision.
+KEY_NOT_THERE_STEP = "the encryption key is not at its saved place: plug in your key drive"
 UPGRADE_PENDING_STEP = (
     "a ledger upgrade is pending on the server database: take the A6 backup, then run "
     "`python -m loan_manager.tools.upgrade_ledger --backup-confirmed` before starting the service"
@@ -146,6 +147,12 @@ def start_runtime(app: FastAPI) -> Any:
         app.state.recovery_pending = check_recovery_file()
     except Exception as exc:  # noqa: BLE001 - re-raised as StartupError, nothing serves
         raise _refuse("the approval recovery file could not be checked", exc) from None
+
+    # Lane KEY (Q213): a saved key place without the key opens no ledger at all.
+    from loan_manager.infrastructure.security.key_custody import saved_key_problem
+
+    if saved_key_problem() is not None:
+        raise _refuse(KEY_NOT_THERE_STEP)
 
     try:
         DatabaseSession.initialize()

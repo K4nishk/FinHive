@@ -794,6 +794,10 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/deposits/{reference_id}/extend",
         "POST /api/imports",
         "POST /api/imports/{import_id}/commit",
+        # Lane KEY (Q214): the owner's move of the key (password, two words, folder) and the
+        # check of a typed folder, both 4 KiB. The restore is served only while locked.
+        "POST /api/key/move",
+        "POST /api/key/place-check",
         "POST /api/loans",
         "POST /api/loans/bulk-delete",
         "POST /api/loans/extend",

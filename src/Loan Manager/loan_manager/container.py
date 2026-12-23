@@ -3,6 +3,7 @@ ApplicationServiceLocator -- wires dependencies together.
 """
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from typing import TYPE_CHECKING
@@ -21,6 +22,7 @@ from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
 from loan_manager.infrastructure.recovery.backup_service import BackupService
+from loan_manager.infrastructure.security.key_move import BackupProof
 from loan_manager.infrastructure.security.key_provider import (
     load_or_create_keys,
     set_active_key_ring,
@@ -55,6 +57,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from pathlib import Path
 
     from finhive.db.keys import KeyRing
+    from loan_manager.infrastructure.security.key_move import Moved
 
 
 class LedgerBackupError(RuntimeError):
@@ -87,6 +90,10 @@ class Container:
         self.clock: Clock = SystemClock()
         self.turn_recorder: TurnRecorder = SqlAlchemyTurnRecorder(DatabaseSession.get_session)
         self._key_ring: KeyRing | None = None
+        # One change of the key at a time in this process: a rotation and a move would each
+        # work from a copy the other is replacing (lane KEY).
+        self.key_lock = threading.Lock()
+        self.backup_proof = BackupProof()
 
     def get_spreadsheet_reader(self) -> SpreadsheetReader:
         return CsvImportService()
@@ -387,6 +394,14 @@ class Container:
 
     # ---- the master key: status, rotation, backup (lane W-ACCT; Q139 to Q149) ----------------
 
+    def key_store(self):
+        """Where the master key is kept now: the owner's saved place, else the data folder's
+        key file. Loading, rotation and the key backup all go through it (lane KEY, Q212)."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_custody
+
+        return key_custody.current_store(config.key_location_file(), config.KEY_FILE)
+
     def _key_rotation_calls(self) -> dict:
         """What `key_rotation.rotate` / `at_start_up` act on, for this app: the ledger engine,
         the key file, a backup named for the rotation, this process's single-instance slot
@@ -428,6 +443,7 @@ class Container:
             "others_alive": others_alive,
             "adopt_ring": adopt,
             "after": after,
+            "store": self.key_store(),
         }
 
     def key_status(self):
@@ -595,8 +611,9 @@ class Container:
 
         if config.hosted_mode():
             raise key_rotation.RotationRefused("server_ledger")
-        self.get_key_ring()
-        return key_rotation.rotate(**self._key_rotation_calls())
+        ring = self.get_key_ring()
+        with self.key_lock:
+            return key_rotation.rotate(in_use=ring, **self._key_rotation_calls())
 
     def rotate_key_at_start(self) -> str:
         """Start-up (desktop and FinHive Web, Q147): finish a rotation that was cut off, rotate
@@ -615,7 +632,7 @@ class Container:
             return "failed"
         return key_rotation.at_start_up(ring=ring, **calls)
 
-    def export_key_backup(self) -> tuple[str, str, str]:
+    def export_key_backup(self, owner_id: str | None = None) -> tuple[str, str, str]:
         """(file name, the 6-word passphrase, the backup file's text) for the key file. The
         passphrase is shown once and never stored. Refuses a key from the environment with
         `RotationRefused("key_from_environment")`."""
@@ -623,20 +640,69 @@ class Container:
 
         from loan_manager import config
         from loan_manager.infrastructure.auth.passphrase import generate_backup_passphrase
-        from loan_manager.infrastructure.security import key_backup, key_rotation
-        from loan_manager.infrastructure.security.key_provider import (
-            key_source,
-            read_key_file_vars,
-        )
+        from loan_manager.infrastructure.security import key_backup, key_custody, key_rotation
+        from loan_manager.infrastructure.security.key_provider import key_source
+        from loan_manager.infrastructure.security.key_store import KeyStoreError
 
         if key_source(os.environ) == "environment":
             raise key_rotation.RotationRefused("key_from_environment")
-        self.get_key_ring()
+        ring = self.get_key_ring()
         today = self.clock.today()
         words = generate_backup_passphrase()
-        text = key_backup.export_backup(read_key_file_vars(config.KEY_FILE), words)
+        try:
+            values = key_custody.read_matching(self.key_store(), ring)
+        except KeyStoreError:
+            raise key_rotation.RotationRefused("key_not_there") from None
+        text = key_backup.export_backup(values, words)
+        if owner_id is not None:  # the move asks for two of these words back
+            self.backup_proof.made(owner_id, values, words)
         key_rotation.record_backup_export(config.KEY_FILE, today)
         return key_backup.backup_filename(today), words, text
+
+    def move_key(
+        self, owner_id: str, folder_text: str, typed_words: Sequence[str], user_number: int | None
+    ) -> Moved:
+        """Give the key a new place (Q214). The owner saved a backup and typed two of its words
+        first. Raises `PlaceRefused`, `MoveRefused` or `RotationRefused`."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import (
+            key_custody,
+            key_location,
+            key_log,
+            key_move,
+            key_rotation,
+        )
+        from loan_manager.infrastructure.security.key_provider import key_source
+        from loan_manager.infrastructure.security.key_store import KeyStoreError
+
+        if key_source(os.environ) == "environment":
+            raise key_rotation.RotationRefused("key_from_environment")
+        if config.database_url_setting(os.environ):
+            raise key_rotation.RotationRefused("server_ledger")
+        ring = self.get_key_ring()
+        folder = key_location.check_new_place(folder_text)
+        location_file = config.key_location_file()
+        with self.key_lock:
+            try:
+                source = self.key_store()
+                values = key_custody.read_matching(source, ring)
+            except (OSError, KeyStoreError):
+                raise key_move.MoveRefused("key_not_there") from None
+            self.backup_proof.check(owner_id, values, typed_words)
+            first = not key_location.is_saved(location_file)
+            outcome = key_move.move(
+                source=source,
+                folder=folder,
+                ring=ring,
+                location_file=location_file,
+                dbs=[config.DB_PATH],
+            )
+            self.backup_proof.forget(owner_id)
+        key_rotation.record_backup_saved(config.KEY_FILE)  # the two words prove it was saved
+        key_log.record(config.KEY_FILE.parent, "set" if first else "moved", user_number)
+        return outcome
 
     def confirm_key_backup_saved(self) -> None:
         """The owner wrote down the passphrase of the backup they downloaded: only this clears

@@ -1,0 +1,86 @@
+// Every sentence of the key screens, in one place so that the words are easy to change.
+import { ApiError } from "@/api/client";
+import type { KeyState } from "@/api/key";
+
+export const TEXT = {
+  chooseTitle: "Where should the master key live?",
+  chooseLead: "This key opens your data. Keep it apart from FinHive. You can change this later, as the owner.",
+  otherFolder: "Another folder",
+  folderPath: "Folder path",
+  passwordManager: "Password manager",
+  passwordManagerNote: "Later. The place for it is ready.",
+  insideFinHive: "Inside the FinHive folder",
+  insideFinHiveNote: "Not allowed: the key and the data must not sit together.",
+  removableNote: "Removable. FinHive locks at start when it is not plugged in.",
+  driveNote: "Another drive.",
+  networkNote: "A network drive. FinHive locks at start when it cannot be reached.",
+  pcNote: "Always there, but anyone who copies this PC's disk gets the key and the data together.",
+  noAccessRules:
+    "This drive cannot limit who can read the file (most pendrives cannot). Whoever holds the drive holds the key.",
+  taken: "That folder holds another key. Choose an empty folder.",
+  backupTitle: "Save a backup of the key",
+  backupLead:
+    "If that drive is lost, only the backup file and these 6 words can open your data. Keep them apart from the drive.",
+  ownerPassword: "Owner's password",
+  saveBackup: "Save the backup file",
+  checkWords: "To check your copy, type word 2 and word 5",
+  moveNow: "Save the key here and check it",
+  moved: "The key was moved, read back and checked.",
+  oldCopyLeft: "The old copy could not be removed. Delete it by hand: it still opens your data.",
+  readyTitle: "FinHive is ready",
+  readyLead: "Plug in the drive when you start FinHive. After that you can take it out.",
+  open: "Open FinHive",
+  waitingTitle: "The owner has one step to do",
+  waitingLead: "FinHive can be used once the owner has chosen where the master key is kept.",
+  lockedTitle: "Plug in your key drive",
+  lookAgain: "Look again",
+  driveLost: "The drive is lost or broken",
+  stillMissing: "The key is still not there.",
+  restoreTitle: "Open FinHive with the backup",
+  restoreLead: "You need the backup file and its 6 words. Then choose a new place for the key.",
+  backupFile: "Backup file",
+  sixWords: "The 6 words, in order",
+  newPlace: "New place for the key",
+  restore: "Restore",
+  keptTitle: "Where the master key is kept",
+  keptNowhere: "In FinHive's own data folder. Choose a place outside it.",
+  keptNote:
+    "FinHive remembers only this location. The key itself is not in the FinHive folder. It is read once, at start.",
+  change: "Change location",
+  changeTitle: "Change where the key is kept",
+  activity: "Activity",
+} as const;
+
+export function lockedLead(state: KeyState): string {
+  const where = state.saved_place ?? "the saved place";
+  switch (state.reason) {
+    case "damaged":
+      return `FinHive found the key file in ${where}, but it is damaged. No data is open.`;
+    case "wrong_key":
+      return `The key in ${where} does not open this data. No data is open.`;
+    case "location_unreadable":
+      return "FinHive cannot read where the key is kept. No data is open.";
+    case "unprotected":
+      return `FinHive could not restrict who can read the key in ${where}. No data is open.`;
+    case "start_failed":
+      return "FinHive found the key but could not open the data. Close FinHive Web and start it again.";
+    default:
+      return `FinHive looked for the key in ${where} and did not find it. No data is open.`;
+  }
+}
+
+/** The server's own fixed sentence (it holds no path and no value), or a plain fallback. */
+export function keyFailure(error: unknown): string {
+  if (!(error instanceof ApiError)) return "FinHive could not be reached. Try again.";
+  if (error.status === 429) return "Too many tries. Wait a little, then try again.";
+  if (error.code === "validation_failed") return "Check what you typed, then try again.";
+  return error.message || "That did not work. Try again.";
+}
+
+/** A backup passphrase or typed words, one word each. */
+export const wordsOf = (text: string): string[] =>
+  text
+    .trim()
+    .toLowerCase()
+    .split(/[\s.,]+/)
+    .filter(Boolean);

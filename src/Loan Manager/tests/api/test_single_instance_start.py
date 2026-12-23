@@ -145,6 +145,11 @@ def test_a_slot_folder_that_cannot_be_used_refuses_with_the_error_type_only(
     assert str(config.DATA_DIR) not in err
 
 
+class _FakeApp:
+    def __init__(self):
+        self.state = type("State", (), {})()
+
+
 def test_the_service_first_then_another_claim_is_refused_while_it_serves(
     monkeypatch,
 ):
@@ -153,7 +158,7 @@ def test_the_service_first_then_another_claim_is_refused_while_it_serves(
     states: list[bool] = []
 
     class FakeService:
-        def __init__(self, container, sock, *, recovery_pending, on_started):
+        def __init__(self, container, sock, **_kwargs):
             self.port = sock.getsockname()[1]
 
         def run(self):
@@ -171,6 +176,8 @@ def test_the_service_first_then_another_claim_is_refused_while_it_serves(
 
     monkeypatch.setattr(web_service, "start_up", lambda: (FakeContainer(), False))
     monkeypatch.setattr(web_service, "WebService", FakeService)
+    # the key gate (lane KEY) builds the app around the Container: no app for a fake one
+    monkeypatch.setattr("loan_manager.api.app.create_embedded_app", lambda *a, **k: _FakeApp())
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]

@@ -23,6 +23,8 @@ import {
 } from "@/api/accountSettings";
 import type { Role } from "@/api/types";
 import { signOut } from "@/auth/session";
+import { KeyPlaceSection } from "@/features/key/KeyPlaceSection";
+import { saveFile } from "@/features/key/saveFile";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -53,6 +55,7 @@ export function AccountSettings({ role }: { role: Role }) {
       <YourPassword />
       {role === "owner" ? <TeamPasswords /> : null}
       {role === "owner" ? <EncryptionKey /> : null}
+      {role === "owner" ? <KeyPlaceSection /> : null}
     </section>
   );
 }
@@ -316,16 +319,6 @@ function TeamPasswords() {
 }
 
 // ---- 3. Encryption key (owner) ---------------------------------------------------------------------
-
-function saveFile(filename: string, text: string) {
-  if (typeof URL.createObjectURL !== "function") return;
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 function EncryptionKey() {
   const client = useQueryClient();

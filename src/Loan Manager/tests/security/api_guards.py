@@ -33,7 +33,12 @@ SIGN_IN_ROUTES = {
 # Q208: the first owner is made before anyone can hold a token. The route refuses every caller but
 # one on this PC, on the local service, while no account exists (tests/api/test_api_first_owner.py).
 FIRST_OWNER_ROUTES = {("GET", "/api/auth/setup"), ("POST", "/api/auth/setup")}
-PUBLIC_ROUTES = {("GET", "/api/admin/health")} | SIGN_IN_ROUTES | FIRST_OWNER_ROUTES
+# Lane KEY (Q213): the page asks whether FinHive is open, locked or waiting for the key's place
+# before anyone can sign in. It answers one word; the saved folder only from a locked service.
+KEY_STATE_ROUTE = ("GET", "/api/key/state")
+PUBLIC_ROUTES = (
+    {("GET", "/api/admin/health"), KEY_STATE_ROUTE} | SIGN_IN_ROUTES | FIRST_OWNER_ROUTES
+)
 # The one body field that names an account on a public route: the email a person signs in as.
 # It is how they say WHO is signing in, not a second way to say who the caller is.
 SIGN_IN_IDENTITY_FIELDS = {
@@ -110,6 +115,9 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     # before a team reset. Checked with argon2 `verify`, never stored or logged.
     ("KeyBackupRequest", "current_password"),
     ("PasswordResetRequest", "current_password"),
+    # Lane KEY (Q214, step-up): the same check before the key moves. The restore takes no
+    # password: it is served only while locked, so it is not in this app's schema.
+    ("MoveRequest", "current_password"),
 }
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(

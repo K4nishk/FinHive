@@ -1,0 +1,165 @@
+"""Who holds the master key, and moving it (lane KEY; Q212 to Q214).
+
+`current_store` is the one answer to "where is the key": the owner's saved place when there is
+one, else the key file in the data folder. Loading, rotation and the key backup all ask it.
+
+Log lines carry fixed words only: never a key, a backup word or a path.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from loan_manager.infrastructure.security import key_location
+from loan_manager.infrastructure.security.key_provider import (
+    KeyConfigurationError,
+    _key_vars,
+    _verify_reads,
+    load_keys,
+    load_or_create_keys,
+)
+from loan_manager.infrastructure.security.key_store import (
+    KeyDamagedError,
+    KeyNotThereError,
+    KeyStore,
+    KeyStoreError,
+    LocalKeyFile,
+)
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from sqlalchemy.engine import Engine
+
+    from finhive.db.keys import KeyRing
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "the saved key place"
+_MASTER_PREFIX = "FINHIVE_MASTER_KEY_V"
+
+
+class OtherKeyError(KeyStoreError):
+    """The key at the place is not the one FinHive started with (another drive, say)."""
+
+    code = "other_key"
+    sentence = "The key at the saved place is not the one FinHive opened with."
+
+
+def current_store(location_file: Path, local_key_file: Path) -> KeyStore:
+    location = key_location.load(location_file)
+    if location is None:
+        return LocalKeyFile(local_key_file)
+    return key_location.open_store(location)
+
+
+def ring_of(values: Mapping[str, str]) -> KeyRing:
+    try:
+        return load_keys(dict(values))
+    except KeyConfigurationError:
+        raise KeyDamagedError from None
+
+
+def read_matching(store: KeyStore, ring: KeyRing | None) -> dict[str, str]:
+    """The store's key, checked to hold every master FinHive opened with, so that a rotation or
+    a backup never works on another FinHive's key."""
+    values = store.read()
+    if ring is None:
+        return values
+    held = ring_of(values).masters
+    if any(held.get(version) != master for version, master in ring.masters.items()):
+        raise OtherKeyError
+    return values
+
+
+def _covers(values: Mapping[str, str], other: Mapping[str, str]) -> bool:
+    """True when `values` holds every master `other` holds, the same."""
+    masters = {k: v for k, v in _key_vars(other).items() if k.startswith(_MASTER_PREFIX)}
+    return all(values.get(name) == value for name, value in masters.items())
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _remove_leftover(local_key_file: Path, store: KeyStore, values: Mapping[str, str]) -> None:
+    """A move that stopped after the place was saved leaves the old copy behind. It goes now that
+    the saved place has been read and proven; a copy the place does not cover stays."""
+    local = LocalKeyFile(local_key_file)
+    folder = getattr(store, "path", None)
+    try:
+        if local.exists():
+            if folder is not None and _same_file(local.path, folder):
+                return  # the saved place IS the local file: nothing to remove
+            if not _covers(values, local.read()):
+                logger.warning("an old key file holds a key the saved place lacks: left there")
+                return
+        local.delete()
+    except (OSError, KeyConfigurationError) as exc:
+        logger.warning("the old key file could not be removed (%s)", type(exc).__name__)
+
+
+def load_saved_key(
+    location_file: Path, *, dbs: list[Path], engine: Engine | None, local_key_file: Path
+) -> KeyRing:
+    """The key ring from the saved place. Never makes a key: every failure raises."""
+    location = key_location.load(location_file)
+    if location is None:  # removed between the check and here
+        raise KeyNotThereError
+    store = key_location.open_store(location)
+    values = store.read()
+    ring = _verify_reads(ring_of(values), dbs, SOURCE, engine)
+    protect = getattr(store, "protect", None)
+    if protect is not None:
+        protect()
+    _remove_leftover(local_key_file, store, values)
+    return ring
+
+
+def setup_required(env: Mapping[str, str] | None = None) -> bool:
+    """True while the key still has to be given its place (Q212, Q214): it is the data folder's
+    key file, and no place is saved. A key from the environment, hosted mode and a server
+    database are as they were, with no gate."""
+    from loan_manager import config
+
+    env = os.environ if env is None else env
+    if config.hosted_mode(env) or _key_vars(env) or config.database_url_setting(env):
+        return False
+    return not key_location.is_saved(config.key_location_file())
+
+
+def saved_place() -> str | None:
+    """The saved folder, for the locked screen and the owner; None when unreadable or unset."""
+    from loan_manager import config
+
+    try:
+        location = key_location.load(config.key_location_file())
+    except KeyStoreError:
+        return None
+    return None if location is None else location.path
+
+
+def saved_key_problem(env: Mapping[str, str] | None = None) -> str | None:
+    """Why the saved place does not give the key, as a fixed word, or None when it does (or when
+    this run does not use a saved place). `missing`, `damaged`, `location_unreadable`,
+    `unprotected` or `wrong_key`. It opens no ledger for service: the key check reads one value
+    from the database file."""
+    from loan_manager import config
+
+    env = os.environ if env is None else env
+    if config.hosted_mode(env) or _key_vars(env) or config.database_url_setting(env):
+        return None
+    if not key_location.is_saved(config.key_location_file()):
+        return None
+    try:
+        load_or_create_keys(env=env)
+    except KeyStoreError as exc:
+        return {"not_saved": "unprotected"}.get(exc.code, exc.code)
+    except KeyConfigurationError:
+        return "wrong_key"
+    return None

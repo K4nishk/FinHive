@@ -342,6 +342,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/key/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Is the key in place? */
+        get: operations["read_state_api_key_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the key is kept */
+        get: operations["read_place_api_key_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Drives for the key */
+        get: operations["read_places_api_key_places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/place-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Can this folder take the key? */
+        post: operations["check_place_api_key_place_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move the key to another place */
+        post: operations["move_key_api_key_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/loans": {
         parameters: {
             query?: never;
@@ -1707,6 +1792,67 @@ export interface components {
              */
             file_text: string;
         };
+        /** KeyMoveEntry */
+        KeyMoveEntry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * User Number
+             * @description Null: restored on the locked screen
+             */
+            user_number: number | null;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "set" | "moved" | "restored";
+        };
+        /** KeyPlace */
+        KeyPlace: {
+            /** Folder */
+            folder: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "removable" | "drive" | "network" | "pc";
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+        };
+        /** KeyPlaceStatus */
+        KeyPlaceStatus: {
+            /** Setup Required */
+            setup_required: boolean;
+            /**
+             * Movable
+             * @description False when the key comes from `.env` or a server ledger
+             */
+            movable: boolean;
+            /** Saved Place */
+            saved_place: string | null;
+            /**
+             * Keeps Access Rules
+             * @description False: the drive cannot limit who reads the key (exFAT, most pendrives)
+             */
+            keeps_access_rules: boolean | null;
+            /**
+             * Old Copy Left
+             * @description A copy of the key is still in the data folder
+             */
+            old_copy_left: boolean;
+            /** Moves */
+            moves: components["schemas"]["KeyMoveEntry"][];
+        };
+        /** KeyPlaces */
+        KeyPlaces: {
+            /** Places */
+            places: components["schemas"]["KeyPlace"][];
+        };
         /** KeyRotatedResponse */
         KeyRotatedResponse: {
             /** Version */
@@ -1716,6 +1862,25 @@ export interface components {
              * Format: date
              */
             rotated_on: string;
+        };
+        /** KeyStateResponse */
+        KeyStateResponse: {
+            /**
+             * State
+             * @description `setup`: the owner must give the key a place before FinHive is used. `locked`: the key is not at its saved place, and no data is open
+             * @enum {string}
+             */
+            state: "open" | "setup" | "locked";
+            /**
+             * Reason
+             * @description Why it is locked
+             */
+            reason?: ("missing" | "damaged" | "location_unreadable" | "unprotected" | "wrong_key" | "start_failed") | null;
+            /**
+             * Saved Place
+             * @description Only while locked: the folder FinHive looked in
+             */
+            saved_place?: string | null;
         };
         /** KeyStatusResponse */
         KeyStatusResponse: {
@@ -1966,6 +2131,30 @@ export interface components {
             /** Features */
             features?: string[];
         };
+        /** MoveRequest */
+        MoveRequest: {
+            /**
+             * Current Password
+             * @description The owner's own password
+             */
+            current_password: string;
+            /** Folder */
+            folder: string;
+            /**
+             * Words
+             * @description Words 2 and 5 of the backup just saved
+             */
+            words: string[];
+        };
+        /** MoveResponse */
+        MoveResponse: {
+            /** Saved Place */
+            saved_place: string;
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+            /** Old Copy Left */
+            old_copy_left: boolean;
+        };
         /** Page[ApprovalSummary] */
         Page_ApprovalSummary_: {
             /** Items */
@@ -2070,6 +2259,26 @@ export interface components {
              * @constant
              */
             status: "pending";
+        };
+        /** PlaceCheckRequest */
+        PlaceCheckRequest: {
+            /** Folder */
+            folder: string;
+        };
+        /** PlaceCheckResponse */
+        PlaceCheckResponse: {
+            /**
+             * Folder
+             * @description The folder as FinHive would save it
+             */
+            folder: string;
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+            /**
+             * Taken
+             * @description It holds another key, which FinHive will not replace
+             */
+            taken: boolean;
         };
         /**
          * PortfolioSummaryResponse
@@ -3804,6 +4013,293 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_state_api_key_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStateResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_place_api_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPlaceStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_places_api_key_places_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPlaces"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_place_api_key_place_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceCheckResponse"];
+                };
+            };
+            /** @description The folder or the words are refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not possible as things are */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It failed, and nothing changed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    move_key_api_key_move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveResponse"];
+                };
+            };
+            /** @description The folder or the words are refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not possible as things are */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It failed, and nothing changed */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

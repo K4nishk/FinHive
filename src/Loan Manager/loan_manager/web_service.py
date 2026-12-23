@@ -31,6 +31,7 @@ import logging
 import os
 import sys
 import threading
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from logging.handlers import RotatingFileHandler
@@ -77,6 +78,7 @@ def already_open_message(port: int) -> str:
 
 
 STOPPED_MESSAGE = "FinHive Web stopped."
+LOCKED_MESSAGE = "FinHive is locked: its key is not there. Plug in your key drive."
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -141,9 +143,18 @@ def finhive_answers(port: int, timeout: float | None = None) -> bool:
         wait = HEALTH_TIMEOUT_SECONDS if timeout is None else timeout
         with urllib.request.urlopen(url, timeout=wait) as answer:  # noqa: S310 - loopback
             body = json.loads(answer.read(4096) or b"{}")
+    except urllib.error.HTTPError as refused:  # a locked FinHive answers 423 (lane KEY)
+        return refused.code == 423 and _says_locked(refused)
     except Exception:  # noqa: BLE001 - anything else on the port is simply "not FinHive"
         return False
     return isinstance(body, dict) and body.get("status") == "ok" and "ledger_revision" in body
+
+
+def _says_locked(refused: Any) -> bool:
+    try:
+        return json.loads(refused.read(4096)).get("code") == "key_locked"
+    except Exception:  # noqa: BLE001 - not our problem body
+        return False
 
 
 def chosen_ledger() -> bool:
@@ -183,12 +194,19 @@ class WebService:
         *,
         recovery_pending: bool = False,
         on_started: Callable[[], None] | None = None,
+        app: Any = None,
     ) -> None:
         from loan_manager.api.app import create_embedded_app
 
         self.port: int = sock.getsockname()[1]
         self._sock = sock
-        self.app = create_embedded_app(container, recovery_pending=recovery_pending, port=self.port)
+        # `app` is the key gate (lane KEY), which builds the embedded app itself, at the start
+        # or when a locked FinHive finds its key.
+        self.app = (
+            create_embedded_app(container, recovery_pending=recovery_pending, port=self.port)
+            if app is None
+            else app
+        )
         self._server = _make_server(
             server_config(self.app, graceful_seconds=GRACEFUL_SECONDS), on_started
         )
@@ -363,11 +381,13 @@ def _serve(
             wait,
         )
 
+    from loan_manager.api.key_gate import KeyGateApp
     from loan_manager.api.lifecycle import StartupError
 
     print("FinHive Web is starting...")
     try:
-        container, recovery_pending = start_up()
+        gate = KeyGateApp(open_ledger=start_up, port=sock.getsockname()[1])
+        gate.start()  # opens the ledger, or stays locked without touching it
     except StartupError as exc:
         sock.close()
         return _refuse(f"FinHive Web could not start: {exc}.", args, wait)
@@ -391,18 +411,18 @@ def _serve(
 
         def on_started() -> None:
             print(ready_message(bound))
+            if gate.locked:
+                print(LOCKED_MESSAGE)
             logger.info("Web service listening on 127.0.0.1:%s", bound)
             if args.open_browser:
                 open_url(address(bound))
 
-        service = WebService(
-            container, sock, recovery_pending=recovery_pending, on_started=on_started
-        )
+        service = WebService(gate.container, sock, on_started=on_started, app=gate)
         handler = install_close_handler(service.stop, finished)  # noqa: F841 - kept alive here
         service.run()
     finally:
         sock.close()
-        container.shutdown()  # after the server: the metrics writer, then the engine (once)
+        gate.close()  # after the server: the metrics writer, then the engine (once)
         finished.set()
     print(STOPPED_MESSAGE)
     return 0
