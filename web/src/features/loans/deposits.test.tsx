@@ -82,11 +82,19 @@ describe("the Deposits tab", () => {
     expect(made.reference_id).toMatch(/^D\d{4}_\d{2}_\d+$/);
   });
 
-  it("marks a twin on both sides", async () => {
+  it("marks a twin under its reference, on both sides, with no column of its own", async () => {
     renderApp();
-    await screen.findAllByText("Also in Deposits");
+    const cellOf = (mark: HTMLElement) => mark.closest("[col-id]")?.getAttribute("col-id");
+    expect(cellOf((await screen.findAllByText("Also in Deposits"))[0]!)).toBe("reference_id");
+    expect(screen.queryByText("Match")).toBeNull();
     await openDeposits();
-    expect((await screen.findAllByText("Also in Securities")).length).toBeGreaterThan(0);
+    const marks = await screen.findAllByText("Also in Securities");
+    expect(cellOf(marks[0]!)).toBe("reference_id");
+    // only the marked row grows
+    const height = (el: Element) => parseInt((el.closest(".ag-row") as HTMLElement).style.height, 10);
+    const rows = [...document.querySelectorAll(".ag-row")].filter((r) => r.querySelector('[col-id="reference_id"]'));
+    const plain = rows.find((r) => !r.textContent!.includes("Also in"))!;
+    expect(height(marks[0]!)).toBeGreaterThan(height(plain.querySelector("[col-id]")!));
   });
 
   it("orders deposit ids by their numbers", () => {

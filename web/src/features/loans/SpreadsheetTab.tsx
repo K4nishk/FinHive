@@ -9,7 +9,6 @@ import {
   AllCommunityModule,
   ModuleRegistry,
   themeQuartz,
-  type CellClassParams,
   type CellClassRules,
   type CellEditRequestEvent,
   type ColDef,
@@ -17,13 +16,14 @@ import {
   type GridApi,
   type GetRowIdParams,
   type RowClassRules,
+  type RowHeightParams,
   type SelectionChangedEvent,
   type ValueFormatterParams,
   type ValueGetterParams,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { CalendarPlus, Download, FlaskConical, Plus, Search, Trash2 } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { until, hold, useDemoTarget } from "@/demo/bus";
 import { todayIso } from "@/lib/dates";
@@ -41,6 +41,7 @@ import { DepositExtendDialog } from "./DepositExtendDialog";
 import { ExactValueFilter } from "./ExactValueFilter";
 import { SECURITIES, type Ledger } from "./ledger";
 import { NewLoanDialog } from "./NewLoanDialog";
+import { ReferenceCell } from "./ReferenceCell";
 import { RowActions, type LoanGridContext } from "./RowActions";
 import { duplicateOf, useCellEdits, useLoanWrites, useLoans, useMatches } from "./useLoans";
 
@@ -82,6 +83,7 @@ const statusClass: CellClassRules<Loan, LoanStatus> = {
 };
 
 const EMPTY: ReadonlySet<string> = new Set();
+const MARKED_ROW_HEIGHT = 52;
 
 const exactFilter = { filter: ExactValueFilter, filterParams: { kind: "exact" } };
 const monthFilter = { filter: ExactValueFilter, filterParams: { kind: "month" } };
@@ -175,27 +177,12 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
         field: "reference_id",
         headerName: "Reference",
         pinned: "left",
-        width: 130,
+        width: twins.size > 0 ? 160 : 130, // room for the mark under the id
+        cellRenderer: ReferenceCell,
+        cellRendererParams: { twins, twinLabel: ledger.twinLabel },
         comparator: byReference,
         ...exactFilter,
       },
-      // Shown only when some row has a twin: nothing is linked, the two rows are edited apart.
-      ...(twins.size > 0
-        ? [
-            {
-              colId: "twin",
-              headerName: "Match",
-              width: 180,
-              pinned: "left" as const,
-              sortable: true,
-              filter: false,
-              editable: false,
-              valueGetter: (p: ValueGetterParams<Loan>) =>
-                p.data && twins.has(p.data.reference_id) ? ledger.twinLabel : "",
-              cellClassRules: { "status-pending": (p: CellClassParams<Loan>) => p.value === ledger.twinLabel },
-            },
-          ]
-        : []),
       { field: "borrower_name", headerName: "Borrower", minWidth: 160, ...exactFilter },
       { field: "borrower_group", headerName: "Borrower group", width: 140, ...exactFilter },
       { field: "depositor_name", headerName: "Depositor", minWidth: 160, ...exactFilter },
@@ -274,6 +261,17 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
     () => ({ "row-pending-approval": (p) => !!p.data && awaitingApproval.has(p.data.reference_id) }),
     [awaitingApproval],
   );
+
+  // A marked row holds two lines, so only it is taller. The matches arrive after the rows do.
+  const getRowHeight = useCallback(
+    (p: RowHeightParams<Loan>) => (p.data && twins.has(p.data.reference_id) ? MARKED_ROW_HEIGHT : undefined),
+    [twins],
+  );
+  useEffect(() => {
+    const api = gridRef.current?.api;
+    api?.resetRowHeights();
+    api?.refreshCells({ columns: ["reference_id"], force: true });
+  }, [twins]);
 
   // readOnlyEdit: the grid never changes its own rows. Every edit goes through the query cache,
   // so the screen and the server can only disagree for as long as a request is in flight.
@@ -501,6 +499,7 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
             ref={gridRef}
             theme={gridTheme}
             rowData={loansQuery.data}
+            getRowHeight={getRowHeight}
             loading={loansQuery.isPending}
             columnDefs={columnDefs}
             defaultColDef={defaultColDef}
