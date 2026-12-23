@@ -724,7 +724,7 @@ def export_key_backup(
     if refusal is not None:
         return refusal
     try:
-        filename, words, text = container.export_key_backup()
+        filename, words, text = container.export_key_backup(principal.user_id)
     except RotationRefused as refused:
         return _key_refused(refused.code)
     logger.warning("key backup exported by user %d", provider.user_number(principal.user_id) or 0)

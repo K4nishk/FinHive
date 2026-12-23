@@ -74,6 +74,7 @@ from loan_manager.api.routers import approvals as approvals_routes
 from loan_manager.api.routers import auth as auth_routes
 from loan_manager.api.routers import calculations as calculations_routes
 from loan_manager.api.routers import imports as imports_routes
+from loan_manager.api.routers import key as key_routes
 from loan_manager.api.routers import loans as loans_routes
 from loan_manager.api.routers import lookups as lookups_routes
 from loan_manager.api.routers import portfolio as portfolio_routes
@@ -92,6 +93,7 @@ ROUTERS: dict[str, str] = {
     "identity": "/api/me",
     "auth": "/api/auth",
     "account": "/api/account",
+    "key": "/api/key",
     "preferences": "/api/me/preferences",
     "loans": "/api/loans",
     "lookups": "/api/lookups",
@@ -206,6 +208,8 @@ def service_routers() -> tuple[APIRouter, ...]:
     return (
         auth_routes.router,
         account_routes.router,
+        # Lane KEY: where the key is kept. Not in hosted mode (its key is the environment's).
+        *(() if hosted_mode() else (key_routes.router,)),
         loans_routes.router,
         imports_routes.router,
         lookups_routes.router,

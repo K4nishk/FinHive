@@ -1664,6 +1664,393 @@
         }
       }
     },
+    "/api/key/state": {
+      "get": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Is the key in place?",
+        "operationId": "read_state_api_key_state_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key": {
+      "get": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Where the key is kept",
+        "operationId": "read_place_api_key_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyPlaceStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key/places": {
+      "get": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Drives for the key",
+        "operationId": "read_places_api_key_places_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyPlaces"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key/place-check": {
+      "post": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Can this folder take the key?",
+        "operationId": "check_place_api_key_place_check_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceCheckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The folder or the words are refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible as things are",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "It failed, and nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key/move": {
+      "post": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Move the key to another place",
+        "operationId": "move_key_api_key_move_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The folder or the words are refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible as things are",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "It failed, and nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/loans": {
       "get": {
         "tags": [
@@ -7073,6 +7460,151 @@
         "title": "KeyBackupResponse",
         "description": "Answered once: the web saves `file_text` as `filename` and shows `passphrase`."
       },
+      "KeyMoveEntry": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "user_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Number",
+            "description": "Null: restored on the locked screen"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "moved",
+              "restored"
+            ],
+            "title": "Action"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "user_number",
+          "action"
+        ],
+        "title": "KeyMoveEntry"
+      },
+      "KeyPlace": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "removable",
+              "drive",
+              "network",
+              "pc"
+            ],
+            "title": "Kind"
+          },
+          "keeps_access_rules": {
+            "type": "boolean",
+            "title": "Keeps Access Rules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "label",
+          "kind",
+          "keeps_access_rules"
+        ],
+        "title": "KeyPlace"
+      },
+      "KeyPlaceStatus": {
+        "properties": {
+          "setup_required": {
+            "type": "boolean",
+            "title": "Setup Required"
+          },
+          "movable": {
+            "type": "boolean",
+            "title": "Movable",
+            "description": "False when the key comes from `.env` or a server ledger"
+          },
+          "saved_place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Place"
+          },
+          "keeps_access_rules": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keeps Access Rules",
+            "description": "False: the drive cannot limit who reads the key (exFAT, most pendrives)"
+          },
+          "old_copy_left": {
+            "type": "boolean",
+            "title": "Old Copy Left",
+            "description": "A copy of the key is still in the data folder"
+          },
+          "moves": {
+            "items": {
+              "$ref": "#/components/schemas/KeyMoveEntry"
+            },
+            "type": "array",
+            "title": "Moves"
+          }
+        },
+        "type": "object",
+        "required": [
+          "setup_required",
+          "movable",
+          "saved_place",
+          "keeps_access_rules",
+          "old_copy_left",
+          "moves"
+        ],
+        "title": "KeyPlaceStatus"
+      },
+      "KeyPlaces": {
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/KeyPlace"
+            },
+            "type": "array",
+            "title": "Places"
+          }
+        },
+        "type": "object",
+        "required": [
+          "places"
+        ],
+        "title": "KeyPlaces"
+      },
       "KeyRotatedResponse": {
         "properties": {
           "version": {
@@ -7092,6 +7624,57 @@
           "rotated_on"
         ],
         "title": "KeyRotatedResponse"
+      },
+      "KeyStateResponse": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "setup",
+              "locked"
+            ],
+            "title": "State",
+            "description": "`setup`: the owner must give the key a place before FinHive is used. `locked`: the key is not at its saved place, and no data is open"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "damaged",
+                  "location_unreadable",
+                  "unprotected",
+                  "wrong_key",
+                  "start_failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why it is locked"
+          },
+          "saved_place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Place",
+            "description": "Only while locked: the folder FinHive looked in"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "KeyStateResponse"
       },
       "KeyStatusResponse": {
         "properties": {
@@ -7857,6 +8440,64 @@
         ],
         "title": "MeResponse"
       },
+      "MoveRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "description": "The owner's own password"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Folder"
+          },
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Words",
+            "description": "Words 2 and 5 of the backup just saved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "folder",
+          "words"
+        ],
+        "title": "MoveRequest"
+      },
+      "MoveResponse": {
+        "properties": {
+          "saved_place": {
+            "type": "string",
+            "title": "Saved Place"
+          },
+          "keeps_access_rules": {
+            "type": "boolean",
+            "title": "Keeps Access Rules"
+          },
+          "old_copy_left": {
+            "type": "boolean",
+            "title": "Old Copy Left"
+          }
+        },
+        "type": "object",
+        "required": [
+          "saved_place",
+          "keeps_access_rules",
+          "old_copy_left"
+        ],
+        "title": "MoveResponse"
+      },
       "Page_ApprovalSummary_": {
         "properties": {
           "items": {
@@ -8141,6 +8782,47 @@
         ],
         "title": "PendingApproval",
         "description": "The body of every 202: the change was not made, it waits in the approval queue (an\nowner decides). `report_id` is the approval's id (`reports` is the one queue, decision Q2);\nits URL is the `Location` header. Holds no name, group or amount."
+      },
+      "PlaceCheckRequest": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Folder"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "folder"
+        ],
+        "title": "PlaceCheckRequest"
+      },
+      "PlaceCheckResponse": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "description": "The folder as FinHive would save it"
+          },
+          "keeps_access_rules": {
+            "type": "boolean",
+            "title": "Keeps Access Rules"
+          },
+          "taken": {
+            "type": "boolean",
+            "title": "Taken",
+            "description": "It holds another key, which FinHive will not replace"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "keeps_access_rules",
+          "taken"
+        ],
+        "title": "PlaceCheckResponse"
       },
       "PortfolioSummaryResponse": {
         "properties": {

@@ -121,6 +121,29 @@ def load_saved_key(
     return ring
 
 
+def setup_required(env: Mapping[str, str] | None = None) -> bool:
+    """True while the key still has to be given its place (Q212, Q214): it is the data folder's
+    key file, and no place is saved. A key from the environment, hosted mode and a server
+    database are as they were, with no gate."""
+    from loan_manager import config
+
+    env = os.environ if env is None else env
+    if config.hosted_mode(env) or _key_vars(env) or config.database_url_setting(env):
+        return False
+    return not key_location.is_saved(config.key_location_file())
+
+
+def saved_place() -> str | None:
+    """The saved folder, for the locked screen and the owner; None when unreadable or unset."""
+    from loan_manager import config
+
+    try:
+        location = key_location.load(config.key_location_file())
+    except KeyStoreError:
+        return None
+    return None if location is None else location.path
+
+
 def saved_key_problem(env: Mapping[str, str] | None = None) -> str | None:
     """Why the saved place does not give the key, as a fixed word, or None when it does (or when
     this run does not use a saved place). `missing`, `damaged`, `location_unreadable`,

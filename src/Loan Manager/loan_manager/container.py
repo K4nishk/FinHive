@@ -21,6 +21,7 @@ from loan_manager.infrastructure.repositories.sqlalchemy_turn_recorder import (
     SqlAlchemyTurnRecorder,
 )
 from loan_manager.infrastructure.recovery.backup_service import BackupService
+from loan_manager.infrastructure.security.key_move import BackupProof
 from loan_manager.infrastructure.security.key_provider import (
     load_or_create_keys,
     set_active_key_ring,
@@ -55,6 +56,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from pathlib import Path
 
     from finhive.db.keys import KeyRing
+    from loan_manager.infrastructure.security.key_move import Moved
 
 
 class LedgerBackupError(RuntimeError):
@@ -90,6 +92,7 @@ class Container:
         # One change of the key at a time in this process: a rotation and a move would each
         # work from a copy the other is replacing (lane KEY).
         self.key_lock = threading.Lock()
+        self.backup_proof = BackupProof()
 
     def get_spreadsheet_reader(self) -> SpreadsheetReader:
         return CsvImportService()
@@ -623,7 +626,7 @@ class Container:
             return "failed"
         return key_rotation.at_start_up(ring=ring, **calls)
 
-    def export_key_backup(self) -> tuple[str, str, str]:
+    def export_key_backup(self, owner_id: str | None = None) -> tuple[str, str, str]:
         """(file name, the 6-word passphrase, the backup file's text) for the key file. The
         passphrase is shown once and never stored. Refuses a key from the environment with
         `RotationRefused("key_from_environment")`."""
@@ -645,8 +648,55 @@ class Container:
         except KeyStoreError:
             raise key_rotation.RotationRefused("key_not_there") from None
         text = key_backup.export_backup(values, words)
+        if owner_id is not None:  # the move asks for two of these words back
+            self.backup_proof.made(owner_id, values, words)
         key_rotation.record_backup_export(config.KEY_FILE, today)
         return key_backup.backup_filename(today), words, text
+
+    def move_key(
+        self, owner_id: str, folder_text: str, typed_words: Sequence[str], user_number: int | None
+    ) -> Moved:
+        """Give the key a new place (Q214). The owner saved a backup and typed two of its words
+        first. Raises `PlaceRefused`, `MoveRefused` or `RotationRefused`."""
+        import os
+
+        from loan_manager import config
+        from loan_manager.infrastructure.security import (
+            key_custody,
+            key_location,
+            key_log,
+            key_move,
+            key_rotation,
+        )
+        from loan_manager.infrastructure.security.key_provider import key_source
+        from loan_manager.infrastructure.security.key_store import KeyStoreError
+
+        if key_source(os.environ) == "environment":
+            raise key_rotation.RotationRefused("key_from_environment")
+        if config.database_url_setting(os.environ):
+            raise key_rotation.RotationRefused("server_ledger")
+        ring = self.get_key_ring()
+        folder = key_location.check_new_place(folder_text)
+        location_file = config.key_location_file()
+        with self.key_lock:
+            try:
+                source = self.key_store()
+                values = key_custody.read_matching(source, ring)
+            except (OSError, KeyStoreError):
+                raise key_move.MoveRefused("key_not_there") from None
+            self.backup_proof.check(owner_id, values, typed_words)
+            first = not key_location.is_saved(location_file)
+            outcome = key_move.move(
+                source=source,
+                folder=folder,
+                ring=ring,
+                location_file=location_file,
+                dbs=[config.DB_PATH],
+            )
+            self.backup_proof.forget(owner_id)
+        key_rotation.record_backup_saved(config.KEY_FILE)  # the two words prove it was saved
+        key_log.record(config.KEY_FILE.parent, "set" if first else "moved", user_number)
+        return outcome
 
     def confirm_key_backup_saved(self) -> None:
         """The owner wrote down the passphrase of the backup they downloaded: only this clears

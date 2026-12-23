@@ -80,6 +80,11 @@ ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/imports": 5 * 1024 * 1024,  # a CSV or XLSX upload (R6.3)
     # Sign-in bodies are a few hundred bytes (wave 4, lane W-S): 4 KiB is generous.
     "/api/auth/token": 4 * 1024,
+    # Lane KEY: a folder path, a password and two words; a restore also carries the backup file.
+    "/api/key/move": 4 * 1024,
+    "/api/key/place-check": 4 * 1024,
+    "/api/key/look-again": 1024,
+    "/api/key/restore": 16 * 1024,
     "/api/auth/refresh": 4 * 1024,
     "/api/auth/sign-out": 4 * 1024,
     # Lane W-ACCT: the current password and a kind, a few hundred bytes.
