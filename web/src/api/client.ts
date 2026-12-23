@@ -58,6 +58,8 @@ export interface RequestOptions {
   form?: FormData;
   ifMatch?: string;
   signal?: AbortSignal;
+  /** Extra request headers (the locked screen's key routes ask for the page's own header). */
+  headers?: Record<string, string>;
 }
 
 function send(path: string, options: RequestOptions): Promise<Response> {
@@ -66,6 +68,7 @@ function send(path: string, options: RequestOptions): Promise<Response> {
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (__API_MOCK__) headers.set("X-Prototype-Role", prototypeRole);
   if (options.ifMatch) headers.set("If-Match", options.ifMatch);
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers.set(name, value);
   if (options.body !== undefined && !options.form) headers.set("Content-Type", "application/json");
   return transport(path, {
     method: options.method ?? "GET",
