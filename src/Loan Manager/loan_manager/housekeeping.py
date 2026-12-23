@@ -5,6 +5,7 @@ The web service and the API used to take these from the desktop's `main.py` (Q20
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from loan_manager.infrastructure.logging.logger import get_logger
@@ -54,3 +55,24 @@ def recompute_statuses(container: Any) -> int:
     updated = RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
     logger.info(f"Recomputed statuses for {updated} loans")
     return updated
+
+
+class DailyStatusRecompute:
+    """Statuses follow the dates, and a service can run for days. Call `run()` often (the hourly
+    job does): it recomputes when the date has changed since its last successful run."""
+
+    def __init__(self, container: Any) -> None:
+        self._container = container
+        self._done_for: date | None = None
+
+    def run(self) -> None:
+        """Never raises: a run that fails logs the error TYPE only and the next call retries."""
+        try:
+            today = self._container.clock.today()
+            if today == self._done_for:
+                return
+            recompute_statuses(self._container)
+        except Exception as exc:  # noqa: BLE001 - the service keeps serving
+            logger.warning("status recompute failed (%s)", type(exc).__name__)
+            return
+        self._done_for = today
