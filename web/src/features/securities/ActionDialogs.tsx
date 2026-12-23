@@ -89,14 +89,13 @@ export function PaidOffDialog(props: {
 }
 
 /** "Securities: 2025_01_001, 2025_01_002, 2025_01_003 and 4 more." The first few ids, so a bulk action never hides what it touches. */
-export function securityIdsText(securities: { reference_id: string }[], shown = 5): string {
+export function securityIdsText(securities: { reference_id: string }[], shown = 5, nouns = "securities"): string {
+  const label = nouns[0]!.toUpperCase() + nouns.slice(1);
   const ids = securities
     .slice(0, shown)
     .map((l) => l.reference_id)
     .join(", ");
-  return securities.length > shown
-    ? `Securities: ${ids} and ${securities.length - shown} more.`
-    : `Securities: ${ids}.`;
+  return securities.length > shown ? `${label}: ${ids} and ${securities.length - shown} more.` : `${label}: ${ids}.`;
 }
 
 export function ExtendDialog(props: {
@@ -106,7 +105,10 @@ export function ExtendDialog(props: {
   busy: boolean;
   /** The guided demo fills the form with sample input; a person's own use never sets it. */
   preset?: { period: string };
+  noun?: string;
+  nouns?: string;
 }) {
+  const { noun = "security", nouns = "securities" } = props;
   const [period, setPeriod] = useState("3");
   const [unit, setUnit] = useState<"months" | "days">("months");
   const [rate, setRate] = useState(""); // no default: the person types the annual rates (Q115)
@@ -146,8 +148,8 @@ export function ExtendDialog(props: {
     <Dialog
       open={count > 0}
       onOpenChange={props.onOpenChange}
-      title={count === 1 ? `Extend ${first?.reference_id}` : `Extend ${count} securities`}
-      description={`The server decides what happens next: the securities are extended at once, or the request goes to an owner for approval. This page says which, after you send it.${count > 1 ? ` ${securityIdsText(props.securities)}` : ""}`}
+      title={count === 1 ? `Extend ${first?.reference_id}` : `Extend ${count} ${nouns}`}
+      description={`The server decides what happens next: the ${nouns} are extended at once, or the request goes to an owner for approval. This page says which, after you send it.${count > 1 ? ` ${securityIdsText(props.securities, 5, nouns)}` : ""}`}
     >
       <form onSubmit={submit} className="grid gap-3">
         <div className="grid grid-cols-2 gap-3">
@@ -185,8 +187,8 @@ export function ExtendDialog(props: {
           <p role="alert" className="text-sm text-destructive">
             Set a due date first.{" "}
             {count === 1
-              ? "This security has no due date. Fill in its Due on cell, then extend it."
-              : `${undated.length} of these securities have no due date. ${securityIdsText(undated)} Fill in their Due on cells, or leave them out.`}
+              ? `This ${noun} has no due date. Fill in its Due on cell, then extend it.`
+              : `${undated.length} of these ${nouns} have no due date. ${securityIdsText(undated, 5, nouns)} Fill in their Due on cells, or leave them out.`}
           </p>
         ) : null}
         {preview ? <p className="text-sm text-muted-foreground">New due date: {formatDate(preview)}</p> : null}

@@ -4819,25 +4819,15 @@
         }
       }
     },
-    "/api/deposits/{reference_id}/extend": {
+    "/api/deposits/extend": {
       "post": {
         "tags": [
           "deposits"
         ],
-        "summary": "Extend Deposit",
-        "description": "Extend one deposit, at once: the new giving date is the old due date.",
-        "operationId": "extend_deposit_api_deposits__reference_id__extend_post",
+        "summary": "Extend Deposits",
+        "description": "Extend one deposit or several: a report waits for approval (202), as for securities.\nNothing is extended until it is approved.",
+        "operationId": "extend_deposits_api_deposits_extend_post",
         "parameters": [
-          {
-            "name": "reference_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 40,
-              "title": "Reference Id"
-            }
-          },
           {
             "name": "authorization",
             "in": "header",
@@ -4853,24 +4843,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "if-match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The row version, as `\"v<n>\"`",
-              "title": "If-Match"
-            },
-            "description": "The row version, as `\"v<n>\"`"
           }
         ],
         "requestBody": {
@@ -4884,12 +4856,20 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Successful Response",
+          "202": {
+            "description": "Waiting for the owner's approval; `Location` is the approval's URL",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SecurityDetail"
+                  "$ref": "#/components/schemas/PendingApproval"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "The approval: /api/approvals/{report_id}",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -4924,6 +4904,16 @@
               }
             }
           },
+          "404": {
+            "description": "No deposit with this reference id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The deposit changed since it was read",
             "content": {
@@ -4933,9 +4923,97 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/deposits/{reference_id}/paid-off": {
+      "post": {
+        "tags": [
+          "deposits"
+        ],
+        "summary": "Mark Deposit Paid Off",
+        "description": "A report goes to approval; the deposit is archived only when it is approved.",
+        "operationId": "mark_deposit_paid_off_api_deposits__reference_id__paid_off_post",
+        "parameters": [
+          {
+            "name": "reference_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "title": "Reference Id"
+            }
           },
-          "428": {
-            "description": "If-Match is missing or not a version tag",
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaidOffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A Daily paid-off report now waits for approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaidOffResponse"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "/api/approvals/{id}"
+              }
+            }
+          },
+          "422": {
+            "description": "The request is refused by a rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to this organisation",
             "content": {
               "application/json": {
                 "schema": {
@@ -4946,6 +5024,16 @@
           },
           "404": {
             "description": "No deposit with this reference id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The deposit changed since it was read",
             "content": {
               "application/json": {
                 "schema": {
@@ -9207,6 +9295,16 @@
       },
       "DepositExtendRequest": {
         "properties": {
+          "reference_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^D[0-9]{4}_[0-9]{2}_[0-9]{1,9}$"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Reference Ids"
+          },
           "extension_period": {
             "type": "integer",
             "maximum": 3650.0,
@@ -9217,26 +9315,48 @@
             "$ref": "#/components/schemas/ExtensionPeriodUnit",
             "default": "months"
           },
-          "new_due_date": {
+          "interest_rate": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date"
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
               },
               {
-                "type": "null"
+                "type": "string"
               }
             ],
-            "title": "New Due Date"
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Commission Rate",
+            "default": "0"
+          },
+          "tds_flag": {
+            "type": "boolean",
+            "title": "Tds Flag",
+            "default": false
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "extension_period"
+          "reference_ids",
+          "extension_period",
+          "interest_rate"
         ],
         "title": "DepositExtendRequest",
-        "description": "`POST /api/deposits/{reference_id}/extend`. Applied at once (there are no Deposits\napprovals yet). `new_due_date` is only for a deposit that has no due date."
+        "description": "`POST /api/deposits/extend`: the securities' body, with deposit ids."
       },
       "ExtendRequest": {
         "properties": {
@@ -9795,7 +9915,6 @@
           "value_out_of_range",
           "value_has_control_character",
           "reference_id_other_list",
-          "replacement_not_supported",
           "giving_date_blank",
           "legacy_reference_id",
           "dates_read_month_first",

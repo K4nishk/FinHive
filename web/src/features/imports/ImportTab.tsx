@@ -223,9 +223,8 @@ export function ImportTab() {
             </div>
             <p className="max-w-md text-xs text-muted-foreground">
               Columns: reference_id (optional), borrower_name, borrower_group, depositor_name, depositor_group, amount,
-              giving_date, due_date. A row that names a security replaces it, and replacements wait together for the
-              owner. A row with no id is a new security. For deposits, a row that names one that exists is skipped:
-              replacing by import is not available yet.
+              giving_date, due_date. A row that names a security or a deposit replaces it, and replacements wait
+              together for the owner. A row with no id is new.
             </p>
           </div>
         </>

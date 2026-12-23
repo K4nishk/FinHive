@@ -797,7 +797,8 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/auth/token",
         "POST /api/calculations",
         "POST /api/deposits",
-        "POST /api/deposits/{reference_id}/extend",
+        "POST /api/deposits/extend",
+        "POST /api/deposits/{reference_id}/paid-off",
         "POST /api/imports",
         "POST /api/imports/{import_id}/commit",
         # Lane KEY (Q214): the owner's move of the key (password, two words, folder) and the

@@ -211,6 +211,17 @@ class ExtendRequest(_WriteBody):
         return list(dict.fromkeys(ids))
 
 
+DepositReferenceText = Annotated[
+    str, StringConstraints(pattern=r"^D[0-9]{4}_[0-9]{2}_[0-9]{1,9}$")
+]
+
+
+class DepositExtendRequest(ExtendRequest):
+    """`POST /api/deposits/extend`: the securities' body, with deposit ids."""
+
+    reference_ids: list[DepositReferenceText] = Field(min_length=1, max_length=BULK_LIMIT)
+
+
 class PaidOffRequest(_WriteBody):
     paidoff_date: SecurityDate
     interest_rate: RatePercent
@@ -225,15 +236,6 @@ class PaidOffResponse(BaseModel):
 
 
 # ---- the Deposits list (Q209): the security models above, plus these two ------------------------
-
-
-class DepositExtendRequest(_WriteBody):
-    """`POST /api/deposits/{reference_id}/extend`. Applied at once (there are no Deposits
-    approvals yet). `new_due_date` is only for a deposit that has no due date."""
-
-    extension_period: Annotated[StrictInt, Field(ge=1, le=3650)]
-    extension_period_unit: ExtensionPeriodUnit = ExtensionPeriodUnit.MONTHS
-    new_due_date: SecurityDate | None = None
 
 
 class MatchesResponse(BaseModel):

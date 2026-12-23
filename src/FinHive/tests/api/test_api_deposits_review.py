@@ -47,9 +47,9 @@ def test_extending_a_deposit_past_2200_is_refused_and_writes_nothing(stack):  # 
     add(stack, "deposits", giving_date="2199-01-01", due_date="2200-10-01")
     before = rows(stack, "deposits")
     got = stack.client.post(
-        "/api/deposits/D2026_05_1/extend",
-        json={"extension_period": 3},
-        headers={**stack.auth(), **v(1)},
+        "/api/deposits/extend",
+        json={"reference_ids": ["D2026_05_1"], "extension_period": 3, "interest_rate": "1"},
+        headers=stack.auth(),
     )
     assert got.status_code == 422 and got.json()["errors"][0]["code"] == "date_out_of_range"
     assert rows(stack, "deposits") == before

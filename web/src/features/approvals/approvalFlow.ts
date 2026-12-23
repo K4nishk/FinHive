@@ -57,9 +57,28 @@ export const MODE_LABEL: Record<ReportMode, string> = {
   Replace: "Import replace",
 };
 
-/** What a report is, in the queue and the history. A deposits report extends nothing: it is the figures. */
-export const reportLabel = (mode: ReportMode, list: ReportList): string =>
-  list === "deposits" ? `Deposits interest (${mode.toLowerCase()})` : MODE_LABEL[mode];
+/** A deposits interest report is figures only: an extend report's rows carry a new due date. */
+export const isInterestOnly = (
+  mode: ReportMode,
+  list: ReportList,
+  records: readonly Pick<ReportRecord, "post_extension_due_date">[] = [],
+): boolean =>
+  list === "deposits" && mode !== "Paidoff" && mode !== "Replace" && !records.some((r) => r.post_extension_due_date);
+
+/** What a report is, in the queue and the history. The queue has no rows, so a deposits report of
+ *  dates reads "Deposits (monthly)" there; its page, with the rows, tells the two apart. */
+export function reportLabel(
+  mode: ReportMode,
+  list: ReportList,
+  records?: readonly Pick<ReportRecord, "post_extension_due_date">[],
+): string {
+  if (list !== "deposits") return MODE_LABEL[mode];
+  if (mode === "Paidoff" || mode === "Replace") return `Deposits: ${MODE_LABEL[mode]}`;
+  if (!records) return `Deposits (${mode.toLowerCase()})`;
+  return isInterestOnly(mode, list, records)
+    ? `Deposits interest (${mode.toLowerCase()})`
+    : `Deposits: ${MODE_LABEL[mode]}`;
+}
 
 /** What a report row will do, in words. */
 export function describeChange(mode: ReportMode, record: ReportRecord): string {

@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from finhive_app.application.interfaces.unit_of_work import IUnitOfWork
 from finhive_app.application.write_lock import lock_for_write
+from finhive_app.domain.value_objects.status import ReportList
 
 
 class _WaitingReports:
@@ -23,6 +24,12 @@ class _WaitingReports:
 
     def __init__(self, reports) -> None:
         self._reports = reports
+
+    def save(self, report):
+        """An import's replacements (Q224): a deposits report only."""
+        if report.list_name is not ReportList.DEPOSITS:
+            raise ValueError("only a deposits report can be written from the Deposits list")
+        return self._reports.save(report)
 
     def get_all_pending(self) -> list:
         return self._reports.get_all_pending()
@@ -38,6 +45,7 @@ class DepositListUnitOfWork(IUnitOfWork):
         self.security_meta = uow.deposit_meta
         self.reports = _WaitingReports(uow.reports)
         self.history = None
+        self.report_meta = uow.report_meta
 
     def __enter__(self) -> DepositListUnitOfWork:
         self._uow.__enter__()

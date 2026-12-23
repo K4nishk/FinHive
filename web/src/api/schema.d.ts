@@ -748,7 +748,7 @@ export interface paths {
         patch: operations["patch_deposit_api_deposits__reference_id__patch"];
         trace?: never;
     };
-    "/api/deposits/{reference_id}/extend": {
+    "/api/deposits/extend": {
         parameters: {
             query?: never;
             header?: never;
@@ -758,10 +758,31 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Extend Deposit
-         * @description Extend one deposit, at once: the new giving date is the old due date.
+         * Extend Deposits
+         * @description Extend one deposit or several: a report waits for approval (202), as for securities.
+         *     Nothing is extended until it is approved.
          */
-        post: operations["extend_deposit_api_deposits__reference_id__extend_post"];
+        post: operations["extend_deposits_api_deposits_extend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/{reference_id}/paid-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Deposit Paid Off
+         * @description A report goes to approval; the deposit is archived only when it is approved.
+         */
+        post: operations["mark_deposit_paid_off_api_deposits__reference_id__paid_off_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1700,16 +1721,27 @@ export interface components {
         };
         /**
          * DepositExtendRequest
-         * @description `POST /api/deposits/{reference_id}/extend`. Applied at once (there are no Deposits
-         *     approvals yet). `new_due_date` is only for a deposit that has no due date.
+         * @description `POST /api/deposits/extend`: the securities' body, with deposit ids.
          */
         DepositExtendRequest: {
+            /** Reference Ids */
+            reference_ids: string[];
             /** Extension Period */
             extension_period: number;
             /** @default months */
             extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
-            /** New Due Date */
-            new_due_date?: string | null;
+            /** Interest Rate */
+            interest_rate: number | string;
+            /**
+             * Commission Rate
+             * @default 0
+             */
+            commission_rate: number | string;
+            /**
+             * Tds Flag
+             * @default false
+             */
+            tds_flag: boolean;
         };
         /**
          * ExtendRequest
@@ -1931,7 +1963,7 @@ export interface components {
          * ImportMessageCode
          * @enum {string}
          */
-        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "replacement_not_supported" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
+        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
         /**
          * ImportPreview
          * @description What the file would do. Nothing has been written.
@@ -6224,17 +6256,13 @@ export interface operations {
             };
         };
     };
-    extend_deposit_api_deposits__reference_id__extend_post: {
+    extend_deposits_api_deposits_extend_post: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
-                /** @description The row version, as `"v<n>"` */
-                "if-match"?: string | null;
             };
-            path: {
-                reference_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -6243,13 +6271,15 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description Waiting for the owner's approval; `Location` is the approval's URL */
+            202: {
                 headers: {
+                    /** @description The approval: /api/approvals/{report_id} */
+                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SecurityDetail"];
+                    "application/json": components["schemas"]["PendingApproval"];
                 };
             };
             /** @description Not signed in */
@@ -6297,8 +6327,74 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description If-Match is missing or not a version tag */
-            428: {
+        };
+    };
+    mark_deposit_paid_off_api_deposits__reference_id__paid_off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                reference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaidOffRequest"];
+            };
+        };
+        responses: {
+            /** @description A Daily paid-off report now waits for approval */
+            201: {
+                headers: {
+                    /** @description /api/approvals/{id} */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaidOffResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The deposit changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is refused by a rule */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

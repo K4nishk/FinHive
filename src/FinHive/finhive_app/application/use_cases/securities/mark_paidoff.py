@@ -16,10 +16,12 @@ from finhive_app.application.security_errors import (
 from finhive_app.application.use_cases.reports.generate_report import GenerateReport
 from finhive_app.domain.events.security_events import SecurityPaidOffRequested
 from finhive_app.domain.services.interest_calculator import InterestCalculator
+from finhive_app.domain.services.report_figures import work_out
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
 )
 
 
@@ -38,16 +40,26 @@ class MarkPaidOff:
         self._generate = GenerateReport(uow_factory, event_bus, clock)  # sets the expiry
         self._event_bus = event_bus
 
-    def execute(self, reference_id: str, dto: PaidOffRequestDTO) -> ReportDTO:
-        saved = self._generate.execute_locked(lambda uow: self._propose(uow, reference_id, dto))
+    def execute(
+        self,
+        reference_id: str,
+        dto: PaidOffRequestDTO,
+        list_name: ReportList = ReportList.SECURITIES,
+    ) -> ReportDTO:
+        saved = self._generate.execute_locked(
+            lambda uow: self._propose(uow, reference_id, dto, list_name)
+        )
         self._event_bus.publish(
             SecurityPaidOffRequested(reference_id=reference_id, report_id=saved.report_id)
         )
         return saved
 
     @staticmethod
-    def _propose(uow, reference_id: str, dto: PaidOffRequestDTO) -> GenerateReportDTO:
-        security = uow.securities.get_by_reference_id(reference_id)
+    def _propose(
+        uow, reference_id: str, dto: PaidOffRequestDTO, list_name: ReportList
+    ) -> GenerateReportDTO:
+        rows = uow.deposits if list_name is ReportList.DEPOSITS else uow.securities
+        security = rows.get_by_reference_id(reference_id)
         if security is None:
             raise SecurityNotFound(reference_id)
 
@@ -78,6 +90,18 @@ class MarkPaidOff:
             InterestCalculator.calculate_tds(interest_amount) if dto.tds_flag else Decimal("0.00")
         )
         chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
+        if list_name is ReportList.DEPOSITS:  # whole rupees, a 365-day year
+            figures = work_out(
+                list_name,
+                int(security.amount),
+                dto.interest_rate,
+                dto.commission_rate,
+                abs(extension_period),
+                ExtensionPeriodUnit.DAYS,
+                dto.tds_flag,
+            )
+            interest_amount, commission_amount = figures.interest, figures.commission
+            tds_amount, chq_amount = figures.tds, figures.chq
 
         record = ReportRecordDTO(
             id=None,
@@ -103,5 +127,8 @@ class MarkPaidOff:
             paidoff_date=dto.paidoff_date,
         )
         return GenerateReportDTO(
-            mode=CalculationMode.PAIDOFF, records=[record], actor=ReportActor.FORM
+            mode=CalculationMode.PAIDOFF,
+            list_name=list_name,
+            records=[record],
+            actor=ReportActor.FORM,
         )

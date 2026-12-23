@@ -10,18 +10,19 @@ from finhive_app.application.dtos.report_dto import (
 )
 from finhive_app.application.event_bus import EventBus
 from finhive_app.application.interfaces.clock import Clock
-from finhive_app.application.security_dates import add_to_date
+from finhive_app.application.security_dates import add_to_date, check_within_range
 from finhive_app.application.security_errors import (
     NoDueDateToExtend,
     SecurityNotActive,
     SecurityNotFound,
 )
 from finhive_app.application.use_cases.reports.generate_report import GenerateReport
-from finhive_app.domain.services.interest_calculator import InterestCalculator
+from finhive_app.domain.services.report_figures import work_out
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
 )
 
 
@@ -50,6 +51,7 @@ class ProposeBulkExtend:
         interest_rate: Decimal,
         commission_rate: Decimal = Decimal("0"),
         tds_flag: bool = False,
+        list_name: ReportList = ReportList.SECURITIES,
     ) -> ReportDTO:
         return self._generate.execute_locked(
             lambda uow: self._propose(
@@ -60,6 +62,7 @@ class ProposeBulkExtend:
                 interest_rate=interest_rate,
                 commission_rate=commission_rate,
                 tds_flag=tds_flag,
+                list_name=list_name,
             )
         )
 
@@ -73,10 +76,12 @@ class ProposeBulkExtend:
         interest_rate: Decimal,
         commission_rate: Decimal,
         tds_flag: bool,
+        list_name: ReportList,
     ) -> GenerateReportDTO:
         records = []
         for reference_id in dict.fromkeys(reference_ids):
-            security = uow.securities.get_by_reference_id(reference_id)
+            rows = uow.deposits if list_name is ReportList.DEPOSITS else uow.securities
+            security = rows.get_by_reference_id(reference_id)
             if security is None:
                 raise SecurityNotFound(reference_id)
             if not security.is_active:
@@ -84,14 +89,18 @@ class ProposeBulkExtend:
             if security.due_date is None:
                 raise NoDueDateToExtend(reference_id)
 
-            interest = InterestCalculator.calculate(
-                int(security.amount), interest_rate, extension_period, unit
+            figures = work_out(
+                list_name,
+                int(security.amount),
+                interest_rate,
+                commission_rate,
+                extension_period,
+                unit,
+                tds_flag,
             )
-            commission = InterestCalculator.calculate(
-                int(security.amount), commission_rate, extension_period, unit
-            )
-            tds = InterestCalculator.calculate_tds(interest) if tds_flag else Decimal("0.00")
             new_due = add_to_date(security.due_date, extension_period, unit)
+            if list_name is ReportList.DEPOSITS:
+                check_within_range(new_due)
             records.append(
                 ReportRecordDTO(
                     id=None,
@@ -108,10 +117,10 @@ class ProposeBulkExtend:
                     interest_rate=interest_rate,
                     commission_rate=commission_rate,
                     tds_flag=tds_flag,
-                    interest_amount=interest,
-                    commission_amount=commission,
-                    tds_amount=tds,
-                    chq_amount=InterestCalculator.calculate_chq(interest, tds),
+                    interest_amount=figures.interest,
+                    commission_amount=figures.commission,
+                    tds_amount=figures.tds,
+                    chq_amount=figures.chq,
                     post_extension_giving_date=security.due_date,
                     post_extension_due_date=new_due,
                     paidoff_date=None,
@@ -122,4 +131,6 @@ class ProposeBulkExtend:
         mode = (
             CalculationMode.MONTHLY if unit == ExtensionPeriodUnit.MONTHS else CalculationMode.DAILY
         )
-        return GenerateReportDTO(mode=mode, records=records, actor=ReportActor.FORM)
+        return GenerateReportDTO(
+            mode=mode, list_name=list_name, records=records, actor=ReportActor.FORM
+        )

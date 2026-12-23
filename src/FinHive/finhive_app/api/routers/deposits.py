@@ -3,7 +3,7 @@
 Every route runs the security routes' own use cases on the Deposits unit of work
 (`application/deposit_list.py`), so the rules, roles (every role reads, the owner and the
 bookkeeper write), `If-Match`, bounds and refusals are those of `/api/securities`. No route here can
-reach a security. Not here yet: bulk actions, paid off, reports and approvals.
+reach a security. Extend and paid off make a report that waits for approval (Q222, Q223).
 """
 
 from __future__ import annotations
@@ -14,6 +14,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Query, Response
 from fastapi.responses import StreamingResponse
 
+from finhive_app.api.models.common import (
+    ACCEPTED_RESPONSES,
+    FieldProblem,
+    Page,
+    PendingApproval,
+    Problem,
+    accepted_for_approval,
+)
 from finhive_app.api.concurrency import WRITE_ERRORS, IfMatchDep
 from finhive_app.api.deps import BookkeeperDep, ContainerDep, CursorsDep, PrincipalDep
 from finhive_app.api.errors import problem_response
@@ -22,6 +30,8 @@ from finhive_app.api.models.securities import (
     DepositExtendRequest,
     FacetsResponse,
     MatchesResponse,
+    PaidOffRequest,
+    PaidOffResponse,
     SecurityCreateRequest,
     SecurityDetail,
     SecurityPatchRequest,
@@ -41,7 +51,7 @@ from finhive_app.api.routers.securities import (
 )
 from finhive_app.application.deposit_list import deposit_uow
 from finhive_app.application.dtos.security_dto import (
-    ExtendSecurityDTO,
+    PaidOffRequestDTO,
     SecurityCreateDTO,
     SecurityFilterDTO,
     SecurityUpdateDTO,
@@ -55,14 +65,17 @@ from finhive_app.application.use_cases.data.export_securities import (
 )
 from finhive_app.application.use_cases.securities.create_security import CreateSecurity
 from finhive_app.application.use_cases.securities.delete_security import DeleteSecurity
-from finhive_app.application.use_cases.securities.extend_security import ExtendSecurity
+from finhive_app.application.use_cases.securities.mark_paidoff import MarkPaidOff
+from finhive_app.application.use_cases.securities.propose_bulk_extend import (
+    ProposeBulkExtend,
+)
 from finhive_app.application.use_cases.securities.get_matches import GetMatches
 from finhive_app.application.use_cases.securities.get_security import GetSecurity
 from finhive_app.application.use_cases.securities.get_security_facets import GetSecurityFacets
 from finhive_app.application.use_cases.securities.update_security import UpdateSecurity
 from finhive_app.domain.errors import ReferenceIdUnavailableError
 from finhive_app.domain.services.reference_id_service import DepositReferenceIdService
-from finhive_app.domain.value_objects.status import SecurityStatus
+from finhive_app.domain.value_objects.status import ReportList, SecurityStatus
 
 router = APIRouter(prefix="/api/deposits", tags=["deposits"])
 
@@ -270,24 +283,57 @@ def delete_deposit(
 
 
 @router.post(
-    "/{reference_id}/extend",
-    response_model=SecurityDetail,
-    responses={**_WRITE_ERRORS, **_REFUSED},
+    "/extend",
+    response_model=PendingApproval,
+    status_code=202,
+    responses={**_ERRORS, **ACCEPTED_RESPONSES, **_REFUSED},
 )
-def extend_deposit(
-    principal: BookkeeperDep,
-    reference_id: ReferencePath,
-    body: DepositExtendRequest,
-    version: IfMatchDep,
-    container: ContainerDep,
-    response: Response,
-):
-    """Extend one deposit, at once: the new giving date is the old due date."""
-    factory = deposit_uow(container.get_uow)
+def extend_deposits(principal: BookkeeperDep, body: DepositExtendRequest, container: ContainerDep):
+    """Extend one deposit or several: a report waits for approval (202), as for securities.
+    Nothing is extended until it is approved."""
     try:
-        saved = ExtendSecurity(factory, container.event_bus, container.clock).execute(
-            reference_id, ExtendSecurityDTO(**body.model_dump()), version, strict=True
+        report = ProposeBulkExtend(container.get_uow, container.event_bus, container.clock).execute(
+            body.reference_ids,
+            extension_period=body.extension_period,
+            unit=body.extension_period_unit,
+            interest_rate=body.interest_rate,
+            commission_rate=body.commission_rate,
+            tds_flag=body.tds_flag,
+            list_name=ReportList.DEPOSITS,
         )
     except SecurityWriteRefused as exc:
         return _refused(exc)
-    return _read_back(factory, saved, response)
+    return accepted_for_approval(report.report_id)
+
+
+@router.post(
+    "/{reference_id}/paid-off",
+    response_model=PaidOffResponse,
+    status_code=201,
+    responses={
+        **_ERRORS,
+        **_REFUSED,
+        201: {
+            "description": "A Daily paid-off report now waits for approval",
+            "headers": {
+                "Location": {"schema": {"type": "string"}, "description": "/api/approvals/{id}"}
+            },
+        },
+    },
+)
+def mark_deposit_paid_off(
+    principal: BookkeeperDep,
+    reference_id: ReferencePath,
+    body: PaidOffRequest,
+    container: ContainerDep,
+    response: Response,
+) -> PaidOffResponse:
+    """A report goes to approval; the deposit is archived only when it is approved."""
+    try:
+        report = MarkPaidOff(container.get_uow, container.event_bus, container.clock).execute(
+            reference_id, PaidOffRequestDTO(**body.model_dump()), ReportList.DEPOSITS
+        )
+    except SecurityWriteRefused as exc:
+        return _refused(exc, loc=["path", "reference_id"])
+    response.headers["Location"] = f"/api/approvals/{report.report_id}"
+    return PaidOffResponse(report_id=report.report_id)

@@ -165,6 +165,7 @@ def _importer(container, target: str) -> ImportSecurities:
             container.clock,
             rules=DEPOSIT_IMPORT_RULES,
             ids=DepositReferenceIdService,
+            event_bus=container.event_bus,
         )
     return ImportSecurities(
         container.get_uow,

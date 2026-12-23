@@ -134,8 +134,8 @@ class ApproveReport:
             # Check for deleted securities (ref_ids in report that no longer exist).
             # Cache each fetched security so the else-branch below can reuse it
             # for its current status instead of re-querying.
-            # A deposits report's rows are looked up in the Deposits list. Approving it locks its
-            # figures and writes to no deposit (Q211): its rows carry no new dates.
+            # A deposits report reads and writes the Deposits list only. A plain interest report
+            # moves no date (Q211): unlike an extend report, its rows carry no new dates.
             of_deposits = report.list_name is ReportList.DEPOSITS
             records = uow.deposits if of_deposits else uow.securities
             securities_by_ref_id = {}
@@ -216,12 +216,13 @@ class ApproveReport:
                 for rec in report.records:
                     if rec.reference_id in deleted:
                         continue  # Skip missing securities
-                    security = uow.securities.get_by_reference_id(rec.reference_id)
+                    security = records.get_by_reference_id(rec.reference_id)
                     if (
                         security and security.is_active
                     ):  # an archived security is not archived twice
-                        uow.history.archive(security, rec.paidoff_date)
-                        uow.securities.set_inactive(rec.reference_id)
+                        if not of_deposits:  # deposits have no history table
+                            uow.history.archive(security, rec.paidoff_date)
+                        records.set_inactive(rec.reference_id)
             elif report.report_mode == CalculationMode.UPDATE:
                 # Field-edit proposal (KCH-243, agent update_security): apply the
                 # proposed borrower_name/depositor_name/amount onto the
@@ -292,7 +293,7 @@ class ApproveReport:
                     security.due_period = None
                     security.status = StatusEngine.compute(rec.giving_date, rec.due_date, today)
                     security.updated_at = datetime.now()
-                    uow.securities.replace(rec.reference_id, security)
+                    records.replace(rec.reference_id, security)
             else:
                 # Normal reports: bulk update dates, then recompute status
                 # against the post-extension dates so an approval doesn't
@@ -304,7 +305,7 @@ class ApproveReport:
                 for rec in report.records:
                     if rec.reference_id in deleted:
                         continue
-                    if not of_deposits and writes_security_dates(rec):
+                    if writes_security_dates(rec):
                         date_updates.append({
                             "reference_id": rec.reference_id,
                             "giving_date": rec.post_extension_giving_date,
@@ -327,9 +328,9 @@ class ApproveReport:
                         ):
                             status_updates.append((rec.reference_id, new_status))
                 if date_updates:
-                    uow.securities.bulk_update_dates(date_updates)
+                    records.bulk_update_dates(date_updates)
                 if status_updates:
-                    uow.securities.bulk_update_status(status_updates)
+                    records.bulk_update_status(status_updates)
 
             try:
                 uow.reports.mark_approved(report_id, self._clock.now())  # its 6-month clock (Q121)
