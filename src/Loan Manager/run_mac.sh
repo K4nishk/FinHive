@@ -116,11 +116,10 @@ if [ "${1:-}" = "--smoke" ]; then
     echo "Running the self-check (throwaway data folder)..."
     exec python -m loan_manager.selfcheck
 fi
-# No key in the environment: the app creates data/encryption/master_key.key on
-# first launch and reuses it after that (F-006).
+# No key in the environment: the app creates its encryption key file on first launch
+# and reuses it after that (F-006). Where it is kept is the app's to say, not ours.
 if [ -z "${FINHIVE_KEY_VERSION:-}" ]; then
-    echo "Encryption key file: $APP_DIR/data/encryption/master_key.key"
-    echo "  Created on first launch if missing. Back it up - without it your data cannot be read."
+    echo "Back up your encryption key, master_key.key, from Account settings - without it your data cannot be read."
 fi
 
 # Run the application

@@ -190,11 +190,10 @@ exit /b 0
 :after_smoke
 
 REM ---- Step 8: encryption key note ------------------------------------------
-REM With no FINHIVE_KEY_VERSION in the environment, the app creates
-REM data\encryption\master_key.key on first launch and reuses it after that
-REM (F-006). See docs\AskFinHive_instructions.md and docs\KEY_MANAGEMENT.md.
-if not defined FINHIVE_KEY_VERSION echo Encryption key file: %APP_DIR%\data\encryption\master_key.key
-if not defined FINHIVE_KEY_VERSION echo   Created on first launch if missing. Back it up - without it your data cannot be read.
+REM With no FINHIVE_KEY_VERSION in the environment, the app creates its encryption key
+REM file on first launch and reuses it after that (F-006). Where it is kept is the app's
+REM to say, not ours. See docs\AskFinHive_instructions.md and docs\KEY_MANAGEMENT.md.
+if not defined FINHIVE_KEY_VERSION echo Back up your encryption key, master_key.key, from Account settings - without it your data cannot be read.
 if not defined OPENROUTER_API_KEY echo Note: OPENROUTER_API_KEY is not set, so Ask FinHive will say it is not configured. Put it in .env next to this launcher.
 
 REM ---- Step 9: demo ledger --------------------------------------------------
