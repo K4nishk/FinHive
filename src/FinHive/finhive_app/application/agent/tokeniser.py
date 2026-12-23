@@ -194,6 +194,7 @@ PASSTHROUGH_KEYS: frozenset[str] = frozenset(
         "max_days_overdue",
         "security_count",
         "borrower_count",
+        "list",
         "ref_ids",
         "ref_id",
         "months",

@@ -37,9 +37,18 @@ from finhive_app.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
 from finhive_app.domain.services.entity_resolver import EntityResolver
-from finhive_app.domain.value_objects.status import CalculationMode, ReportActor
+from finhive_app.domain.value_objects.status import CalculationMode, ReportActor, ReportList
 
 _MAX_CONFIRM_CANDIDATES = 5
+
+
+def which_list_error() -> dict[str, Any]:
+    return error(
+        ErrorCode.CONFIRM_REQUIRED,
+        "this is in both lists",
+        "ask the user whether they mean the Security or the Deposit, then call this tool "
+        "again with list set",
+    )
 
 _DEFAULT_UNRESOLVED_NEXT_ACTION = (
     "call resolve_entity with the user's text for this group, then retry "
@@ -71,10 +80,12 @@ def submit(
     mode: CalculationMode,
     records: list[ReportRecordDTO],
     ctx: ProposalContext,
+    list_name: ReportList = ReportList.SECURITIES,
 ) -> ReportDTO:
     """The ONE write path every PROPOSE tool uses -- see module docstring."""
     dto = GenerateReportDTO(
         mode=mode,
+        list_name=list_name,
         records=records,
         actor=ReportActor.AGENT,
         user_request=ctx.user_request,
@@ -124,7 +135,9 @@ def line_to_record(
     )
 
 
-def pending_ref_ids(get_pending_reports: GetPendingReports) -> set[str]:
+def pending_ref_ids(
+    get_pending_reports: GetPendingReports, list_name: ReportList = ReportList.SECURITIES
+) -> set[str]:
     """Every reference_id already named by a PENDING report, across every
     mode -- a ref_id is "already pending" the moment ANY unapproved report
     touches it. CREATE rows contribute nothing (their reference_id is None
@@ -133,6 +146,7 @@ def pending_ref_ids(get_pending_reports: GetPendingReports) -> set[str]:
     return {
         rec.reference_id
         for report in pending
+        if report.list_name is list_name
         for rec in report.records
         if rec.reference_id is not None
     }

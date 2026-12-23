@@ -212,6 +212,7 @@ class FormatInr(ToolArgs):
 
 class ExtendSecurity(ToolArgs):
     ref_id: RefId
+    list: ListName = None
     months: Months
     rate: PercentRate
     tds_flag: Annotated[
@@ -290,5 +291,6 @@ class UpdateSecurity(ToolArgs):
 
 class ExtendOverdueBatch(ToolArgs):
     borrower_group: Slug
+    list: ListName = None
     months: Months
     rate: PercentRate

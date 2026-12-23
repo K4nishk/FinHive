@@ -102,6 +102,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "list": {
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string",
+          "default": null
+        },
         "months": {
           "description": "Whole calendar months (integer)",
           "maximum": 120,
@@ -132,6 +140,14 @@
           "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
           "pattern": "^\\d{4}_\\d{2}_\\d+$",
           "type": "string"
+        },
+        "list": {
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string",
+          "default": null
         },
         "months": {
           "description": "Whole calendar months (integer)",
