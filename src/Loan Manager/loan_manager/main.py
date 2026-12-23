@@ -16,9 +16,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from loan_manager.container import Container
+from loan_manager.housekeeping import (
+    check_recovery_file,
+    recompute_statuses,
+    warn_if_data_dir_overridden,
+)
 from loan_manager.infrastructure.database.session import DatabaseSession
 from loan_manager.infrastructure.logging.logger import get_logger, setup_logging
-from loan_manager.infrastructure.recovery.recovery_service import RecoveryService
 from loan_manager.selfcheck import is_selfcheck_run
 
 logger = get_logger(__name__)
@@ -160,49 +164,6 @@ def _run_event_loop(app, api=None) -> int:
 
         QTimer.singleShot(500, finish)
     return app.exec()
-
-
-def warn_if_data_dir_overridden(env: dict[str, str] | None = None) -> bool:
-    """FINHIVE_DATA_DIR points the app at another data folder. Set by mistake,
-    the app opens an empty ledger and looks as if the data has gone, so say so
-    in the log every time (ARB D-19 review, decision 5). Returns True if set."""
-    import os
-
-    from loan_manager.config import DATA_DIR
-
-    value = (env if env is not None else os.environ).get("FINHIVE_DATA_DIR", "").strip()
-    if value:
-        logger.warning(
-            "FINHIVE_DATA_DIR is set, so the app is using another data folder: %s", DATA_DIR
-        )
-    return bool(value)
-
-
-def check_recovery_file() -> bool:
-    """Step 1: is an approval-recovery file waiting? It means an approval was in progress when
-    the app last closed. Warns (log and console) and returns True; False when there is none.
-    A file that cannot be inspected raises, so a caller that must not serve (the API) stops."""
-    if not RecoveryService().exists():
-        return False
-    logger.warning(
-        "approval_recovery.tmp detected — an approval was in progress when the app last closed. "
-        "Please check the Pending Approval queue and verify loan records."
-    )
-    print(
-        "\nWARNING: An approval was in progress when the application last closed. "
-        "Please check the Pending Approval queue and verify loan records.\n"
-    )
-    return True
-
-
-def recompute_statuses(container: Container) -> int:
-    """Step 4: recompute every loan's status from its dates, overriding the stored one
-    (CLAUDE.md: it runs on every launch). Returns how many loans changed."""
-    from loan_manager.application.use_cases.loans.recompute_statuses import RecomputeAllStatuses
-
-    updated = RecomputeAllStatuses(container.get_uow, clock=container.clock).execute()
-    logger.info(f"Recomputed statuses for {updated} loans")
-    return updated
 
 
 def purge_expired_at_start(container: Container) -> int:

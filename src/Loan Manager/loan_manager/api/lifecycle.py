@@ -121,12 +121,12 @@ def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
+    from loan_manager.housekeeping import check_recovery_file, warn_if_data_dir_overridden
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.database.database_url import DatabaseUrlError
     from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
-    from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
 
     _refuse_unsafe_hosted_settings()  # before anything is seeded, opened or written
     setup_logging()
@@ -197,6 +197,7 @@ def _warn_about_tables_without_rls() -> None:
 
 def _prepare(app: FastAPI, container: Any) -> None:
     from loan_manager import config
+    from loan_manager.housekeeping import recompute_statuses
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
         needs_migration as needs_report_proposal_migration,
@@ -206,7 +207,6 @@ def _prepare(app: FastAPI, container: Any) -> None:
     )
     from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
     from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
-    from loan_manager.main import recompute_statuses
 
     # The master key must be usable before anything can write (main.py step 3a).
     try:
