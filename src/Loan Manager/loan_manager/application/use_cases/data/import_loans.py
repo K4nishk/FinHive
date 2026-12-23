@@ -73,9 +73,9 @@ class _Plan:
 
 @dataclass(frozen=True)
 class ImportRules:
-    """Rules the HTTP API adds to an import. The desktop passes none, and behaves as it always
-    did (it may bring a deleted id back, replace an archived loan, and applies a replacement at
-    once). Each rule refuses a ROW (never the file), with a code and no cell text:
+    """Rules the HTTP API adds to an import. With none (the defaults) an import behaves as it
+    first did (it may bring a deleted id back, replace an archived loan, and applies a replacement
+    at once). Each rule refuses a ROW (never the file), with a code and no cell text:
 
     - `refuse_retired_ids` (Q51, R4.1): a row that names an id no loan holds, in a month whose
       counter has reached it, names a deleted loan's id (a delete holds its id in the counter,
@@ -84,8 +84,6 @@ class ImportRules:
     - `bound_values`: a value no loan could hold (the bounds of the loan write routes).
     - `queue_replacements` (R6.4): a row that replaces a loan is not applied. The owner decides:
       all of one import's replacements wait in ONE `REPLACE` report. New rows are applied.
-    - `refuse_other_list` (Q209): a row whose id has the other list's shape (the securities
-      file given to Import Deposits, or the reverse).
     - `refuse_replacements` (Q209): a row that names a row that exists. Deposits are not
       replaced by import yet (they have no approval queue).
     """
@@ -94,7 +92,6 @@ class ImportRules:
     refuse_archived: bool = False
     bound_values: bool = False
     queue_replacements: bool = False
-    refuse_other_list: bool = False
     refuse_replacements: bool = False
 
 
@@ -103,12 +100,10 @@ API_IMPORT_RULES = ImportRules(
     refuse_archived=True,
     bound_values=True,
     queue_replacements=True,
-    refuse_other_list=True,
 )
 DEPOSIT_IMPORT_RULES = ImportRules(
     refuse_retired_ids=True,
     bound_values=True,
-    refuse_other_list=True,
     refuse_replacements=True,
 )
 
@@ -121,7 +116,8 @@ FIRST_DATE = date(1900, 1, 1)
 
 class ImportLoans:
     """Preview and commit share one check (`_plan`), so the preview's
-    "ready / will be skipped" counts are exactly what commit does."""
+    "ready / will be skipped" counts are exactly what commit does. Under any rules, a row whose
+    id has the other list's shape is refused (Q209): it came from the other list's file."""
 
     def __init__(
         self,
@@ -504,7 +500,7 @@ class ImportLoans:
                 )
             ref_id = plan.reference_id
             spelled = (ref_id or "").upper().replace("-", "_")  # N1: any spelling of the shape
-            if spelled and self._rules.refuse_other_list and self._other_ids.matches(spelled):
+            if spelled and self._other_ids.matches(spelled):
                 plan.add_problem(
                     ImportMessageCode.REFERENCE_ID_OTHER_LIST,
                     "this reference_id belongs to the other list",

@@ -8,7 +8,9 @@ from datetime import date
 
 import pytest
 from loan_manager.application.dtos.loan_dto import ExtendLoanDTO
+from loan_manager.application.interfaces.spreadsheet import SpreadsheetSource
 from loan_manager.application.loan_errors import DateOutOfRange
+from loan_manager.application.use_cases.data.import_loans import ImportLoans
 from loan_manager.application.use_cases.loans.extend_loan import ExtendLoan
 from loan_manager.infrastructure.database.models import DepositMetaModel
 from loan_manager.infrastructure.database.session import DatabaseSession
@@ -91,3 +93,12 @@ def test_another_spelling_of_the_other_lists_id_is_refused_too(stack, target, wr
     preview = upload(stack, sheet(row(wrong_id)), target).json()["preview"]
     assert preview["total_new"] == 0
     assert codes(preview) == ["reference_id_other_list"]
+
+
+def test_the_importer_refuses_the_other_lists_id_without_being_asked(stack):  # noqa: F811
+    """S3: a deposits export read with no rules at all must not become new securities."""
+    source = SpreadsheetSource("import.csv", sheet(row("D2026_05_1")))
+    preview = ImportLoans(
+        stack.container.get_uow, stack.container.get_spreadsheet_reader(), stack.container.clock
+    ).preview(source)
+    assert (preview.total_new, preview.total_invalid) == (0, 1)
