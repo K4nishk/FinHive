@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import secrets
+import sqlite3
 
 import loan_manager.config as config
 import loan_manager.infrastructure.database.session as session_module
@@ -61,8 +62,13 @@ def launcher(tmp_path, monkeypatch):
 
     made = Launcher()
     made.demo_db, made.real_db, made.password = demo_db, real_db, password
-    made.seed, made.service = seed, service
+    made.seed, made.service, made.point_at = seed, service, point_at
     return made
+
+
+def _members_of(container):
+    repo = container.memberships()
+    return repo.members_of(repo.org_of_any()[0])
 
 
 def _setup(client, password):
@@ -190,3 +196,58 @@ def test_the_demo_the_windows_test_left_says_how_to_get_back_in(launcher, monkey
             json={"email": "owner@finhive.local", "password": launcher.password},
         )
         assert signed.status_code == 200
+
+
+# ---- what demo-reset must never do (review S3, S4, S5) ------------------------------------------
+
+
+def _reseed(launcher, path, *extra: str) -> int:
+    launcher.point_at(launcher.real_db)
+    return demo_seed.main(["--db", str(path), *extra])
+
+
+def test_demo_reset_refuses_a_ledger_that_is_not_a_demo(launcher, tmp_path, capsys):
+    other = tmp_path / "elsewhere" / "books.db"
+    other.parent.mkdir()
+    with launcher.service(other) as client:
+        assert _setup(client, launcher.password).status_code == 204
+
+    assert _reseed(launcher, other, "--replace") == 1
+
+    assert "not a demo ledger" in capsys.readouterr().err
+    with launcher.service(other):
+        assert [m.role for m in _members_of(Container())] == [Role.OWNER]
+
+
+def test_demo_reset_refuses_a_file_that_is_not_a_ledger(launcher, tmp_path):
+    other = tmp_path / "elsewhere" / "notes.db"
+    other.parent.mkdir()
+    other.write_bytes(b"not a database at all, and someone's file")
+
+    assert _reseed(launcher, other, "--replace") == 1
+
+    assert other.read_bytes() == b"not a database at all, and someone's file"
+
+
+def test_a_demo_ledger_inside_the_data_folder_is_refused(launcher, capsys):
+    """Its accounts would be the real ones: the demo owner would block the real first start."""
+    inside = config.DATA_DIR / "demo.db"
+
+    assert _reseed(launcher, inside) == 1
+
+    assert not inside.exists()
+    assert "data folder" in capsys.readouterr().err
+
+
+def test_demo_reset_stops_before_deleting_when_the_members_cannot_be_read(launcher, capsys):
+    launcher.seed()
+    with contextlib.closing(sqlite3.connect(launcher.demo_db)) as raw:
+        raw.execute("ALTER TABLE memberships RENAME COLUMN role TO damaged")
+        raw.commit()
+
+    assert _reseed(launcher, launcher.demo_db, "--replace") == 1
+
+    assert "could not be read" in capsys.readouterr().err
+    with contextlib.closing(sqlite3.connect(launcher.demo_db)) as raw:
+        columns = [row[1] for row in raw.execute("PRAGMA table_info(memberships)")]
+    assert "damaged" in columns  # the file is the one that was there

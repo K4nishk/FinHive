@@ -6,7 +6,7 @@ would have written via `CreateLoan`/`MarkPaidoff`, encryption included (ARB
 D-15). `assert_seed_target` is what keeps this from ever touching the live
 `data/loans.db`.
 
-Run: `python -m loan_manager.infrastructure.seed --db data/demo.db`
+Run: `python -m loan_manager.infrastructure.seed --db <a folder of its own>/demo.db`
 """
 
 from __future__ import annotations
@@ -29,7 +29,12 @@ from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
-from loan_manager.infrastructure.auth.accounts_home import read_memberships, write_memberships
+from loan_manager.infrastructure.auth.accounts_home import (
+    MembershipsUnreadable,
+    is_demo_file,
+    read_memberships,
+    write_memberships,
+)
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
@@ -409,6 +414,18 @@ def main(argv: list | None = None) -> int:
     db_path = Path(args.db).expanduser().resolve()
     today = date.fromisoformat(args.today)
 
+    # A demo ledger keeps its accounts beside itself. In the data folder those would be the real
+    # accounts, and the demo's owner would block the real ledger's first start (review S3).
+    if db_path.is_relative_to(config.DATA_DIR.resolve()):
+        _log_cli_error(
+            "Refusing to seed: the demo ledger may not be inside FinHive's data folder. "
+            "Choose a folder of its own."
+        )
+        return 1
+    # `--replace` is for demo ledgers only, whatever path it is given (review S4).
+    in_use = args.replace and db_path.exists() and db_path.stat().st_size > 0
+    demo = in_use and is_demo_file(db_path)
+
     # Prove the master key is usable, and BEFORE `assert_seed_target` can
     # delete anything -- `--replace` unlinks an existing non-empty target's
     # file and `-wal`/`-shm` sidecars as part of that check (KCH-231 review
@@ -423,21 +440,30 @@ def main(argv: list | None = None) -> int:
     # a key that is now gone must not get a new key quietly minted beside it.
     container = Container()
     try:
-        container.get_key_ring(
-            also_protect=() if args.replace else (db_path,), server_ledger=False
-        )
+        container.get_key_ring(also_protect=() if demo else (db_path,), server_ledger=False)
     except KeyConfigurationError as exc:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1
 
     # demo-reset keeps who may do what (Q208): read it before the old file goes.
     kept: list[dict] = []
+
+    def before_delete() -> None:
+        if not demo:
+            raise SeedRefused(
+                f"{db_path} is not a demo ledger, so it is left as it is. If it is an old demo, "
+                "delete the file yourself and run this again."
+            )
+        try:
+            kept.extend(read_memberships(db_path))
+        except MembershipsUnreadable:  # review S5: a reseed without them locks everyone out
+            raise SeedRefused(
+                f"the members of {db_path} could not be read, so it is left as it is. To start "
+                "over, delete the file and the auth folder beside it, then run this again."
+            ) from None
+
     try:
-        assert_seed_target(
-            db_path,
-            replace=args.replace,
-            before_delete=lambda: kept.extend(read_memberships(db_path)),
-        )
+        assert_seed_target(db_path, replace=args.replace, before_delete=before_delete)
     except SeedRefused as exc:
         _log_cli_error(f"Refusing to seed: {exc}")
         return 1

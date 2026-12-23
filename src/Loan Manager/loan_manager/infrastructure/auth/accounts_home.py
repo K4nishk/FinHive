@@ -49,9 +49,14 @@ def accounts_data_dir(session_factory: Callable[[], Session]) -> Path:
     return config.DB_PATH.parent if demo else config.DATA_DIR
 
 
+class MembershipsUnreadable(RuntimeError):
+    """The ledger being replaced has members that cannot be read. A fixed sentence."""
+
+
 def read_memberships(db_path: Path) -> Rows:
-    """Every membership row of the ledger at `db_path`, before it is replaced. Nothing to keep
-    when it has no such table or cannot be read: the reseed must still work."""
+    """Every membership row of the ledger at `db_path`, before it is replaced. None to keep when
+    it has no such table; `MembershipsUnreadable` when they cannot be read, so the caller stops
+    while the ledger is still there."""
     engine = create_sqlite_engine(db_path)
     try:
         with engine.connect() as connection:
@@ -59,8 +64,23 @@ def read_memberships(db_path: Path) -> Rows:
                 return []
             return [dict(r._mapping) for r in connection.execute(select(MembershipModel.__table__))]
     except SQLAlchemyError as exc:
-        logger.warning("memberships not carried over (%s)", type(exc).__name__)
-        return []
+        logger.warning("memberships not read (%s)", type(exc).__name__)
+        raise MembershipsUnreadable("its members could not be read") from None
+    finally:
+        engine.dispose()
+
+
+def is_demo_file(db_path: Path) -> bool:
+    """True when `db_path` is a ledger that carries the demo marker. A file that is no ledger,
+    or cannot be read, is not one."""
+    engine = create_sqlite_engine(db_path)
+    try:
+        with Session(engine) as session:
+            return inspect(session.get_bind()).has_table("loan_meta") and is_demo_ledger(
+                SqlAlchemyLoanMetaRepository(session)
+            )
+    except SQLAlchemyError:
+        return False
     finally:
         engine.dispose()
 
