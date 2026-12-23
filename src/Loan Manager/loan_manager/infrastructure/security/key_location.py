@@ -83,6 +83,14 @@ def matches(check: Mapping[str, str] | None, values: Mapping[str, str]) -> bool:
     return all(held.get(version) == value for version, value in (check or {}).items())
 
 
+def is_older(check: Mapping[str, str] | None, values: Mapping[str, str]) -> bool:
+    """True when `values` is the owner's key from before a rotation: every master it holds is
+    named by `check`, and `check` names more."""
+    held = check_values(values)
+    named = check or {}
+    return bool(held) and not matches(named, values) and held.items() <= named.items()
+
+
 def is_saved(file: Path) -> bool:
     """True when anything is at `file`, readable or not: then no new key may ever be made."""
     try:

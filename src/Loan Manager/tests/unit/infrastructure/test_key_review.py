@@ -492,3 +492,58 @@ def test_a_backup_that_would_break_or_starve_the_service_is_not_opened(monkeypat
 
 def test_finhives_own_backups_still_open():
     assert key_backup.open_backup(key_backup.export_backup(vals(1), WORDS), WORDS) == vals(1)
+
+
+# ---- an older backup of the same key is called that, not "another key" ------------------------
+
+
+def _moved_and_rotated(tmp_path):
+    w = World(tmp_path, start="data folder")
+    old = w.source.read()
+    w.move()
+    store = FolderKeyStore(w.new)
+    w.ledger.rotate(store=store)
+    w.next_start()  # records the new master's check value
+    return w, key_backup.export_backup(old, WORDS, CHEAP)
+
+
+def test_a_backup_from_before_a_rotation_is_refused_as_not_opening_the_ledger(tmp_path):
+    w, backup = _moved_and_rotated(tmp_path)
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        key_move.restore(
+            backup_text=backup,
+            words=WORDS,
+            folder=str(tmp_path / "new"),
+            location_file=w.location,
+            dbs=[],
+        )
+
+    assert refused.value.code == "does_not_open_ledger"
+    assert not (tmp_path / "new").exists()
+
+
+def test_the_restore_command_still_names_the_backup_from_before_the_rotation(
+    tmp_path, monkeypatch, capsys
+):
+    w, backup = _moved_and_rotated(tmp_path)
+    w.new.rename(tmp_path / "in-a-drawer")
+    (tmp_path / "backup.json").write_text(backup)
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    (backups / "before-key-rotation-20261223_120000.db").write_bytes(b"")
+    monkeypatch.setattr(key_backup, "_ask_passphrase", lambda: WORDS)
+
+    code = key_backup.main(
+        ["restore", str(tmp_path / "backup.json")],
+        data_dir=tmp_path / "data",
+        key_file=w.ledger.key_file,
+        db_paths=[],
+        backup_dir=backups,
+        location_file=w.location,
+    )
+
+    said = capsys.readouterr().err
+    assert code == 1 and "does not read this ledger" in said
+    assert "before-key-rotation-20261223_120000.db" in said
+    assert not w.ledger.key_file.exists()

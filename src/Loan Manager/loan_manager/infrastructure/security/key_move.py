@@ -268,7 +268,8 @@ def restore(
         raise MoveRefused("not_a_backup") from None
     known = _known_check(location_file)
     if not key_location.matches(known, values):
-        raise MoveRefused("other_key")
+        older = key_location.is_older(known, values)
+        raise MoveRefused("does_not_open_ledger" if older else "other_key")
     try:
         check_key_reads(key_custody.ring_of(values), dbs, "the key backup")
     except KeyStoreError:

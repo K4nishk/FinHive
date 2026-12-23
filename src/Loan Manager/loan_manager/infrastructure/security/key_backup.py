@@ -287,7 +287,12 @@ def _refuse_another_key(location_file: Path, text: str, words: str) -> None:
         location = key_location.load(location_file)
     except KeyStoreError:
         return
-    if location and not key_location.matches(location.check, open_backup(text, words)):
+    if location is None:
+        return
+    values = open_backup(text, words)
+    if key_location.is_older(location.check, values):  # told as a key that reads nothing new
+        raise KeyConfigurationError("the backup is from before a key rotation")
+    if not key_location.matches(location.check, values):
         raise OtherKeyBackupError
 
 
