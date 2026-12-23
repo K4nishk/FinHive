@@ -1,7 +1,7 @@
 #!/bin/bash
 # run_local_mac.sh — FinHive M1a local launcher (macOS/Linux). [KCH-90]
 #
-# Mirrors the MVP1 launcher conventions (src/Loan Manager/run_mac.sh): a
+# Mirrors the MVP1 launcher conventions (src/FinHive/run_mac.sh): a
 # readable version-check failure, a project-local .venv, quiet installs.
 #
 # KCH-90's acceptance criteria is "a clean machine reaches a working local
@@ -34,14 +34,14 @@ if [ "$RUN_WEB" = "0" ]; then
     echo "Starting FinHive on this Mac, in your browser."
     echo "For the paused MVP2 web app instead: ./run_local_mac.sh --web"
     echo
-    exec bash "$(cd "$(dirname "$0")" && pwd)/src/Loan Manager/run_mac.sh" "$@"
+    exec bash "$(cd "$(dirname "$0")" && pwd)/src/FinHive/run_mac.sh" "$@"
 fi
 
 echo "=== FinHive — macOS/Linux Local Setup (MVP2 web app, paused) ==="
 echo
 echo "NOTE: --web starts the FinHive WEB app, which is not runnable yet."
 echo "      For FinHive on this Mac run without --web, or:"
-echo "          src/Loan Manager/run_mac.sh"
+echo "          src/FinHive/run_mac.sh"
 echo "      Guide: docs/AskFinHive_instructions.md"
 echo
 
@@ -143,7 +143,7 @@ if [ "${#MISSING_STAGES[@]}" -gt 0 ]; then
         echo "ALLOW_PARTIAL_SETUP=1) to launch the SPA-only subset."
         echo
         echo "Testing FinHive on this Mac? Run"
-        echo "    src/Loan Manager/run_mac.sh"
+        echo "    src/FinHive/run_mac.sh"
         exit 1
     fi
     echo "WARNING: PARTIAL SETUP — proceeding without:"

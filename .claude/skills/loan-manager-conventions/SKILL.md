@@ -1,9 +1,9 @@
 ---
 name: loan-manager-conventions
-description: How to write code that fits the FinHive codebase, and where things live. Load before writing, moving or reviewing code under src/Loan Manager (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching presentation/ (tables, column filters, date pickers, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
+description: How to write code that fits the FinHive codebase, and where things live. Load before writing, moving or reviewing code under src/FinHive (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching presentation/ (tables, column filters, date pickers, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
 ---
 
-# Loan Manager conventions
+# FinHive conventions
 
 Reference material moved out of `CLAUDE.md` so it does not ride along on every task and
 every subagent. Everything here is as binding as `CLAUDE.md`; it is just not needed on
@@ -31,9 +31,9 @@ testing, prohibitions.
 - **WIKI**: `/output/Loan Manager/run_8/WIKI.md` — file index, data flows, business
   rules. Read it before an architectural decision.
 - **ARD**: `/output/Loan Manager/run_8/ARD.md` — architecture reference.
-- **Filter design**: `src/Loan Manager/docs/filter_architecture.md`
+- **Filter design**: `src/FinHive/docs/filter_architecture.md`
 
-### Loan Manager source (`/src/Loan Manager/loan_manager/`)
+### FinHive source (`/src/FinHive/finhive_app/`)
 
 ```
 main.py              Entry point: logging → recovery check → DB init → key ring → status recompute → UI launch
@@ -87,7 +87,7 @@ presentation/        Layer 4: main_window, tabs/, dialogs/, widgets/, view_model
 
 If logic needs an import that crosses a boundary in the wrong direction, restructure
 instead of importing. Note that `lint-imports` covers the `finhive` package only, not
-`loan_manager`: for this app the layering is enforced by review, not by CI.
+`finhive_app`: for this app the layering is enforced by review, not by CI.
 
 **Dependency injection**: constructor injection via `Container` (`container.py`). No DI
 framework, and no service locator beyond `Container`.
@@ -101,7 +101,7 @@ framework, and no service locator beyond `Container`.
   which is why encrypting columns at rest did not break sorting.
 - **Filter state**: `ColumnFilterWidget` owns a single-source-of-truth `FilterState`. The
   popup is a pure view and holds no permanent state. Read
-  `src/Loan Manager/docs/filter_architecture.md` before touching filter code.
+  `src/FinHive/docs/filter_architecture.md` before touching filter code.
 - **Filter checkpoints** (sample data): `bg3` → 2 records (b3, b4); `dg3` → 4 records
   (b6, b7, b8, b9). Exact match, not substring: `bg1` must not match `bg13`.
 - **Date picker**: `setCalendarPopup(True)` + `QTimer.singleShot(0, showPopup)`. Never

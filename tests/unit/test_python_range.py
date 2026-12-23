@@ -1,6 +1,6 @@
 """One supported Python range, 3.11 to 3.13 (decisions Q24 and Q25), across the package
 metadata, CI and the docs. The launchers' own checks are in
-`src/Loan Manager/tests/unit/test_launcher_python_and_env.py`.
+`src/FinHive/tests/unit/test_launcher_python_and_env.py`.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def test_mvp1_regression_runs_the_whole_suite_on_each_supported_python() -> None
     assert job["strategy"]["fail-fast"] is False  # one red version must not hide another
     assert _python_versions(job) == ["${{ matrix.python-version }}"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "pytest tests/ -v --cov=loan_manager" in runs
+    assert "pytest tests/ -v --cov=finhive_app" in runs
 
 
 def test_fast_gates_and_postgres_integration_run_on_313() -> None:
@@ -107,7 +107,7 @@ def test_the_gate_step_really_fails_for_every_result_but_success() -> None:
 
 def test_no_doc_or_skill_still_says_3_10_or_higher() -> None:
     files = [
-        ROOT / "src" / "Loan Manager" / "README.md",
+        ROOT / "src" / "FinHive" / "README.md",
         ROOT / "docs" / "AskFinHive_instructions.md",
         ROOT / "docs" / "LOCAL_SETUP_MACOS.md",
         ROOT / "docs" / "LOCAL_SETUP_WINDOWS.md",

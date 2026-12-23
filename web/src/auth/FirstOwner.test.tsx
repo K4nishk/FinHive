@@ -133,7 +133,7 @@ describe("the first start: no account exists yet", () => {
 });
 
 const HEADING = "No account can open this ledger";
-const COMMAND = "-m loan_manager.infrastructure.auth.seed";
+const COMMAND = "-m finhive_app.infrastructure.auth.seed";
 
 describe("no one can sign in, and no owner can be made here", () => {
   it("gives the account command and says an existing account keeps its password", async () => {

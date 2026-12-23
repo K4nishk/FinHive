@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 
-const COMMAND = "-m loan_manager.infrastructure.auth.seed";
+const COMMAND = "-m finhive_app.infrastructure.auth.seed";
 
 /** The words of this screen, in one place so they are easy to change. */
 const WORDS = {

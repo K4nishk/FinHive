@@ -87,7 +87,7 @@ def test_scripts_cover_every_required_step(script: Path) -> None:
 
 @pytest.mark.parametrize("script", [MAC_SCRIPT, WINDOWS_SCRIPT])
 def test_scripts_mirror_mvp1_version_check_convention(script: Path) -> None:
-    """MVP1's launchers (src/Loan Manager/run_mac.sh, run_windows.bat) fail
+    """MVP1's launchers (src/FinHive/run_mac.sh, run_windows.bat) fail
     with 'ERROR: Python 3.11 to 3.13 is required' rather than a bare
     traceback. The issue asks these scripts to mirror that convention.
     """

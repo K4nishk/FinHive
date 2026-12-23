@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 :: run_local_windows.bat -- FinHive M1a local launcher (Windows). [KCH-90]
 ::
-:: Mirrors the MVP1 launcher conventions (src\Loan Manager\run_windows.bat): a
+:: Mirrors the MVP1 launcher conventions (src\FinHive\run_windows.bat): a
 :: readable version-check failure, a project-local .venv, quiet installs.
 ::
 :: KCH-90's acceptance criteria is "a clean machine reaches a working local
@@ -30,7 +30,7 @@ if "!RUN_WEB!"=="0" (
     echo Starting FinHive on this PC, in your browser.
     echo For the paused MVP2 web app instead: run_local_windows.bat --web
     echo.
-    call "%~dp0src\Loan Manager\run_windows.bat" %*
+    call "%~dp0src\FinHive\run_windows.bat" %*
     exit /b !errorlevel!
 )
 
@@ -38,7 +38,7 @@ echo === FinHive -- Windows Local Setup ^(MVP2 web app, paused^) ===
 echo.
 echo NOTE: --web starts the FinHive WEB app, which is not runnable yet.
 echo       For FinHive on this PC run without --web, or:
-echo           src\Loan Manager\run_windows.bat
+echo           src\FinHive\run_windows.bat
 echo       Guide: docs\AskFinHive_instructions.md
 echo.
 
@@ -171,7 +171,7 @@ if not "!MISSING_STAGES!"=="" (
         echo ^(or set ALLOW_PARTIAL_SETUP=1^) to launch SPA-only.
         echo.
         echo Testing FinHive on this PC? Run
-        echo     src\Loan Manager\run_windows.bat
+        echo     src\FinHive\run_windows.bat
         pause
         exit /b 1
     )

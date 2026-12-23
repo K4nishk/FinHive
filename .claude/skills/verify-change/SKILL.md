@@ -19,7 +19,7 @@ export TEST_DATABASE_URL=postgresql://postgres@localhost:5433/finhive_test_dispo
 - `TEST_DATABASE_URL` must point at a **dedicated, disposable** database — never the
   dev ledger (the lane drops and recreates schemas; the dev ledger lives in `public`).
   Check which database before running anything that drops tables.
-- Never point anything at `src/Loan Manager/data/loans.db`.
+- Never point anything at `src/FinHive/data/finhive.db`.
 - No local Postgres? Integration tests must SKIP cleanly — say they skipped.
 
 ## 2. See it fail first
@@ -37,7 +37,7 @@ Paste: test name → mutation → the failing assertion line.
 ## 3. Run the gates the way CI does
 
 ```bash
-cd "src/Loan Manager" && python -m pytest tests/ -q -p no:cacheprovider --cov=loan_manager
+cd "src/FinHive" && python -m pytest tests/ -q -p no:cacheprovider --cov=finhive_app
 cd ../.. && pytest tests/unit -q -p no:cacheprovider && lint-imports
 pytest tests/integration -q -p no:cacheprovider
 ruff check <changed .py files>

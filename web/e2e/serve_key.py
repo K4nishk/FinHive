@@ -1,4 +1,4 @@
-"""FinHive Web (`loan_manager.web_service`) on a throwaway data folder, for `key.spec.ts`.
+"""FinHive Web (`finhive_app.web_service`) on a throwaway data folder, for `key.spec.ts`.
 
 Unlike `serve.py` it runs the real service, so the key's set-up step and the locked start are
 there (lane KEY, Q212 to Q214). The first run makes an owner account and writes its password to
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-APP = REPO / "src" / "Loan Manager"
+APP = REPO / "src" / "FinHive"
 
 
 def main() -> int:
@@ -30,28 +30,28 @@ def main() -> int:
     data = Path(args.data)
     fresh = not data.exists()
     data.mkdir(parents=True, exist_ok=True)
-    # Before `loan_manager.config` is imported: it reads these once, at import. The key comes
+    # Before `finhive_app.config` is imported: it reads these once, at import. The key comes
     # from this folder alone, whatever the shell has set.
     for name in [n for n in os.environ if n.startswith("FINHIVE_")]:
         if not name.startswith("FINHIVE_E2E"):
             del os.environ[name]
     os.environ["FINHIVE_DATA_DIR"] = str(data)
-    os.environ["FINHIVE_DB_PATH"] = str(data / "loans.db")
+    os.environ["FINHIVE_DB_PATH"] = str(data / "finhive.db")
     sys.path.insert(0, str(APP))
 
     if fresh:
         _make_owner(Path(args.credentials))
 
-    from loan_manager import web_service
+    from finhive_app import web_service
 
     return web_service.main([], port=args.port)
 
 
 def _make_owner(credentials: Path) -> None:
-    from loan_manager import config
-    from loan_manager.application.interfaces.identity import Membership, Role
-    from loan_manager.container import Container
-    from loan_manager.infrastructure.database.session import DatabaseSession
+    from finhive_app import config
+    from finhive_app.application.interfaces.identity import Membership, Role
+    from finhive_app.container import Container
+    from finhive_app.infrastructure.database.session import DatabaseSession
 
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()

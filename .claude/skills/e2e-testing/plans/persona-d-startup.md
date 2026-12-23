@@ -18,7 +18,7 @@ a finding — a startup failure is S1 for that user, however correct the code be
 |---|---|
 | Repo-root `run_local_windows.bat` (PowerShell **and** double-click) / `./run_local_mac.sh`, no args | Starts the **desktop** app on the real ledger, after one line saying so and naming `--web` |
 | Same with `demo`, then `demo` again, then `demo-reset` | First run prints `Seeded 27 demo loans`, the second reuses the ledger, reset reseeds; every run prints `Using the demo ledger` and opens the app on it (F-003) |
-| `src/Loan Manager/run_mac.sh demo` / `src\Loan Manager\run_windows.bat demo` | Identical behaviour to the root launcher |
+| `src/FinHive/run_mac.sh demo` / `src\FinHive\run_windows.bat demo` | Identical behaviour to the root launcher |
 | Root launcher with `--web` (MVP2, paused) | Refuses with KCH-90 **before** the frontend `npm install`, still naming the desktop launcher (F-001, F-002) |
 | A shell with **no** `python` on PATH (macOS default) and an un-activated venv | Every step in the user docs still works — no doc step may need `python`, activation, or a per-window env var (F-003) |
 | Every doc path a launcher prints | Exists, and documents *that* app |
@@ -32,13 +32,13 @@ Run each with exactly one thing missing; the message must name the fix, never a 
 - PowerShell execution policy blocks `Activate.ps1`
 
 ### D3 · MVP1 upgrade path
-- MVP1 `data/loans.db` (plaintext) → app refuses, prints numbered steps, ledger unchanged (hash before/after)
+- MVP1 `data/finhive.db` (plaintext) → app refuses, prints numbered steps, ledger unchanged (hash before/after)
 - Follow those steps verbatim on **both** OSes (`cp` vs `Copy-Item`, `/` vs `\`) → app opens, every MVP1 loan present and correct in View
 - `git pull` with a locally edited `data/settings.json` → the documented stash/pull/pop works
 
 ### D4 · Demo ledger isolation
 - `FINHIVE_DB_PATH` set in the shell → demo opens; a **double-clicked** launcher does not see it and opens the real ledger (expected — the docs must say so)
-- Seeder refuses `data/loans.db` and refuses to overwrite without `--replace`
+- Seeder refuses `data/finhive.db` and refuses to overwrite without `--replace`
 
 ### D5 · Reporting Persona D
 One row per launcher × OS: reached first screen (✅/❌), minutes taken, every message that

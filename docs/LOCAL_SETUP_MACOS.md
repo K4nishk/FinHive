@@ -1,6 +1,6 @@
 # Local Setup — macOS / Linux
 
-## FinHive (FinHive)
+## FinHive on this Mac
 
 This is what most people need. FinHive runs on your Mac and you use it in the browser:
 
@@ -8,7 +8,7 @@ This is what most people need. FinHive runs on your Mac and you use it in the br
 ./run_local_mac.sh
 ```
 
-or `src/Loan Manager/run_mac.sh`. Add `demo` to use the synthetic demo ledger, or `demo-reset`
+or `src/FinHive/run_mac.sh`. Add `demo` to use the synthetic demo ledger, or `demo-reset`
 to make the demo ledger new again. Stop FinHive before `demo-reset`. The accounts stay.
 
 The browser opens at http://127.0.0.1:8765/ . Press `Ctrl-C` in the Terminal to stop FinHive.
@@ -23,14 +23,20 @@ password of at least 12 characters, two times, then click **Continue**. No comma
 The screen appears only when no account exists, and only on this computer.
 
 To add a bookkeeper and a viewer, close FinHive, then run the account command from
-`src/Loan Manager`. It refuses while FinHive is open.
+`src/FinHive`. It refuses while FinHive is open.
 
 ```bash
-.venv/bin/python -m loan_manager.infrastructure.auth.seed
+.venv/bin/python -m finhive_app.infrastructure.auth.seed
 ```
 
 It skips the owner when the ledger has one. It asks for each password; nothing is shown while
 you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
+
+### Update from a version in the `Loan Manager` folder
+
+Close the older FinHive, get the new version, then run `src/FinHive/run_mac.sh`. The ledger, key,
+accounts, backups and `.env` move from `src/Loan Manager` once, and `loans.db` becomes `finhive.db`.
+Nothing is deleted or overwritten. After that, an older branch starts empty: its data has moved.
 
 ## MVP2 cloud prototype (paused)
 

@@ -3,7 +3,7 @@
 ## Project
 
 - **What**: One-Stop shop for custom finance solutions
-- **Active product**: Loan Manager **MVP1.1 — `Ask FinHive`**: a conversational agent
+- **Active product**: FinHive **MVP1.1 — `Ask FinHive`**: a conversational agent
   tab added to the existing single-user PySide6 desktop app, as an extension of MVP1.
   Governed by `/docs/MVP1_1_ASK_FINHIVE.md`. MVP2 (web/Postgres) is **paused after
   KCH-109**. Demo and onboarding: `/docs/AskFinHive_instructions.md`.
@@ -11,7 +11,7 @@
   workflow, when to plan or review with Opus, stacking and blocking rules, debt policy.
 - **Before any commit: run the `verify-change` skill** — CI-parity test commands,
   see-it-fail-first, staging and secret scan, PR stacking.
-- **Writing, moving or reviewing Loan Manager code, touching the UI, or filing a Linear
+- **Writing, moving or reviewing FinHive code, touching the UI, or filing a Linear
   issue? Load the `loan-manager-conventions` skill** — layers in detail, DI, UI rules,
   coding conventions, library constraints, repo map, Linear specifics.
 - **Decisions**: `/output/Loan Manager/mvp2/ARB_DECISIONS.md` is LIVE and
@@ -40,7 +40,7 @@ cheapest path that ships correct code.
 3. **Opus review only for security-critical changes**: encryption, keys or `_ct`
    columns; the tokeniser or anything that sends data to an LLM; agent tool
    permissions (the READ/PROPOSE gate, new PROPOSE tools); raw SQL or migrations;
-   anything touching the real `data/loans.db`. Everything else: self-review against
+   anything touching the real `data/finhive.db`. Everything else: self-review against
    the `verify-change` checklist, CI, and the human.
 4. **At most one fix cycle** after an Opus review. Still failing → stop and ask the
    owner; never a third cycle.
@@ -149,7 +149,7 @@ These override any conflicting implementation. If code disagrees with these, the
 - **Do not** leverage previous run's output as context for a new run.
 - **Do not** make assumptions without evidence. Mark uncertain decisions as `[REVIEW REQUIRED]`.
 - **Do not** skip the stage-gate approval process. Every stage must STOP and await `PROCEED` or `PROCEED WITH MODIFICATIONS`.
-- **Do not** commit `.DS_Store`, `__pycache__/`, `.coverage`, `*.pyc`, or `data/loans.db` to git.
+- **Do not** commit `.DS_Store`, `__pycache__/`, `.coverage`, `*.pyc`, or `data/finhive.db` to git.
 - **Do not** `git add -A` / `git add .`. Stage named paths (see `verify-change`).
 - **Do not** read `securities.status` in agent tools — derive via `StatusEngine` at read;
   the persisted column is stale after a batch approve.

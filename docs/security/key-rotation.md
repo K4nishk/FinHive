@@ -1,7 +1,7 @@
 # Rotating the encryption key
 
 Lane W-ACCT, wave 4 release (decisions Q139 to Q149). The code is in
-`src/Loan Manager/loan_manager/infrastructure/security/key_rotation.py` and `key_backup.py`.
+`src/FinHive/finhive_app/infrastructure/security/key_rotation.py` and `key_backup.py`.
 
 ## What it is
 
@@ -102,7 +102,7 @@ in place; restart FinHive to finish moving the ledger to it." Restart FinHive. D
 ## A hosted ledger (Cloud Run and Postgres)
 
 Lane KEYROT (H-Q31, decision Q192). The code is in
-`src/Loan Manager/loan_manager/tools/rotate_server_key.py`.
+`src/FinHive/finhive_app/tools/rotate_server_key.py`.
 
 **Direct answer:** on the hosted service, you do not press **Rotate now**. You add a new key to
 Secret Manager, run one Cloud Run job that moves every row to it, and then remove the old key.
@@ -185,7 +185,7 @@ service account `finhive-api@finhive-staging.iam.gserviceaccount.com`. Change `<
      --set-secrets=FINHIVE_MASTER_KEY_V1=FINHIVE_MASTER_KEY_V1:latest,FINHIVE_MASTER_KEY_V2=FINHIVE_MASTER_KEY_V2:latest,... \
      --set-env-vars=FINHIVE_KEY_VERSION=2,... \
      --command=python \
-     --args=-m,loan_manager.tools.rotate_server_key,--backup-confirmed \
+     --args=-m,finhive_app.tools.rotate_server_key,--backup-confirmed \
      --max-retries=0 --task-timeout=600
    gcloud run jobs execute finhive-rotate-key --region=asia-south1 --wait
    ```
@@ -264,7 +264,7 @@ region and secret names. FinHive does not run `gcloud` for you.
 
 - **Before the first deploy with this version.** Migration 0015 adds the table. A hosted start
   refuses a pending migration, so run the upgrade first, after the A6 backup job is green:
-  `python -m loan_manager.tools.upgrade_ledger --backup-confirmed`. The first start after that
+  `python -m finhive_app.tools.upgrade_ledger --backup-confirmed`. The first start after that
   writes the date, counting from that day. Rotate once with the steps above to set a real date:
   the job prints `next rotation due YYYY-MM-DD`.
 - **Make the Gmail app password.** Use a Google account that sends the mail (2-step verification
@@ -304,7 +304,7 @@ region and secret names. FinHive does not run `gcloud` for you.
   new code" sends another (one a minute); "Remove" drops the address. Addresses saved before this
   step count as confirmed.
 - **Send one test.** Run the test in the same environment as the service (a Cloud Run job with
-  the service's env and secrets, command `python -m loan_manager.tools.send_key_reminder_test`).
+  the service's env and secrets, command `python -m finhive_app.tools.send_key_reminder_test`).
   It sends one message marked TEST to every confirmed address, takes no reminder and changes
   nothing. If
   it prints a sentence, read it: the three it can say are "refused the login" (check the sender
@@ -313,7 +313,7 @@ region and secret names. FinHive does not run `gcloud` for you.
 
   ```bash
   gcloud run jobs create finhive-reminder-test --region=asia-south1 \
-    --image=<image> --command=python --args=-m,loan_manager.tools.send_key_reminder_test \
+    --image=<image> --command=python --args=-m,finhive_app.tools.send_key_reminder_test \
     --service-account=finhive-api@finhive-staging.iam.gserviceaccount.com \
     --set-secrets=FINHIVE_MASTER_KEY_V<n>=FINHIVE_MASTER_KEY_V<n>:latest,FINHIVE_SMTP_PASSWORD=FINHIVE_SMTP_PASSWORD:latest,...
   gcloud run jobs execute finhive-reminder-test --region=asia-south1 --wait
@@ -344,8 +344,8 @@ not hold the new key.
 ## Restore the key on a new computer
 
 1. Close FinHive and FinHive Web.
-2. Open a terminal in `src/Loan Manager`.
-3. Run `python -m loan_manager.infrastructure.security.key_backup restore <backup file>`.
+2. Open a terminal in `src/FinHive`.
+3. Run `python -m finhive_app.infrastructure.security.key_backup restore <backup file>`.
 4. Type the 6 words when it asks.
 5. Start FinHive.
 

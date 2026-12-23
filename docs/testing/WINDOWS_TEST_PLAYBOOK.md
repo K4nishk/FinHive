@@ -45,7 +45,7 @@ npm.cmd --version
 
 ### Part B: get the branch and build the web app (PowerShell)
 
-This version tests the branch `stack/next-2`: the key on a pendrive, the web app only, Deposits, and loans renamed to securities. For another branch, change the first line.
+This version tests the branch `stack/next-2`: the key on a pendrive, the web app only, Deposits, and the new names (securities, the folder `src\FinHive`, the ledger `finhive.db`). For another branch, change the first line.
 
 If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, delete it first (Part E). Use a short path: the launcher warns above 150 characters.
 
@@ -58,7 +58,7 @@ git log -1 --oneline
 cd web
 npm.cmd ci
 npm.cmd run build
-cd "..\src\Loan Manager"
+cd "..\src\FinHive"
 .\run_windows.bat --smoke
 ```
 
@@ -91,7 +91,7 @@ If a step fails, stop and send the output to Claude.
 
    ```powershell
    $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
-   .\.venv\Scripts\python.exe -m loan_manager.infrastructure.auth.seed
+   .\.venv\Scripts\python.exe -m finhive_app.infrastructure.auth.seed
    Remove-Item Env:FINHIVE_DB_PATH
    ```
 
@@ -103,7 +103,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N12, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N13, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -133,6 +133,25 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
 | N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
 
+| N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
+
+Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
+
+1. Close the FinHive window. Run `.\run_windows.bat`, without `demo`. Make the owner account, and save one security for the borrower "Update Test". Close the FinHive window.
+2. Run these lines:
+
+```powershell
+New-Item -ItemType Directory -Force "..\Loan Manager" | Out-Null
+Move-Item "data" "..\Loan Manager\data"
+Rename-Item "..\Loan Manager\data\finhive.db" "loans.db"
+git checkout -- data/settings.json
+.\run_windows.bat
+Test-Path "data\finhive.db"
+Test-Path "..\Loan Manager\data\loans.db"
+```
+
+If "Update Test" is missing, stop and tell Claude. Do not delete anything.
+
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 
 #### All versions
@@ -156,13 +175,13 @@ FinHive asks the owner to give the key a place at the first sign-in. After that 
 `data\encryption`: for check 7, **leave out the two `Move-Item` lines** and unplug the key drive,
 or rename the key folder, instead. Plug it in, or rename it back, when the check is done.
 
-Commands for check 7 (PowerShell, in `C:\FHtest\src\Loan Manager`):
+Commands for check 7 (PowerShell, in `C:\FHtest\src\FinHive`):
 
 ```powershell
 Move-Item "data\encryption\master_key.key" "$env:USERPROFILE\master_key.key"
 $backup = (Get-ChildItem "$env:USERPROFILE\Downloads\finhive-key-backup-*.json" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
-.\.venv\Scripts\python.exe -m loan_manager.infrastructure.security.key_backup restore "$backup"
+.\.venv\Scripts\python.exe -m finhive_app.infrastructure.security.key_backup restore "$backup"
 ```
 
 The command picks the newest backup file in Downloads. Type the 6 words **of that file** when it asks.

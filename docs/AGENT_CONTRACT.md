@@ -156,7 +156,7 @@ JSON
 The three contexts must match what CI actually publishes: `"Fast gates"` is the
 `fast-gates` job's display name in `.github/workflows/ci.yml`, `"MVP1 regression"` is
 the `mvp1-regression` job's display name in the same file — it runs the full MVP1
-suite (150 unit/integration tests plus 22 smoke tests) against `src/Loan Manager` on
+suite (150 unit/integration tests plus 22 smoke tests) against `src/FinHive` on
 every PR regardless of changed paths, so a deliberate break in MVP1 domain code blocks
 an unrelated MVP2 PR (KCH-88) — and `"Postgres integration"` is the
 `postgres-integration` job's display name, which applies migrations 0001–0005 to a

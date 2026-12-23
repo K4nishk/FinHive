@@ -19,7 +19,7 @@ WORKDIR /app
 
 # Dependencies from the app's own requirements file (every line bounded to one major version).
 # The test tools are left out.
-COPY ["src/Loan Manager/requirements.txt", "/tmp/requirements.txt"]
+COPY ["src/FinHive/requirements.txt", "/tmp/requirements.txt"]
 RUN grep -viE '^pytest' /tmp/requirements.txt > /tmp/requirements-api.txt \
     && pip install -r /tmp/requirements-api.txt \
     && rm /tmp/requirements.txt /tmp/requirements-api.txt
@@ -28,7 +28,7 @@ RUN grep -viE '^pytest' /tmp/requirements.txt > /tmp/requirements-api.txt \
 COPY pyproject.toml ./
 COPY finhive ./finhive
 RUN pip install --no-deps .
-COPY ["src/Loan Manager/loan_manager", "./loan_manager"]
+COPY ["src/FinHive/finhive_app", "./finhive_app"]
 
 # A non-root user. The ledger is ephemeral: it lives under /tmp/finhive-data on the container's own
 # disk and goes when Cloud Run starts a new instance (the demo ledger only; never real data).
@@ -57,4 +57,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request as u; h = os.environ['FINHIVE_ALLOWED_HOSTS'].split(',')[0].strip(); u.urlopen(u.Request('http://127.0.0.1:%s/api/admin/health' % os.environ.get('PORT', '8080'), headers={'Host': h}), timeout=4)"]
 
 # One process, one worker (Q160, T3): the single-instance slot allows no second one.
-CMD ["python", "-m", "loan_manager.hosted_service"]
+CMD ["python", "-m", "finhive_app.hosted_service"]

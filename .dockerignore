@@ -2,7 +2,7 @@
 # what it names; this file keeps everything else, and above all every secret and every ledger, out
 # of the context in the first place. A `**/` pattern matches at any depth.
 # A top-level folder is written `/name`: .gcloudignore includes this file and reads it with gitignore
-# rules, where a bare `api` would also drop `loan_manager/api` from the Cloud Build upload.
+# rules, where a bare `api` would also drop `finhive_app/api` from the Cloud Build upload.
 
 # Secrets and ledgers: never in the image, never in a layer. (`data` is named by path, not as
 # `**/data`: the package has a source folder `use_cases/data`.)
@@ -12,7 +12,8 @@
 **/.env.*
 **/*.env
 /data
-src/Loan Manager/data
+src/FinHive/data
+src/Loan Manager
 **/*.db
 **/*.db-wal
 **/*.db-shm
@@ -61,6 +62,6 @@ src/Loan Manager/data
 /api
 /migrations
 /Proposal.md
-src/Loan Manager/tests
-src/Loan Manager/docs
-src/Loan Manager/user_guides
+src/FinHive/tests
+src/FinHive/docs
+src/FinHive/user_guides

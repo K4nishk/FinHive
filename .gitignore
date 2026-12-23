@@ -265,8 +265,10 @@ dbt/logs/
 # Everything else the app writes under data/ is plaintext NPI or derived from it:
 # Settings -> Export CSV/XLSX, legacy CSV imports and their .bak copies, backups,
 # logs and the approval recovery file. settings.json is the only file tracked there.
-/src/Loan Manager/data/*
-!/src/Loan Manager/data/settings.json
+/src/FinHive/data/*
+!/src/FinHive/data/settings.json
+# The folder's name before the rename: an old copy may still hold a real ledger, key or .env.
+/src/Loan Manager/
 # the root `lib/` rule above would hide the web app's own source folder
 !web/src/lib/
 web/test-results/

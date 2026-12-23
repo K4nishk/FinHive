@@ -121,7 +121,7 @@ A rotation and a key backup use the saved place, so the drive must be plugged in
 must hold every key version your ledger names, so an old drive or an old backup is refused while
 some rows are under a newer key.
 
-The command-line restore (`python -m loan_manager.infrastructure.security.key_backup restore
+The command-line restore (`python -m finhive_app.infrastructure.security.key_backup restore
 <backup file>`) still works while FinHive is closed. It refuses when the saved place holds its
 key, and it refuses a backup of another key. Else it puts the key in the data folder, and FinHive
 asks for a new place again. A backup file that asks for more than 128 MiB of memory to open is

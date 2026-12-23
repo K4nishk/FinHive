@@ -4,7 +4,7 @@
 > opened from the sidebar. Where this guide names a desktop window or tab, use the browser
 > screen of the same name (Pending Approval is **Approvals**).
 
-Ask FinHive is a chat panel in the FinHive Loan Manager. You type a question
+Ask FinHive is a chat panel in FinHive. You type a question
 about your loan ledger in plain English, the assistant looks the answer up with
 read-only tools, shows its working step by step, and — only when you ask for a change —
 drafts it for you to approve in the **Pending Approval** tab. Nothing changes in the
@@ -22,8 +22,8 @@ through one launcher, from the **repo root** (the `FinHive` folder):
 | Start the demo over | `./run_local_mac.sh demo-reset` | `.\run_local_windows.bat demo-reset` |
 
 The launcher checks Python, creates the app's own environment the first time, installs
-what it needs, and starts the app. `src/Loan Manager/run_mac.sh` and
-`src\Loan Manager\run_windows.bat` do the same thing and take the same arguments.
+what it needs, and starts the app. `src/FinHive/run_mac.sh` and
+`src\FinHive\run_windows.bat` do the same thing and take the same arguments.
 (The paused MVP2 web app is now behind `--web`; you do not need it.)
 
 ---
@@ -38,12 +38,12 @@ setup items:
 |---|---|---|
 | 1 | `git pull`, then run the launcher as usual — it installs the new packages itself | Once |
 | 2 | Set an **OpenRouter key** (for the AI). The **master key** (encryption at rest) is created for you on first launch — just back it up | Once — §3 |
-| 3 | **Encrypt your existing `loans.db`** | Once, when you are ready — §8 |
+| 3 | **Encrypt your existing `finhive.db`** | Once, when you are ready — §8 |
 
 Until you do step 3, the app will not open your real ledger: it stops at startup and
 prints the exact steps (it never encrypts your only copy without asking). So the
 recommended order is: **try the demo first (§4–§6), then move your real ledger across
-(§8).** Your real `data/loans.db` is never touched by the demo.
+(§8).** Your real `data/finhive.db` is never touched by the demo.
 
 > **If `git pull` complains about `data/settings.json`** — that file holds your theme
 > choice and MVP1.1 adds the AI settings to it. Keep your change and take the new block:
@@ -101,7 +101,7 @@ The app encrypts names and amounts at rest. **On first launch it creates its mas
 for you** and prints where it is:
 
 ```
-src/Loan Manager/data/encryption/master_key.key
+src/FinHive/data/encryption/master_key.key
 ```
 
 Every later launch reuses that file; you never type the key. It is git-ignored and
@@ -113,11 +113,11 @@ read again; there is no recovery.
 
 **macOS**
 ```bash
-cp "src/Loan Manager/data/encryption/master_key.key" /Volumes/<your USB drive>/
+cp "src/FinHive/data/encryption/master_key.key" /Volumes/<your USB drive>/
 ```
 **Windows (PowerShell)**
 ```powershell
-Copy-Item "src\Loan Manager\data\encryption\master_key.key" E:\   # your USB drive letter
+Copy-Item "src\FinHive\data\encryption\master_key.key" E:\   # your USB drive letter
 ```
 
 **Already set a key yourself** (`FINHIVE_KEY_VERSION` / `FINHIVE_MASTER_KEY_V1` in
@@ -142,7 +142,7 @@ Windows user, but only windows opened afterwards see it. Do **not** use
 `$env:OPENROUTER_API_KEY = ...` for this: that lasts only until the window closes.
 
 **Or use a `.env` file, on both systems:** put `OPENROUTER_API_KEY=<your OpenRouter key>`
-(one `KEY=VALUE` per line, no `export`, no quotes) in `src/Loan Manager/.env`. Both launchers
+(one `KEY=VALUE` per line, no `export`, no quotes) in `src/FinHive/.env`. Both launchers
 read it on every start: blank lines and lines starting with `#` are skipped, a variable
 already set in your environment wins, and the launcher prints only how many settings it
 loaded, never their values. The Mac launcher reads the file as plain text and never runs
@@ -182,7 +182,7 @@ before any call.
 
 The demo is a synthetic 27-loan ledger kept **outside** the app folder
 (`~/finhive-demo/demo.db` on macOS, `%USERPROFILE%\finhive-demo\demo.db` on Windows).
-The first `demo` run creates it; later runs reuse it. Your real `data/loans.db` is
+The first `demo` run creates it; later runs reuse it. Your real `data/finhive.db` is
 never touched.
 
 From the `FinHive` folder:
@@ -319,7 +319,7 @@ useless apart.
 
 **2. Encrypt the existing records.** Every row is encrypted in one transaction, then
 decrypted and compared with the original before anything is committed; if one row does
-not round-trip, nothing is written. It also leaves `loans.db.pre-encryption-backup`
+not round-trip, nothing is written. It also leaves `finhive.db.pre-encryption-backup`
 beside the file.
 
 **3. Add the columns the Approvals tab needs for AI drafts.** It writes its own backup
@@ -328,20 +328,20 @@ first.
 **macOS** (from the `FinHive` folder)
 ```bash
 [ -f ops/.env.local ] && { set -a; . ops/.env.local; set +a; }     # only if you keep keys there
-cd "src/Loan Manager"
+cd "src/FinHive"
 unset FINHIVE_DB_PATH
-cp data/loans.db ~/Desktop/loans-backup-before-mvp1.1.db                                      # step 1
-.venv/bin/python -m loan_manager.infrastructure.migrations.encrypt_existing_rows              # step 2
-.venv/bin/python -m loan_manager.infrastructure.migrations.add_report_proposal_columns --db data/loans.db   # step 3
+cp data/finhive.db ~/Desktop/loans-backup-before-mvp1.1.db                                      # step 1
+.venv/bin/python -m finhive_app.infrastructure.migrations.encrypt_existing_rows              # step 2
+.venv/bin/python -m finhive_app.infrastructure.migrations.add_report_proposal_columns --db data/finhive.db   # step 3
 ```
 
 **Windows (PowerShell)** (from the `FinHive` folder)
 ```powershell
-cd "src\Loan Manager"
+cd "src\FinHive"
 Remove-Item Env:FINHIVE_DB_PATH -ErrorAction SilentlyContinue
-Copy-Item data\loans.db "$HOME\Desktop\loans-backup-before-mvp1.1.db"                          # step 1
-.\.venv\Scripts\python.exe -m loan_manager.infrastructure.migrations.encrypt_existing_rows    # step 2
-.\.venv\Scripts\python.exe -m loan_manager.infrastructure.migrations.add_report_proposal_columns --db data\loans.db   # step 3
+Copy-Item data\finhive.db "$HOME\Desktop\loans-backup-before-mvp1.1.db"                          # step 1
+.\.venv\Scripts\python.exe -m finhive_app.infrastructure.migrations.encrypt_existing_rows    # step 2
+.\.venv\Scripts\python.exe -m finhive_app.infrastructure.migrations.add_report_proposal_columns --db data\finhive.db   # step 3
 ```
 
 **4. Start the app as you always do** (no `demo`), check your loans in **View**, then
@@ -362,15 +362,15 @@ startup and stops, leaving your ledger as it was.
 | `ModuleNotFoundError: No module named 'sqlalchemy'` (or any other module) | The command ran on your system Python, not the app's. Use the launcher (`./run_local_mac.sh demo` / `.\run_local_windows.bat demo`); for §8 use `.venv/bin/python` / `.\.venv\Scripts\python.exe` exactly as shown. |
 | macOS: `python: command not found` | Expected — macOS only ships `python3`, and nothing here needs `python`. If you want the alias anyway: `echo 'alias python=python3' >> ~/.zshrc && source ~/.zshrc` |
 | Windows: `python` opens the Microsoft Store, or "Python was not found" | Install Python from python.org with **"Add python.exe to PATH"** ticked, then open a new window. Turn off the Store aliases under *Settings → Apps → Advanced app settings → App execution aliases*. |
-| "Cannot start Loan Manager … created before encryption at rest" | Your real ledger has not been migrated yet — follow §8, or start the demo instead (§4). |
-| "No master key was found, but this database already holds data encrypted with one" | The key that encrypted it is gone (e.g. it was set with `$env:` in a window that has since closed). Copy your backed-up key file to `src/Loan Manager/data/encryption/master_key.key`. If it is only the demo ledger, start it over: `demo-reset` (§7). The app never makes a new key over encrypted data, because a new key cannot read it. |
+| "Cannot start FinHive … created before encryption at rest" | Your real ledger has not been migrated yet — follow §8, or start the demo instead (§4). |
+| "No master key was found, but this database already holds data encrypted with one" | The key that encrypted it is gone (e.g. it was set with `$env:` in a window that has since closed). Copy your backed-up key file to `src/FinHive/data/encryption/master_key.key`. If it is only the demo ledger, start it over: `demo-reset` (§7). The app never makes a new key over encrypted data, because a new key cannot read it. |
 | "There are two different master keys for FINHIVE_MASTER_KEY_V1" | One key is in your environment (`setx` / `ops/.env.local`) and a different one in the key file. Keep the one your ledger was encrypted with and remove the other. |
 | "The master key from … cannot read …" | The key the app found is not the one that database was encrypted with (for example, `FINHIVE_DB_PATH` points at another ledger). Nothing was written. Restore the right key file, or point at the database this key belongs to; for the demo, `demo-reset`. |
 | "The key file … is damaged" | Restore `master_key.key` from your backup. Do not delete it: a new key cannot read your data. |
 | "The AI service is not configured… OPENROUTER_API_KEY…" | Set `OPENROUTER_API_KEY` (§3), then restart the app. |
 | "Not configured" even though `OPENROUTER_API_KEY` is set | Your `data/settings.json` is missing the `"llm"` block — usually a local theme edit kept the old file. Run the `git stash` / `git pull` / `git stash pop` from §0, then restart. |
 | The app opened your real ledger instead of the demo | The launcher was started without `demo` (a double-click cannot pass it). Use the §4 command. |
-| `./run_local_mac.sh: Permission denied` | `chmod +x run_local_mac.sh "src/Loan Manager/run_mac.sh"` once. |
+| `./run_local_mac.sh: Permission denied` | `chmod +x run_local_mac.sh "src/FinHive/run_mac.sh"` once. |
 | "KCH-90 is not fully satisfiable" | You passed `--web`, which starts the paused MVP2 web app. Drop `--web`. |
 | A question takes a long time | Each model call can take up to 60 s. There is no cancel button yet; wait, or close the app. |
 | "I stopped before sending the next request…" | The privacy check found a name or amount it could not mask. Rephrase without the unusual spelling. |

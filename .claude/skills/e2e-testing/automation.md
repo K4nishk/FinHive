@@ -12,13 +12,13 @@ Findings graduate from manual observation to permanent tests.
 | API / RLS | pytest + httpx | `tests/integration/` | Ephemeral Supabase branch |
 | Accessibility | `@axe-core/playwright` | `tests/e2e/a11y.spec.ts` | Every route |
 | Secret sweep | Custom Playwright fixture | `tests/e2e/bot-readiness.spec.ts` | Console, network, storage per route |
-| MVP1 desktop | pytest (+ `pytest-qt`) | `src/Loan Manager/tests/` | Local app |
+| MVP1 desktop | pytest (+ `pytest-qt`) | `src/FinHive/tests/` | Local app |
 
 ```bash
 BASE_URL=https://pr-42.vercel.app npx playwright test          # full suite
 npx playwright test tests/e2e/bot-readiness.spec.ts            # Persona C
 npx playwright test --debug --headed                           # watch it
-cd "src/Loan Manager" && python -m pytest tests/ -v --cov=loan_manager
+cd "src/FinHive" && python -m pytest tests/ -v --cov=finhive_app
 ```
 
 ### Non-negotiable assertions

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "src" / "Loan Manager"
+APP = ROOT / "src" / "FinHive"
 ROOT_LAUNCHERS = {
     ROOT / "run_local_windows.bat": "run_windows.bat",
     ROOT / "run_local_mac.sh": "run_mac.sh",
@@ -48,7 +48,7 @@ def _first(lines: list[str], needle: str) -> int:
 def test_root_launcher_starts_the_app_by_default(script: Path, app: str) -> None:
     lines = _executable_lines(script)
     handoff = [i for i, line in enumerate(lines) if app in line and "echo" not in line]
-    assert handoff, f"{script.name} must hand off to src/Loan Manager/{app} by default"
+    assert handoff, f"{script.name} must hand off to src/FinHive/{app} by default"
     assert handoff[0] < _first(lines, "Installing"), (
         f"{script.name} must hand off before installing anything for the web app"
     )
@@ -76,8 +76,8 @@ def test_app_launcher_has_a_demo_mode_that_seeds_with_its_own_python(script: Pat
     assert "demo-reset" in text and "FINHIVE_DB_PATH" in text, (
         f"{script.name} must accept demo / demo-reset and point FINHIVE_DB_PATH at the demo ledger"
     )
-    seed = _first(lines, "loan_manager.infrastructure.seed")
-    launch = _first(lines, "loan_manager.web_service")
+    seed = _first(lines, "finhive_app.infrastructure.seed")
+    launch = _first(lines, "finhive_app.web_service")
     assert seed < launch, f"{script.name} must seed before launching"
     assert "--replace" in lines[seed], f"{script.name}: demo-reset must reseed with --replace"
 

@@ -32,7 +32,7 @@ replaces it (owner decision 2026-10-01).
 |---|---|---|
 | **Builder** — reads, plans, codes, tests, commits, writes the PR and Linear note | Sonnet (the session itself) | Every issue |
 | **Planner** — change list with `file:line` | Opus | **Only** when the plan is unclear: suspect premise, more than one sane cross-layer design, or conflicting ARB decisions |
-| **Reviewer** — adversarial review | Opus | **Only** for security-critical changes: encryption/keys/`_ct`, tokeniser or anything sent to an LLM, agent tool permissions (READ/PROPOSE), raw SQL/migrations, real `data/loans.db` |
+| **Reviewer** — adversarial review | Opus | **Only** for security-critical changes: encryption/keys/`_ct`, tokeniser or anything sent to an LLM, agent tool permissions (READ/PROPOSE), raw SQL/migrations, real `data/finhive.db` |
 
 - No separate tester or scribe agents; no parallel agents unless the owner asks.
 - After an Opus review: **at most one** fix cycle, then stop and ask the owner.

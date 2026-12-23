@@ -162,7 +162,7 @@ def test_the_mvp1_matrix_has_room_for_the_whole_suite() -> None:
     assert workflow["jobs"]["mvp1-regression-matrix"]["timeout-minutes"] >= 35
 
 
-def test_the_loan_manager_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_sqlite() -> None:
+def test_the_finhive_app_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_sqlite() -> None:
     """Lane PG: `tests/api` of the Loan Manager on a Postgres 16 service, Python 3.12.
 
     Without FINHIVE_TEST_POSTGRES_URL the harness runs every test on SQLite and the job would

@@ -33,7 +33,7 @@ describe("the report sums (REQ_APPROVALS_MODIFY.md, The sums)", () => {
   });
 
   it("gives the server's answer for every shared day case (the same table the desktop tests read)", () => {
-    const file = new URL("../../../src/Loan Manager/tests/unit/domain/day_formula_cases.json", import.meta.url);
+    const file = new URL("../../../src/FinHive/tests/unit/domain/day_formula_cases.json", import.meta.url);
     const { cases } = JSON.parse(readFileSync(file, "utf8")) as {
       cases: {
         amount: number;

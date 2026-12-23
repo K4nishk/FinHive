@@ -1,6 +1,6 @@
 """The server the Playwright smokes run against (lane 4b-1, Q97).
 
-One throwaway ledger in a temp folder (never `data/loans.db`): the demo securities, and three accounts,
+One throwaway ledger in a temp folder (never `data/finhive.db`): the demo securities, and three accounts,
 one per role. It serves the SAME app the web service serves (`EmbeddedApi`: the API, `web/dist`, the
 Host guard, the Content-Security-Policy), on a port of its own. The passwords are made up for this
 run and written to `--credentials`, a file the specs read; nothing is kept in the repository.
@@ -27,7 +27,7 @@ import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-APP = REPO / "src" / "Loan Manager"
+APP = REPO / "src" / "FinHive"
 ROLES = ("owner", "bookkeeper", "viewer")
 E2E_BODY_REQUESTS_PER_MINUTE = 1200
 
@@ -42,12 +42,12 @@ def main() -> int:
     args = parser.parse_args()
 
     data = Path(tempfile.mkdtemp(prefix="finhive-e2e-"))
-    # Before `loan_manager.config` is imported: it reads these once, at import.
+    # Before `finhive_app.config` is imported: it reads these once, at import.
     os.environ["FINHIVE_DATA_DIR"] = str(data)
-    os.environ["FINHIVE_DB_PATH"] = str(data / "loans.db")
+    os.environ["FINHIVE_DB_PATH"] = str(data / "finhive.db")
     sys.path.insert(0, str(APP))
 
-    from loan_manager.infrastructure import single_instance
+    from finhive_app.infrastructure import single_instance
 
     # Q160: FinHive claims this process's slot before the key or the ledger,
     # and so does this server, in its own temp folder. A process with no slot cannot see another
@@ -62,14 +62,14 @@ def main() -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
-    from loan_manager import config
-    from loan_manager.application.interfaces.identity import Membership, Role
-    from loan_manager.container import Container
-    from loan_manager.embedded_api import EmbeddedApi
-    from loan_manager.housekeeping import recompute_statuses
-    from loan_manager.infrastructure.database.session import DatabaseSession
-    from loan_manager.infrastructure.seed.demo_fixture import FIXTURE_TODAY
-    from loan_manager.infrastructure.seed.demo_seed import seed
+    from finhive_app import config
+    from finhive_app.application.interfaces.identity import Membership, Role
+    from finhive_app.container import Container
+    from finhive_app.embedded_api import EmbeddedApi
+    from finhive_app.housekeeping import recompute_statuses
+    from finhive_app.infrastructure.database.session import DatabaseSession
+    from finhive_app.infrastructure.seed.demo_fixture import FIXTURE_TODAY
+    from finhive_app.infrastructure.seed.demo_seed import seed
 
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()
@@ -89,7 +89,7 @@ def _serve(args: argparse.Namespace) -> int:
         credentials[role] = {"email": email, "password": password}
     Path(args.credentials).write_text(json.dumps(credentials))
 
-    from loan_manager.api import middleware
+    from finhive_app.api import middleware
 
     app_limit = middleware.MAX_BODY_REQUESTS
     middleware.MAX_BODY_REQUESTS = E2E_BODY_REQUESTS_PER_MINUTE

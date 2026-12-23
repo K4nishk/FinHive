@@ -1,6 +1,6 @@
 # Local Setup — Windows
 
-## FinHive (FinHive)
+## FinHive on this PC
 
 This is what most people need. FinHive runs on your PC and you use it in the browser. Run the
 launcher from `cmd.exe`, or double-click it:
@@ -9,7 +9,7 @@ launcher from `cmd.exe`, or double-click it:
 run_local_windows.bat
 ```
 
-or `src\Loan Manager\run_windows.bat`. Both start the same app. Add `demo` to use the
+or `src\FinHive\run_windows.bat`. Both start the same app. Add `demo` to use the
 synthetic demo ledger, or `demo-reset` to make the demo ledger new again. Close FinHive before
 `demo-reset`. The accounts stay.
 
@@ -26,10 +26,10 @@ password of at least 12 characters, two times, then click **Continue**. No comma
 The screen appears only when no account exists, and only on this computer.
 
 To add a bookkeeper and a viewer, close FinHive, then run the account command from
-`src\Loan Manager`. It refuses while FinHive is open.
+`src\FinHive`. It refuses while FinHive is open.
 
 ```bat
-.venv\Scripts\python.exe -m loan_manager.infrastructure.auth.seed
+.venv\Scripts\python.exe -m finhive_app.infrastructure.auth.seed
 ```
 
 It skips the owner when the ledger has one. It asks for each password; nothing is shown while
@@ -50,12 +50,12 @@ names the step, and keeps the window open.
    rebuilds `.venv` once, then stops.
 7. Starts FinHive and opens the browser.
 
-Every step is written to `src\Loan Manager\data\logs\launcher.log`. The log holds no
+Every step is written to `src\FinHive\data\logs\launcher.log`. The log holds no
 secrets. If the app does not start, send that file.
 
 ### The `.env` file
 
-Put `KEY=VALUE` lines in `src\Loan Manager\.env`. Lines that start with `#` are skipped.
+Put `KEY=VALUE` lines in `src\FinHive\.env`. Lines that start with `#` are skipped.
 Example:
 
 ```
@@ -77,9 +77,25 @@ throwaway data folder, on a free port, and stops it again. It exits 0 if the app
 `data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
 runs this on a clean Windows machine every night.
 
+### Update from a version in the `Loan Manager` folder
+
+The folder `src\Loan Manager` is now `src\FinHive`, and the ledger `loans.db` is now
+`finhive.db`. Your data moves by itself, once:
+
+1. Close the older FinHive.
+2. Put the new version over the old one, in the same folder. Do not delete `src\Loan Manager`.
+3. Run `src\FinHive\run_windows.bat`. It says "Your data from the older version was brought along."
+
+The ledger, key, accounts, backups and `.env` move. FinHive deletes and overwrites nothing. If both
+folders hold data, it stops and changes nothing.
+
+If the new version is in another folder, copy the whole old `data` folder into `src\FinHive` first.
+After the move, an older version starts empty: the data is in the new folder. Make a new shortcut to
+the new `run_windows.bat`.
+
 ### If the app says there is no key for a ledger
 
-You copied `loans.db` without its key file. If the old machine still has
+You copied `finhive.db` without its key file. If the old machine still has
 `data\encryption\master_key.key`, copy it to the same place on this one. If the owner gave the key
 a place, the file is in that folder: restore it here from the key backup and its 6 words
 (`docs/KEY_MANAGEMENT.md`). Do not delete the key and let the app make a new one: a new key

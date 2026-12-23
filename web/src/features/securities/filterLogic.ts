@@ -1,4 +1,4 @@
-// The desktop's column-filter rules (src/Loan Manager/docs/filter_architecture.md), kept in the
+// The desktop's column-filter rules (src/FinHive/docs/filter_architecture.md), kept in the
 // browser (decision Q29): a checkbox list of exact values, never a substring match, so "bg1" never
 // matches "bg13"; date columns filter by month, grouped by year.
 
