@@ -304,8 +304,8 @@ def test_a_closed_metrics_store_writes_what_is_queued_then_drops_the_rest():
     assert names == ["Before"] and store.dropped_count == 1
 
 
-def test_start_up_runs_the_desktop_steps_in_the_desktop_order(monkeypatch):
-    import loan_manager.main as desktop
+def test_start_up_runs_the_ledger_steps_in_order(monkeypatch):
+    from loan_manager import housekeeping
 
     order: list[str] = []
 
@@ -318,11 +318,11 @@ def test_start_up_runs_the_desktop_steps_in_the_desktop_order(monkeypatch):
 
         monkeypatch.setattr(owner, name, wrapper)
 
-    spy(desktop, "check_recovery_file", "recovery file")
+    spy(housekeeping, "check_recovery_file", "recovery file")
     spy(Container, "get_key_ring", "key ring")
     spy(Container, "upgrade_ledger", "ledger upgrade")
-    spy(desktop, "recompute_statuses", "status recompute")
-    # Lane W-ACCT (Q147): the key rotation check comes right after the upgrade, as in main.py.
+    spy(housekeeping, "recompute_statuses", "status recompute")
+    # Lane W-ACCT (Q147): the key rotation check comes right after the upgrade.
     # Stubbed: the real one reads the (cached) key ring again, which this order does not count.
     monkeypatch.setattr(
         Container, "rotate_key_at_start", lambda self: order.append("key rotation check")
@@ -364,7 +364,7 @@ def test_a_status_recompute_that_fails_stops_start_up(monkeypatch):
     def broken(container):
         raise RuntimeError("bad row for Ravi Sharma 100000")
 
-    monkeypatch.setattr("loan_manager.main.recompute_statuses", broken)
+    monkeypatch.setattr("loan_manager.housekeeping.recompute_statuses", broken)
     with pytest.raises(StartupError) as caught:
         _start(create_app())
     assert str(caught.value) == "the loan statuses could not be recomputed (RuntimeError)"

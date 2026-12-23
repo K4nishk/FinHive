@@ -176,6 +176,119 @@
         }
       }
     },
+    "/api/auth/setup": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Is the first owner needed",
+        "operationId": "read_setup_api_auth_setup_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create the owner's account",
+        "operationId": "create_owner_api_auth_setup_post",
+        "parameters": [
+          {
+            "name": "X-FinHive-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)",
+              "title": "X-Finhive-Session"
+            },
+            "description": "`cookie` keeps the refresh token in an HttpOnly cookie (the web app)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstOwnerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The owner's account was made: sign in"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not offered to this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An account exists (`owner_exists`), or another sign-in provider is used (`unsupported_provider`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/token": {
       "post": {
         "tags": [
@@ -7801,6 +7914,29 @@
         "title": "FieldProblem",
         "description": "One rejected field in a 422 body. `loc` says where (`[\"query\", \"amount\"]`), `code` says\nwhy, in pydantic's stable error-type words (`int_parsing`, `missing`). Neither ever holds\nthe rejected value."
       },
+      "FirstOwnerRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "pattern": "^\\s*[^@\\s]+@[^@\\s]+\\s*$",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 12,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "FirstOwnerRequest"
+      },
       "GenerateReportRequest": {
         "properties": {
           "mode": {
@@ -10320,6 +10456,32 @@
         ],
         "title": "RowOverride",
         "description": "One loan's own rates, period, unit or TDS flag. A field left out keeps the request's\nvalue. A unit counts in Both mode only (Monthly and Daily fix the unit)."
+      },
+      "SetupStatusResponse": {
+        "properties": {
+          "needed": {
+            "type": "boolean",
+            "title": "Needed",
+            "description": "True when this PC may make the first owner account now"
+          },
+          "no_sign_in": {
+            "type": "boolean",
+            "title": "No Sign In",
+            "description": "True when no one can sign in and no owner can be made here: the account command is the way in",
+            "default": false
+          },
+          "demo": {
+            "type": "boolean",
+            "title": "Demo",
+            "description": "With `no_sign_in`: the open ledger is a demo kept outside the data folder",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "needed"
+        ],
+        "title": "SetupStatusResponse"
       },
       "SharedLoan": {
         "properties": {

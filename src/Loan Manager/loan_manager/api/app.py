@@ -11,7 +11,7 @@ service that starts, refuses bad input safely and measures itself:
 - Routers: a module `loan_manager/api/routers/<service>.py` exports `router`; the lane adds one
   import and one line to `service_routers()` below, and `app` serves it.
 
-The API is a presentation layer, next to PySide6. A route parses the request, calls a use
+The API is a presentation layer. A route parses the request, calls a use
 case that already exists, and maps its DTO to a response model. No business rule lives in a
 route. Conventions: wave-0/API_CONVENTIONS.md.
 
@@ -82,6 +82,7 @@ from loan_manager.api.routers import preferences as preferences_routes
 from loan_manager.api.routers import reports as reports_routes
 from loan_manager.api.static_web import StaticWebMiddleware
 from loan_manager.config import hosted_allowed_hosts, hosted_mode, purge_settings
+from loan_manager.housekeeping import DailyStatusRecompute
 
 API_VERSION = "0.1.0"
 LOCAL_HOST = "127.0.0.1"  # never 0.0.0.0 in the local phase
@@ -251,9 +252,15 @@ async def _serving(app: FastAPI, owns_container: bool) -> AsyncIterator[None]:
         # when their time ran out), then about once an hour (lane DEL, Q122).
         container = app.state.container
         await asyncio.to_thread(purge_expired, container)
-        purge_task = asyncio.create_task(
-            purge_on_timer(lambda: purge_expired(container), lambda: asyncio.sleep(every))
-        )
+        # The same job keeps statuses right past midnight (Q208). Hosted stays as it was.
+        daily = None if hosted_mode() else DailyStatusRecompute(container)
+
+        def tick() -> None:
+            purge_expired(container)
+            if daily is not None:
+                daily.run()
+
+        purge_task = asyncio.create_task(purge_on_timer(tick, lambda: asyncio.sleep(every)))
     try:
         yield
     finally:

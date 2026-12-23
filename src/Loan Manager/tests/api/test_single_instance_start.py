@@ -1,10 +1,10 @@
-"""Lane W-ACCT, decision Q160: the desktop and the web service each hold a slot for their life, and
-whichever starts second quits without touching the ledger.
+"""Lane W-ACCT, decision Q160: every FinHive process holds a slot for its life, and a second
+one quits without touching the ledger.
 
-In-process tests of the two start paths (`web_service.main`, `main.main`). Another process's slot
-is a second `claim()` on the same data folder (conftest points `DATA_DIR` at tmp_path): an OS
-file lock taken through one open file is refused through another. The real two-process orders
-(desktop then service, service then desktop, two of each, a crashed holder) are in
+In-process tests of the start paths (`web_service.main` and the headless app). Another process's
+slot is a second `claim()` on the same data folder (conftest points `DATA_DIR` at tmp_path): an
+OS file lock taken through one open file is refused through another. The real two-process orders
+(two services, a slot holder before or after a service, a crashed holder) are in
 `tests/integration/test_single_instance_processes.py`.
 """
 
@@ -13,7 +13,6 @@ from __future__ import annotations
 import errno
 import socket
 
-import loan_manager.main as desktop_main
 import loan_manager.web_service as web_service
 import pytest
 from loan_manager import config
@@ -64,11 +63,11 @@ def test_service_second_with_no_finhive_on_the_port_says_already_open_and_touche
     assert _ledger_files() == []
 
 
-def test_service_second_with_the_desktop_serving_the_port_opens_it_and_starts_nothing(
+def test_service_second_with_a_finhive_serving_the_port_opens_it_and_starts_nothing(
     monkeypatch, capsys, other_process
 ):
-    """The SYNC behaviour the README documents (coordinator note): FinHive Web opens the browser on
-    the desktop's web app and starts nothing else."""
+    """The SYNC behaviour the README documents (coordinator note): a second start opens the browser
+    on the running web app and starts nothing else."""
     monkeypatch.delenv("FINHIVE_DB_PATH", raising=False)
     monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("start-up ran"))
     monkeypatch.setattr(web_service, "bind_loopback", lambda port: pytest.fail("port bound"))
@@ -146,7 +145,7 @@ def test_a_slot_folder_that_cannot_be_used_refuses_with_the_error_type_only(
     assert str(config.DATA_DIR) not in err
 
 
-def test_the_service_first_then_a_desktop_style_claim_is_refused_while_it_serves(
+def test_the_service_first_then_another_claim_is_refused_while_it_serves(
     monkeypatch,
 ):
     """The service holds the slot while it serves, not only while it starts."""
@@ -181,72 +180,13 @@ def test_the_service_first_then_a_desktop_style_claim_is_refused_while_it_serves
     assert _slots() == []
 
 
-# ---- the desktop ------------------------------------------------------------------------------
+# ---- another FinHive that already serves ------------------------------------------------------
 
 
-def test_desktop_second_prints_the_one_sentence_and_what_to_do_then_quits_untouched(
-    monkeypatch, capsys, other_process
-):
-    monkeypatch.setattr(desktop_main, "setup_logging", lambda: pytest.fail("logging opened"))
-    monkeypatch.setattr(
-        DatabaseSession, "initialize", classmethod(lambda cls, *a: pytest.fail("ledger opened"))
-    )
-
-    with pytest.raises(SystemExit) as stopped:
-        desktop_main.main([])
-
-    assert stopped.value.code == 1
-    err = capsys.readouterr().err
-    assert err.strip().splitlines()[0] == "FinHive is already open."
-    assert err.strip() == desktop_main.DESKTOP_ALREADY_OPEN.strip()
-    assert "What to do:" in err
-    assert _slots() == [other_process.path.name]
-    assert _ledger_files() == []
-
-
-def test_desktop_claims_its_slot_before_the_log_or_the_ledger_and_frees_it_at_the_end(
-    monkeypatch,
-):
-    held: list[bool] = []
-
-    class Stop(Exception):
-        pass
-
-    def setup_logging():
-        held.append(single_instance.process_slot() is not None)
-        raise Stop
-
-    monkeypatch.setattr(desktop_main, "setup_logging", setup_logging)
-    with pytest.raises(Stop):
-        desktop_main.main([])
-
-    assert held == [True]
-    assert single_instance.process_slot() is None
-    assert _slots() == []
-
-
-def test_desktop_with_an_unusable_data_folder_refuses_with_the_type_only(
+def test_a_running_finhive_that_serves_the_port_is_opened_in_the_browser(
     monkeypatch, capsys
 ):
-    def broken(data_dir=None):
-        raise PermissionError(errno.EACCES, f"denied: {config.DATA_DIR}")
-
-    monkeypatch.setattr(single_instance, "claim_for_process", broken)
-    monkeypatch.setattr(desktop_main, "setup_logging", lambda: pytest.fail("logging opened"))
-
-    with pytest.raises(SystemExit) as stopped:
-        desktop_main.main([])
-
-    assert stopped.value.code == 1
-    err = capsys.readouterr().err
-    assert "PermissionError" in err
-    assert str(config.DATA_DIR) not in err
-
-
-def test_desktop_first_then_the_service_with_the_desktops_api_opens_the_browser(
-    monkeypatch, capsys
-):
-    """Desktop first: its slot is held and its API serves the port; the service opens that."""
+    """A real server holds the slot and serves the port; the second start opens that."""
     monkeypatch.delenv("FINHIVE_DB_PATH", raising=False)
     from loan_manager.container import Container
 
@@ -254,18 +194,18 @@ def test_desktop_first_then_the_service_with_the_desktops_api_opens_the_browser(
     container = Container()
     container.get_key_ring()
     container.upgrade_ledger()
-    desktop_slot = single_instance.claim(config.DATA_DIR)
-    desktop = EmbeddedApi(container, port=0)
-    assert desktop.start() == "started" and desktop.wait_started()
+    other_slot = single_instance.claim(config.DATA_DIR)
+    running = EmbeddedApi(container, port=0)
+    assert running.start() == "started" and running.wait_started()
     monkeypatch.setattr(web_service, "start_up", lambda: pytest.fail("start-up ran"))
     opened: list[str] = []
-    port = desktop.port
+    port = running.port
     try:
         code = web_service.main(["--open-browser"], port=port, open_url=opened.append)
     finally:
-        desktop.stop()
+        running.stop()
         container.shutdown()
-        desktop_slot.release()
+        other_slot.release()
 
     assert code == 0
     assert opened == [f"http://127.0.0.1:{port}/"]

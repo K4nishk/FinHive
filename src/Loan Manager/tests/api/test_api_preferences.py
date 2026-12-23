@@ -294,7 +294,12 @@ def _count_statements(fn):
     seen: list[str] = []
 
     def spy(conn, cursor, statement, params, context, executemany):
-        seen.append(statement.lstrip().split(None, 1)[0].upper())
+        verb = statement.lstrip().split(None, 1)[0].upper()
+        # Taking the ledger's write lock reads and writes no row: BEGIN IMMEDIATE on SQLite,
+        # lock_timeout and the advisory lock on PostgreSQL.
+        lock = verb == "BEGIN" or "set_config" in statement or "pg_advisory" in statement
+        if not lock:
+            seen.append(verb)
 
     event.listen(engine, "before_cursor_execute", spy)
     try:

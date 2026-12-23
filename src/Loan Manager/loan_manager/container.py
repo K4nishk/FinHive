@@ -217,6 +217,7 @@ class Container:
         provider = getattr(self, "_identity_provider_instance", None)
         if provider is None:
             from loan_manager import config
+            from loan_manager.infrastructure.auth.accounts_home import accounts_data_dir
             from loan_manager.infrastructure.auth.settings import (
                 build_identity_provider,
                 resolve_auth_settings,
@@ -224,15 +225,15 @@ class Container:
 
             settings = resolve_auth_settings(config.SETTINGS_FILE)
             sessions = None
+            data_dir = config.DATA_DIR
             if settings.provider == "local":
                 # The local provider keeps refresh tokens in the ledger.
                 from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
 
                 upgrade_to_head(DatabaseSession.get_engine())
                 sessions = DatabaseSession.get_session
-            provider = build_identity_provider(
-                settings, config.DATA_DIR, session_factory=sessions
-            )
+                data_dir = accounts_data_dir(sessions)  # a demo ledger has its own (Q208)
+            provider = build_identity_provider(settings, data_dir, session_factory=sessions)
             self._identity_provider_instance = provider
         return provider
 

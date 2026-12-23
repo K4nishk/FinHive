@@ -3,13 +3,16 @@
     python -m loan_manager.infrastructure.auth.seed [--org-name NAME]
 
 Asks for each password at the prompt. There is no default password. Existing
-accounts are left alone. The ledger is the one `FINHIVE_DB_PATH` selects.
+accounts are left alone, and no second owner is made when the ledger has one (the
+owner made in the browser, Q208). The ledger is the one `FINHIVE_DB_PATH` selects.
+Close FinHive first: the command holds the same one-at-a-time slot (Q160).
 """
 
 from __future__ import annotations
 
 import argparse
 import getpass
+import sys
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -38,6 +41,11 @@ def seed(
     """Returns the emails created. `ask_password(prompt)` returns a password."""
     existing = memberships.org_of_any()
     org_id, org_name = existing if existing else (str(uuid.uuid4()), org_name)
+    # An owner made in the browser (Q208) has an address of their own: ask for no second one.
+    has_owner = any(
+        m.role is Role.OWNER and m.active and provider.email_of(m.user_id)
+        for m in memberships.members_of(org_id)
+    )
     created: list[str] = []
     for role, email in ACCOUNTS:
         existing_id = provider.user_id_for(email)
@@ -49,6 +57,9 @@ def seed(
                 out(f"{email}: exists, membership added as {role.value}")
             else:
                 out(f"{email}: exists, skipped")
+            continue
+        if role is Role.OWNER and has_owner:
+            out(f"{email}: the ledger has an owner, skipped")
             continue
         while True:
             password = ask_password(f"Password for {email} ({role.value}): ")
@@ -71,10 +82,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--org-name", default="FinHive")
     args = parser.parse_args(argv)
 
+    from loan_manager import config
+    from loan_manager.infrastructure import single_instance
+
+    # It looks for an owner once and then waits at a prompt, so nothing else may be running.
+    try:
+        slot = single_instance.claim(config.DATA_DIR)
+    except single_instance.AlreadyOpenError:
+        print(f"{single_instance.ALREADY_OPEN}\n{CLOSE_FIRST}", file=sys.stderr)
+        return 1
+    try:
+        _run(args.org_name)
+    finally:
+        slot.release()
+    return 0
+
+
+CLOSE_FIRST = "Close FinHive first, then run the account command again."
+
+
+def _run(org_name: str) -> None:
     from sqlalchemy.orm import sessionmaker
 
     from loan_manager import config
     from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+    from loan_manager.infrastructure.auth.accounts_home import accounts_data_dir
     from loan_manager.infrastructure.database.session import create_sqlite_engine
 
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -82,9 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     upgrade_to_head(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     repo = SqlAlchemyMembershipRepository(sessions)
-    provider = LocalIdentityProvider(Path(config.DATA_DIR) / "auth", sessions)
-    seed(provider, repo, getpass.getpass, org_name=args.org_name)
-    return 0
+    provider = LocalIdentityProvider(accounts_data_dir(sessions) / "auth", sessions)
+    seed(provider, repo, getpass.getpass, org_name=org_name)
 
 
 if __name__ == "__main__":  # pragma: no cover

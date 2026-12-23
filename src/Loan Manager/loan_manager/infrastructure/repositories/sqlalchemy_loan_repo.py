@@ -155,6 +155,14 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         models = query.all()
         return [loan_model_to_entity(m) for m in models]
 
+    def get_all_active_for_update(self) -> list[Loan]:
+        """`SELECT ... FOR UPDATE` on PostgreSQL; SQLite has no row locks and drops the clause
+        (its caller holds the ledger's write lock). `populate_existing` so a row this session
+        already holds is read again."""
+        query = self._session.query(self._model).filter(self._model.is_active == True)  # noqa: E712
+        models = query.with_for_update().populate_existing().all()
+        return [loan_model_to_entity(m) for m in models]
+
     def add(self, loan: Loan) -> Loan:
         """Insert a new loan. Never updates an existing row."""
         if loan.id is not None:

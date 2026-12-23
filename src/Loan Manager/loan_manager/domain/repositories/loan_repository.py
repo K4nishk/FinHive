@@ -36,6 +36,12 @@ class ILoanRepository(ABC):
     @abstractmethod
     def get_all_active(self, filters: Optional[dict] = None) -> list[Loan]: ...
 
+    def get_all_active_for_update(self) -> list[Loan]:
+        """Every active loan, its row held until the transaction ends, for a caller that
+        writes back what it computed from them. A store with one writer at a time needs no
+        row lock, which is the default."""
+        return self.get_all_active()
+
     @abstractmethod
     def add(self, loan: Loan) -> Loan:
         """Insert a new loan. Never updates.

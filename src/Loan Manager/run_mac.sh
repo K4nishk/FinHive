@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "=== Loan Manager — macOS Launcher ==="
+echo "=== FinHive — macOS Launcher ==="
 
 # Python version check. One supported range, 3.11 to 3.13 (decisions Q24, Q25): CI tests
 # those three, and the Postgres tooling has no 3.14 wheel. 3.13 is preferred. A bare
@@ -109,32 +109,21 @@ if [ -f "$ENV_FILE" ]; then
     fi
 fi
 unset ENV_FILE ENV_LINE ENV_KEY ENV_SKIPPED
-# --smoke: run the offscreen self-check against a throwaway data folder (it never
-# touches the real data folder or key) and stop. Used by the desktop-nightly job.
+# --smoke: run the self-check against a throwaway data folder (it never touches the
+# real data folder or key) and stop. Used by the desktop-nightly job.
 if [ "${1:-}" = "--smoke" ]; then
     cd "$APP_DIR"
-    echo "Running the self-check (offscreen, throwaway data folder)..."
-    exec env QT_QPA_PLATFORM=offscreen python -m loan_manager.selfcheck
+    echo "Running the self-check (throwaway data folder)..."
+    exec python -m loan_manager.selfcheck
 fi
-# No key in the environment: the app creates data/encryption/master_key.key on
-# first launch and reuses it after that (F-006).
+# No key in the environment: the app creates its encryption key file on first launch
+# and reuses it after that (F-006). Where it is kept is the app's to say, not ours.
 if [ -z "${FINHIVE_KEY_VERSION:-}" ]; then
-    echo "Encryption key file: $APP_DIR/data/encryption/master_key.key"
-    echo "  Created on first launch if missing. Back it up - without it your data cannot be read."
+    echo "Back up your encryption key, master_key.key, from Account settings - without it your data cannot be read."
 fi
 
 # Run the application
 cd "$APP_DIR"
-
-# The desktop hosts the HTTP API itself (wave 4, decisions Q9 and Q84): one process, on
-# 127.0.0.1:8765 only, never every interface. `--no-api` turns it off. `--api` (wave 2: serve the
-# API INSTEAD of the desktop) is accepted and does nothing now; the API is on by default.
-NO_API=""
-for arg in "$@"; do
-    if [ "$arg" = "--no-api" ]; then
-        NO_API="--no-api"
-    fi
-done
 
 # Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-loan ledger
 # outside data/ on first use and launches on it; `demo-reset` reseeds it. Uses
@@ -162,16 +151,13 @@ if [ "$MODE" = "demo" ] || [ "$MODE" = "demo-reset" ]; then
     echo "Using the demo ledger: $FINHIVE_DB_PATH"
 fi
 
-# `./run_mac.sh web` (lane SYNC, Q125): the web app WITHOUT the desktop window, for the owner's own
-# tests. The service runs in this Terminal on 127.0.0.1:8765 and opens the browser once it
-# answers; Ctrl+C stops it. It may stand with `demo`. No shortcut and no start at log-in.
+# FinHive is the web app (Q208): the service runs in this Terminal on 127.0.0.1:8765 only and
+# opens the browser once it answers; Ctrl+C stops it. No shortcut and no start at log-in.
+# `web` and `--api` are accepted and change nothing: this is the only way to start.
 for arg in "$@"; do
-    if [ "$arg" = "web" ]; then
-        echo "Starting FinHive Web (press Ctrl+C to stop)..."
-        exec python -m loan_manager.web_service --open-browser
+    if [ "$arg" = "--no-api" ]; then
+        echo "Note: --no-api does nothing now: FinHive runs in your browser."
     fi
 done
-
-echo "Starting Loan Manager..."
-# $NO_API is empty or exactly --no-api: left unquoted so that empty adds no argument.
-python -m loan_manager.main $NO_API
+echo "Starting FinHive (press Ctrl+C to stop)..."
+exec python -m loan_manager.web_service --open-browser

@@ -1,4 +1,4 @@
-"""`python -m loan_manager.infrastructure.seed --db data/demo.db`"""
+"""`python -m loan_manager.infrastructure.seed --db <a folder of its own>/demo.db`"""
 
 from __future__ import annotations
 

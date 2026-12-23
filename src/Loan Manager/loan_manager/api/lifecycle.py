@@ -32,10 +32,11 @@ LEDGER_NOT_OPENED_STEP = (
 )
 
 
-def _refuse(step: str, exc: BaseException | None = None) -> StartupError:
+def _refuse(step: str, exc: BaseException | None = None, what_to_do: str = "") -> StartupError:
+    """`what_to_do` is shown to the person and never logged: it names their files."""
     detail = f" ({type(exc).__name__})" if exc is not None else ""
     logger.error("API start-up refused: %s%s", step, detail)
-    return StartupError(f"{step}{detail}")
+    return StartupError(f"{step}{detail}{what_to_do}")
 
 
 NOT_DEMO_STEP = (
@@ -121,12 +122,12 @@ def start_runtime(app: FastAPI) -> Any:
     """Build the Container and the services, with the SAME ledger-integrity steps as the
     desktop's `main.py`, in the same order, reusing its functions. Returns the Container."""
     from loan_manager.container import Container
+    from loan_manager.housekeeping import check_recovery_file, warn_if_data_dir_overridden
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.database.database_url import DatabaseUrlError
     from loan_manager.infrastructure.database.schema import LedgerInPublicSchemaError
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.logging.logger import setup_logging
-    from loan_manager.main import check_recovery_file, warn_if_data_dir_overridden
 
     _refuse_unsafe_hosted_settings()  # before anything is seeded, opened or written
     setup_logging()
@@ -197,6 +198,11 @@ def _warn_about_tables_without_rls() -> None:
 
 def _prepare(app: FastAPI, container: Any) -> None:
     from loan_manager import config
+    from loan_manager.housekeeping import (
+        encryption_steps,
+        recompute_statuses,
+        report_proposal_steps,
+    )
     from loan_manager.infrastructure.alembic_migrations import LedgerUpgradeBusyError
     from loan_manager.infrastructure.migrations.add_report_proposal_columns import (
         needs_migration as needs_report_proposal_migration,
@@ -206,7 +212,6 @@ def _prepare(app: FastAPI, container: Any) -> None:
     )
     from loan_manager.infrastructure.security.key_provider import KeyConfigurationError
     from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
-    from loan_manager.main import recompute_statuses
 
     # The master key must be usable before anything can write (main.py step 3a).
     try:
@@ -227,11 +232,19 @@ def _prepare(app: FastAPI, container: Any) -> None:
                 raise _refuse(NOT_DEMO_STEP)
 
     # A ledger that predates encryption or report proposals is migrated by hand, never by the
-    # server (main.py steps 3b and 3c): refuse and say which.
+    # service: refuse, say which, and on this PC say how.
     if needs_encryption_migration(config.DB_PATH):
-        raise _refuse("the ledger predates encryption at rest: run the migration from the desktop")
+        steps = "" if config.hosted_mode() else encryption_steps(config.DB_PATH, config.KEY_FILE)
+        raise _refuse(
+            "the ledger predates encryption at rest and must be migrated once, by hand",
+            what_to_do=steps,
+        )
     if needs_report_proposal_migration(config.DB_PATH):
-        raise _refuse("the ledger predates report proposals: run the migration from the desktop")
+        steps = "" if config.hosted_mode() else report_proposal_steps(config.DB_PATH)
+        raise _refuse(
+            "the ledger predates report proposals and must be migrated once, by hand",
+            what_to_do=steps,
+        )
 
     # Step 3d. Every read of `reports` names a column this adds, so a failed upgrade must stop
     # start-up. It is NOT inside a try that continues.

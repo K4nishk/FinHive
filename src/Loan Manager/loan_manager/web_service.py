@@ -82,7 +82,7 @@ STOPPED_MESSAGE = "FinHive Web stopped."
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="loan_manager.web_service",
-        description="Serve the FinHive web app on 127.0.0.1 without the desktop window.",
+        description="Serve the FinHive web app on 127.0.0.1.",
         allow_abbrev=False,
     )
     parser.add_argument("--open-browser", action="store_true", dest="open_browser")
@@ -316,7 +316,7 @@ def main(
 
 SERVICE_ALREADY_OPEN = (
     "FinHive is already open.\n"
-    "Close the FinHive window (or the other FinHive Web window) first, "
+    "Close the other FinHive window first, "
     "then start FinHive Web again."
 )
 

@@ -786,6 +786,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/approvals/{report_id}/reject",
         "POST /api/approvals/{report_id}/revert",
         "POST /api/auth/refresh",
+        "POST /api/auth/setup",
         "POST /api/auth/sign-out",
         "POST /api/auth/token",
         "POST /api/calculations",

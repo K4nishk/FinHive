@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import logging
 
-from loan_manager.main import warn_if_data_dir_overridden
+from loan_manager.housekeeping import warn_if_data_dir_overridden
 
 
 def test_a_set_data_dir_override_is_warned_about_in_the_log(caplog):
     with caplog.at_level(logging.WARNING):
-        assert warn_if_data_dir_overridden({"FINHIVE_DATA_DIR": "/tmp/somewhere"}) is True
+        assert warn_if_data_dir_overridden({"FINHIVE_DATA_DIR": "/somewhere/else"}) is True
     assert any("FINHIVE_DATA_DIR is set" in r.getMessage() for r in caplog.records)
 
 

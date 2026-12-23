@@ -1,7 +1,8 @@
-"""POST /api/auth/token, /api/auth/refresh and /api/auth/sign-out (wave 4, lane W-S; Q85).
+"""POST /api/auth/token, /api/auth/refresh, /api/auth/sign-out (wave 4, lane W-S; Q85), and
+GET/POST /api/auth/setup (Q208).
 
-The web grid signs in here; the desktop does not (Q85: it stays the local owner). These are the
-only routes besides health that need no bearer token: they are how a person gets one.
+The web app signs in here. These are the only routes besides health that need no bearer token:
+they are how a person gets one.
 
 What each route promises (OWASP API2):
 
@@ -12,6 +13,11 @@ What each route promises (OWASP API2):
 - `refresh`: a refresh token works once. A used, unknown, expired or signed-out one is 401.
 - `sign-out`: always 204. It ends the session if the token names one, and says nothing about
   whether it did.
+
+- `setup`: the first owner, made in the browser. GET says whether the screen is needed. POST makes
+  the owner once, only on the local (not hosted) service, only for a caller on this PC that names
+  it by a loopback name with no forwarding header, and never when an account exists. It needs the
+  session header (a cross-site form cannot set it) and refuses another origin.
 
 No email, password or token is logged here, echoed in a body or put in a metric: the platform
 middleware keys metrics by the route template, and an error body never repeats the request.
@@ -40,6 +46,7 @@ logged or put in a body.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
 import time
@@ -53,13 +60,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from loan_manager import config
 from loan_manager.api.deps import ContainerDep
 from loan_manager.api.errors import problem_response
+from loan_manager.api.host_guard import LOOPBACK_NAMES
 from loan_manager.api.models.common import Problem
 from loan_manager.application.interfaces.identity import (
     InvalidCredentialsError,
     InvalidTokenError,
     SessionTokens,
 )
-from loan_manager.infrastructure.auth.local_provider import REFRESH_TTL_S
+from loan_manager.infrastructure.auth.first_owner import (
+    create_first_owner,
+    is_unclaimed,
+    nobody_can_sign_in,
+)
+from loan_manager.infrastructure.auth.local_provider import MIN_PASSWORD_LENGTH, REFRESH_TTL_S
 from loan_manager.infrastructure.auth.throttle import SignInThrottle
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -96,6 +109,26 @@ class SignOutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     refresh_token: str = Field(min_length=1, max_length=MAX_TOKEN_CHARS)
+
+
+class SetupStatusResponse(BaseModel):
+    needed: bool = Field(description="True when this PC may make the first owner account now")
+    no_sign_in: bool = Field(
+        default=False,
+        description="True when no one can sign in and no owner can be made here: the account "
+        "command is the way in",
+    )
+    demo: bool = Field(
+        default=False,
+        description="With `no_sign_in`: the open ledger is a demo kept outside the data folder",
+    )
+
+
+class FirstOwnerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(max_length=MAX_EMAIL_CHARS, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$")
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_CHARS)
 
 
 class CookieTokenResponse(BaseModel):
@@ -281,6 +314,91 @@ def _too_many(wait: int) -> JSONResponse:
         "Too many sign-in attempts. Try again later",
         headers={"Retry-After": str(wait)},
     )
+
+
+# A request that carries one of these came through something that stands in front of the service.
+# (and any `X-Forwarded-*`). A plain port forward adds no header and cannot be seen here.
+_FORWARDING_HEADERS = ("forwarded", "via", "x-real-ip", "cf-connecting-ip", "true-client-ip")
+
+
+def _from_this_pc(request: Request) -> bool:
+    """True only for the local (not hosted) service, called from this PC by a loopback name."""
+    forwarded = any(
+        h in _FORWARDING_HEADERS or h.startswith("x-forwarded-") for h in request.headers
+    )
+    if config.hosted_mode() or forwarded:
+        return False
+    try:
+        if not ipaddress.ip_address(_client_of(request)).is_loopback:
+            return False
+    except ValueError:
+        return False
+    host = request.headers.get("host", "").strip().lower()
+    name, colon, port = host.rpartition(":")
+    return (name if colon and port.isdigit() else host) in LOOPBACK_NAMES
+
+
+@router.get(
+    "/setup",
+    response_model=SetupStatusResponse,
+    response_model_exclude_defaults=True,
+    summary="Is the first owner needed",
+)
+def read_setup(request: Request, container: ContainerDep) -> SetupStatusResponse:
+    if not _from_this_pc(request):
+        return SetupStatusResponse(needed=False)
+    provider = container.identity_provider()
+    if provider.name != "local":
+        return SetupStatusResponse(needed=False)
+    memberships = container.memberships()
+    if is_unclaimed(provider, memberships):
+        return SetupStatusResponse(needed=True)
+    if not nobody_can_sign_in(provider, memberships):
+        return SetupStatusResponse(needed=False)
+    from loan_manager.infrastructure.auth.accounts_home import accounts_data_dir
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    demo = accounts_data_dir(DatabaseSession.get_session) != config.DATA_DIR
+    return SetupStatusResponse(needed=False, no_sign_in=True, demo=demo)
+
+
+@router.post(
+    "/setup",
+    status_code=204,
+    summary="Create the owner's account",
+    responses={
+        204: {"description": "The owner's account was made: sign in"},
+        403: _CROSS_SITE,
+        404: {"model": Problem, "description": "Not offered to this caller"},
+        409: {
+            "model": Problem,
+            "description": "An account exists (`owner_exists`), or another sign-in provider "
+            "is used (`unsupported_provider`)",
+        },
+    },
+)
+def create_owner(
+    body: FirstOwnerRequest,
+    request: Request,
+    container: ContainerDep,
+    session_mode: SessionMode = None,
+) -> Response:
+    if not _from_this_pc(request):
+        return problem_response(404, "not_found", "Not found")
+    if not wants_cookie(session_mode):  # only our own page sends the header
+        return problem_response(403, "cross_site_refused", "Cross-site request refused")
+    if (refusal := _cross_site(request)) is not None:
+        return refusal
+    provider = container.identity_provider()
+    if provider.name != "local":
+        return problem_response(
+            409, "unsupported_provider", "Accounts are made in your sign-in provider"
+        )
+    if not create_first_owner(provider, container.memberships(), body.email, body.password):
+        logger.warning("first_owner_refused")
+        return problem_response(409, "owner_exists", "An account already exists. Sign in")
+    logger.warning("first_owner_created")
+    return Response(status_code=204)
 
 
 @router.post(

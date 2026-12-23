@@ -18,9 +18,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Dependencies from the app's own requirements file (every line bounded to one major version).
-# PySide6 and the test tools are left out: the API never imports Qt (web_service's own rule).
+# The test tools are left out.
 COPY ["src/Loan Manager/requirements.txt", "/tmp/requirements.txt"]
-RUN grep -viE '^(PySide6|pytest)' /tmp/requirements.txt > /tmp/requirements-api.txt \
+RUN grep -viE '^pytest' /tmp/requirements.txt > /tmp/requirements-api.txt \
     && pip install -r /tmp/requirements-api.txt \
     && rm /tmp/requirements.txt /tmp/requirements-api.txt
 

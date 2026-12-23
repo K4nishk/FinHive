@@ -44,7 +44,7 @@ def test_ruff_and_mypy_target_the_lowest_supported_python() -> None:
     assert cfg["mypy"]["python_version"] == "3.11"
 
 
-def test_mvp1_regression_runs_the_whole_suite_and_the_e2e_step_on_each_supported_python() -> None:
+def test_mvp1_regression_runs_the_whole_suite_on_each_supported_python() -> None:
     job = _jobs()["mvp1-regression-matrix"]
 
     assert job["strategy"]["matrix"]["python-version"] == ["3.11", "3.12", "3.13"]
@@ -52,7 +52,6 @@ def test_mvp1_regression_runs_the_whole_suite_and_the_e2e_step_on_each_supported
     assert _python_versions(job) == ["${{ matrix.python-version }}"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     assert "pytest tests/ -v --cov=loan_manager" in runs
-    assert "pytest tests/e2e_desktop -m e2e" in runs  # the e2e step is in the matrix too
 
 
 def test_fast_gates_and_postgres_integration_run_on_313() -> None:

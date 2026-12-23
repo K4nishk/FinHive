@@ -1,7 +1,7 @@
 """The server the Playwright smokes run against (lane 4b-1, Q97).
 
 One throwaway ledger in a temp folder (never `data/loans.db`): the demo loans, and three accounts,
-one per role. It serves the SAME app the desktop serves (`EmbeddedApi`: the API, `web/dist`, the
+one per role. It serves the SAME app the web service serves (`EmbeddedApi`: the API, `web/dist`, the
 Host guard, the Content-Security-Policy), on a port of its own. The passwords are made up for this
 run and written to `--credentials`, a file the specs read; nothing is kept in the repository.
 
@@ -49,7 +49,7 @@ def main() -> int:
 
     from loan_manager.infrastructure import single_instance
 
-    # Q160: the desktop and FinHive Web claim this process's slot before the key or the ledger,
+    # Q160: FinHive claims this process's slot before the key or the ledger,
     # and so does this server, in its own temp folder. A process with no slot cannot see another
     # FinHive, so "Rotate now" refuses it (409 another_finhive_open, review N1).
     single_instance.claim_for_process(data)
@@ -69,7 +69,7 @@ def _serve(args: argparse.Namespace) -> int:
     from loan_manager.infrastructure.database.session import DatabaseSession
     from loan_manager.infrastructure.seed.demo_fixture import FIXTURE_TODAY
     from loan_manager.infrastructure.seed.demo_seed import seed
-    from loan_manager.main import recompute_statuses
+    from loan_manager.housekeeping import recompute_statuses
 
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()

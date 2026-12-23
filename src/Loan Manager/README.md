@@ -1,6 +1,6 @@
 # Loan Manager — MVP1
 
-A single-user desktop application for managing informal personal loans. Built with Python + PySide6 + SQLite.
+An application for managing informal personal loans. It runs on your computer and you use it in the browser. Built with Python (FastAPI, SQLite) and React.
 
 ---
 
@@ -16,19 +16,18 @@ bash run_mac.sh
 run_windows.bat
 ```
 
-Both scripts handle virtual environment creation, dependency installation, and app launch automatically. Python 3.11 to 3.13 is required (3.13 recommended).
+Both scripts handle virtual environment creation, dependency installation, and start FinHive at http://127.0.0.1:8765/ . The first start asks you to create the owner's account. Python 3.11 to 3.13 is required (3.13 recommended).
 
 ---
 
 ## Features
 
-- **Loan Entry** — Record loans with borrower/depositor details, amounts, and dates. Autocomplete from history.
-- **Loan View** — Sortable, filterable table with inline editing. Status colour coding.
-- **Status Engine** — Auto-computed on every launch: Active, Overdue, Pending, Paidoff.
-- **Interest Calculator** — Monthly, Daily, and Both modes. Global and per-record parameter overrides.
-- **Pending Approval** — Batch interest reports reviewed and approved before loan records are updated.
-- **Import / Export** — CSV and XLSX support. Legacy data migration from previous CSV files.
-- **Themes** — Dark and light themes; configurable status colours.
+- **Loans**: add, sort, filter and edit loans in the browser.
+- **Status**: Active, Overdue, Pending, Paidoff; computed at start-up and when the date changes.
+- **Reports**: monthly, daily and combined interest calculator, print view.
+- **Approvals**: interest reports are reviewed and approved before loan records change.
+- **Import / Export**: import CSV, export the ledger.
+- **Accounts**: owner, bookkeeper and viewer; key backup and rotation.
 
 ---
 
@@ -51,7 +50,9 @@ data/
   logs/app.log          ← Application log
   backups/              ← Timestamped backups before destructive operations
   exports/              ← CSV/XLSX exports
-  settings.json         ← Theme and colour preferences
+  settings.json         ← AI settings
+  auth/                 ← Accounts and the sign-in key
+  encryption/           ← The master key (back it up)
   approval_recovery.tmp ← Crash recovery marker (auto-deleted after clean approval)
 ```
 
@@ -84,7 +85,7 @@ If the application crashes during a report approval, an `approval_recovery.tmp` 
 
 ## Cross-Platform Data Sharing
 
-The Windows end-user and macOS tester share data via git. Export loans to CSV, commit, and import on the other machine using Settings → Import Legacy Data.
+The Windows end-user and macOS tester share data via git. Export loans to CSV, commit, and import on the other machine using the Import tab.
 
 ---
 
@@ -103,7 +104,7 @@ cd "src/Loan Manager"
 python -m pytest tests/ -v --cov=loan_manager
 
 # Run application
-python -m loan_manager.main
+python -m loan_manager.web_service --open-browser
 ```
 
 Coverage target: 85% (current: 89%)

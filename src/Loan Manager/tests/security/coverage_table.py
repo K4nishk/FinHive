@@ -122,7 +122,6 @@ def _pytest(args: list[str], *, verbose: bool = False) -> subprocess.CompletedPr
     timeout. `verbose` prints each test's name as it starts, and a test still running after
     300 s dumps every thread's stack to stderr, so a stall names its test."""
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
     cmd = [
         sys.executable, "-m", "pytest", "-v" if verbose else "-q", "-p", "no:cacheprovider",
         "-o", "addopts=", "-o", "faulthandler_timeout=300", *args,

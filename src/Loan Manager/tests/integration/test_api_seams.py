@@ -1,4 +1,4 @@
-"""API seams S1, S2, S4, S5: the use cases an HTTP adapter and the desktop share.
+"""API seams S1, S2, S4, S5: the use cases the HTTP adapter is built on.
 
 S1 bytes in through a reader port, S2 bytes out, S4 coded messages, S5 a
 reference id clash is retried. Each test names the property it guards.
@@ -10,10 +10,8 @@ import csv
 import io
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 
 import loan_manager
-import loan_manager.presentation.tabs.settings_tab as settings_tab
 import pytest
 from loan_manager.application.dtos.loan_dto import LoanCreateDTO
 from loan_manager.application.event_bus import EventBus
@@ -109,48 +107,6 @@ def test_xlsx_is_read_from_bytes():
     assert parsed.rows[0].values["amount"] == 100
 
 
-def test_desktop_import_commits_from_the_bytes_it_read(tmp_path, monkeypatch, uow_factory):
-    path = tmp_path / "pick.csv"
-    path.write_text(HEADER + "alice,100,2026-01-15,\n")
-    monkeypatch.setattr(
-        settings_tab.QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), "")
-    )
-
-    class Dialog:
-        DialogCode = SimpleNamespace(Accepted=1)
-
-        def __init__(self, preview, parent): ...
-        def exec(self):
-            path.unlink()  # the file is gone before commit
-            return 1
-        def should_proceed(self):
-            return True
-
-    criticals = []
-
-    class Box:
-        Icon = SimpleNamespace(Information=0)
-        critical = staticmethod(lambda *a: criticals.append(a))
-
-        def __init__(self, *a, **k): ...
-        def exec(self): ...
-        def setInformativeText(self, *_): ...
-        def setDetailedText(self, *_): ...
-
-    monkeypatch.setattr(settings_tab, "ImportPreviewDialog", Dialog)
-    monkeypatch.setattr(settings_tab, "QMessageBox", Box)
-    fake = SimpleNamespace(
-        _container=SimpleNamespace(
-            get_import_loans=lambda: ImportLoans(
-                uow_factory, CsvImportService(), clock=FixedClock(TODAY))
-        ),
-        _main_window=None,
-    )
-    settings_tab.SettingsTab._on_import(fake)
-    assert criticals == []
-    assert len(GetAllLoans(uow_factory).execute()) == 1
-
-
 # --- S2: bytes out --------------------------------------------------------------
 
 
@@ -159,6 +115,7 @@ def test_export_returns_csv_bytes_and_writes_no_file(uow_factory):
     out = ExportLoans(uow_factory).execute("csv")
     assert out.content_type == "text/csv"
     assert out.file_name.startswith("loans_export_") and out.file_name.endswith(".csv")
+    assert out.data.decode().startswith('"reference_id",')  # every field is quoted (Q58)
     assert list(csv.DictReader(out.data.decode().splitlines()))[0]["borrower_name"] == "alice"
 
 
@@ -167,18 +124,6 @@ def test_export_xlsx_returns_a_workbook(uow_factory):
     assert out.content_type.endswith("spreadsheetml.sheet")
     assert out.file_name.endswith(".xlsx")
     assert out.data[:2] == b"PK"
-
-
-def test_desktop_export_writes_the_returned_bytes_to_the_export_dir(uow_factory, monkeypatch):
-    shown = []
-    monkeypatch.setattr(settings_tab.QMessageBox, "information", lambda *a: shown.append(a))
-    fake = SimpleNamespace(
-        _container=SimpleNamespace(get_uow=uow_factory), _main_window=None
-    )
-    settings_tab.SettingsTab._on_export(fake, "csv")
-    files = list(settings_tab.EXPORT_DIR.glob("loans_export_*.csv"))
-    assert len(files) == 1 and files[0].read_text().startswith('"reference_id",')  # every field is quoted (Q58)
-    assert shown
 
 
 # --- S4: coded messages ---------------------------------------------------------
@@ -200,7 +145,7 @@ def test_preview_problems_and_notes_carry_codes_lines_and_fields(uow_factory):
     assert (ImportMessageCode.DATE_UNREADABLE, 5, "giving_date") in got
     notes = {i.code for i in preview.note_items}
     assert {ImportMessageCode.GIVING_DATE_BLANK, ImportMessageCode.LEGACY_REFERENCE_ID} <= notes
-    # the desktop strings are unchanged
+    # the plain strings are unchanged
     assert any(p.startswith("Line 4:") and "paise" in p for p in preview.problems)
     assert all(i.message.startswith(f"Line {i.line}: ") for i in preview.problem_items)
 

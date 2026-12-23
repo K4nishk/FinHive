@@ -212,7 +212,7 @@ export async function signIn(email: string, password: string): Promise<SignInRes
       cache: "no-store",
     });
   } catch {
-    return { ok: false, message: "Cannot reach FinHive. Is the desktop app running?" };
+    return { ok: false, message: "Cannot reach FinHive. Is it still running?" };
   }
   if (response.status === 401) return { ok: false, message: "Email or password is wrong." };
   if (response.status === 429) return { ok: false, message: `Too many sign-in attempts.${retryAfter(response)}` };

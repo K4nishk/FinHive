@@ -62,6 +62,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Is the first owner needed */
+        get: operations["read_setup_api_auth_setup_get"];
+        put?: never;
+        /** Create the owner's account */
+        post: operations["create_owner_api_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/token": {
         parameters: {
             query?: never;
@@ -1476,6 +1494,13 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** FirstOwnerRequest */
+        FirstOwnerRequest: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+        };
         /**
          * GenerateReportRequest
          * @description The loans to put in the report (each with its own overrides, if any), and the inputs
@@ -2409,6 +2434,26 @@ export interface components {
             /** Tds Flag */
             tds_flag?: boolean | null;
         };
+        /** SetupStatusResponse */
+        SetupStatusResponse: {
+            /**
+             * Needed
+             * @description True when this PC may make the first owner account now
+             */
+            needed: boolean;
+            /**
+             * No Sign In
+             * @description True when no one can sign in and no owner can be made here: the account command is the way in
+             * @default false
+             */
+            no_sign_in: boolean;
+            /**
+             * Demo
+             * @description With `no_sign_in`: the open ledger is a demo kept outside the data folder
+             * @default false
+             */
+            demo: boolean;
+        };
         /**
          * SharedLoan
          * @description A loan this report shares with other pending reports (approving one makes the others
@@ -2624,6 +2669,96 @@ export interface operations {
             };
             /** @description Your role cannot do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_setup_api_auth_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatusResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_owner_api_auth_setup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `cookie` keeps the refresh token in an HttpOnly cookie (the web app) */
+                "X-FinHive-Session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstOwnerRequest"];
+            };
+        };
+        responses: {
+            /** @description The owner's account was made: sign in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not offered to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An account exists (`owner_exists`), or another sign-in provider is used (`unsupported_provider`) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

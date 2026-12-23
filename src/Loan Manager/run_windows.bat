@@ -1,19 +1,18 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-REM Loan Manager -- Windows launcher.
+REM FinHive -- Windows launcher.
 REM
-REM   run_windows.bat              start the app on your real ledger
+REM FinHive is the web app (Q208): the service runs in a minimised window titled
+REM "FinHive Web - close to stop", on 127.0.0.1:8765 only, and the browser opens at
+REM http://127.0.0.1:8765/ once it answers. Close that window to stop it.
+REM
+REM   run_windows.bat              start on your real ledger
 REM   run_windows.bat demo         start on the synthetic demo ledger
-REM   run_windows.bat demo-reset   reseed the demo ledger, then start
-REM   run_windows.bat --no-api     start the app with its web API off. The API runs
-REM                                inside the app on 127.0.0.1:8765 by default; --api is
-REM                                accepted and does nothing
-REM   run_windows.bat --smoke      set up, run a self-check offscreen against a
-REM                                throwaway data folder, exit 0 if it passes
-REM   run_windows.bat web          start the web app WITHOUT the desktop window: the service
-REM                                runs in a minimised window titled "FinHive Web - close to
-REM                                stop", and the browser opens at http://127.0.0.1:8765/ once it
-REM                                answers. Close that window to stop it. Combines with demo.
+REM   run_windows.bat demo-reset   reseed the demo ledger, then start (close FinHive first)
+REM   run_windows.bat --smoke      set up, run a self-check against a throwaway data
+REM                                folder, exit 0 if it passes
+REM
+REM "web", "--api" and "--no-api" are still accepted and change nothing.
 REM
 REM Every step checks its exit code and stops with a plain message that names
 REM the step. Each step is logged to data\logs\launcher.log (no secrets: values
@@ -22,7 +21,7 @@ REM
 REM Delayed expansion is OFF on purpose: values read from .env may contain "!".
 REM This file must keep CRLF line endings (see .gitattributes).
 
-echo === Loan Manager -- Windows Launcher ===
+echo === FinHive -- Windows Launcher ===
 
 set "APP_DIR=%~dp0"
 if "%APP_DIR:~-1%"=="\" set "APP_DIR=%APP_DIR:~0,-1%"
@@ -33,7 +32,6 @@ set "VPY=%VENV_DIR%\Scripts\python.exe"
 set "SMOKE=0"
 set "MODE="
 set "NOAPI="
-set "WEB="
 set "FAIL_STEP="
 set "VENV_RECREATED=0"
 
@@ -44,15 +42,14 @@ for %%a in (%*) do call :take_arg "%%~a"
 goto :args_done
 :take_arg
 if /i "%~1"=="--smoke" set "SMOKE=1"
-if /i "%~1"=="--no-api" set "NOAPI=--no-api"
+if /i "%~1"=="--no-api" set "NOAPI=1"
 if /i "%~1"=="demo" set "MODE=demo"
 if /i "%~1"=="demo-reset" set "MODE=demo-reset"
-if /i "%~1"=="web" set "WEB=1"
 exit /b 0
 :args_done
 if "%SMOKE%"=="1" set "FINHIVE_NO_PAUSE=1"
 
-call :log "---- launcher start, smoke=%SMOKE% noapi=%NOAPI% mode=%MODE% web=%WEB%"
+call :log "---- launcher start, smoke=%SMOKE% mode=%MODE%"
 
 REM ---- Step 1: folder path length -------------------------------------------
 set "LEN_S=%APP_DIR%"
@@ -168,10 +165,10 @@ if errorlevel 1 set "FAIL_STEP=installing the finhive package (the pip error is 
 call :log "finhive installed"
 
 REM ---- Step 6: prove the venv works -----------------------------------------
-"%VPY%" -c "import PySide6, sqlalchemy, cryptography" >nul 2>&1
+"%VPY%" -c "import sqlalchemy, cryptography, uvicorn" >nul 2>&1
 if not errorlevel 1 goto :venv_proved
-call :log "import check failed (PySide6, sqlalchemy, cryptography)"
-if "%VENV_RECREATED%"=="1" set "FAIL_STEP=checking that PySide6, sqlalchemy and cryptography import (they do not, even in a fresh .venv)" & goto :die
+call :log "import check failed (sqlalchemy, cryptography, uvicorn)"
+if "%VENV_RECREATED%"=="1" set "FAIL_STEP=checking that sqlalchemy, cryptography and uvicorn import (they do not, even in a fresh .venv)" & goto :die
 echo The .venv cannot import its packages. Recreating it.
 rmdir /s /q "%VENV_DIR%" >nul 2>&1
 if exist "%VENV_DIR%" set "FAIL_STEP=removing the broken .venv folder (close anything using it, then delete it by hand)" & goto :die
@@ -183,21 +180,20 @@ call :log "venv import check passed"
 REM ---- Step 7: self-check (--smoke) -----------------------------------------
 cd /d "%APP_DIR%"
 if not "%SMOKE%"=="1" goto :after_smoke
-echo Running the self-check ^(offscreen, throwaway data folder^)...
+echo Running the self-check ^(throwaway data folder^)...
 call :log "self-check start"
 "%VPY%" -m loan_manager.selfcheck
-if errorlevel 1 set "FAIL_STEP=the offscreen self-check (loan_manager.selfcheck; its output is above)" & goto :die
+if errorlevel 1 set "FAIL_STEP=the self-check (loan_manager.selfcheck; its output is above)" & goto :die
 call :log "self-check passed"
 echo Smoke run passed.
 exit /b 0
 :after_smoke
 
 REM ---- Step 8: encryption key note ------------------------------------------
-REM With no FINHIVE_KEY_VERSION in the environment, the app creates
-REM data\encryption\master_key.key on first launch and reuses it after that
-REM (F-006). See docs\AskFinHive_instructions.md and docs\KEY_MANAGEMENT.md.
-if not defined FINHIVE_KEY_VERSION echo Encryption key file: %APP_DIR%\data\encryption\master_key.key
-if not defined FINHIVE_KEY_VERSION echo   Created on first launch if missing. Back it up - without it your data cannot be read.
+REM With no FINHIVE_KEY_VERSION in the environment, the app creates its encryption key
+REM file on first launch and reuses it after that (F-006). Where it is kept is the app's
+REM to say, not ours. See docs\AskFinHive_instructions.md and docs\KEY_MANAGEMENT.md.
+if not defined FINHIVE_KEY_VERSION echo Back up your encryption key, master_key.key, from Account settings - without it your data cannot be read.
 if not defined OPENROUTER_API_KEY echo Note: OPENROUTER_API_KEY is not set, so Ask FinHive will say it is not configured. Put it in .env next to this launcher.
 
 REM ---- Step 9: demo ledger --------------------------------------------------
@@ -227,27 +223,13 @@ set "FINHIVE_DB_PATH=%FINHIVE_DEMO_DB%"
 echo Using the demo ledger: %FINHIVE_DB_PATH%
 
 REM ---- Step 10: run ---------------------------------------------------------
-REM The desktop hosts the HTTP API itself (wave 4, decisions Q9 and Q84): one process, on
-REM 127.0.0.1:8765 only, never every interface. --no-api turns it off. --api (wave 2: serve the
-REM API INSTEAD of the desktop) is accepted and does nothing now.
-:run_app
-if "%WEB%"=="1" goto :run_web
-echo Starting Loan Manager...
-call :log "starting app noapi=%NOAPI%"
-"%VPY%" -m loan_manager.main %NOAPI%
-set "APP_RC=%errorlevel%"
-call :log "app exited with code %APP_RC%"
-if not "%APP_RC%"=="0" echo The app exited with code %APP_RC%. The message above, and data\logs\app.log, say why.
-if not defined FINHIVE_NO_PAUSE pause
-exit /b %APP_RC%
-
-REM ---- Step 10, web: the web app without the desktop (lane SYNC, decisions Q124, Q125) ------
 REM The service gets its own window, started minimised; it opens the browser once it answers
 REM (--open-browser) and, if it cannot start, shows its window again and waits for Enter
 REM (--keep-window). Closing that window stops the service. This window closes now. Nothing
 REM here makes it start with Windows.
-:run_web
-echo Starting FinHive Web in its own window, "FinHive Web - close to stop".
+:run_app
+if defined NOAPI echo Note: --no-api does nothing now: FinHive runs in your browser.
+echo Starting FinHive in its own window, "FinHive Web - close to stop".
 echo The browser opens at http://127.0.0.1:8765/ when it is ready.
 call :log "starting web service"
 start "FinHive Web - close to stop" /min "%VPY%" -m loan_manager.web_service --open-browser --keep-window

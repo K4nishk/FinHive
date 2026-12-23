@@ -19,17 +19,16 @@ set ALLOW_PARTIAL=%ALLOW_PARTIAL_SETUP%
 if "%ALLOW_PARTIAL%"=="" set ALLOW_PARTIAL=0
 if "%~1"=="--allow-partial" set ALLOW_PARTIAL=1
 
-REM Default: start the Loan Manager desktop app (MVP1 / MVP1.1 Ask FinHive),
+REM Default: start FinHive on this PC (the web app, with Ask FinHive),
 REM which is what people test today. The paused MVP2 web flow below runs only
 REM with --web. Arguments pass through, so "run_local_windows.bat demo" works, and so
-REM does "run_local_windows.bat --no-api": the desktop app hosts the API on 127.0.0.1:8765
-REM unless --no-api is given.
+REM does "run_local_windows.bat demo-reset". It serves http://127.0.0.1:8765/ and opens
+REM the browser.
 set RUN_WEB=0
 for %%a in (%*) do if /i "%%~a"=="--web" set RUN_WEB=1
 if "!RUN_WEB!"=="0" (
-    echo Starting the Loan Manager desktop app ^(MVP1 / MVP1.1 Ask FinHive^).
+    echo Starting FinHive on this PC, in your browser.
     echo For the paused MVP2 web app instead: run_local_windows.bat --web
-    echo The desktop app serves the local HTTP API on 127.0.0.1:8765; turn it off with: run_local_windows.bat --no-api
     echo.
     call "%~dp0src\Loan Manager\run_windows.bat" %*
     exit /b !errorlevel!
@@ -38,7 +37,7 @@ if "!RUN_WEB!"=="0" (
 echo === FinHive -- Windows Local Setup ^(MVP2 web app, paused^) ===
 echo.
 echo NOTE: --web starts the FinHive WEB app, which is not runnable yet.
-echo       For the Loan Manager desktop app ^(MVP1 / MVP1.1 Ask FinHive^) run without --web, or:
+echo       For FinHive on this PC run without --web, or:
 echo           src\Loan Manager\run_windows.bat
 echo       Guide: docs\AskFinHive_instructions.md
 echo.
@@ -171,7 +170,7 @@ if not "!MISSING_STAGES!"=="" (
         echo Re-run once those land, or pass --allow-partial
         echo ^(or set ALLOW_PARTIAL_SETUP=1^) to launch SPA-only.
         echo.
-        echo Testing the Loan Manager desktop app ^(MVP1 / MVP1.1^)? Run
+        echo Testing FinHive on this PC? Run
         echo     src\Loan Manager\run_windows.bat
         pause
         exit /b 1

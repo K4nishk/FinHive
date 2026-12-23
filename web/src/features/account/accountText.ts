@@ -98,7 +98,7 @@ const MESSAGES: Record<string, string> = {
   not_resettable: "Change the owner's password under Your password.",
   unsupported_provider: "Passwords are changed in your sign-in provider.",
   key_from_environment: `${ENVIRONMENT_BANNER}. Change it there.`,
-  another_finhive_open: "Close the desktop app first, then try again.",
+  another_finhive_open: "Close the other FinHive first, then try again.",
   backup_failed: "The ledger could not be backed up, so the key was not rotated. Nothing changed.",
   ledger_busy: "The ledger is busy. Try again in a few seconds.",
   reencrypt_pending: "The new key is in place; restart FinHive to finish moving the ledger to it.",

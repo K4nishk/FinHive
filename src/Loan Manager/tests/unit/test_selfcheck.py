@@ -1,8 +1,8 @@
 """Launcher self-check (`python -m loan_manager.selfcheck`).
 
-`run_windows.bat --smoke` and `run_mac.sh --smoke` call it. It must start the
-real startup path offscreen, exit 0, and never touch a real data folder, key or
-ledger.
+`run_windows.bat --smoke` and `run_mac.sh --smoke` call it. It must start the web
+service's real startup path, hear it answer, stop it, exit 0, and never touch a real
+data folder, key or ledger.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ APP_DIR = Path(__file__).resolve().parents[2]
 
 
 def _run_selfcheck(env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     env.update(env_extra)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(APP_DIR), str(APP_DIR.parents[1]), env.get("PYTHONPATH", "")]
@@ -112,9 +112,8 @@ def test_a_self_check_run_needs_the_flag_and_a_throwaway_data_folder(
     assert selfcheck.is_selfcheck_run() is expected
 
 
-def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_point(tmp_path):
-    """DEBT row 20: `web_service.requested_port` imported the private `main._selfcheck_run`, so
-    the service loaded the desktop's entry point. The flag is read here, in `selfcheck`."""
+def test_the_web_service_takes_a_free_port_in_a_self_check_run(tmp_path):
+    """DEBT row 20: the flag is read in `selfcheck`, and the service takes any free port."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("FINHIVE_")}
     env.update(
         {
@@ -130,10 +129,8 @@ def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_poi
         [
             sys.executable,
             "-c",
-            "import sys\n"
             "from loan_manager import web_service\n"
-            "print(web_service.requested_port())\n"
-            "print('loan_manager.main' in sys.modules)\n",
+            "print(web_service.requested_port())\n",
         ],
         cwd=APP_DIR,
         env=env,
@@ -143,6 +140,49 @@ def test_the_web_service_reads_the_self_check_flag_without_the_desktop_entry_poi
     )
 
     assert result.returncode == 0, result.stderr[-2000:]
-    port, main_loaded = result.stdout.split()
-    assert port == "0"  # the self-check's free port
-    assert main_loaded == "False"
+    assert result.stdout.strip() == "0"  # the self-check's free port
+
+
+def _run_code(code: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    env = {name: value for name, value in os.environ.items() if not name.startswith("FINHIVE_")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(APP_DIR), str(APP_DIR.parents[1]), os.environ.get("PYTHONPATH", "")]
+    )
+    return subprocess.run(  # noqa: S603 - our own interpreter and our own code
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_the_self_check_runs_the_web_service_and_loads_no_desktop(tmp_path):
+    result = _run_code(
+        "import sys\n"
+        "from loan_manager import selfcheck\n"
+        "code = selfcheck.run()\n"
+        "loaded = [m for m in ('loan_manager.main', 'PySide6') if m in sys.modules]\n"
+        "served = 'loan_manager.web_service' in sys.modules\n"
+        "print('RESULT', code, served, loaded)\n",
+        tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "RESULT 0 True []" in result.stdout, result.stdout[-2000:]
+
+
+def test_the_self_check_fails_when_the_service_does_not_answer(tmp_path):
+    result = _run_code(
+        "import sys\n"
+        "from loan_manager import selfcheck, web_service\n"
+        "web_service.finhive_answers = lambda port, timeout=None: False\n"
+        "sys.exit(selfcheck.run())\n",
+        tmp_path,
+    )
+
+    assert result.returncode == 1, result.stdout[-2000:] + result.stderr[-2000:]
+    assert "SELFCHECK FAILED" in result.stderr
+    assert "SELFCHECK OK" not in result.stdout

@@ -1,11 +1,10 @@
-"""The launchers and the web API (wave 2 lane P, decision Q9; changed by wave 4 lane W4-0, Q84).
+"""The launchers: what each one starts (Q208: FinHive is the web app, on its own).
 
-Since wave 4 the desktop hosts the API itself, so a launcher no longer starts a second process
-for it. `--no-api` is passed on to `loan_manager.main`, which then leaves the API off. `--api`
-(wave 2: serve the API instead of the desktop) is still accepted and does nothing. run_mac.sh is
-run for real here, with a stub `python` that records what it is asked to run. The Windows scripts
-cannot run on this machine, so they get static checks (the real run is the desktop-nightly job
-on Windows).
+Every start, with or without `demo`, runs the web service, which opens the browser. `web`, `--api`
+and `--no-api` belonged to the desktop window: they are still accepted and change nothing.
+run_mac.sh is run for real here, with a stub `python` that records what it is asked to run. The
+Windows scripts cannot run on this machine, so they get static checks (the real run is the
+desktop-nightly job on Windows).
 """
 
 from __future__ import annotations
@@ -25,6 +24,11 @@ RUN_MAC = APP_DIR / "run_mac.sh"
 RUN_WINDOWS = APP_DIR / "run_windows.bat"
 RUN_LOCAL_WINDOWS = REPO_ROOT / "run_local_windows.bat"
 DESKTOP = "-m loan_manager.main"
+WEB = "-m loan_manager.web_service --open-browser"
+WEB_START = (
+    'start "FinHive Web - close to stop" /min "%VPY%" -m loan_manager.web_service '
+    "--open-browser --keep-window"
+)
 
 # ---- run_mac.sh, run for real with a stub python ---------------------------------------------
 
@@ -90,54 +94,40 @@ def _last(calls: list[tuple[str, str]]) -> tuple[str, str]:
     return calls[-1]
 
 
-def test_run_mac_with_api_is_a_no_op_and_opens_the_desktop(launcher):
-    calls = launcher("--api")
-    assert _last(calls)[1] == DESKTOP  # nothing is passed on: the API is on by default
-    assert not [argv for _, argv in calls if "uvicorn" in argv]
+@pytest.mark.parametrize("args", [(), ("web",), ("--api",), ("--no-api",), ("--api", "web")])
+def test_run_mac_starts_the_web_service_whatever_old_word_it_is_given(launcher, args):
+    calls = launcher(*args)
+
+    assert _last(calls) == ("", WEB)  # the real ledger: nothing sets FINHIVE_DB_PATH
+    assert not [argv for _, argv in calls if DESKTOP in argv or "uvicorn" in argv]
 
 
-def test_run_mac_without_api_still_opens_the_desktop(launcher):
-    calls = launcher()
-    assert _last(calls)[1] == DESKTOP
-    assert not [argv for _, argv in calls if "uvicorn" in argv]
+@pytest.mark.parametrize(
+    "args",
+    [("demo",), ("demo", "web"), ("web", "demo"), ("--no-api", "demo"), ("demo", "--api")],
+)
+def test_run_mac_demo_seeds_the_demo_ledger_and_serves_it(launcher, tmp_path, args):
+    calls = launcher(*args)
 
-
-def test_run_mac_no_api_is_passed_on_to_the_desktop(launcher):
-    calls = launcher("--no-api")
-    assert _last(calls)[1] == f"{DESKTOP} --no-api"
-    assert not [argv for _, argv in calls if "uvicorn" in argv]
-
-
-def test_run_mac_api_with_demo_seeds_the_demo_ledger_and_opens_the_desktop_on_it(
-    launcher, tmp_path
-):
-    calls = launcher("--api", "demo")
     demo_db = str(tmp_path / "demo" / "demo.db")
     seeds = [argv for _, argv in calls if "loan_manager.infrastructure.seed" in argv]
-    assert len(seeds) == 1 and demo_db in seeds[0]
-    assert _last(calls) == (demo_db, DESKTOP)
+    assert len(seeds) == 1 and demo_db in seeds[0] and "--replace" not in seeds[0]
+    assert _last(calls) == (demo_db, WEB)
 
 
-def test_run_mac_demo_then_api_opens_the_desktop_on_the_demo_ledger_too(launcher, tmp_path):
-    calls = launcher("demo", "--api")
-    assert _last(calls) == (str(tmp_path / "demo" / "demo.db"), DESKTOP)
+def test_run_mac_demo_reset_reseeds_the_demo_ledger_and_serves_it(launcher, tmp_path):
+    calls = launcher("demo-reset")
 
-
-def test_run_mac_no_api_may_come_before_or_after_demo(launcher, tmp_path):
     demo_db = str(tmp_path / "demo" / "demo.db")
-    assert _last(launcher("--no-api", "demo")) == (demo_db, f"{DESKTOP} --no-api")
-    assert _last(launcher("demo", "--no-api")) == (demo_db, f"{DESKTOP} --no-api")
-
-
-def test_run_mac_demo_alone_is_unchanged(launcher, tmp_path):
-    calls = launcher("demo")
-    assert _last(calls) == (str(tmp_path / "demo" / "demo.db"), DESKTOP)
+    seeds = [argv for _, argv in calls if "loan_manager.infrastructure.seed" in argv]
+    assert len(seeds) == 1 and seeds[0].endswith("--replace")
+    assert _last(calls) == (demo_db, WEB)
 
 
 def test_run_mac_starts_no_server_of_its_own_and_never_names_every_interface():
     text = RUN_MAC.read_text()
     assert "0.0.0.0" not in text  # noqa: S104
-    assert "uvicorn" not in text  # the desktop process hosts the API (Q84)
+    assert "uvicorn" not in text  # the web service binds loopback itself
 
 
 def test_run_mac_syntax_is_valid():
@@ -164,63 +154,6 @@ def _index(lines: list[str], needle: str, start: int = 0) -> int:
     return found[0]
 
 
-def test_run_windows_parses_no_api_and_hands_it_to_the_desktop():
-    lines = _lines(RUN_WINDOWS)
-    assert any('if /i "%~1"=="--no-api" set "NOAPI=--no-api"' in line for line in lines)
-    run_app = _index(lines, ":run_app")
-    desktop = _index(lines, "loan_manager.main", run_app)
-    assert lines[desktop].strip() == '"%VPY%" -m loan_manager.main %NOAPI%'
-
-
-def test_run_windows_accepts_api_and_does_nothing_with_it():
-    text = RUN_WINDOWS.read_text(encoding="utf-8")
-    assert '"--api"' not in "\n".join(_lines(RUN_WINDOWS))  # no branch looks for it
-    assert ":run_api" not in text  # the wave 2 branch that served the API instead is gone
-    assert "uvicorn" not in text  # the desktop process hosts the API (Q84)
-    assert "0.0.0.0" not in text  # noqa: S104
-
-
-def test_run_windows_self_check_still_comes_before_the_desktop_starts():
-    lines = _lines(RUN_WINDOWS)
-    assert _index(lines, "loan_manager.selfcheck") < _index(lines, ":run_app")
-
-
-def test_run_local_windows_passes_no_api_through_to_the_desktop_launcher():
-    lines = _lines(RUN_LOCAL_WINDOWS)
-    assert 'if /i "%%~a"=="--web" set RUN_WEB=1' in "\n".join(lines)
-    assert not any("--no-api" in line and "RUN_WEB" in line for line in lines)
-    handoff = _index(lines, 'call "%~dp0src\\Loan Manager\\run_windows.bat" %*')
-    assert handoff < _index(lines, "Installing")
-    assert any("run_local_windows.bat --no-api" in line for line in lines[:handoff])
-
-
-# ---- lane SYNC (Q125): `web` starts the web service instead of the desktop --------------------
-
-WEB = "-m loan_manager.web_service --open-browser"
-WEB_START = (
-    'start "FinHive Web - close to stop" /min "%VPY%" -m loan_manager.web_service '
-    "--open-browser --keep-window"
-)
-
-
-def test_run_mac_web_starts_the_web_service_and_opens_the_browser(launcher):
-    calls = launcher("web")
-    assert _last(calls)[1] == WEB
-    assert not [argv for _, argv in calls if DESKTOP in argv]  # the desktop does not open
-
-
-def test_run_mac_web_may_stand_with_demo_and_serves_the_demo_ledger(launcher, tmp_path):
-    demo_db = str(tmp_path / "demo" / "demo.db")
-    assert _last(launcher("web", "demo")) == (demo_db, WEB)
-    assert _last(launcher("demo", "web")) == (demo_db, WEB)
-
-
-def test_run_mac_without_web_opens_the_desktop_as_before(launcher):
-    calls = launcher("--no-api")
-    assert _last(calls)[1] == f"{DESKTOP} --no-api"
-    assert not [argv for _, argv in calls if "web_service" in argv]
-
-
 def _label(lines: list[str], name: str) -> int:
     """The line of a batch label itself (`:name`), never a `goto :name` or `call :name`."""
     found = [i for i, line in enumerate(lines) if line.strip().lower() == name.lower()]
@@ -245,34 +178,55 @@ def _take_args(args: list[str]) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("args", "web"),
-    [(["web"], "1"), (["WEB"], "1"), (["web", "demo"], "1"), (["demo"], None), ([], None),
-     (["--no-api"], None), (["website"], None)],
+    ("args", "state"),
+    [
+        ([], {"SMOKE": None, "MODE": None}),
+        (["web"], {"SMOKE": None, "MODE": None}),
+        (["DEMO"], {"MODE": "demo"}),
+        (["web", "demo-reset"], {"MODE": "demo-reset"}),
+        (["--smoke"], {"SMOKE": "1"}),
+    ],
 )
-def test_run_windows_takes_the_word_web_and_nothing_else_for_it(args, web):
-    assert _take_args(args).get("WEB") == web
+def test_run_windows_takes_its_words(args, state):
+    taken = _take_args(args)
+    assert {name: taken.get(name) for name in state} == state
 
 
-def test_run_windows_web_starts_the_service_in_a_minimised_titled_window_then_ends():
+def test_run_windows_starts_the_service_in_a_minimised_titled_window_then_ends():
     from loan_manager.web_service import WINDOW_TITLE
 
     lines = _lines(RUN_WINDOWS)
-    run_web = _label(lines, ":run_web")
-    start = _index(lines, "loan_manager.web_service", run_web)
+    run_app = _label(lines, ":run_app")
+    start = _index(lines, "loan_manager.web_service", run_app)
     assert lines[start].strip() == WEB_START
     assert f'"{WINDOW_TITLE}"' in lines[start]
     rest = [line.strip() for line in lines[start + 1 : _label(lines, ":die")]]
     assert "pause" not in rest  # the launcher's own window closes; the service window stays
     assert any(line.startswith("exit /b 0") for line in rest)
+    between = lines[run_app:start]
+    assert not [line for line in between if "goto" in line]  # nothing routes around the start
 
 
-def test_run_windows_routes_web_after_the_demo_step_and_before_the_desktop():
+def test_run_windows_starts_after_the_demo_step_and_the_self_check():
     lines = _lines(RUN_WINDOWS)
     run_app = _label(lines, ":run_app")
-    route = _index(lines, 'if "%WEB%"=="1" goto :run_web', run_app)
-    assert route == run_app + 1  # the first thing the run step does
-    assert _label(lines, ":seed_done") < run_app < _index(lines, "loan_manager.main", run_app)
-    assert _index(lines, "loan_manager.selfcheck") < route  # --smoke still ends before
+    assert _index(lines, "loan_manager.selfcheck") < run_app  # --smoke ends before
+    assert _label(lines, ":seed_done") < run_app
+
+
+def test_run_windows_has_no_desktop_and_no_server_of_its_own():
+    text = RUN_WINDOWS.read_text(encoding="utf-8")
+    assert "loan_manager.main" not in text
+    assert "-m uvicorn" not in text  # the web service binds loopback itself
+    assert "0.0.0.0" not in text  # noqa: S104
+
+
+def test_run_local_windows_hands_its_words_to_the_app_launcher():
+    lines = _lines(RUN_LOCAL_WINDOWS)
+    assert 'if /i "%%~a"=="--web" set RUN_WEB=1' in "\n".join(lines)
+    handoff = _index(lines, 'call "%~dp0src\\Loan Manager\\run_windows.bat" %*')
+    assert handoff < _index(lines, "Installing")
+    assert not any("desktop app" in line.lower() for line in lines[:handoff])
 
 
 def test_no_launcher_makes_the_web_service_start_with_windows():

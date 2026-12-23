@@ -1,9 +1,43 @@
 # Local Setup — macOS / Linux
 
-One command brings up the FinHive web app locally: backend, frontend, and a
-local database.
+## FinHive (Loan Manager)
 
-> **Without `--web` this script starts the Loan Manager desktop app** (MVP1 / MVP1.1), which is what you want for testing Ask FinHive — see `docs/AskFinHive_instructions.md`. This guide covers the paused MVP2 web app only.
+This is what most people need. FinHive runs on your Mac and you use it in the browser:
+
+```bash
+./run_local_mac.sh
+```
+
+or `src/Loan Manager/run_mac.sh`. Add `demo` to use the synthetic demo ledger, or `demo-reset`
+to make the demo ledger new again. Stop FinHive before `demo-reset`. The accounts stay.
+
+The browser opens at http://127.0.0.1:8765/ . Press `Ctrl-C` in the Terminal to stop FinHive.
+Only this Mac can reach it. You need Python 3.11 to 3.13 (3.13 recommended). A checkout needs
+the web app built once, with Node 22: `cd web && npm ci && npm run build`. A release zip
+already has it.
+
+### First start: make the owner's account
+
+The first time, the browser shows **Create the owner's account**. Type your email and a
+password of at least 12 characters, two times, then click **Continue**. No command is needed.
+The screen appears only when no account exists, and only on this computer.
+
+To add a bookkeeper and a viewer, close FinHive, then run the account command from
+`src/Loan Manager`. It refuses while FinHive is open.
+
+```bash
+.venv/bin/python -m loan_manager.infrastructure.auth.seed
+```
+
+It skips the owner when the ledger has one. It asks for each password; nothing is shown while
+you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
+
+## MVP2 cloud prototype (paused)
+
+One command brings up the prototype locally: backend, frontend, and a local database.
+
+> **Without `--web` the script starts FinHive (the Loan Manager)**, as described above. The rest
+> of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites
 

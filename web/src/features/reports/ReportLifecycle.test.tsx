@@ -111,7 +111,7 @@ describe("India's calendar (N3), as the server counts", () => {
 describe("the confirm wording (Q120)", () => {
   it("is word for word per status", () => {
     expect(deleteQuestion({ report_id: "42", status: "approved" })).toBe(
-      "Delete report 42? Loans keep their new dates. Undo goes away here and on the desktop. This can't be undone.",
+      "Delete report 42? Loans keep their new dates. Undo goes away. This can't be undone.",
     );
     expect(deleteQuestion({ report_id: "42", status: "rejected" })).toBe("Delete report 42? This can't be undone.");
     expect(deleteQuestion({ report_id: "42", status: "reverted" })).toBe("Delete report 42? This can't be undone.");

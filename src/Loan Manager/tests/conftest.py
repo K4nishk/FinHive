@@ -10,7 +10,6 @@ import loan_manager.infrastructure.logging.logger as _logger_module
 import loan_manager.infrastructure.migrations.csv_to_sqlite as _csv_to_sqlite_module
 import loan_manager.infrastructure.recovery.backup_service as _backup_service_module
 import loan_manager.infrastructure.recovery.recovery_service as _recovery_service_module
-import loan_manager.presentation.tabs.settings_tab as _settings_tab_module
 import pytest
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.schema import ensure_schema
@@ -62,7 +61,7 @@ def _active_test_key_ring():
 _REAL_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _REAL_LEDGER_FILES = tuple(_REAL_DATA_DIR / f"loans.db{suffix}" for suffix in ("", "-wal", "-shm"))
 # The tracked `data/settings.json` (KCH-231 fix cycle 2, item 3) is exactly
-# the file `settings_tab.py`/`main.py` would silently overwrite through an
+# the file a test would silently overwrite through an
 # unpatched `SETTINGS_FILE` -- same tripwire reasoning as the ledger files
 # above, watched alongside them rather than in a fixture of its own.
 _REAL_SETTINGS_FILE = _REAL_DATA_DIR / "settings.json"
@@ -253,20 +252,6 @@ def _redirect_data_paths(tmp_path, monkeypatch):
         (_backup_service_module, {"BACKUP_DIR": fake_backup_dir, "DB_PATH": fake_db_path}),
         (_recovery_service_module, {"RECOVERY_FILE": fake_recovery_file}),
         (_logger_module, {"LOG_DIR": fake_log_dir, "LOG_FILE": fake_log_file}),
-        # `settings_tab.py` does `from loan_manager.config import
-        # SETTINGS_FILE, DATA_DIR` at its OWN module load (a by-value import,
-        # same trap as everything else in this fixture's docstring), so
-        # patching `config.SETTINGS_FILE` alone never reaches its already-
-        # bound name -- it must be patched here directly too (KCH-231 fix
-        # cycle 2, item 3; `main.py`'s `_load_saved_theme`/
-        # `_load_custom_colours` re-import `SETTINGS_FILE` from `config`
-        # fresh on every call, so patching `config` alone already covers
-        # them).
-        (
-            _settings_tab_module,
-            {"SETTINGS_FILE": fake_settings_file, "DATA_DIR": fake_data_dir,
-             "EXPORT_DIR": fake_export_dir},
-        ),
         # `csv_to_sqlite.py` does `from loan_manager.config import DATA_DIR`
         # at its own module load too -- same reasoning.
         (_csv_to_sqlite_module, {"DATA_DIR": fake_data_dir}),

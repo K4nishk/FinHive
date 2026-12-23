@@ -173,9 +173,15 @@ class LocalIdentityProvider:
         return self._key
 
     # --- accounts (the seed command uses these) ---------------------------------
-    def add_account(self, email: str, password: str) -> str:
+    def has_accounts(self) -> bool:
+        return bool(self._load(self.accounts_file, {"accounts": []})["accounts"])
+
+    def add_account(
+        self, email: str, password: str, *, before_saving: Callable[[str], None] | None = None
+    ) -> str:
         """Create an account and return its user id. Refuses a duplicate email, an
-        empty password and a short one."""
+        empty password and a short one. `before_saving` gets the new user id first: if it
+        raises, no account is written."""
         if len(password) < MIN_PASSWORD_LENGTH:
             raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
         email = email.strip().lower()
@@ -185,6 +191,8 @@ class LocalIdentityProvider:
             if any(a["email"] == email for a in accounts["accounts"]):
                 raise ValueError("account already exists")
             user_id = str(uuid.uuid4())
+            if before_saving is not None:
+                before_saving(user_id)
             accounts["accounts"].append(
                 {"user_id": user_id, "email": email, "password_hash": _hasher.hash(password)}
             )

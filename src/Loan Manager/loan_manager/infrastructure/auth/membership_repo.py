@@ -105,6 +105,14 @@ class SqlAlchemyMembershipRepository:
         finally:
             session.close()
 
+    def user_ids(self) -> list[str]:
+        """The user id of every membership, whatever the organisation."""
+        session = self._session_factory()
+        try:
+            return list(session.scalars(select(MembershipModel.user_id)).all())
+        finally:
+            session.close()
+
     def org_of_any(self) -> tuple[str, str] | None:
         """(org_id, org_name) of the first membership row, for the seed command."""
         session = self._session_factory()

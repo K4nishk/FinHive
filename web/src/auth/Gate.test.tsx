@@ -46,7 +46,7 @@ describe("the gate in front of the app", () => {
     );
     expect(screen.queryByText("the app")).toBeNull();
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(calls.map((c) => c.url)).toEqual(["/api/auth/refresh"]);
+    expect(calls.map((c) => c.url)).toEqual(["/api/auth/refresh", "/api/auth/setup"]);
   });
 
   it("signs in with the typed email and password, clears the password, and opens the app", async () => {

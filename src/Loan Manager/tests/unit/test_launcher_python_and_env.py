@@ -49,7 +49,7 @@ case "$1" in
       cp "$0" "$3/bin/python"
       printf '#!/bin/bash\\nexit 0\\n' > "$3/bin/pip"
       chmod +x "$3/bin/python" "$3/bin/pip"
-    elif [ "$2" = "loan_manager.main" ]; then
+    elif [ "$2" = "loan_manager.web_service" ]; then
       env | grep '^T_' | sort > "$STUB_ENV"
     fi ;;
   --version) echo "Python $version" ;;

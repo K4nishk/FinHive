@@ -1,11 +1,12 @@
 import { useEffect, type ReactNode } from "react";
-import { SignIn } from "./SignIn";
+import { SignedOut } from "./SignedOut";
 import { Button } from "@/components/ui/button";
 import { retrySession, startSession, useSession } from "./session";
 
 /**
  * What the page shows before the app: on the real API a silent sign-in through the cookie (a page
- * reload), then the sign-in screen until there is a session. The stand-in server needs no sign-in.
+ * reload), then the sign-in screen until there is a session (on the first start: the owner's set-up).
+ * The stand-in server needs no sign-in.
  */
 export function Gate({ mock, children }: { mock: boolean; children: ReactNode }) {
   const session = useSession();
@@ -26,5 +27,5 @@ export function Gate({ mock, children }: { mock: boolean; children: ReactNode })
       </main>
     );
   }
-  return <SignIn notice={session.notice} />;
+  return <SignedOut notice={session.notice} />;
 }

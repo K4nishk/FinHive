@@ -37,11 +37,11 @@ def test_python_discovery_tries_py_launcher_before_python(bat):
     assert chain in text
 
 
-def test_desktop_launcher_checks_pip_and_supports_smoke():
+def test_app_launcher_checks_pip_and_supports_smoke():
     text = (APP_DIR / "run_windows.bat").read_text()
 
     assert "--smoke" in text
     assert "loan_manager.selfcheck" in text
     assert "launcher.log" in text
     assert 'requirements.txt (the pip error is above)" & goto :die' in text
-    assert "import PySide6, sqlalchemy, cryptography" in text
+    assert "import sqlalchemy, cryptography, uvicorn" in text
