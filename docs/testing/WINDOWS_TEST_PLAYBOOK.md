@@ -45,12 +45,12 @@ npm.cmd --version
 
 ### Part B: get the branch and build the web app (PowerShell)
 
-Claude gives you the branch name. Put it in the first line in place of `BRANCH-NAME`.
+This version tests the branch `stack/next-1`: the key on a pendrive, the web app only, and Deposits. For another branch, change the first line.
 
 If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, delete it first (Part E). Use a short path: the launcher warns above 150 characters.
 
 ```powershell
-$branch = "BRANCH-NAME"
+$branch = "stack/next-1"
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
 git checkout $branch
@@ -63,6 +63,7 @@ cd "..\src\Loan Manager"
 ```
 
 - `git log` shows the newest commit of the branch. Send Claude its first 7 characters with your results.
+- If `npm.cmd ci` stops with `ECONNRESET`, the network failed. Run `npm.cmd ci` again before the build.
 - `npm.cmd run build` ends with no error.
 - `--smoke` shows `SELFCHECK OK`, then `Smoke run passed.` The first run installs the packages, which takes a few minutes.
 
@@ -78,8 +79,15 @@ If a step fails, stop and send the output to Claude.
 
 2. Wait for the browser to open `http://127.0.0.1:8765/`. It shows **Create the owner's account**.
 3. Type an email, for example `owner@example.test`. Type a password of at least 12 characters, two times. Click **Continue**. These are test passwords for this folder only.
-4. Sign in with that email and password.
-5. Make the bookkeeper and viewer accounts. Close the FinHive window, and run this in the same PowerShell window:
+4. If FinHive asks you to sign in, use that email and password.
+5. FinHive shows **Where should the master key live?** Do these steps:
+
+   1. Plug in a pendrive and choose it. No pendrive? Choose **Another folder** and type `C:\FHkey`.
+   2. Click **Continue**. Type the owner's password and click **Save the backup file**.
+   3. Write down the 6 words. Type the two words that the screen asks for.
+   4. Click **Save the key here and check it**, then **Open FinHive**.
+
+6. Make the bookkeeper and viewer accounts. Keep the pendrive in. Close the FinHive window, and run this in the same PowerShell window:
 
    ```powershell
    $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
@@ -89,13 +97,45 @@ If a step fails, stop and send the output to Claude.
 
    It skips the owner, and asks for the bookkeeper and viewer passwords, two times each. The window shows nothing while you type.
 
-6. Start FinHive again: `.\run_windows.bat demo`.
+7. Start FinHive again: `.\run_windows.bat demo`.
 
 FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close that window to stop FinHive.
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N12, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab still says **Loans**: the change to **Securities** comes later.
+
+#### New in this version
+
+Make the test file for N7 and N8 first (PowerShell). Its last row has no amount, on purpose:
+
+```powershell
+@"
+borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,due_date
+Test Borrower,Test Group,Test Depositor,,100000,15/12/2026,15/06/2027
+Second Borrower,Test Group,Second Depositor,,250000,16/12/2026,16/06/2027
+Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
+"@ | Set-Content "$env:USERPROFILE\Downloads\deposits-test.csv"
+```
+
+| # | Check | Expected result |
+|---|---|---|
+| N1 | The key left the FinHive folder. In PowerShell, run `Test-Path "data\encryption\master_key.key"` | `False`. The file `master_key.key` is on the pendrive, or in `C:\FHkey` |
+| N2 | A place inside FinHive is refused. On Account settings, click **Change location**, choose **Another folder** and type `C:\FHtest\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
+| N3 | The drive is missing. Close the FinHive window. Take the pendrive out, or rename `C:\FHkey` to `C:\FHkey-away`. Run `.\run_windows.bat demo` | **Plug in your key drive**. No loans or deposits show |
+| N4 | The drive is back. Plug it in, or rename the folder back. Click **Look again** | FinHive opens, with no restart |
+| N5 | The drive is needed only at the start. With FinHive open, take the pendrive out and open **Deposits** | FinHive still works. Plug the pendrive in again |
+| N6 | On **Loans**, click **New loan** and save a made-up row. On **Deposits**, click **New Deposit** and save the same row | The deposit's reference starts with `D`. It shows **Also in Securities**, and the loan shows **Also in Deposits** |
+| N7 | On **Import**, click **Import Deposits** and choose `deposits-test.csv` | "Preview of deposits-test.csv for Deposits", 2 new and 1 skipped. Nothing is saved yet |
+| N8 | Click **Commit 2 rows** | Two new rows on **Deposits**. The number of rows on **Loans** is the same as before |
+| N9 | Change one side only. Change the amount of the deposit from N6 | The loan from N6 does not change. The two marks go away |
+| N10 | The other roles. Sign in as the viewer, then as the bookkeeper. Open **Deposits**, then Account settings | The viewer sees deposits and cannot add one. Neither role sees where the key is kept |
+| N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
+| N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
+
+If N3 or N11 shows any loans or deposits before the key is back, stop and tell Claude.
+
+#### All versions
 
 | # | Check | Expected result |
 |---|---|---|
@@ -146,9 +186,10 @@ Move-Item "$env:USERPROFILE\master_key.key" "data\encryption\master_key.key"
 ### Part E: clean up
 
 1. Close all FinHive windows.
-2. Delete `C:\FHtest` and `%USERPROFILE%\finhive-demo`.
-3. Delete the key backup file from Downloads. It holds the test key only, but it is still a key.
+2. Delete `C:\FHtest`, `%USERPROFILE%\finhive-demo`, `C:\FHkey` and `C:\FHkey2`.
+3. Delete `master_key.key` from the pendrive.
+4. Delete `deposits-test.csv` and the key backup file from Downloads. It holds the test key only, but it is still a key.
 
 ## Takeaway
 
-Send Claude the commit from Part B and the 12 results. If all pass, give your OK, and Claude builds the zip. A fail goes back to a fix first.
+Send Claude the commit from Part B and the results. If all pass, give your OK, and Claude builds the zip. A fail goes back to a fix first.
