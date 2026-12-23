@@ -19,7 +19,7 @@ import { addMonthsIst } from "@/features/reports/ReportLifecycle";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { addToDate, todayIso } from "@/lib/dates";
-import { calcRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
+import { calcRow, depositRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
 import { DEMO_DELETED_ID, seedSecurities, type Stored } from "./mockSeed";
 import {
   FEEDBACK_NOTE_MAX,
@@ -36,6 +36,7 @@ import {
   type CalculatorBody,
   type Preferences,
   type ReportDetail,
+  type ReportList,
   type ReportMode,
   type ReportRow,
   type RowEdit,
@@ -58,6 +59,7 @@ const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR",
 interface MockReport {
   report_id: string;
   mode: ReportMode;
+  list_name: ReportList;
   status: ApiReportStatus;
   actor: "FORM" | "AGENT";
   created_at: string;
@@ -348,8 +350,8 @@ function requireRefs(body: { reference_ids?: unknown } | undefined): string[] | 
 }
 
 /** Resolves reference ids to securities, or the 404 or 409 that refuses the whole request. */
-function resolveActive(refs: string[]): Stored[] | Response {
-  const found = refs.map(findSecurity);
+function resolveActive(refs: string[], list: ReportList = "securities"): Stored[] | Response {
+  const found = refs.map(findIn(list));
   if (found.some((l) => !l)) return notFound();
   const securities = found as Stored[];
   return securities.some(isArchived) ? notActive() : securities;
@@ -393,13 +395,18 @@ function markPaidOff({ params, body }: Ctx): Response {
 
 // ---- Reports and approvals -------------------------------------------------------------------
 
-function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): MockReport {
+function newReport(
+  mode: ReportMode,
+  records: (id: string) => ReportRow[],
+  list_name: ReportList = "securities",
+): MockReport {
   state.reportCounter += 1;
   const now = new Date().toISOString();
   const report_id = `RPT_${todayIso().replaceAll("-", "")}_${state.reportCounter}`;
   const report: MockReport = {
     report_id,
     mode,
+    list_name,
     status: "pending",
     actor: "FORM",
     created_at: now,
@@ -465,11 +472,22 @@ interface ExtendTerms {
   mode?: ReportMode;
 }
 
+/** Each list has its own sums: a deposits row counts days over 365 and moves no date. */
+const sumsOf = (list: ReportList) => (list === "deposits" ? depositRow : calcRow);
+const findIn = (list: ReportList) => (list === "deposits" ? findDeposit : findSecurity);
+
 /** One report row for a security, with every figure worked out by the shared sums (lib/money.ts). */
-function extendRecord(reportId: string, security: Security, id: number, p: ExtendTerms, unit: Unit): ReportRow {
+function extendRecord(
+  reportId: string,
+  security: Security,
+  id: number,
+  p: ExtendTerms,
+  unit: Unit,
+  list: ReportList = "securities",
+): ReportRow {
   const tds = p.tds === true;
   const commission = p.commission ?? "0"; // the rate stands whether or not TDS is ticked (Q77)
-  const out = calcRow({
+  const out = sumsOf(list)({
     amount: security.amount,
     interestRate: p.interest,
     commissionRate: commission,
@@ -489,6 +507,7 @@ function extendRecord(reportId: string, security: Security, id: number, p: Exten
     commission_amount: out.commission,
     tds_amount: out.tds,
     chq_amount: out.cheque,
+    balance_amount: out.balance ?? null,
     post_extension_giving_date: out.newGiving,
     post_extension_due_date: out.newDue,
   });
@@ -515,7 +534,7 @@ function conflictsOf(report: MockReport): ApprovalConflicts {
     const others = pendingReports().filter((r) => r.report_id !== report.report_id && refsOf(r).includes(ref));
     return others.length ? [{ reference_id: ref, report_ids: others.map((r) => r.report_id) }] : [];
   });
-  const named = refsOf(report).map((ref) => ({ ref, security: findSecurity(ref) }));
+  const named = refsOf(report).map((ref) => ({ ref, security: findIn(report.list_name)(ref) }));
   const writesSecurity = report.mode !== "Paidoff" && report.mode !== "Delete";
   return {
     shared_with_pending: shared,
@@ -539,6 +558,7 @@ function summaryOf(report: MockReport): ApprovalSummary {
   return {
     report_id: report.report_id,
     mode: report.mode as ApprovalSummary["mode"],
+    list_name: report.list_name,
     status: report.status,
     actor: report.actor,
     record_count: report.records.length,
@@ -560,6 +580,7 @@ function expiresAt(report: MockReport): string {
 }
 
 function applyReport(report: MockReport): void {
+  if (report.list_name === "deposits") return; // figures only: no deposit changes (Q211)
   for (const record of report.records) {
     const ref = record.reference_id;
     const security = ref ? findSecurity(ref) : undefined;
@@ -744,12 +765,14 @@ function resolveRows(body: CalcBody, securities: Stored[], rows: RowOverride[] =
 }
 
 /** Active securities a filter picks: names and groups are exact matches, lower-cased (api: CalculationFilters). */
-function pickByFilters(filters: NonNullable<CalculatorBody["filters"]> | undefined): Stored[] {
+function pickByFilters(body: CalcBody): Stored[] {
+  const { filters, reference_ids: ids } = body;
   const same = (have: string | null | undefined, want: string | null | undefined) =>
     want == null || (have ?? "").toLowerCase() === want.toLowerCase();
-  return state.securities.filter(
+  return state[body.list_name ?? "securities"].filter(
     (l) =>
       !isArchived(l) &&
+      (!ids || ids.includes(l.reference_id)) &&
       same(l.borrower_name, filters?.borrower_name) &&
       same(l.borrower_group, filters?.borrower_group) &&
       same(l.depositor_name, filters?.depositor_name) &&
@@ -759,13 +782,14 @@ function pickByFilters(filters: NonNullable<CalculatorBody["filters"]> | undefin
   );
 }
 
-function lineOf(r: Resolved, id: number): ReportRow {
+function lineOf(r: Resolved, id: number, list: ReportList = "securities"): ReportRow {
   return extendRecord(
     "calc",
     r.security,
     id,
     { months: r.period, interest: r.interest, tds: r.tds, commission: r.commission },
     r.unit,
+    list,
   );
 }
 
@@ -773,9 +797,9 @@ function calculate({ body }: Ctx): Response {
   const typed = body as CalcBody | undefined;
   const bad = checkInputs(typed, typed?.overrides);
   if (bad) return bad;
-  const rows = resolveRows(typed!, pickByFilters(typed!.filters), typed!.overrides);
+  const rows = resolveRows(typed!, pickByFilters(typed!), typed!.overrides);
   const lines = rows.map((row, i) => {
-    const r = lineOf(row, i + 1);
+    const r = lineOf(row, i + 1, typed!.list_name);
     const { security } = row;
     return {
       reference_id: security.reference_id,
@@ -793,6 +817,7 @@ function calculate({ body }: Ctx): Response {
       commission_amount: r.commission_amount!,
       tds_amount: r.tds_amount!,
       chq_amount: r.chq_amount!,
+      balance_amount: r.balance_amount,
       post_extension_giving_date: r.post_extension_giving_date,
       post_extension_due_date: r.post_extension_due_date,
       depositor_group: security.depositor_group,
@@ -827,11 +852,16 @@ function generateReport({ body }: Ctx): Response {
   if (!Array.isArray(typed?.records) || typed.records.length === 0) return invalid(["records"]);
   const bad = checkInputs(typed, typed.records);
   if (bad) return bad;
-  const securities = resolveActive(typed.records.map((r) => r.reference_id));
+  const securities = resolveActive(
+    typed.records.map((r) => r.reference_id),
+    typed.list_name,
+  );
   if (securities instanceof Response) return securities;
   const rows = resolveRows(typed, securities, typed.records);
-  const report = newReport(typed.mode as ReportMode, (id) =>
-    rows.map((row, i) => ({ ...lineOf(row, i + 1), report_id: id })),
+  const report = newReport(
+    typed.mode as ReportMode,
+    (id) => rows.map((row, i) => ({ ...lineOf(row, i + 1, typed.list_name), report_id: id })),
+    typed.list_name,
   );
   return json(201, { report_id: report.report_id }, { Location: `/api/approvals/${report.report_id}` });
 }
@@ -845,7 +875,8 @@ const twoPlaces = (scaled: bigint): string => `${scaled / 10000n}.${String((scal
 
 /** Does this edit name an interest rate other than the row's own? */
 const rateMoved = (record: ReportRow, edit: RowEdit): boolean =>
-  edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate);
+  (edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate)) ||
+  (edit.commission_rate != null && parseRate(String(edit.commission_rate)) !== parseRate(record.commission_rate));
 
 /** One transaction: every row is checked first, and nothing is written unless all pass (Q69). */
 function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
@@ -872,7 +903,10 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     const edit = raw as unknown as RowEdit;
     const record = report.records.find((r) => r.id === edit.record_id);
     if (!record || plan.some((p) => p.record === record)) return invalid(["rows", "record_id"]);
-    if (edit.interest_rate != null) {
+    if (edit.interest_rate != null && report.list_name === "deposits") {
+      const typed = [edit.interest_rate, edit.commission_rate ?? "0"].map((r) => parseInterestInput(String(r)));
+      if (typed.some((r) => r === null || r > 1000000n)) return problem(422, "rate_out_of_range", "A rate is 0 to 100");
+    } else if (edit.interest_rate != null) {
       const total = totalRateOf(record);
       const interest = parseInterestInput(String(edit.interest_rate));
       if (interest === null || total === null) return invalid(["rows", "interest_rate"]);
@@ -915,14 +949,18 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       record.original_unit = record.extension_period_unit;
       record.original_tds = record.tds_flag;
     }
-    if (rateMoved(record, edit)) {
+    if (rateMoved(record, edit) && report.list_name === "deposits") {
+      record.interest_rate = twoPlaces(parseInterestInput(String(edit.interest_rate))!); // each rate on its own
+      if (edit.commission_rate != null)
+        record.commission_rate = twoPlaces(parseInterestInput(String(edit.commission_rate))!);
+    } else if (rateMoved(record, edit)) {
       // Q113: the total (interest + commission) stays; the commission follows the interest.
       const total = totalRateOf(record)!;
       const interest = parseInterestInput(String(edit.interest_rate))!;
       record.interest_rate = twoPlaces(interest);
       record.commission_rate = twoPlaces(total - interest);
     }
-    const out = calcRow({
+    const out = sumsOf(report.list_name)({
       amount: record.amount,
       interestRate: record.interest_rate,
       commissionRate: record.commission_rate,
@@ -940,6 +978,7 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       commission_amount: out.commission,
       tds_amount: out.tds,
       chq_amount: out.cheque,
+      balance_amount: out.balance ?? null,
       post_extension_giving_date: out.newGiving,
       post_extension_due_date: out.newDue,
       row_version: record.row_version + 1,
@@ -1015,11 +1054,7 @@ function commitImport({ params, query }: Ctx): Response {
     now.total_replace !== entry.counts[1] ||
     now.total_invalid !== entry.counts[2]
   ) {
-    return problem(
-      409,
-      "ledger_changed",
-      "The ledger changed since the preview; nothing was imported. Preview again",
-    );
+    return problem(409, "ledger_changed", "The ledger changed since the preview; nothing was imported. Preview again");
   }
   const [header = [], ...rows] = entry.table;
   const names = header.map((h) => h.trim().toLowerCase());

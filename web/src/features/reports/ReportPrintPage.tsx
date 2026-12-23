@@ -11,26 +11,28 @@
 // not support margin boxes prints with its own page numbers.
 import { ArrowLeft, Printer } from "lucide-react";
 import { useState } from "react";
-import type { ReportDetail, ReportRow } from "@/api/types";
+import type { ReportDetail, ReportList, ReportRow } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
-import { showMoney } from "@/lib/money";
 import { formatDate, formatWhenIst } from "@/lib/utils";
 import {
   BORROWER_HEADING_BOX,
   BORROWER_NAME_STYLE,
   GRAND_TOTAL_LABEL,
   GrandTotalSpacer,
-  REPORT_COLUMNS,
   REPORT_LABELS,
+  type ReportColumnKey,
   ReportColGroup,
   TEXT_CELL,
   NUM_CELL,
   TOTAL_LABEL,
   TotalRow,
   cellClass,
+  columnsOf,
   dateOrDash,
+  moneyOf,
+  totalFigures,
 } from "./reportColumns";
 import { groupBorrowers, periodShort, reportRateLine, totalsOfRows } from "./sections";
 
@@ -41,9 +43,9 @@ export const PRINT_COLUMNS = REPORT_LABELS;
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-/** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), as the rows hold it. */
+/** `Total Annual Interest rate = 15%`, as the rows hold it; a deposits report has two rates and shows both. */
 export function totalRateLine(report: ReportDetail): string {
-  return reportRateLine(report.records);
+  return reportRateLine(report.records, report.list_name);
 }
 
 /** The report's mode label on paper: Monthly, Daily, Both or Paid-off. */
@@ -56,10 +58,11 @@ export function modifiedLine(report: ReportDetail): string {
   return report.modified_by_role ? `${when} · ${capitalised(report.modified_by_role)}` : when;
 }
 
-function printCell(r: ReportRow, key: (typeof REPORT_COLUMNS)[number]["key"]): string {
+function printCell(r: ReportRow, key: ReportColumnKey, list: ReportList): string {
+  const money = moneyOf(list);
   switch (key) {
     case "amount":
-      return showMoney(r.amount);
+      return money(r.amount);
     case "depositor":
       return r.depositor_name;
     case "date":
@@ -69,27 +72,28 @@ function printCell(r: ReportRow, key: (typeof REPORT_COLUMNS)[number]["key"]): s
     case "newDue":
       return dateOrDash(formatDate(r.post_extension_due_date));
     case "interest":
-      return showMoney(r.interest_amount);
+      return money(r.interest_amount);
     case "tds":
-      return showMoney(r.tds_amount);
+      return money(r.tds_amount);
     case "cheque":
-      return showMoney(r.chq_amount);
+      return money(r.chq_amount);
     case "commission":
-      return showMoney(r.commission_amount);
+      return money(r.commission_amount);
+    case "due":
+      return dateOrDash(formatDate(r.due_date));
+    case "balance":
+      return money(r.balance_amount);
   }
 }
 
-function PrintTotal(props: { label: string; rows: ReportRow[]; testId: string; className: string }) {
+function PrintTotal(props: { label: string; rows: ReportRow[]; list: ReportList; testId: string; className: string }) {
   const t = totalsOfRows(props.rows);
   return (
     <TotalRow
       label={props.label}
-      amount={showMoney(t.amount)}
-      interest={showMoney(t.interest)}
-      tds={showMoney(t.tds)}
-      cheque={showMoney(t.cheque)}
-      commission={showMoney(t.commission)}
-      blank={3}
+      amount={moneyOf(props.list)(t.amount)}
+      figures={totalFigures(props.list, t)}
+      blank={props.list === "deposits" ? 2 : 3}
       testId={props.testId}
       className={props.className}
     />
@@ -98,12 +102,16 @@ function PrintTotal(props: { label: string; rows: ReportRow[]; testId: string; c
 
 export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
+  const list = report.list_name;
+  const columns = columnsOf(list);
   return (
     <article
-      aria-label="Security interest report"
+      aria-label={list === "deposits" ? "Deposits interest report" : "Security interest report"}
       className="print-sheet mx-auto my-4 w-full max-w-[794px] bg-white p-6 text-black shadow-sm"
     >
-      <h1 className="text-lg font-semibold">Interest Report {report.report_id}</h1>
+      <h1 className="text-lg font-semibold">
+        {list === "deposits" ? "Deposits Interest Report" : "Interest Report"} {report.report_id}
+      </h1>
       <p className="mt-1 text-sm" data-testid="report-rate">
         {totalRateLine(report)}
       </p>
@@ -113,10 +121,10 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
             <span className={BORROWER_NAME_STYLE}>{section.name}</span>
           </h2>
           <table className="w-full table-fixed border-collapse text-left">
-            <ReportColGroup />
+            <ReportColGroup list={list} />
             <thead>
               <tr className="border-y border-black">
-                {REPORT_COLUMNS.map((c) => (
+                {columns.map((c) => (
                   <th key={c.key} className={`${c.numeric ? NUM_CELL : TEXT_CELL} font-semibold`}>
                     {c.label}
                   </th>
@@ -126,9 +134,9 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
             <tbody>
               {section.rows.map((r) => (
                 <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
-                  {REPORT_COLUMNS.map((c) => (
+                  {columns.map((c) => (
                     <td key={c.key} className={cellClass(c)}>
-                      {printCell(r, c.key)}
+                      {printCell(r, c.key, list)}
                     </td>
                   ))}
                 </tr>
@@ -136,6 +144,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
               <PrintTotal
                 label={TOTAL_LABEL}
                 rows={section.rows}
+                list={list}
                 testId="subtotal-row"
                 className="border-t border-black"
               />
@@ -143,10 +152,11 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
             {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
             {i === sections.length - 1 ? (
               <tbody className="print-grand-total">
-                <GrandTotalSpacer columns={REPORT_COLUMNS.length} />
+                <GrandTotalSpacer columns={columns.length} />
                 <PrintTotal
                   label={GRAND_TOTAL_LABEL}
                   rows={report.records}
+                  list={list}
                   testId="totals-row"
                   className="border-t-2 border-black"
                 />

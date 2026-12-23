@@ -1,13 +1,12 @@
 // What a changed row will read after Save changes, worked out by the SERVER's calculator
-// (`POST /api/calculations`, nothing saved) while the draft is open (Q69). The calculator picks
-// securities by filter, not by id, so each changed row asks for its own borrower and depositor and takes
-// the line with its reference id. A same-day row (Period 0) is not a calculation: the server's own
+// (`POST /api/calculations`, nothing saved) while the draft is open (Q69). Each changed
+// row asks for its own reference id. A same-day row (Period 0) is not a calculation: the server's own
 // rule (Q79) is amounts of 0.00 and the dates it already had, so that is shown without a call.
 import { useQueries } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { calculate } from "@/api/reports";
-import type { ReportRow } from "@/api/types";
-import { calcRow, type RowResult } from "@/lib/money";
+import type { ReportList, ReportRow } from "@/api/types";
+import { calcRow, depositRow, type RowResult } from "@/lib/money";
 import { changedRecords, commissionText, periodOf, type Draft } from "./modifyDraft";
 
 export type Preview = { state: "ready"; result: RowResult } | { state: "loading" } | { state: "failed" };
@@ -22,7 +21,11 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-export function useRowPreviews(records: ReportRow[], draft: Draft | null): Record<number, Preview> {
+export function useRowPreviews(
+  records: ReportRow[],
+  draft: Draft | null,
+  list: ReportList = "securities",
+): Record<number, Preview> {
   const settled = useSettled(draft, 250);
   const asked = settled ? changedRecords(records, settled) : [];
   const queries = useQueries({
@@ -33,17 +36,11 @@ export function useRowPreviews(records: ReportRow[], draft: Draft | null): Recor
       const commission = commissionText(record, row);
       const interest = commission === null ? null : row.interest.trim();
       return {
-        queryKey: ["row-preview", record.reference_id, interest, commission, period, row.unit, row.tds],
+        queryKey: ["row-preview", list, record.reference_id, interest, commission, period, row.unit, row.tds],
         enabled: period !== null && period > 0 && interest !== null && commission !== null,
         staleTime: 30_000,
         retry: false,
         queryFn: async (): Promise<RowResult> => {
-          const filters = {
-            borrower_name: record.borrower_name,
-            depositor_name: record.depositor_name,
-            ...(record.borrower_group ? { borrower_group: record.borrower_group } : {}),
-            ...(record.depositor_group ? { depositor_group: record.depositor_group } : {}),
-          };
           const answer = await calculate({
             mode: "Both",
             interest_rate: interest!,
@@ -51,7 +48,8 @@ export function useRowPreviews(records: ReportRow[], draft: Draft | null): Recor
             extension_period: period!,
             extension_period_unit: row.unit,
             tds_flag: row.tds,
-            filters,
+            list_name: list,
+            reference_ids: [record.reference_id!],
           });
           const line = answer.lines.find((l) => l.reference_id === record.reference_id);
           if (!line) throw new Error("not in the calculation");
@@ -60,6 +58,7 @@ export function useRowPreviews(records: ReportRow[], draft: Draft | null): Recor
             commission: line.commission_amount,
             tds: line.tds_amount,
             cheque: line.chq_amount,
+            balance: line.balance_amount ?? null,
             newGiving: line.post_extension_giving_date,
             newDue: line.post_extension_due_date,
           };
@@ -77,7 +76,7 @@ export function useRowPreviews(records: ReportRow[], draft: Draft | null): Recor
     if (period === 0) {
       out[record.id!] = {
         state: "ready",
-        result: calcRow({
+        result: (list === "deposits" ? depositRow : calcRow)({
           amount: record.amount,
           interestRate: row.interest.trim(),
           commissionRate: commission,
@@ -92,7 +91,12 @@ export function useRowPreviews(records: ReportRow[], draft: Draft | null): Recor
     }
     const was = settled?.[record.id!];
     const same =
-      was && was.period === row.period && was.unit === row.unit && was.tds === row.tds && was.interest === row.interest;
+      was &&
+      was.period === row.period &&
+      was.unit === row.unit &&
+      was.tds === row.tds &&
+      was.interest === row.interest &&
+      was.commission === row.commission;
     const q = answerOf.get(record.id!);
     out[record.id!] =
       !same || !q

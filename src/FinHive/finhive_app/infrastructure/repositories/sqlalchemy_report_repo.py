@@ -18,6 +18,7 @@ from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
     ReportStatus,
 )
 from finhive_app.infrastructure.database.blind_index_sync import checked_update
@@ -118,6 +119,7 @@ def report_model_to_entity(model: ReportModel) -> Report:
         decided_by=model.decided_by,
         decided_at=_from_stored(model.decided_at),
         expires_at=_from_stored(model.expires_at),
+        list_name=ReportList(model.list_name),
     )
 
 
@@ -239,6 +241,7 @@ class SqlAlchemyReportRepository(IReportRepository):
         model = ReportModel(
             report_id=str(report.report_id),
             report_mode=report.report_mode.value,
+            list_name=report.list_name.value,
             status=report.status.value,
             created_at=report.created_at,
             updated_at=report.updated_at,

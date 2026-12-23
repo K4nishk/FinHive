@@ -1246,6 +1246,8 @@ export interface components {
         ApprovalResponse: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
@@ -1284,6 +1286,8 @@ export interface components {
         ApprovalSummary: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
@@ -1417,6 +1421,8 @@ export interface components {
             tds_amount: string;
             /** Chq Amount */
             chq_amount: string;
+            /** Balance Amount */
+            balance_amount?: string | null;
             /** Post Extension Giving Date */
             post_extension_giving_date: string | null;
             /** Post Extension Due Date */
@@ -1435,6 +1441,8 @@ export interface components {
         CalculationMode: "Monthly" | "Daily" | "Both" | "Paidoff" | "Create" | "Update" | "Delete" | "Replace";
         /** CalculationRequest */
         CalculationRequest: {
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             /**
              * Mode
              * @enum {string}
@@ -1453,6 +1461,8 @@ export interface components {
              */
             tds_flag: boolean;
             filters?: components["schemas"]["CalculationFilters"];
+            /** Reference Ids */
+            reference_ids?: string[] | null;
             /** Overrides */
             overrides?: components["schemas"]["RowOverride"][];
         };
@@ -1592,6 +1602,8 @@ export interface components {
          *     that apply to all. The report is Pending until an owner decides (Q45: no submit step).
          */
         GenerateReportRequest: {
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             /**
              * Mode
              * @enum {string}
@@ -1931,170 +1943,6 @@ export interface components {
              */
             days_left?: number | null;
         };
-        /**
-         * SecurityCreateRequest
-         * @description `POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving
-         *     date plus the period), or neither (the security is then Overdue until a due date is set). Both
-         *     must agree. `depositor_name` is required.
-         */
-        SecurityCreateRequest: {
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            /** Amount */
-            amount: number;
-            /**
-             * Giving Date
-             * Format: date
-             */
-            giving_date: string;
-            /** Due Period */
-            due_period?: number | null;
-            /** Due Date */
-            due_date?: string | null;
-        };
-        /** SecurityDetail */
-        SecurityDetail: {
-            /** Reference Id */
-            reference_id: string;
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group: string | null;
-            /** Amount */
-            amount: number;
-            /**
-             * Giving Date
-             * Format: date
-             */
-            giving_date: string;
-            /** Due Period */
-            due_period: number | null;
-            /** Due Date */
-            due_date: string | null;
-            status: components["schemas"]["SecurityStatus"];
-            /** Row Version */
-            row_version: number;
-            /** Is Active */
-            is_active: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Paidoff Pending */
-            paidoff_pending: boolean;
-        };
-        /**
-         * SecurityPatchRequest
-         * @description `PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is
-         *     left as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be
-         *     set here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in
-         *     the future in the same request.
-         */
-        SecurityPatchRequest: {
-            /** Borrower Name */
-            borrower_name?: string | null;
-            /** Borrower Group */
-            borrower_group?: string | null;
-            /** Depositor Name */
-            depositor_name?: string | null;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            /** Amount */
-            amount?: number | null;
-            /** Giving Date */
-            giving_date?: string | null;
-            /** Due Period */
-            due_period?: number | null;
-            /** Due Date */
-            due_date?: string | null;
-            status?: components["schemas"]["SecurityStatus"] | null;
-        };
-        /**
-         * SecuritySearchRequest
-         * @description The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);
-         *     they travel in this body, never in a URL (decision Q36).
-         */
-        SecuritySearchRequest: {
-            /** Borrower Name */
-            borrower_name?: string | null;
-            /** Borrower Group */
-            borrower_group?: string | null;
-            /** Depositor Name */
-            depositor_name?: string | null;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            status?: components["schemas"]["SecurityStatus"] | null;
-            /** Due From */
-            due_from?: string | null;
-            /** Due To */
-            due_to?: string | null;
-            /** Giving From */
-            giving_from?: string | null;
-            /** Giving To */
-            giving_to?: string | null;
-            /** Due Month */
-            due_month?: number[] | null;
-            /**
-             * Sort
-             * @default reference_id
-             * @enum {string}
-             */
-            sort: "reference_id" | "giving_date" | "due_date" | "amount" | "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group";
-            /**
-             * Order
-             * @default asc
-             * @enum {string}
-             */
-            order: "asc" | "desc";
-        };
-        /**
-         * SecurityStatus
-         * @enum {string}
-         */
-        SecurityStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
-        /** SecuritySummary */
-        SecuritySummary: {
-            /** Reference Id */
-            reference_id: string;
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group: string | null;
-            /** Amount */
-            amount: number;
-            /**
-             * Giving Date
-             * Format: date
-             */
-            giving_date: string;
-            /** Due Period */
-            due_period: number | null;
-            /** Due Date */
-            due_date: string | null;
-            status: components["schemas"]["SecurityStatus"];
-            /** Row Version */
-            row_version: number;
-        };
         /** LookupEntry */
         LookupEntry: {
             /** Value */
@@ -2164,15 +2012,6 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
-        /** Page[SecuritySummary] */
-        Page_SecuritySummary_: {
-            /** Items */
-            items: components["schemas"]["SecuritySummary"][];
-            /** Total */
-            total?: number | null;
-            /** Next Cursor */
-            next_cursor?: string | null;
-        };
         /** Page[ReportRecordDTO] */
         Page_ReportRecordDTO_: {
             /** Items */
@@ -2186,6 +2025,15 @@ export interface components {
         Page_ReportSummary_: {
             /** Items */
             items: components["schemas"]["ReportSummary"][];
+            /** Total */
+            total?: number | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[SecuritySummary] */
+        Page_SecuritySummary_: {
+            /** Items */
+            items: components["schemas"]["SecuritySummary"][];
             /** Total */
             total?: number | null;
             /** Next Cursor */
@@ -2524,6 +2372,13 @@ export interface components {
             report_id: string;
         };
         /**
+         * ReportList
+         * @description Which list a report is about (`reports.list_name`, Alembic 0019). A report holds rows of one
+         *     list only, and the list decides the sums (`report_figures`) and what an approval changes.
+         * @enum {string}
+         */
+        ReportList: "securities" | "deposits";
+        /**
          * ReportListStatus
          * @description The four API status words, and `all` for every status (a list only).
          * @enum {string}
@@ -2590,6 +2445,8 @@ export interface components {
             original_interest_rate?: string | null;
             /** Original Commission Rate */
             original_commission_rate?: string | null;
+            /** Balance Amount */
+            balance_amount?: string | null;
         };
         /**
          * ReportSummary
@@ -2598,6 +2455,8 @@ export interface components {
         ReportSummary: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
@@ -2642,6 +2501,170 @@ export interface components {
             commission_rate?: number | string | null;
             /** Tds Flag */
             tds_flag?: boolean | null;
+        };
+        /**
+         * SecurityCreateRequest
+         * @description `POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving
+         *     date plus the period), or neither (the security is then Overdue until a due date is set). Both
+         *     must agree. `depositor_name` is required.
+         */
+        SecurityCreateRequest: {
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period?: number | null;
+            /** Due Date */
+            due_date?: string | null;
+        };
+        /** SecurityDetail */
+        SecurityDetail: {
+            /** Reference Id */
+            reference_id: string;
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period: number | null;
+            /** Due Date */
+            due_date: string | null;
+            status: components["schemas"]["SecurityStatus"];
+            /** Row Version */
+            row_version: number;
+            /** Is Active */
+            is_active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Paidoff Pending */
+            paidoff_pending: boolean;
+        };
+        /**
+         * SecurityPatchRequest
+         * @description `PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is
+         *     left as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be
+         *     set here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in
+         *     the future in the same request.
+         */
+        SecurityPatchRequest: {
+            /** Borrower Name */
+            borrower_name?: string | null;
+            /** Borrower Group */
+            borrower_group?: string | null;
+            /** Depositor Name */
+            depositor_name?: string | null;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /** Giving Date */
+            giving_date?: string | null;
+            /** Due Period */
+            due_period?: number | null;
+            /** Due Date */
+            due_date?: string | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
+        };
+        /**
+         * SecuritySearchRequest
+         * @description The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);
+         *     they travel in this body, never in a URL (decision Q36).
+         */
+        SecuritySearchRequest: {
+            /** Borrower Name */
+            borrower_name?: string | null;
+            /** Borrower Group */
+            borrower_group?: string | null;
+            /** Depositor Name */
+            depositor_name?: string | null;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
+            /** Due From */
+            due_from?: string | null;
+            /** Due To */
+            due_to?: string | null;
+            /** Giving From */
+            giving_from?: string | null;
+            /** Giving To */
+            giving_to?: string | null;
+            /** Due Month */
+            due_month?: number[] | null;
+            /**
+             * Sort
+             * @default reference_id
+             * @enum {string}
+             */
+            sort: "reference_id" | "giving_date" | "due_date" | "amount" | "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group";
+            /**
+             * Order
+             * @default asc
+             * @enum {string}
+             */
+            order: "asc" | "desc";
+        };
+        /**
+         * SecurityStatus
+         * @enum {string}
+         */
+        SecurityStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
+        /** SecuritySummary */
+        SecuritySummary: {
+            /** Reference Id */
+            reference_id: string;
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period: number | null;
+            /** Due Date */
+            due_date: string | null;
+            status: components["schemas"]["SecurityStatus"];
+            /** Row Version */
+            row_version: number;
         };
         /** SetupStatusResponse */
         SetupStatusResponse: {

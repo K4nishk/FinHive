@@ -38,6 +38,7 @@ def to_request_dto(
 ) -> CalculationRequestDTO:
     f = filters or CalculationFilters()
     return CalculationRequestDTO(
+        list_name=body.list_name,
         mode=body.calculation_mode,
         filters=SecurityFilterDTO(
             borrower_name=f.borrower_name,
@@ -69,7 +70,7 @@ def calculate(
 ) -> CalculationResponse:
     """Calculate; nothing is stored."""
     result = CalculateInterest(container.get_uow).execute(
-        to_request_dto(body, body.overrides, body.filters)
+        to_request_dto(body, body.overrides, body.filters, body.reference_ids)
     )
     return CalculationResponse(
         mode=result.mode,

@@ -25,7 +25,7 @@ from tests.sqlite_support import committed_connection
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/FinHive
 CHILD = Path(__file__).with_name("_upgrade_race_child.py")
 R0008 = "0008_user_preferences"
-HEAD = "0018_securities"
+HEAD = "0019_report_list"
 INDEX = "ix_agent_turns_asked_by_created_at"
 
 
@@ -117,7 +117,7 @@ def test_two_processes_started_together_both_reach_head(tmp_path: Path, round_: 
     assert {"modified_by", "modified_at", "decided_by"} <= _columns(db, "reports")
     # one process upgraded and backed up; the other found the ledger at head and did neither
     (copy,) = _backups(tmp_path)
-    assert copy.name.startswith("pre-migration-0008-to-0018-")
+    assert copy.name.startswith("pre-migration-0008-to-0019-")
 
 
 def test_three_processes_started_together_still_upgrade_once(tmp_path: Path) -> None:

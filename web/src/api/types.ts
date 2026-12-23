@@ -90,6 +90,8 @@ export interface FeedbackRequest {
 
 // ---- Modify, the Reports tab and printing (wave-4/REQ_APPROVALS_MODIFY.md). All from the snapshot. ----
 
+/** Which list a report is made from; it decides the sums and the columns. */
+export type ReportList = Schemas["ReportList"];
 export type ReportUnit = Schemas["ExtensionPeriodUnit"];
 /** The calculator's request: filters pick the active securities, `overrides` give a security its own unit (Both mode). */
 export type CalculatorBody = Schemas["CalculationRequest"];

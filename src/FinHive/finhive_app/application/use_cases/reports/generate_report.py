@@ -12,6 +12,7 @@ from finhive_app.domain.entities.report import Report, ReportRecord
 from finhive_app.domain.events.report_events import ReportGenerated
 from finhive_app.domain.repositories.report_repository import DuplicateReportIdError
 from finhive_app.domain.services.report_expiry import expires_at_for
+from finhive_app.domain.services.report_figures import balance
 from finhive_app.domain.value_objects.report_id import ReportId
 from finhive_app.domain.value_objects.status import ReportStatus
 
@@ -111,6 +112,7 @@ class GenerateReport:
             id=None,
             report_id=report_id,
             report_mode=dto.mode,
+            list_name=dto.list_name,
             status=ReportStatus.PENDING,
             records=records,
             created_at=now,
@@ -130,6 +132,7 @@ class GenerateReport:
             id=saved.id,
             report_id=str(saved.report_id),
             report_mode=saved.report_mode,
+            list_name=saved.list_name,
             status=saved.status,
             records=[
                 ReportRecordDTO(
@@ -156,6 +159,9 @@ class GenerateReport:
                     paidoff_date=r.paidoff_date,
                     borrower_group=r.borrower_group,
                     due_period=r.due_period,
+                    balance_amount=balance(
+                        saved.list_name, r.interest_amount, r.commission_amount
+                    ),
                 )
                 for r in saved.records
             ],

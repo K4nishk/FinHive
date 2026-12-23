@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Callable
 
 from dateutil.relativedelta import relativedelta
@@ -13,18 +12,28 @@ from finhive_app.application.dtos.calculation_dto import (
     RowOverrideDTO,
 )
 from finhive_app.application.dtos.security_dto import SecurityFilterDTO
-from finhive_app.application.use_cases.securities.get_securities import GetAllSecurities
-from finhive_app.domain.services.interest_calculator import InterestCalculator
-from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+from finhive_app.application.use_cases.securities.get_securities import (
+    GetAllDeposits,
+    GetAllSecurities,
+)
+from finhive_app.domain.services.report_figures import balance, work_out
+from finhive_app.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportList,
+)
 
 
 class CalculateInterest:
     def __init__(self, uow_factory: Callable) -> None:
-        self._get_securities = GetAllSecurities(uow_factory)
+        self._get_records = {
+            ReportList.SECURITIES: GetAllSecurities(uow_factory),
+            ReportList.DEPOSITS: GetAllDeposits(uow_factory),
+        }
 
     def execute(self, dto: CalculationRequestDTO) -> CalculationResultDTO:
-        # Get securities with filters
-        securities = self._get_securities.execute(dto.filters)
+        # The records of the chosen list, with filters
+        securities = self._get_records[dto.list_name].execute(dto.filters)
         if dto.reference_ids is not None:
             wanted = set(dto.reference_ids)
             securities = [security for security in securities if security.reference_id in wanted]
@@ -57,21 +66,20 @@ class CalculateInterest:
             else:
                 unit = dto.extension_period_unit
 
-            interest_amount = InterestCalculator.calculate(
-                security.amount, interest_rate, period, unit
+            figures = work_out(
+                dto.list_name,
+                security.amount,
+                interest_rate,
+                commission_rate,
+                period,
+                unit,
+                tds_flag,
             )
-            commission_amount = InterestCalculator.calculate(
-                security.amount, commission_rate, period, unit
-            )
-            tds_amount = (
-                InterestCalculator.calculate_tds(interest_amount) if tds_flag else Decimal("0.00")
-            )
-            chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
 
-            # Compute post_extension dates
+            # Compute post_extension dates. A deposits report moves no date (Q211).
             post_extension_giving_date = None
             post_extension_due_date = None
-            if security.due_date is not None:
+            if dto.list_name is ReportList.SECURITIES and security.due_date is not None:
                 post_extension_giving_date = security.due_date
                 if unit == ExtensionPeriodUnit.MONTHS:
                     post_extension_due_date = security.due_date + relativedelta(months=period)
@@ -91,10 +99,13 @@ class CalculateInterest:
                     interest_rate=interest_rate,
                     commission_rate=commission_rate,
                     tds_flag=tds_flag,
-                    interest_amount=interest_amount,
-                    commission_amount=commission_amount,
-                    tds_amount=tds_amount,
-                    chq_amount=chq_amount,
+                    interest_amount=figures.interest,
+                    commission_amount=figures.commission,
+                    tds_amount=figures.tds,
+                    chq_amount=figures.chq,
+                    balance_amount=balance(
+                        dto.list_name, figures.interest, figures.commission
+                    ),
                     post_extension_giving_date=post_extension_giving_date,
                     post_extension_due_date=post_extension_due_date,
                     depositor_group=security.depositor_group,

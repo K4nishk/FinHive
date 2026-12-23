@@ -22,7 +22,7 @@ import {
   type ValueGetterParams,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
-import { CalendarPlus, Download, FlaskConical, Plus, Search, Trash2 } from "lucide-react";
+import { BarChart3, CalendarPlus, Download, FlaskConical, Plus, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { until, hold, useDemoTarget } from "@/demo/bus";
@@ -39,7 +39,7 @@ import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
 import { DepositExtendDialog } from "./DepositExtendDialog";
 import { ExactValueFilter } from "./ExactValueFilter";
-import { SECURITIES, type Ledger } from "./ledger";
+import { SECURITIES, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
 import { ReferenceCell } from "./ReferenceCell";
 import { RowActions, type SecurityGridContext } from "./RowActions";
@@ -134,7 +134,19 @@ export function NoSecuritiesOverlay({ nouns = "securities" }: { nouns?: string }
 /** Ids compared by their numbers: a deposit id is not zero-padded (D2026_12_10 after D2026_12_2). */
 export const byReference = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
-export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenExport: () => void; ledger?: Ledger }) {
+/** The most rows one report holds (the API's cap). */
+const MAX_REPORT_ROWS = 2000;
+
+export function SpreadsheetTab({
+  onOpenExport,
+  onReport,
+  ledger = SECURITIES,
+}: {
+  onOpenExport: () => void;
+  /** Opens Reports with these rows chosen. */
+  onReport?: (picked: PickedRows) => void;
+  ledger?: Ledger;
+}) {
   const { role } = useRole();
   const canWrite = can(role, "security.write");
   const securitiesQuery = useSecurities(ledger);
@@ -299,6 +311,19 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
   const onFilterChanged = useCallback((event: FilterChangedEvent<Security>) => dropHiddenSelection(event.api), []);
 
   const getRowId = useCallback((p: GetRowIdParams<Security>) => p.data.reference_id, []);
+
+  /** The ticked rows, or every row the filters show; a paid-off row has nothing to work out. */
+  function report() {
+    const rows = [...selected];
+    if (rows.length === 0) {
+      gridRef.current?.api.forEachNodeAfterFilterAndSort((node) => (node.data ? rows.push(node.data) : undefined));
+    }
+    const ids = rows.filter((row) => row.status !== "Paidoff").map((row) => row.reference_id);
+    if (ids.length === 0) toast.error(`These ${ledger.nouns} are paid off, so there is nothing to report on.`);
+    else if (ids.length > MAX_REPORT_ROWS)
+      toast.error(`A report holds at most ${MAX_REPORT_ROWS} ${ledger.nouns}. Filter or tick fewer.`);
+    else onReport?.({ list: ledger.list, ids });
+  }
 
   async function confirmDelete(securities: Security[]) {
     setConfirm(null);
@@ -476,6 +501,12 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
             ) : null}
           </>
         ) : null}
+        {canWrite && onReport ? (
+          <Button variant="outline" disabled={selected.length === 0 && (shown ?? total) === 0} onClick={report}>
+            <BarChart3 />
+            {selected.length > 0 ? `Report on ${selected.length} ticked` : `Report on all ${shown ?? total} shown`}
+          </Button>
+        ) : null}
         <Button variant="outline" onClick={onOpenExport}>
           <Download /> Export
         </Button>
@@ -516,10 +547,8 @@ export function SpreadsheetTab({ onOpenExport, ledger = SECURITIES }: { onOpenEx
             rowClassRules={rowClassRules}
             // selectAll "filtered": the header box takes only rows that pass the filters and the quick search (Q80).
             rowSelection={
-              // Rows are selected for bulk actions only, which a list without approvals does not have.
-              canWrite && ledger.approvals
-                ? { mode: "multiRow", checkboxes: true, headerCheckbox: true, selectAll: "filtered" }
-                : undefined
+              // Rows are ticked for a report (both lists) and for the bulk actions (Securities).
+              canWrite ? { mode: "multiRow", checkboxes: true, headerCheckbox: true, selectAll: "filtered" } : undefined
             }
             quickFilterText={quickFilter}
             readOnlyEdit

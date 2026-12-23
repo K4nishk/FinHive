@@ -9,12 +9,19 @@ import { toast } from "sonner";
 import { actOnApproval, type ApprovalAction } from "@/api/approvals";
 import { ApiError } from "@/api/client";
 import { saveModifications } from "@/api/reports";
-import { REPORT_STATUSES, type ApiReportStatus, type ApprovalConflicts, type ApprovalSummary } from "@/api/types";
+import {
+  REPORT_STATUSES,
+  type ApiReportStatus,
+  type ApprovalConflicts,
+  type ApprovalSummary,
+  type ReportList,
+} from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { countOf, ledgerOf } from "@/features/securities/ledger";
 import { securitiesKey } from "@/features/securities/useSecurities";
 import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
 import { ReportTable } from "@/features/reports/ReportTable";
@@ -29,7 +36,7 @@ import {
 import { useRowPreviews } from "@/features/reports/useRowPreviews";
 import { navigate, printPathOf } from "@/lib/route";
 import { cn, formatDate, formatInr, formatWhen } from "@/lib/utils";
-import { conflictLines, describeChange, interpretApprovalError, MODE_LABEL } from "./approvalFlow";
+import { conflictLines, describeChange, interpretApprovalError, reportLabel } from "./approvalFlow";
 import { approvalsKey, useApproval, useApprovalList } from "./useApprovals";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -72,6 +79,21 @@ const COPY: Record<ApprovalAction, { title: string; text: string; label: string;
   },
 };
 
+/** A deposits report is figures only: deciding it changes no deposit and moves no due date (Q211). */
+const DEPOSITS_TEXT: Record<ApprovalAction, string> = {
+  approve: "The figures are locked as they are shown. No deposit changes and no due date moves.",
+  reject: "No deposit changes. The rows stay on this page for reference.",
+  revert: "The report is marked Reverted. No deposit changes, because the approval changed none.",
+};
+
+function confirmText({ action, force }: Asking, list: ReportList): string {
+  if (list === "deposits")
+    return force ? `The conflicts above are overridden. ${DEPOSITS_TEXT.approve}` : DEPOSITS_TEXT[action];
+  return force
+    ? "The conflicts above are overridden. A security that was deleted is skipped; the others change as the rows say."
+    : COPY[action].text;
+}
+
 /** Modify is for Monthly, Daily and Both reports only: never Paid-off (Q102), Create, Update, Delete or Replace. */
 const MODIFIABLE: readonly ApprovalSummary["mode"][] = ["Monthly", "Daily", "Both"];
 const isRowTable = (mode: ApprovalSummary["mode"]) => MODIFIABLE.includes(mode);
@@ -104,7 +126,8 @@ export function ApprovalsTab() {
   const blocked = report && draft ? blockingMessage(report.records, draft) : null;
   const changes = report && draft ? changedRecords(report.records, draft).length : 0;
   const unsaved = changes > 0; // Q81: only an unsaved CHANGE holds Approve and Reject back; an open draft with none does not
-  const previews = useRowPreviews(report?.records ?? [], draft);
+  const list_name = report?.list_name ?? "securities";
+  const previews = useRowPreviews(report?.records ?? [], draft, list_name);
 
   async function saveDraft() {
     if (!report || !draft) return;
@@ -295,7 +318,7 @@ export function ApprovalsTab() {
                 </span>
                 <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
-                    {MODE_LABEL[item.mode]} · {item.record_count} {item.record_count === 1 ? "security" : "securities"}
+                    {reportLabel(item.mode, item.list_name)} · {countOf(item.record_count, item.list_name)}
                   </span>
                   {item.conflict_ref_ids?.length ? (
                     <span className="flex items-center gap-1 text-destructive">
@@ -334,8 +357,8 @@ export function ApprovalsTab() {
                 {report.mode}
               </span>
               <span className="text-sm text-muted-foreground">
-                {MODE_LABEL[report.mode]} · proposed by {report.actor === "AGENT" ? "the agent" : "a form"} on{" "}
-                {formatDate(report.created_at.slice(0, 10))}
+                {reportLabel(report.mode, report.list_name)} · proposed by{" "}
+                {report.actor === "AGENT" ? "the agent" : "a form"} on {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
                 {canDecide && report.status === "pending" ? (
@@ -356,7 +379,7 @@ export function ApprovalsTab() {
                   <Button
                     variant="outline"
                     disabled={busy || draft !== null}
-                    onClick={() => setDraft(startDraft(report.records))}
+                    onClick={() => setDraft(startDraft(report.records, report.list_name))}
                   >
                     <Pencil /> Modify
                   </Button>
@@ -388,9 +411,9 @@ export function ApprovalsTab() {
             {draft ? (
               <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
                 <p className="text-muted-foreground">
-                  Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server;
-                  nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its
-                  commission rate follows, because the report's total rate stays the same.
+                  {report.list_name === "deposits"
+                    ? "Editing a draft. Each changed row shows its new amounts now, worked out by the server; nothing is saved until you press Save changes. The interest rate and the commission rate change on their own, both as yearly rates."
+                    : "Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server; nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its commission rate follows, because the report's total rate stays the same."}
                 </p>
                 {blocked ? (
                   <p role="alert" className="text-destructive">
@@ -436,7 +459,9 @@ export function ApprovalsTab() {
               </div>
             ) : null}
             {report.status === "rejected" ? (
-              <p className="text-sm text-muted-foreground">Rejected: no security changed. The rows are kept (Q49).</p>
+              <p className="text-sm text-muted-foreground">
+                Rejected: no {ledgerOf(report.list_name).noun} changed. The rows are kept (Q49).
+              </p>
             ) : null}
 
             {conflict ? (
@@ -445,7 +470,7 @@ export function ApprovalsTab() {
                   <AlertTriangle className="size-4" /> This report conflicts with something else
                 </p>
                 <ul className="list-disc pl-5">
-                  {conflictLines(conflict.conflicts).map((line) => (
+                  {conflictLines(conflict.conflicts, ledgerOf(report.list_name).Noun).map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
@@ -461,7 +486,7 @@ export function ApprovalsTab() {
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    A paid-off security blocks this report. Approving anyway does not help.
+                    A paid-off {ledgerOf(report.list_name).noun} blocks this report. Approving anyway does not help.
                   </p>
                 )}
               </div>
@@ -470,6 +495,7 @@ export function ApprovalsTab() {
             {isRowTable(report.mode) ? (
               <ReportTable
                 records={report.records}
+                list={report.list_name}
                 draft={draft}
                 onRow={(id, row) => setDraft((d) => (d ? { ...d, [id]: row } : d))}
                 previews={previews}
@@ -509,11 +535,7 @@ export function ApprovalsTab() {
         open={asking !== null}
         onOpenChange={(open) => (open ? undefined : setAsking(null))}
         title={asking?.force ? "Approve anyway?" : COPY[asking?.action ?? "approve"].title}
-        description={
-          asking?.force
-            ? "The conflicts above are overridden. A security that was deleted is skipped; the others change as the rows say."
-            : COPY[asking?.action ?? "approve"].text
-        }
+        description={confirmText(asking ?? { action: "approve", force: false }, list_name)}
         confirmLabel={asking?.force ? "Approve anyway" : COPY[asking?.action ?? "approve"].label}
         destructive={asking?.force || COPY[asking?.action ?? "approve"].destructive}
         onConfirm={() => asking && report && void decide(report, asking)}

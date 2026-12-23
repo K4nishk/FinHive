@@ -1,7 +1,7 @@
 // What an approval action's refusal means for the screen. Pure, so the conflict flow is tested
 // without a browser: the 409 codes are the ones W-A's route returns (wave-3/INSIGHTS.md).
 import { ApiError } from "@/api/client";
-import type { ApprovalConflicts, ReportMode, ReportRecord } from "@/api/types";
+import type { ApprovalConflicts, ReportList, ReportMode, ReportRecord } from "@/api/types";
 import { formatDate } from "@/lib/utils";
 
 export type ApprovalOutcome =
@@ -35,14 +35,14 @@ export function interpretApprovalError(error: unknown): ApprovalOutcome {
 }
 
 /** One plain line per conflict: reference ids and report ids only, as the API sends them. */
-export function conflictLines(conflicts: ApprovalConflicts): string[] {
+export function conflictLines(conflicts: ApprovalConflicts, noun = "Security"): string[] {
   const lines: string[] = [];
   for (const shared of conflicts.shared_with_pending ?? []) {
-    lines.push(`Security ${shared.reference_id} is also in pending report ${shared.report_ids.join(", ")}.`);
+    lines.push(`${noun} ${shared.reference_id} is also in pending report ${shared.report_ids.join(", ")}.`);
   }
-  for (const ref of conflicts.deleted_reference_ids ?? []) lines.push(`Security ${ref} was deleted.`);
-  for (const ref of conflicts.inactive_reference_ids ?? []) lines.push(`Security ${ref} is paid off and archived.`);
-  for (const ref of conflicts.changed_reference_ids ?? []) lines.push(`Security ${ref} changed after the request.`);
+  for (const ref of conflicts.deleted_reference_ids ?? []) lines.push(`${noun} ${ref} was deleted.`);
+  for (const ref of conflicts.inactive_reference_ids ?? []) lines.push(`${noun} ${ref} is paid off and archived.`);
+  for (const ref of conflicts.changed_reference_ids ?? []) lines.push(`${noun} ${ref} changed after the request.`);
   return lines;
 }
 
@@ -56,6 +56,10 @@ export const MODE_LABEL: Record<ReportMode, string> = {
   Delete: "Delete",
   Replace: "Import replace",
 };
+
+/** What a report is, in the queue and the history. A deposits report extends nothing: it is the figures. */
+export const reportLabel = (mode: ReportMode, list: ReportList): string =>
+  list === "deposits" ? `Deposits interest (${mode.toLowerCase()})` : MODE_LABEL[mode];
 
 /** What a report row will do, in words. */
 export function describeChange(mode: ReportMode, record: ReportRecord): string {

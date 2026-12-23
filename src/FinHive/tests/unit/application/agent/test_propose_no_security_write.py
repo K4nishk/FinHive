@@ -80,17 +80,17 @@ def _securities_access_violations(source: str) -> list[str]:
     parents = _parent_map(tree)
     problems: list[str] = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Attribute) and node.attr == "securities"):
+        if not (isinstance(node, ast.Attribute) and node.attr in _GUARDED_LISTS):
             continue
         parent = parents.get(node)
         if not isinstance(parent, ast.Attribute):
             # Bare `.securities` used as an assignment source, a call argument,
             # a getattr() target, or anything else that is not itself the
             # object of a further `.<method>` attribute access.
-            problems.append(".securities (not a direct <x>.securities.<method>() call)")
+            problems.append(f".{node.attr} (not a direct <x>.{node.attr}.<method>() call)")
             continue
         if parent.attr not in _ALLOWED_SECURITY_READ_METHODS:
-            problems.append(f".securities.{parent.attr}")
+            problems.append(f".{node.attr}.{parent.attr}")
             continue
         grandparent = parents.get(parent)
         if not (isinstance(grandparent, ast.Call) and grandparent.func is parent):
@@ -98,10 +98,12 @@ def _securities_access_violations(source: str) -> list[str]:
             # CALLED (e.g. passed around as a bound method) -- not the
             # "direct receiver of an allowlisted method CALL" the ruling
             # requires.
-            problems.append(f".securities.{parent.attr} (not called directly)")
+            problems.append(f".{node.attr}.{parent.attr} (not called directly)")
     return problems
 
 
+# Both ledgers: a write to a deposit is as far out of a propose tool's reach as one to a security.
+_GUARDED_LISTS = frozenset({"securities", "deposits"})
 _FLAGGED_REFLECTION_CALLS = frozenset({"getattr", "setattr"})
 _FLAGGED_ATTR_NAMES = frozenset({"_uow_factory", "history", "_session"})
 _FLAGGED_STRING_CONSTANT = "securities"
@@ -260,6 +262,11 @@ def test_no_propose_module_reaches_security_write_path() -> None:
             f"{path.name}: {v}" for v in _propose_module_only_violations(path.read_text())
         )
     assert problems == []
+
+
+def test_guard_catches_a_deposit_write_too() -> None:
+    assert _securities_access_violations("uow.deposits.save(row)") == [".deposits.save"]
+    assert _securities_access_violations("uow.deposits.get_all_active(None)") == []
 
 
 def test_guard_catches_security_write() -> None:

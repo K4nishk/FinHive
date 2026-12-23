@@ -20,6 +20,7 @@ from finhive_app.application.interfaces.identity import Role
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ReportActor,
+    ReportList,
     ReportStatus,
 )
 
@@ -52,6 +53,7 @@ class ReportSummary(BaseModel):
     """One report in a list. Holds no name, group or amount."""
 
     report_id: str
+    list_name: ReportList = ReportList.SECURITIES
     mode: CalculationMode
     status: ApiReportStatus
     actor: ReportActor
@@ -117,6 +119,7 @@ def approval_response(
 def _head(dto: ReportDTO) -> dict[str, Any]:
     return {
         "report_id": dto.report_id,
+        "list_name": dto.list_name,
         "mode": dto.report_mode,
         "status": to_api_status(dto.status),
         "actor": dto.actor,

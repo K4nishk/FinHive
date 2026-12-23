@@ -9,11 +9,11 @@
 // whose rates moved shows old -> new under the Interest and Commission amounts (Q131), as a TDS change
 // does under TDS.
 import { Fragment } from "react";
-import type { ReportRow, ReportUnit } from "@/api/types";
+import type { ReportList, ReportRow, ReportUnit } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { addToDate } from "@/lib/dates";
-import { formatRate, parseRate, showMoney, type Totals } from "@/lib/money";
+import { formatRate, parseRate, type Totals } from "@/lib/money";
 import { cn, formatDate } from "@/lib/utils";
 import { commissionText, isChanged, periodOf, type Draft, type RowDraft } from "./modifyDraft";
 import {
@@ -23,7 +23,9 @@ import {
   GRAND_TOTAL_LABEL,
   GrandTotalSpacer,
   NUM_CELL as num,
-  REPORT_COLUMNS,
+  columnsOf,
+  moneyOf,
+  totalFigures,
   ReportColGroup,
   TEXT_CELL as cell,
   TOTAL_LABEL,
@@ -31,6 +33,7 @@ import {
 } from "./reportColumns";
 import { groupBorrowers, periodShort, reportRateLine, totalsOfRows, type Figures, type Section } from "./sections";
 import type { Preview } from "./useRowPreviews";
+import { DepositMath } from "./DepositMath";
 
 /** What a row said before its first Modify (Q70), or null when it was never changed. */
 export function originalOf(
@@ -73,6 +76,7 @@ export interface RowView {
   commission: string | null;
   tdsAmount: string | null;
   cheque: string | null;
+  balance: string | null;
   newGiving: string | null;
   newDue: string | null;
   /** The server has not answered for this draft row yet (or could not). */
@@ -90,6 +94,7 @@ export function viewOf(record: ReportRow, row?: RowDraft, preview?: Preview): Ro
       commission: ready?.commission ?? null,
       tdsAmount: ready?.tds ?? null,
       cheque: ready?.cheque ?? null,
+      balance: ready?.balance ?? null,
       newGiving: ready?.newGiving ?? null,
       newDue: ready?.newDue ?? null,
       pending: ready ? null : preview?.state === "failed" ? "failed" : "loading",
@@ -103,6 +108,7 @@ export function viewOf(record: ReportRow, row?: RowDraft, preview?: Preview): Ro
     commission: record.commission_amount,
     tdsAmount: record.tds_amount,
     cheque: record.chq_amount,
+    balance: record.balance_amount ?? null,
     newGiving: record.post_extension_giving_date,
     newDue: record.post_extension_due_date,
     pending: null,
@@ -125,6 +131,8 @@ const head = "px-1 py-1 font-medium";
 
 export function ReportTable(props: {
   records: ReportRow[];
+  /** Which list the rows come from: it decides the columns and whether figures are whole rupees. */
+  list?: ReportList;
   draft?: Draft | null;
   onRow?: (id: number, row: RowDraft) => void;
   /** The server's figures for each changed draft row. */
@@ -132,7 +140,8 @@ export function ReportTable(props: {
   /** An accessible name for the scroll box. */
   label?: string;
 }) {
-  const { records, draft, onRow, previews } = props;
+  const { records, draft, onRow, previews, list = "securities" } = props;
+  const columns = columnsOf(list);
   const modify = Boolean(draft && onRow);
   const sections = groupBorrowers(records);
   const figures = figuresFor(draft, previews);
@@ -144,12 +153,12 @@ export function ReportTable(props: {
       const d = draft?.[r.id!];
       return d && isChanged(r, d) ? previews?.[r.id!]?.state !== "ready" : false;
     });
-  const shown = (text: string, waiting: boolean) => (waiting ? "…" : showMoney(text));
+  const totals = (t: Totals, waiting: boolean) => totalFigures(list, t).map((figure) => (waiting ? "…" : figure));
   const grand = totalsOfRows(records, figures);
   const grandWaiting = waitingIn(records);
-  // Columns before Interest: Amount, Depositor, Date, Period, New_Due (+ the two rates and TDS in Modify).
-  const lead = modify ? 8 : 5;
-  const width = lead + 4;
+  // Columns before Interest: Amount, Depositor and the dates and period (+ the two rates and TDS in Modify).
+  const lead = columns.findIndex((c) => c.key === "interest") + (modify ? 3 : 0);
+  const width = columns.length + (modify ? 3 : 0);
   return (
     <div
       className="min-h-0 flex-1 overflow-auto rounded-md border border-border"
@@ -159,13 +168,13 @@ export function ReportTable(props: {
       data-testid="report-scroll"
     >
       <p className="px-1 py-1 text-sm font-medium" data-testid="report-rate">
-        {reportRateLine(records)}
+        {reportRateLine(records, list)}
       </p>
       <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[980px]")}>
-        {modify ? null : <ReportColGroup />}
+        {modify ? null : <ReportColGroup list={list} />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>
-            {REPORT_COLUMNS.map((c) => (
+            {columns.map((c) => (
               <Fragment key={c.key}>
                 <th className={cn(head, c.numeric && "text-right")}>{c.label}</th>
                 {modify && c.key === "period" ? (
@@ -187,9 +196,10 @@ export function ReportTable(props: {
             onRow={onRow}
             previews={previews}
             figures={figures}
+            list={list}
             lead={lead}
             width={width}
-            shown={shown}
+            totals={totals}
             waiting={waitingIn(section.rows)}
           />
         ))}
@@ -197,17 +207,15 @@ export function ReportTable(props: {
           <GrandTotalSpacer columns={width} />
           <TotalRow
             label={GRAND_TOTAL_LABEL}
-            amount={showMoney(grand.amount)}
-            interest={shown(grand.interest, grandWaiting)}
-            tds={shown(grand.tds, grandWaiting)}
-            cheque={shown(grand.cheque, grandWaiting)}
-            commission={shown(grand.commission, grandWaiting)}
+            amount={moneyOf(list)(grand.amount)}
+            figures={totals(grand, grandWaiting)}
             blank={lead - 2}
             testId="totals-row"
             className="border-t-2 border-border bg-muted"
           />
         </tbody>
       </table>
+      {list === "deposits" && !modify ? <DepositMath records={records} /> : null}
     </div>
   );
 }
@@ -218,12 +226,15 @@ function SectionBody(props: {
   onRow?: (id: number, row: RowDraft) => void;
   previews?: Record<number, Preview>;
   figures: (r: ReportRow) => Figures;
+  list: ReportList;
   lead: number;
   width: number;
-  shown: (text: string, waiting: boolean) => string;
+  totals: (t: Totals, waiting: boolean) => string[];
   waiting: boolean;
 }) {
-  const { section, draft, onRow, previews, figures, lead, width, shown, waiting } = props;
+  const { section, draft, onRow, previews, figures, list, lead, width, totals, waiting } = props;
+  const showMoney = moneyOf(list);
+  const deposits = list === "deposits";
   const subtotal = totalsOfRows(section.rows, figures);
   return (
     <tbody data-section={section.key}>
@@ -245,7 +256,9 @@ function SectionBody(props: {
           <tr key={r.id ?? r.reference_id} className="border-t border-border align-top" data-record={r.reference_id}>
             <td className={num}>{showMoney(r.amount)}</td>
             <td className={cell}>{r.depositor_name}</td>
-            <td className={cell}>{wait ?? dateOrDash(formatDate(v.newGiving))}</td>
+            <td className={cell}>
+              {deposits ? dateOrDash(formatDate(r.due_date)) : (wait ?? dateOrDash(formatDate(v.newGiving)))}
+            </td>
             {editing ? (
               <>
                 <td className={cell}>
@@ -292,9 +305,24 @@ function SectionBody(props: {
                     onChange={(e) => onRow!(r.id!, { ...editing, interest: e.target.value })}
                   />
                 </td>
-                <td className={num} aria-label={`Annual Commission Rate (%) for ${r.reference_id}`}>
-                  {commissionText(r, editing) ?? "-"}
-                </td>
+                {editing.commission !== undefined ? (
+                  <td className={num}>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      className="ml-auto h-8 w-24 text-right"
+                      aria-label={`Annual Commission Rate (%) for ${r.reference_id}`}
+                      value={editing.commission}
+                      onChange={(e) => onRow!(r.id!, { ...editing, commission: e.target.value })}
+                    />
+                  </td>
+                ) : (
+                  <td className={num} aria-label={`Annual Commission Rate (%) for ${r.reference_id}`}>
+                    {commissionText(r, editing) ?? "-"}
+                  </td>
+                )}
                 <td className={cell}>
                   <label className="flex items-center gap-2">
                     <input
@@ -320,16 +348,18 @@ function SectionBody(props: {
                 ) : null}
               </td>
             )}
-            <td className={cell}>
-              {wait ??
-                (was && !d && was.newDue !== v.newDue ? (
-                  <span>
-                    {dateOrDash(formatDate(was.newDue))} → {dateOrDash(formatDate(v.newDue))}
-                  </span>
-                ) : (
-                  dateOrDash(formatDate(v.newDue))
-                ))}
-            </td>
+            {deposits ? null : (
+              <td className={cell}>
+                {wait ??
+                  (was && !d && was.newDue !== v.newDue ? (
+                    <span>
+                      {dateOrDash(formatDate(was.newDue))} → {dateOrDash(formatDate(v.newDue))}
+                    </span>
+                  ) : (
+                    dateOrDash(formatDate(v.newDue))
+                  ))}
+              </td>
+            )}
             <td className={num}>
               {wait ?? showMoney(v.interest)}
               {rateWas ? (
@@ -355,16 +385,14 @@ function SectionBody(props: {
                 </p>
               ) : null}
             </td>
+            {deposits ? <td className={num}>{wait ?? showMoney(v.balance)}</td> : null}
           </tr>
         );
       })}
       <TotalRow
         label={TOTAL_LABEL}
         amount={showMoney(subtotal.amount)}
-        interest={shown(subtotal.interest, waiting)}
-        tds={shown(subtotal.tds, waiting)}
-        cheque={shown(subtotal.cheque, waiting)}
-        commission={shown(subtotal.commission, waiting)}
+        figures={totals(subtotal, waiting)}
         blank={lead - 2}
         testId="subtotal-row"
         className="border-t border-border bg-muted/30"

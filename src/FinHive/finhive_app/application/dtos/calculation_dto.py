@@ -7,7 +7,11 @@ from typing import Optional
 from pydantic import BaseModel
 
 from finhive_app.application.dtos.security_dto import SecurityFilterDTO
-from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+from finhive_app.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportList,
+)
 
 
 class RowOverrideDTO(BaseModel):
@@ -22,6 +26,7 @@ class RowOverrideDTO(BaseModel):
 
 
 class CalculationRequestDTO(BaseModel):
+    list_name: ReportList = ReportList.SECURITIES
     mode: CalculationMode
     filters: SecurityFilterDTO
     interest_rate: Decimal
@@ -51,6 +56,7 @@ class CalculationLineDTO(BaseModel):
     commission_amount: Decimal
     tds_amount: Decimal
     chq_amount: Decimal
+    balance_amount: Optional[Decimal] = None  # deposits only: Interest - Commission
     post_extension_giving_date: Optional[date]
     post_extension_due_date: Optional[date]
     # Wave 3 (W-C): carried so a report built from the line keeps them.

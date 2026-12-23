@@ -117,6 +117,8 @@ export interface RowResult {
   commission: string;
   tds: string;
   cheque: string;
+  /** Deposits only: interest less commission. */
+  balance?: string | null;
   newGiving: string | null;
   newDue: string | null;
 }
@@ -144,6 +146,44 @@ export function calcRow(row: RowInput): RowResult {
     newGiving: base, // the old due date becomes the new giving date
     newDue: base ? addToDate(base, row.period, row.unit) : null,
   };
+}
+
+/**
+ * One deposits row (the owner's rule of 2026-12-23): days over 365 (months over 12), the cheque is the
+ * interest less the TDS, the balance is the interest less the commission, and every figure is
+ * rounded to a whole rupee before it is used again. No date moves.
+ */
+export function depositRow(row: Omit<RowInput, "giving" | "due">): RowResult {
+  const rupees = (rate: string): bigint => {
+    const scaled = parseRate(rate);
+    if (scaled === null || row.period <= 0) return 0n;
+    const perYear = row.unit === "months" ? 12n : 365n;
+    return divRound(toPaise(row.amount) * scaled * BigInt(row.period), 100n * 1000000n * perYear);
+  };
+  const interest = rupees(row.interestRate);
+  const commission = rupees(row.commissionRate);
+  const tds = row.tds ? divRound(interest, 10n) : 0n;
+  return {
+    interest: formatPaise(interest * 100n),
+    commission: formatPaise(commission * 100n),
+    tds: formatPaise(tds * 100n),
+    cheque: formatPaise((interest - tds) * 100n),
+    balance: balanceOf(formatPaise(interest * 100n), formatPaise(commission * 100n)),
+    newGiving: null,
+    newDue: null,
+  };
+}
+
+/** Interest less commission, as money text. It is below zero when the commission is the larger. */
+export function balanceOf(interest: string, commission: string): string {
+  const paise = paiseOf(interest) - paiseOf(commission);
+  return paise < 0n ? `-${formatPaise(-paise)}` : formatPaise(paise);
+}
+
+/** A monthly rate as the yearly one the API takes (x 12), or null when it is no rate or is over 100 a year. */
+export function yearlyRate(monthly: string): string | null {
+  const value = parseInterestInput(monthly);
+  return value === null || value * 12n > MAX_RATE ? null : formatRate(value * 12n);
 }
 
 export interface Totals {
@@ -180,4 +220,12 @@ const grouped = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maxim
 export function showMoney(text: string | number | null | undefined): string {
   if (text === null || text === undefined || text === "") return "-";
   return grouped.format(typeof text === "number" ? text : Number(text));
+}
+
+const wholeRupees = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+
+/** "3699.00" -> "3,699": a deposits figure, which is a whole rupee already. A missing figure shows as a dash. */
+export function showRupees(text: string | number | null | undefined): string {
+  if (text === null || text === undefined || text === "") return "-";
+  return wholeRupees.format(Number(text));
 }

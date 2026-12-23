@@ -30,7 +30,7 @@ class GetAllSecurities:
                 db_filters = None
 
         with self._uow_factory() as uow:
-            securities = uow.securities.get_all_active(db_filters)
+            securities = self._read(uow, db_filters)
 
         # Apply by_months filter in Python
         # by_months filter: excludes securities with no due_date; shows securities
@@ -68,3 +68,14 @@ class GetAllSecurities:
             )
             for security in securities
         ]
+
+    def _read(self, uow, db_filters: dict | None) -> list:
+        return uow.securities.get_all_active(db_filters)
+
+
+class GetAllDeposits(GetAllSecurities):
+    """The same read over the Deposits list. It reads `uow.deposits` itself rather than through
+    `deposit_uow`, so a module the Ask agent can import never reaches a write path."""
+
+    def _read(self, uow, db_filters: dict | None) -> list:
+        return uow.deposits.get_all_active(db_filters)

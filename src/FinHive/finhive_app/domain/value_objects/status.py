@@ -38,6 +38,13 @@ class CalculationMode(str, Enum):
     # kept). The value is 7 characters: `reports.report_mode` is String(10).
     REPLACE = "Replace"
 
+class ReportList(str, Enum):
+    """Which list a report is about (`reports.list_name`, Alembic 0019). A report holds rows of one
+    list only, and the list decides the sums (`report_figures`) and what an approval changes."""
+
+    SECURITIES = "securities"
+    DEPOSITS = "deposits"
+
 class ExtensionPeriodUnit(str, Enum):
     MONTHS = "months"
     DAYS = "days"

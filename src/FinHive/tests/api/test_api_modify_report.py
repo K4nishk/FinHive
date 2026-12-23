@@ -798,11 +798,11 @@ def test_a_failure_halfway_through_the_batch_writes_nothing(stack, monkeypatch):
     calls = []
     real = update_module.recalculate_record
 
-    def boom(model):
+    def boom(model, **kw):
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP}")
-        return real(model)
+        return real(model, **kw)
 
     monkeypatch.setattr(update_module, "recalculate_record", boom)
 
@@ -1275,7 +1275,7 @@ def test_the_raw_log_holds_nothing_from_any_outcome_of_the_modify_route(stack, m
     keep(act(stack, rid, "approve"))
     keep(put(stack, rid, [row(first, period=4)]))  # 409 not pending
 
-    def boom(model):
+    def boom(model, **kw):
         raise RuntimeError(f"{NAME} owes {AMOUNT} in {GROUP} to {DEPOSITOR}")
 
     rid2, a, _b = two_security_report_again(stack)

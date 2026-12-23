@@ -7363,6 +7363,10 @@
             "type": "string",
             "title": "Report Id"
           },
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList",
+            "default": "securities"
+          },
           "mode": {
             "$ref": "#/components/schemas/CalculationMode"
           },
@@ -7481,6 +7485,10 @@
           "report_id": {
             "type": "string",
             "title": "Report Id"
+          },
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList",
+            "default": "securities"
           },
           "mode": {
             "$ref": "#/components/schemas/CalculationMode"
@@ -7813,6 +7821,17 @@
             "type": "string",
             "title": "Chq Amount"
           },
+          "balance_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Amount"
+          },
           "post_extension_giving_date": {
             "anyOf": [
               {
@@ -7909,6 +7928,10 @@
       },
       "CalculationRequest": {
         "properties": {
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList",
+            "default": "securities"
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -7967,6 +7990,24 @@
           },
           "filters": {
             "$ref": "#/components/schemas/CalculationFilters"
+          },
+          "reference_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 16,
+                  "pattern": "^D?\\d{4}_\\d{2}_\\d{1,6}$"
+                },
+                "type": "array",
+                "maxItems": 2000,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Ids"
           },
           "overrides": {
             "items": {
@@ -8326,6 +8367,10 @@
       },
       "GenerateReportRequest": {
         "properties": {
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList",
+            "default": "securities"
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -9108,573 +9153,6 @@
         ],
         "title": "KeyStatusResponse"
       },
-      "SecurityCreateRequest": {
-        "properties": {
-          "borrower_name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f]+$",
-            "title": "Borrower Name"
-          },
-          "borrower_group": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f]+$",
-            "title": "Borrower Group"
-          },
-          "depositor_name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f]+$",
-            "title": "Depositor Name"
-          },
-          "depositor_group": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Group"
-          },
-          "amount": {
-            "type": "integer",
-            "maximum": 1000000000000.0,
-            "minimum": 0.0,
-            "title": "Amount"
-          },
-          "giving_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Giving Date"
-          },
-          "due_period": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 999.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Period"
-          },
-          "due_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Date"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "borrower_name",
-          "borrower_group",
-          "depositor_name",
-          "amount",
-          "giving_date"
-        ],
-        "title": "SecurityCreateRequest",
-        "description": "`POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving\ndate plus the period), or neither (the security is then Overdue until a due date is set). Both\nmust agree. `depositor_name` is required."
-      },
-      "SecurityDetail": {
-        "properties": {
-          "reference_id": {
-            "type": "string",
-            "title": "Reference Id"
-          },
-          "borrower_name": {
-            "type": "string",
-            "title": "Borrower Name"
-          },
-          "borrower_group": {
-            "type": "string",
-            "title": "Borrower Group"
-          },
-          "depositor_name": {
-            "type": "string",
-            "title": "Depositor Name"
-          },
-          "depositor_group": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Group"
-          },
-          "amount": {
-            "type": "integer",
-            "title": "Amount"
-          },
-          "giving_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Giving Date"
-          },
-          "due_period": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Period"
-          },
-          "due_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Date"
-          },
-          "status": {
-            "$ref": "#/components/schemas/SecurityStatus"
-          },
-          "row_version": {
-            "type": "integer",
-            "title": "Row Version"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At"
-          },
-          "paidoff_pending": {
-            "type": "boolean",
-            "title": "Paidoff Pending"
-          }
-        },
-        "type": "object",
-        "required": [
-          "reference_id",
-          "borrower_name",
-          "borrower_group",
-          "depositor_name",
-          "depositor_group",
-          "amount",
-          "giving_date",
-          "due_period",
-          "due_date",
-          "status",
-          "row_version",
-          "is_active",
-          "created_at",
-          "updated_at",
-          "paidoff_pending"
-        ],
-        "title": "SecurityDetail"
-      },
-      "SecurityPatchRequest": {
-        "properties": {
-          "borrower_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Borrower Name"
-          },
-          "borrower_group": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Borrower Group"
-          },
-          "depositor_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Name"
-          },
-          "depositor_group": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Group"
-          },
-          "amount": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000000000000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Amount"
-          },
-          "giving_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Giving Date"
-          },
-          "due_period": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 999.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Period"
-          },
-          "due_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Date"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SecurityStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "SecurityPatchRequest",
-        "description": "`PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is\nleft as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be\nset here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in\nthe future in the same request."
-      },
-      "SecuritySearchRequest": {
-        "properties": {
-          "borrower_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Borrower Name"
-          },
-          "borrower_group": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Borrower Group"
-          },
-          "depositor_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Name"
-          },
-          "depositor_group": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Group"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SecurityStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "due_from": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due From"
-          },
-          "due_to": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due To"
-          },
-          "giving_from": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Giving From"
-          },
-          "giving_to": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Giving To"
-          },
-          "due_month": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer",
-                  "maximum": 12.0,
-                  "minimum": 1.0
-                },
-                "type": "array",
-                "maxItems": 12
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Month"
-          },
-          "sort": {
-            "type": "string",
-            "enum": [
-              "reference_id",
-              "giving_date",
-              "due_date",
-              "amount",
-              "status",
-              "borrower_name",
-              "borrower_group",
-              "depositor_name",
-              "depositor_group"
-            ],
-            "title": "Sort",
-            "default": "reference_id"
-          },
-          "order": {
-            "type": "string",
-            "enum": [
-              "asc",
-              "desc"
-            ],
-            "title": "Order",
-            "default": "asc"
-          }
-        },
-        "type": "object",
-        "title": "SecuritySearchRequest",
-        "description": "The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);\nthey travel in this body, never in a URL (decision Q36)."
-      },
-      "SecurityStatus": {
-        "type": "string",
-        "enum": [
-          "Active",
-          "Overdue",
-          "Pending",
-          "Paidoff"
-        ],
-        "title": "SecurityStatus"
-      },
-      "SecuritySummary": {
-        "properties": {
-          "reference_id": {
-            "type": "string",
-            "title": "Reference Id"
-          },
-          "borrower_name": {
-            "type": "string",
-            "title": "Borrower Name"
-          },
-          "borrower_group": {
-            "type": "string",
-            "title": "Borrower Group"
-          },
-          "depositor_name": {
-            "type": "string",
-            "title": "Depositor Name"
-          },
-          "depositor_group": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Depositor Group"
-          },
-          "amount": {
-            "type": "integer",
-            "title": "Amount"
-          },
-          "giving_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Giving Date"
-          },
-          "due_period": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Period"
-          },
-          "due_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Due Date"
-          },
-          "status": {
-            "$ref": "#/components/schemas/SecurityStatus"
-          },
-          "row_version": {
-            "type": "integer",
-            "title": "Row Version"
-          }
-        },
-        "type": "object",
-        "required": [
-          "reference_id",
-          "borrower_name",
-          "borrower_group",
-          "depositor_name",
-          "depositor_group",
-          "amount",
-          "giving_date",
-          "due_period",
-          "due_date",
-          "status",
-          "row_version"
-        ],
-        "title": "SecuritySummary"
-      },
       "LookupEntry": {
         "properties": {
           "value": {
@@ -9875,44 +9353,6 @@
         ],
         "title": "Page[ApprovalSummary]"
       },
-      "Page_SecuritySummary_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SecuritySummary"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "Page[SecuritySummary]"
-      },
       "Page_ReportRecordDTO_": {
         "properties": {
           "items": {
@@ -9988,6 +9428,44 @@
           "items"
         ],
         "title": "Page[ReportSummary]"
+      },
+      "Page_SecuritySummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecuritySummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "Page[SecuritySummary]"
       },
       "PaidOffRequest": {
         "properties": {
@@ -10681,6 +10159,15 @@
         ],
         "title": "ReportCreated"
       },
+      "ReportList": {
+        "type": "string",
+        "enum": [
+          "securities",
+          "deposits"
+        ],
+        "title": "ReportList",
+        "description": "Which list a report is about (`reports.list_name`, Alembic 0019). A report holds rows of one\nlist only, and the list decides the sums (`report_figures`) and what an approval changes."
+      },
       "ReportListStatus": {
         "type": "string",
         "enum": [
@@ -10947,6 +10434,17 @@
               }
             ],
             "title": "Original Commission Rate"
+          },
+          "balance_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Amount"
           }
         },
         "type": "object",
@@ -10980,6 +10478,10 @@
           "report_id": {
             "type": "string",
             "title": "Report Id"
+          },
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList",
+            "default": "securities"
           },
           "mode": {
             "$ref": "#/components/schemas/CalculationMode"
@@ -11061,7 +10563,7 @@
           "reference_id": {
             "type": "string",
             "maxLength": 16,
-            "pattern": "^\\d{4}_\\d{2}_\\d{1,6}$",
+            "pattern": "^D?\\d{4}_\\d{2}_\\d{1,6}$",
             "title": "Reference Id"
           },
           "extension_period": {
@@ -11138,6 +10640,573 @@
         ],
         "title": "RowOverride",
         "description": "One security's own rates, period, unit or TDS flag. A field left out keeps the request's\nvalue. A unit counts in Both mode only (Monthly and Daily fix the unit)."
+      },
+      "SecurityCreateRequest": {
+        "properties": {
+          "borrower_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f]+$",
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "amount": {
+            "type": "integer",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Amount"
+          },
+          "giving_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Giving Date"
+          },
+          "due_period": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Period"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "borrower_name",
+          "borrower_group",
+          "depositor_name",
+          "amount",
+          "giving_date"
+        ],
+        "title": "SecurityCreateRequest",
+        "description": "`POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving\ndate plus the period), or neither (the security is then Overdue until a due date is set). Both\nmust agree. `depositor_name` is required."
+      },
+      "SecurityDetail": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "borrower_name": {
+            "type": "string",
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "type": "string",
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "type": "string",
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "giving_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Giving Date"
+          },
+          "due_period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Period"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SecurityStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "paidoff_pending": {
+            "type": "boolean",
+            "title": "Paidoff Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_id",
+          "borrower_name",
+          "borrower_group",
+          "depositor_name",
+          "depositor_group",
+          "amount",
+          "giving_date",
+          "due_period",
+          "due_date",
+          "status",
+          "row_version",
+          "is_active",
+          "created_at",
+          "updated_at",
+          "paidoff_pending"
+        ],
+        "title": "SecurityDetail"
+      },
+      "SecurityPatchRequest": {
+        "properties": {
+          "borrower_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "giving_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giving Date"
+          },
+          "due_period": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Period"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SecurityPatchRequest",
+        "description": "`PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is\nleft as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be\nset here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in\nthe future in the same request."
+      },
+      "SecuritySearchRequest": {
+        "properties": {
+          "borrower_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecurityStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due From"
+          },
+          "due_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due To"
+          },
+          "giving_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giving From"
+          },
+          "giving_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giving To"
+          },
+          "due_month": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "maximum": 12.0,
+                  "minimum": 1.0
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Month"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "reference_id",
+              "giving_date",
+              "due_date",
+              "amount",
+              "status",
+              "borrower_name",
+              "borrower_group",
+              "depositor_name",
+              "depositor_group"
+            ],
+            "title": "Sort",
+            "default": "reference_id"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Order",
+            "default": "asc"
+          }
+        },
+        "type": "object",
+        "title": "SecuritySearchRequest",
+        "description": "The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);\nthey travel in this body, never in a URL (decision Q36)."
+      },
+      "SecurityStatus": {
+        "type": "string",
+        "enum": [
+          "Active",
+          "Overdue",
+          "Pending",
+          "Paidoff"
+        ],
+        "title": "SecurityStatus"
+      },
+      "SecuritySummary": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "borrower_name": {
+            "type": "string",
+            "title": "Borrower Name"
+          },
+          "borrower_group": {
+            "type": "string",
+            "title": "Borrower Group"
+          },
+          "depositor_name": {
+            "type": "string",
+            "title": "Depositor Name"
+          },
+          "depositor_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depositor Group"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "giving_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Giving Date"
+          },
+          "due_period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Period"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SecurityStatus"
+          },
+          "row_version": {
+            "type": "integer",
+            "title": "Row Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_id",
+          "borrower_name",
+          "borrower_group",
+          "depositor_name",
+          "depositor_group",
+          "amount",
+          "giving_date",
+          "due_period",
+          "due_date",
+          "status",
+          "row_version"
+        ],
+        "title": "SecuritySummary"
       },
       "SetupStatusResponse": {
         "properties": {

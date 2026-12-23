@@ -10,6 +10,7 @@ from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
     ReportStatus,
 )
 
@@ -86,6 +87,8 @@ class Report:
     # revert) and when it deletes itself. Timezone-aware UTC; None until set.
     decided_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
+    # Alembic 0019: the list the rows belong to.
+    list_name: ReportList = ReportList.SECURITIES
 
     def report_id_str(self) -> str:
         return str(self.report_id)
@@ -99,6 +102,13 @@ class Report:
         Every other mode is the historical case: a reference_id and a
         giving_date for an existing security are mandatory.
         """
+        if self.list_name is ReportList.DEPOSITS and self.report_mode not in (
+            CalculationMode.MONTHLY,
+            CalculationMode.DAILY,
+            CalculationMode.BOTH,
+        ):
+            # Approval of any other mode writes to the securities.
+            raise ValueError(f"a deposits report cannot be {self.report_mode.value}")
         if self.report_mode != CalculationMode.CREATE:
             for record in self.records:
                 if record.reference_id is None or record.giving_date is None:

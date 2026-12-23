@@ -69,5 +69,7 @@ class GenerateCalculatedReport:
             for line in result.lines
         ]
         return self._generate.execute(
-            GenerateReportDTO(mode=result.mode, records=records, actor=actor)
+            GenerateReportDTO(
+                mode=result.mode, list_name=request.list_name, records=records, actor=actor
+            )
         )

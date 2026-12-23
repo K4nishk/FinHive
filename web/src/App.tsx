@@ -28,7 +28,7 @@ import { AccountSettings } from "@/features/account/AccountSettings";
 import { KeyBanner } from "@/features/account/KeyBanner";
 import { ExportTab } from "@/features/export/ExportTab";
 import { ImportTab } from "@/features/imports/ImportTab";
-import { DEPOSITS } from "@/features/securities/ledger";
+import { DEPOSITS, type PickedRows } from "@/features/securities/ledger";
 import { SpreadsheetTab } from "@/features/securities/SpreadsheetTab";
 import { applyStatusColours, applyTheme } from "@/features/settings/preferences";
 import { useApplySavedPreferences } from "@/features/settings/usePreferences";
@@ -96,6 +96,7 @@ export function App() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW);
   const [tabs, setTabs] = useState<string[]>(["securities"]);
   const [active, setActive] = useState("securities");
+  const [picked, setPicked] = useState<PickedRows | null>(null); // rows ticked on a list, for Reports
   const [askOpen, setAskOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
@@ -107,7 +108,12 @@ export function App() {
     setTabs((t) => (t.includes(id) ? t : [...t, id]));
     setActive(id);
   };
+  const report = (rows: PickedRows) => {
+    setPicked(rows);
+    open("reports");
+  };
   const close = (id: string) => {
+    if (id === "reports") setPicked(null);
     const rest = tabs.filter((t) => t !== id);
     setTabs(rest);
     if (active === id) setActive(rest[rest.length - 1] ?? "");
@@ -158,6 +164,7 @@ export function App() {
     setRole("owner");
     setTabs(["securities"]);
     setActive("securities");
+    setPicked(null);
     setAskOpen(false);
     setNotesOn(false);
     setResetKey((k) => k + 1);
@@ -314,14 +321,20 @@ export function App() {
         {!MOCK && role === "owner" ? <KeyBanner onOpen={() => open("account")} /> : null}
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
-            {active === "securities" ? <SpreadsheetTab onOpenExport={() => open("export")} /> : null}
+            {active === "securities" ? <SpreadsheetTab onOpenExport={() => open("export")} onReport={report} /> : null}
             {active === "deposits" ? (
-              <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} />
+              <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} onReport={report} />
             ) : null}
             {active === "deposits-export" ? <ExportTab ledger={DEPOSITS} /> : null}
             <Suspense fallback={null}>
               {active === "approvals" ? <ApprovalsTab /> : null}
-              {active === "reports" ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}
+              {active === "reports" ? (
+                <ReportsTab
+                  onOpenApprovals={() => open("approvals")}
+                  picked={picked}
+                  onClearPicked={() => setPicked(null)}
+                />
+              ) : null}
               {active === "preferences" && PreferencesTab ? <PreferencesTab /> : null}
               {active === "admin" && AdminTab ? <AdminTab /> : null}
             </Suspense>

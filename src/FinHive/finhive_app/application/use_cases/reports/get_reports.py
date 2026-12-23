@@ -17,10 +17,11 @@ from finhive_app.application.use_cases.reports.report_errors import (
     ReportNotModifiableError,
     ReportNotPendingError,
 )
-from finhive_app.domain.services.interest_calculator import InterestCalculator
+from finhive_app.domain.services.report_figures import balance, work_out
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
+    ReportList,
     ReportStatus,
 )
 
@@ -100,6 +101,9 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
                 original_tds=rec.original_tds,
                 original_interest_rate=rec.original_interest_rate,
                 original_commission_rate=rec.original_commission_rate,
+                balance_amount=balance(
+                    r.list_name, rec.interest_amount, rec.commission_amount
+                ),
             )
             for rec in r.records
         ],
@@ -115,10 +119,15 @@ def report_to_dto(r, conflict_ref_ids: tuple[str, ...] = ()) -> ReportDTO:
         decided_by=r.decided_by,
         decided_at=r.decided_at,
         expires_at=r.expires_at,
+        list_name=r.list_name,
     )
 
 
-def recalculate_record(record_model, same_day_keeps_dates: bool = True) -> None:
+def recalculate_record(
+    record_model,
+    same_day_keeps_dates: bool = True,
+    list_name: ReportList = ReportList.SECURITIES,
+) -> None:
     """Work a report record's amounts and new dates out again from its own amount, rates,
     period, unit and TDS flag (the one place the desktop's cell edit and the API's two edit
     routes share).
@@ -134,21 +143,21 @@ def recalculate_record(record_model, same_day_keeps_dates: bool = True) -> None:
     decides what its 0 looks like."""
     unit = ExtensionPeriodUnit(record_model.extension_period_unit)
     period = record_model.extension_period
-    interest_amount = InterestCalculator.calculate(
-        record_model.amount, record_model.interest_rate, period, unit
+    figures = work_out(
+        list_name,
+        record_model.amount,
+        record_model.interest_rate,
+        record_model.commission_rate,
+        period,
+        unit,
+        record_model.tds_flag,
     )
-    commission_amount = InterestCalculator.calculate(
-        record_model.amount, record_model.commission_rate, period, unit
-    )
-    tds_amount = (
-        InterestCalculator.calculate_tds(interest_amount)
-        if record_model.tds_flag
-        else Decimal("0.00")
-    )
-    record_model.interest_amount = interest_amount
-    record_model.commission_amount = commission_amount
-    record_model.tds_amount = tds_amount
-    record_model.chq_amount = InterestCalculator.calculate_chq(interest_amount, tds_amount)
+    record_model.interest_amount = figures.interest
+    record_model.commission_amount = figures.commission
+    record_model.tds_amount = figures.tds
+    record_model.chq_amount = figures.chq
+    if list_name is ReportList.DEPOSITS:
+        return  # a deposits report moves no date (Q211)
 
     # Recalculate post-extension dates when period or unit changes
     if record_model.due_date is not None:
@@ -178,7 +187,9 @@ def remember_original(record_model, before: tuple) -> None:
         record_model.original_period, record_model.original_unit, record_model.original_tds = before
 
 
-def record_model_to_dto(record_model) -> ReportRecordDTO:
+def record_model_to_dto(
+    record_model, list_name: ReportList = ReportList.SECURITIES
+) -> ReportRecordDTO:
     return ReportRecordDTO(
         id=record_model.id,
         report_id=record_model.report_id,
@@ -213,6 +224,9 @@ def record_model_to_dto(record_model) -> ReportRecordDTO:
         original_tds=record_model.original_tds,
         original_interest_rate=record_model.original_interest_rate,
         original_commission_rate=record_model.original_commission_rate,
+        balance_amount=balance(
+            list_name, record_model.interest_amount, record_model.commission_amount
+        ),
     )
 
 
@@ -255,6 +269,12 @@ def split_commission(row, interest: Decimal, index: int = 0) -> Decimal:
     if not Decimal(0) <= interest <= total:
         raise RateOutOfRange(index)
     return (total - interest).quantize(RATE_PLACES)
+
+
+def check_deposit_rate(rate: Decimal, index: int = 0) -> None:
+    """A deposit's two rates are set each on its own: Q113's one total is a securities rule."""
+    if not Decimal(0) <= rate <= Decimal(100):
+        raise RateOutOfRange(index)
 
 
 def _changes_row(record_model, dto: ReportRecordUpdateDTO) -> bool:
@@ -317,6 +337,7 @@ class UpdateReportRecord:
             record_model = uow.reports.get_record_by_id(record_id)
             if record_model is None or record_model.report_id != report_id:
                 raise RecordNotFoundError
+            list_name = ReportList(record_model.report.list_name)
             parent = None
             parent_version = 0
             if require_pending:
@@ -339,9 +360,11 @@ class UpdateReportRecord:
                 expected_version is None or record_model.row_version == expected_version
             )
             if require_pending and dto.interest_rate is not None and version_is_current:
-                dto = dto.model_copy(
-                    update={"commission_rate": split_commission(record_model, dto.interest_rate)}
-                )
+                if list_name is ReportList.DEPOSITS:
+                    check_deposit_rate(dto.interest_rate)  # the commission stays as it is
+                else:
+                    split = split_commission(record_model, dto.interest_rate)
+                    dto = dto.model_copy(update={"commission_rate": split})
 
             before = (
                 record_model.extension_period,
@@ -362,7 +385,9 @@ class UpdateReportRecord:
                     record_model.commission_rate = dto.commission_rate
                 if dto.tds_flag is not None:
                     record_model.tds_flag = dto.tds_flag
-                recalculate_record(record_model, same_day_keeps_dates=require_pending)
+                recalculate_record(
+                    record_model, same_day_keeps_dates=require_pending, list_name=list_name
+                )
                 remember_original(record_model, (before[0], before[1], before[4]))
 
             if parent is not None:
@@ -439,4 +464,4 @@ class UpdateReportRecord:
 
             uow.commit()
 
-            return record_model_to_dto(record_model)
+            return record_model_to_dto(record_model, list_name)

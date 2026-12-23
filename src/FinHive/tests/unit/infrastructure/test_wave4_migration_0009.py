@@ -311,7 +311,7 @@ def test_first_start_makes_one_backup_before_the_upgrade_from_0008_and_the_secon
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0008 -> 0009, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0008-to-0018-")  # head: 0018
+    assert copy.name.startswith("pre-migration-0008-to-0019-")  # head: 0019
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:

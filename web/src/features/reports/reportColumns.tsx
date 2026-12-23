@@ -2,9 +2,21 @@
 // sheet (ReportPrintPage), so the two cannot drift (Q191): the nine columns with their labels and order,
 // the column widths, the borrower heading's style, the Total and Grand Total labels and the total row.
 import type { ReactNode } from "react";
+import type { ReportList } from "@/api/types";
+import { balanceOf, showMoney, showRupees, type Totals } from "@/lib/money";
 
 export type ReportColumnKey =
-  "amount" | "depositor" | "date" | "period" | "newDue" | "interest" | "tds" | "cheque" | "commission";
+  | "amount"
+  | "depositor"
+  | "date"
+  | "due"
+  | "period"
+  | "newDue"
+  | "interest"
+  | "tds"
+  | "cheque"
+  | "commission"
+  | "balance";
 
 export interface ReportColumn {
   key: ReportColumnKey;
@@ -48,6 +60,38 @@ export const REPORT_COLUMNS: readonly ReportColumn[] = [
   { key: "commission", label: "Commission", numeric: true, width: SHARE_WIDTH },
 ];
 
+/** A deposit's figures are whole rupees, 99,99,999: 7 digits and 2 separators, so 10 `ch` leaves room. */
+const RUPEES_WIDTH = "calc(10ch + 8px)";
+
+/**
+ * A deposits report (the owner's rule of 2026-12-23): no date moves, so it shows the Due date the
+ * deposit has, and it ends with the Balance (Interest - Commission).
+ */
+export const DEPOSIT_COLUMNS: readonly ReportColumn[] = [
+  { key: "amount", label: "Amount", numeric: true, width: MONEY_WIDTH },
+  { key: "depositor", label: "Depositor", numeric: false, width: "auto" },
+  { key: "due", label: "Due", numeric: false, width: DATE_WIDTH },
+  { key: "period", label: "Period", numeric: false, width: PERIOD_WIDTH },
+  { key: "interest", label: "Interest", numeric: true, width: RUPEES_WIDTH },
+  { key: "tds", label: "TDS", numeric: true, width: RUPEES_WIDTH },
+  { key: "cheque", label: "CHQ", numeric: true, width: RUPEES_WIDTH },
+  { key: "commission", label: "Commission", numeric: true, width: SHARE_WIDTH },
+  { key: "balance", label: "Balance", numeric: true, width: RUPEES_WIDTH },
+];
+
+export const columnsOf = (list: ReportList): readonly ReportColumn[] =>
+  list === "deposits" ? DEPOSIT_COLUMNS : REPORT_COLUMNS;
+
+/** A deposits figure is a whole rupee; a securities one keeps its paise. */
+export const moneyOf = (list: ReportList) => (list === "deposits" ? showRupees : showMoney);
+
+/** The figures of a total row, in column order from Interest on. */
+export function totalFigures(list: ReportList, t: Totals): string[] {
+  const money = moneyOf(list);
+  const figures = [t.interest, t.tds, t.cheque, t.commission].map(money);
+  return list === "deposits" ? [...figures, money(balanceOf(t.interest, t.commission))] : figures;
+}
+
 /** A date cell with no date (a Paid-off row has none: the security is closed) shows a dash, not a blank. */
 export const dateOrDash = (formatted: string): string => (formatted === "" ? "-" : formatted);
 
@@ -67,10 +111,10 @@ export const BORROWER_HEADING_BOX = "bg-highlight text-highlight-foreground text
 export const BORROWER_NAME_STYLE = "font-bold italic underline uppercase";
 
 /** The `<colgroup>` of a fixed-layout table, so every borrower's table lines up. */
-export function ReportColGroup() {
+export function ReportColGroup({ list }: { list: ReportList }) {
   return (
     <colgroup>
-      {REPORT_COLUMNS.map((c) => (
+      {columnsOf(list).map((c) => (
         <col key={c.key} style={{ width: c.width }} />
       ))}
     </colgroup>
@@ -79,15 +123,12 @@ export function ReportColGroup() {
 
 /**
  * A total row: the amount first, the label under Depositor, a blank span over the dates and period
- * (and over the Modify columns on screen), then Interest, TDS, CHQ and Commission.
+ * (and over the Modify columns on screen), then the figures (`totalFigures`).
  */
 export function TotalRow(props: {
   label: string;
   amount: ReactNode;
-  interest: ReactNode;
-  tds: ReactNode;
-  cheque: ReactNode;
-  commission: ReactNode;
+  figures: ReactNode[];
   /** How many columns lie between the label and Interest. */
   blank: number;
   testId: string;
@@ -98,10 +139,11 @@ export function TotalRow(props: {
       <td className={NUM_CELL}>{props.amount}</td>
       <td className={TEXT_CELL}>{props.label}</td>
       <td colSpan={props.blank} />
-      <td className={NUM_CELL}>{props.interest}</td>
-      <td className={NUM_CELL}>{props.tds}</td>
-      <td className={NUM_CELL}>{props.cheque}</td>
-      <td className={NUM_CELL}>{props.commission}</td>
+      {props.figures.map((figure, i) => (
+        <td key={i} className={NUM_CELL}>
+          {figure}
+        </td>
+      ))}
     </tr>
   );
 }

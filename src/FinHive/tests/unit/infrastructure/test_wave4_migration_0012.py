@@ -188,7 +188,7 @@ def test_there_is_exactly_one_alembic_head_and_0012_sits_under_the_hosting_pair(
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == ["0018_securities"]  # 0017 DEPOSITS, 0018 Q207
+    assert script.get_heads() == ["0019_report_list"]  # 0019: Deposits reports
     assert script.get_revision(R0012).down_revision == R0011  # the chain stays linear
 
 
@@ -208,7 +208,7 @@ def test_first_start_makes_one_backup_before_0011_to_0012_and_the_second_makes_n
     made = _backups()
     assert len(made) == 1, f"expected one backup before 0011 -> head, found {len(made)}"
     copy = made[0]
-    assert copy.name.startswith("pre-migration-0011-to-0018-")
+    assert copy.name.startswith("pre-migration-0011-to-0019-")
     engine = create_sqlite_engine(copy)
     try:
         with engine.connect() as connection:
@@ -216,7 +216,7 @@ def test_first_start_makes_one_backup_before_0011_to_0012_and_the_second_makes_n
         assert not set(NEW) & names  # the copy is the OLD schema
     finally:
         engine.dispose()
-    assert _revision(ledger) == "0018_securities"
+    assert _revision(ledger) == "0019_report_list"
 
     container.upgrade_ledger()  # second start: already at head
 

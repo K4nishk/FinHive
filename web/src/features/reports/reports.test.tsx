@@ -665,6 +665,7 @@ describe("the Reports tab", () => {
     expect(button(/Send for approval/).disabled).toBe(true);
     const ref = (await groupSecurities("bg2"))[0]!.reference_id;
     const body: CalculatorBody = {
+      list_name: "securities",
       mode: "Monthly",
       interest_rate: "2",
       commission_rate: "0",
@@ -762,6 +763,7 @@ async function twoBorrowerReport() {
     (l) => l.reference_id!,
   );
   const { report_id } = await sendForApproval({
+    list_name: "securities",
     mode: "Monthly",
     interest_rate: "12",
     commission_rate: "3",

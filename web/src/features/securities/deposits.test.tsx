@@ -51,14 +51,14 @@ describe("the Deposits tab", () => {
     expect(footer()).toContain(`of ${deposits.length} deposits`);
   });
 
-  it("offers New Deposit and no paid off, bulk or approval control", async () => {
+  it("offers New Deposit and a report, and no paid off, bulk or approval control", async () => {
     renderApp();
     await openDeposits();
     expect(screen.getByRole("button", { name: /New Deposit/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Extend/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
-    expect(document.querySelector(".ag-header-select-all")).toBeNull();
     expect(screen.queryByText("Approval")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Report on all \d+ shown$/ })).toBeTruthy();
     fireEvent.click((await screen.findAllByRole("button", { name: /^Actions for deposit/ }))[0]!, { button: 0 });
     fireEvent.keyDown(screen.getAllByRole("button", { name: /^Actions for deposit/ })[0]!, { key: "Enter" });
     expect(await screen.findByRole("menuitem", { name: /Extend/ })).toBeTruthy();

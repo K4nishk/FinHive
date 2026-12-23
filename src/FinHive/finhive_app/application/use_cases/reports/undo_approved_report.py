@@ -13,7 +13,7 @@ from finhive_app.application.use_cases.reports.get_reports import SAME_DAY
 from finhive_app.domain.entities.report import Report, ReportRecord
 from finhive_app.domain.events.report_events import ReportReverted
 from finhive_app.domain.services.status_engine import StatusEngine
-from finhive_app.domain.value_objects.status import CalculationMode, ReportStatus
+from finhive_app.domain.value_objects.status import CalculationMode, ReportList, ReportStatus
 
 # CalculationMode members ApproveReport treats as "extend the security's dates"
 # (bulk_update_dates against post_extension_*, then a status recompute) --
@@ -205,6 +205,8 @@ class UndoApprovedReport:
         undo restores it, as it always did. A same-day row approved under the rule leaves the
         security at its own dates, so it never matches and stays skipped (S2)."""
         applied = []
+        if report.list_name is ReportList.DEPOSITS:
+            return applied  # its approval wrote to no deposit (Q211)
         for rec in report.records:
             if writes_security_dates(rec) or _written_before_the_same_day_rule(uow, rec):
                 applied.append(rec)

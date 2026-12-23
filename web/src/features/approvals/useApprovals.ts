@@ -16,12 +16,12 @@ export function useApproval(reportId: string | null) {
   });
 }
 
-/** Reference ids named by a pending report: those grid rows show "awaiting approval". */
+/** Securities named by a pending report: those grid rows show "awaiting approval". */
 export function useAwaitingRefs() {
   return useQuery({
     queryKey: [...approvalsKey, "awaiting"],
     queryFn: async (): Promise<ReadonlySet<string>> => {
-      const pending = await listApprovals("pending");
+      const pending = (await listApprovals("pending")).filter((p) => p.list_name === "securities");
       const details = await Promise.all(pending.map((p) => getApproval(p.report_id)));
       return new Set(details.flatMap((d) => d.records.flatMap((r) => (r.reference_id ? [r.reference_id] : []))));
     },

@@ -4,8 +4,8 @@
 // inside a section run by new due date, then depositor. Each section has one total rate (interest +
 // commission, Q113); if the rows ever disagree, every distinct total is shown. Money is the exact
 // bigint arithmetic of `lib/money.ts`, never a float.
-import type { ReportRow, ReportUnit } from "@/api/types";
-import { formatRate, totalRateOf, totalsOf, type Totals } from "@/lib/money";
+import type { ReportList, ReportRow, ReportUnit } from "@/api/types";
+import { formatRate, parseRate, totalRateOf, totalsOf, type Totals } from "@/lib/money";
 
 export interface Section {
   /** The grouping key: the borrower name trimmed and lower-cased. */
@@ -55,10 +55,14 @@ export const savedFigures = (r: ReportRow): Figures => ({
 
 const text = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
 
+/** The new due date; a deposits row (the only one with a balance) moves no date, so its own due date. */
+const sortDate = (r: ReportRow): string =>
+  r.post_extension_due_date ?? (r.balance_amount != null ? r.due_date : null) ?? "";
+
 /** New due date (a row without one last), then depositor, then reference id so the order is always the same. */
 export function compareRows(a: ReportRow, b: ReportRow): number {
-  const dueA = a.post_extension_due_date ?? "";
-  const dueB = b.post_extension_due_date ?? "";
+  const dueA = sortDate(a);
+  const dueB = sortDate(b);
   if (dueA !== dueB) return dueA === "" ? 1 : dueB === "" ? -1 : dueA < dueB ? -1 : 1;
   const depositor = text(a.depositor_name).localeCompare(text(b.depositor_name), "en");
   if (depositor !== 0) return depositor;
@@ -105,17 +109,23 @@ function mostCommonSpelling(rows: ReportRow[]): string {
 }
 
 /** Each distinct total rate (interest + commission) of the rows, ascending, without trailing zeros. A report has one. */
-export function rateTotalsOf(rows: ReportRow[]): string[] {
-  const totals = new Set<bigint>();
-  for (const row of rows) {
-    const total = totalRateOf(row);
-    if (total !== null) totals.add(total);
-  }
-  return [...totals].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
+export const rateTotalsOf = (rows: ReportRow[]): string[] => distinctRates(rows.map(totalRateOf));
+
+function distinctRates(rates: (bigint | null)[]): string[] {
+  const known = new Set(rates.filter((rate): rate is bigint => rate !== null));
+  return [...known].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
 }
 
 /** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), shown once at the top (Q196). */
-export function reportRateLine(rows: ReportRow[]): string {
+export function reportRateLine(rows: ReportRow[], list: ReportList = "securities"): string {
+  if (list === "deposits") {
+    // A deposit's two rates are set apart (no shared total), so both are shown.
+    const rates = (pick: (r: ReportRow) => string) =>
+      distinctRates(rows.map((r) => parseRate(pick(r))))
+        .map((rate) => `${rate}%`)
+        .join(" and ") || "not available";
+    return `Annual Interest rate = ${rates((r) => r.interest_rate)} · Annual Commission rate = ${rates((r) => r.commission_rate)}`;
+  }
   const totals = rateTotalsOf(rows).map((t) => `${t}%`);
   return `Total Annual Interest rate = ${totals.length > 0 ? totals.join(" and ") : "not available"}`;
 }

@@ -25,6 +25,7 @@ from finhive_app.application.errors import StaleVersionError
 from finhive_app.application.interfaces.clock import Clock
 from finhive_app.application.use_cases.reports.get_reports import (
     SAME_DAY,
+    check_deposit_rate,
     label_for_units,
     modified_stamp,
     recalculate_record,
@@ -44,6 +45,7 @@ from finhive_app.application.write_lock import lock_for_write
 from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
+    ReportList,
     ReportStatus,
 )
 
@@ -69,13 +71,23 @@ class RecordChange:
     commission_rate: Decimal | None = None
 
 
-def commission_after(row, change: RecordChange, index: int) -> Decimal | None:
+def commission_after(
+    row, change: RecordChange, index: int, list_name: ReportList = ReportList.SECURITIES
+) -> Decimal | None:
     """The commission rate a row has after `change`: its current total (interest + commission)
     less the new interest rate. None when the change names no interest rate. Raises
     `RateOutOfRange` for an interest rate below 0 or above the total, and `RateSplitMismatch`
-    for a commission rate that is not the total less the interest."""
+    for a commission rate that is not the total less the interest.
+
+    A deposits report has no such total: each rate is what the change says, 0 to 100, and a
+    commission rate that is not named stays."""
     if change.interest_rate is None:
         return None
+    if list_name is ReportList.DEPOSITS:
+        check_deposit_rate(change.interest_rate, index)
+        if change.commission_rate is None:
+            return Decimal(row.commission_rate)
+        return change.commission_rate
     commission = split_commission(row, change.interest_rate, index)
     if change.commission_rate is not None and change.commission_rate != commission:
         raise RateSplitMismatch(index)
@@ -118,6 +130,7 @@ class UpdateReportRecords:
             if parent.status != ReportStatus.PENDING.value:
                 raise ReportNotPendingError
             mode = CalculationMode(parent.report_mode)
+            list_name = ReportList(parent.list_name)
             if mode not in MODIFIABLE_MODES:
                 raise ReportNotModifiableError
 
@@ -136,7 +149,7 @@ class UpdateReportRecords:
                 if not kept and not MIN_PERIOD <= change.extension_period <= MAX_PERIOD:
                     raise PeriodOutOfRange(index)
                 new_commission[change.record_id] = commission_after(
-                    rows[change.record_id], change, index
+                    rows[change.record_id], change, index, list_name
                 )
             changed = [
                 change
@@ -146,6 +159,7 @@ class UpdateReportRecords:
                     rows[change.record_id].extension_period_unit,
                     rows[change.record_id].tds_flag,
                     rows[change.record_id].interest_rate,
+                    rows[change.record_id].commission_rate,
                 )
                 != (
                     change.extension_period,
@@ -154,6 +168,9 @@ class UpdateReportRecords:
                     rows[change.record_id].interest_rate
                     if change.interest_rate is None
                     else change.interest_rate,
+                    rows[change.record_id].commission_rate
+                    if new_commission[change.record_id] is None
+                    else new_commission[change.record_id],
                 )
             ]
 
@@ -186,7 +203,7 @@ class UpdateReportRecords:
                     if change.interest_rate is not None:
                         row.interest_rate = change.interest_rate
                         row.commission_rate = new_commission[change.record_id]
-                    recalculate_record(row)
+                    recalculate_record(row, list_name=list_name)
                     remember_original(row, before)
                 session.flush()
                 uow.commit()

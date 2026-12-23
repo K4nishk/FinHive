@@ -10,6 +10,7 @@ from finhive_app.domain.value_objects.status import (
     CalculationMode,
     ExtensionPeriodUnit,
     ReportActor,
+    ReportList,
     ReportStatus,
 )
 
@@ -51,6 +52,8 @@ class ReportRecordDTO(BaseModel):
     # Alembic 0012 (Q131): the rate pair the row was made with; old -> new after a rate change.
     original_interest_rate: Optional[Decimal] = None
     original_commission_rate: Optional[Decimal] = None
+    # Deposits reports only: Interest - Commission. None on a securities report.
+    balance_amount: Optional[Decimal] = None
 
     model_config = {"from_attributes": True}
 
@@ -86,6 +89,7 @@ class ReportDTO(BaseModel):
     # Alembic 0011 (lane DEL): when it was decided, and when it deletes itself (UTC, aware).
     decided_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
+    list_name: ReportList = ReportList.SECURITIES
 
     model_config = {"from_attributes": True}
 
@@ -100,6 +104,7 @@ class ReportRecordUpdateDTO(BaseModel):
 
 class GenerateReportDTO(BaseModel):
     mode: CalculationMode
+    list_name: ReportList = ReportList.SECURITIES
     records: list[ReportRecordDTO]
     # Required, no default (KCH-243, mirrors ReportDTO.actor above): every
     # caller -- the FORM tab and every PROPOSE tool -- must say who is

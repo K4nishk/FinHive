@@ -17,7 +17,7 @@ from finhive_app.domain.repositories.report_repository import ReportGoneError
 from finhive_app.domain.services.reference_id_service import ReferenceIdService
 from finhive_app.domain.services.status_engine import StatusEngine
 from finhive_app.domain.value_objects.money import Money
-from finhive_app.domain.value_objects.status import CalculationMode, ReportStatus
+from finhive_app.domain.value_objects.status import CalculationMode, ReportList, ReportStatus
 from finhive_app.infrastructure.recovery.backup_service import BackupService
 from finhive_app.infrastructure.recovery.recovery_service import RecoveryService
 
@@ -134,9 +134,13 @@ class ApproveReport:
             # Check for deleted securities (ref_ids in report that no longer exist).
             # Cache each fetched security so the else-branch below can reuse it
             # for its current status instead of re-querying.
+            # A deposits report's rows are looked up in the Deposits list. Approving it locks its
+            # figures and writes to no deposit (Q211): its rows carry no new dates.
+            of_deposits = report.list_name is ReportList.DEPOSITS
+            records = uow.deposits if of_deposits else uow.securities
             securities_by_ref_id = {}
             for ref_id in report_ref_ids:
-                security = uow.securities.get_by_reference_id(ref_id)
+                security = records.get_by_reference_id(ref_id)
                 if security is not None:
                     securities_by_ref_id[ref_id] = security
             existing_ref_ids = set(securities_by_ref_id)
@@ -300,7 +304,7 @@ class ApproveReport:
                 for rec in report.records:
                     if rec.reference_id in deleted:
                         continue
-                    if writes_security_dates(rec):
+                    if not of_deposits and writes_security_dates(rec):
                         date_updates.append({
                             "reference_id": rec.reference_id,
                             "giving_date": rec.post_extension_giving_date,

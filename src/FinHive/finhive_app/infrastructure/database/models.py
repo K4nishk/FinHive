@@ -201,6 +201,10 @@ class ReportModel(Base):
     report_id: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
     report_mode: Mapped[str] = mapped_column(String(10), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="Pending")
+    # Alembic 0019: which list the rows belong to, `securities` or `deposits` (`ReportList`).
+    list_name: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="securities", server_default="securities"
+    )
     # KCH-242: who proposed the report -- "FORM" (a human, via the report
     # form -- every report before this issue) or "AGENT" (Ask FinHive,
     # KCH-243+). `server_default` too, not just `default`, so the migration's

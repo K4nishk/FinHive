@@ -24,10 +24,15 @@ from pydantic import (
 )
 
 from finhive_app.application.dtos.calculation_dto import CalculationLineDTO
-from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+from finhive_app.domain.value_objects.reference_id import DEPOSIT_REFERENCE_PREFIX
+from finhive_app.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportList,
+)
 
-# The same shape the ledger uses (`ReferenceId`): 2026_05_001.
-REFERENCE_ID_PATTERN = r"^\d{4}_\d{2}_\d{1,6}$"
+# The same shapes the ledger uses (`ReferenceId`): 2026_05_001, and D2026_05_1 for a deposit.
+REFERENCE_ID_PATTERN = rf"^{DEPOSIT_REFERENCE_PREFIX}?\d{{4}}_\d{{2}}_\d{{1,6}}$"
 ReferenceIdStr = Annotated[str, StringConstraints(pattern=REFERENCE_ID_PATTERN, max_length=16)]
 # Two decimals at most, because the report row keeps a rate in `NUMERIC(5, 2)` while its amounts are
 # worked out at the rate as sent: a third decimal would leave a row whose rate and amounts disagree
@@ -78,8 +83,10 @@ class CalculationFilters(Strict):
 
 
 class CalculationInputs(Strict):
-    """What a calculation and a report share."""
+    """What a calculation and a report share. `list_name` says which list the rows come from; it
+    decides the sums too (`domain/services/report_figures.py`)."""
 
+    list_name: ReportList = ReportList.SECURITIES
     mode: FormMode
     interest_rate: Rate
     commission_rate: Rate
@@ -113,6 +120,10 @@ def _check_rows(mode: str, rows: list[RowOverride]) -> None:
 
 class CalculationRequest(CalculationInputs):
     filters: CalculationFilters = Field(default_factory=CalculationFilters)
+    # The rows a person ticked. With filters too, a row must match both.
+    reference_ids: list[ReferenceIdStr] | None = Field(
+        default=None, min_length=1, max_length=MAX_ROWS
+    )
     overrides: list[RowOverride] = Field(default_factory=list, max_length=MAX_ROWS)
 
     @model_validator(mode="after")
