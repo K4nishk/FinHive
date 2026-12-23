@@ -5,13 +5,31 @@ Keys are made up; folders are under `tmp_path`.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 
 import pytest
-from loan_manager.infrastructure.security import key_custody, key_location, key_move
-from loan_manager.infrastructure.security.key_store import FolderKeyStore, KeyNotSavedError
+from loan_manager.infrastructure.security import (
+    key_backup,
+    key_custody,
+    key_location,
+    key_move,
+    key_rotation,
+)
+from loan_manager.infrastructure.security.key_provider import load_or_create_keys
+from loan_manager.infrastructure.security.key_store import (
+    FolderKeyStore,
+    KeyNotSavedError,
+    KeyStoreError,
+)
 
-from tests.unit.infrastructure.test_key_move import World, _no_key_in_the_environment  # noqa: F401
+from tests.unit.infrastructure.test_key_move import (  # noqa: F401
+    CHEAP,
+    WORDS,
+    World,
+    _no_key_in_the_environment,
+)
 
 # ---- M1: one folder under two names -----------------------------------------------------------
 
@@ -187,3 +205,121 @@ def test_a_location_that_cannot_be_read_first_is_left_alone(tmp_path, monkeypatc
     assert refused.value.code == "location_not_saved"
     assert w.location.read_bytes() == w.old_location
     assert not (w.new / "master_key.key").exists()
+
+
+# ---- S1: the saved place takes only the owner's key ------------------------------------------
+
+
+def vals(byte: int, version: int = 1) -> dict[str, str]:
+    """A made-up key."""
+    return {
+        "FINHIVE_KEY_VERSION": str(version),
+        f"FINHIVE_MASTER_KEY_V{version}": base64.b64encode(bytes([byte]) * 32).decode(),
+    }
+
+
+def _recorded(w) -> set[str]:
+    return set(json.loads(w.location.read_text()).get("check", {}))
+
+
+def test_a_move_records_a_check_value_and_never_the_key(tmp_path):
+    w = World(tmp_path, start="data folder")
+    master = w.source.read()["FINHIVE_MASTER_KEY_V1"]
+
+    w.move()
+
+    assert _recorded(w) == {"1"}
+    assert master not in w.location.read_text()
+    assert base64.b64decode(master).hex() not in w.location.read_text()
+
+
+def test_a_restore_refuses_another_key_even_when_the_ledger_cannot_tell(tmp_path):
+    w = World(tmp_path, start="data folder")
+    w.move()
+    saved = w.location.read_bytes()
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        key_move.restore(
+            backup_text=key_backup.export_backup(vals(9), WORDS, CHEAP),
+            words=WORDS,
+            folder=str(tmp_path / "evil"),
+            location_file=w.location,
+            dbs=[],
+        )
+
+    assert refused.value.code == "other_key"
+    assert w.location.read_bytes() == saved
+    assert not (tmp_path / "evil").exists()
+
+
+def _load(w):
+    return load_or_create_keys(
+        env={}, key_file=w.ledger.key_file, db_paths=[], location_file=w.location
+    )
+
+
+def test_a_load_refuses_another_key_at_the_saved_place(tmp_path):
+    w = World(tmp_path, start="data folder")
+    w.move()
+    FolderKeyStore(w.new).write(vals(9))
+
+    with pytest.raises(KeyStoreError):
+        _load(w)
+
+
+def test_a_location_without_a_check_value_opens_and_gains_it(tmp_path):
+    w = World(tmp_path, start="drive")
+    assert _recorded(w) == set()
+
+    assert w.next_start().masters == w.ledger.ring.masters
+
+    assert _recorded(w) == {"1"}
+
+
+def test_a_rotation_adds_its_check_value_only_once_it_has_finished(tmp_path, monkeypatch):
+    w = World(tmp_path, start="data folder")
+    old = w.source.read()
+    w.move()
+    store = FolderKeyStore(w.new)
+    real = key_rotation.reencrypt
+
+    def cut(*_args):
+        raise RuntimeError
+
+    monkeypatch.setattr(key_rotation, "reencrypt", cut)
+    with pytest.raises(key_rotation.RotationRefused):
+        w.ledger.rotate(store=store)
+    ring = w.next_start()  # pending: the new key opens, and is not yet required
+
+    assert set(ring.masters) == {1, 2} and _recorded(w) == {"1"}
+    saved = json.loads(w.location.read_text())["check"]
+    assert key_location.matches(saved, old) and key_location.matches(saved, store.read())
+
+    monkeypatch.setattr(key_rotation, "reencrypt", real)
+    assert w.ledger.start_up(ring, store=store) == "finished"
+    w.next_start()
+
+    assert _recorded(w) == {"1", "2"}
+    assert not key_location.matches(json.loads(w.location.read_text())["check"], old)
+
+
+def test_the_restore_command_refuses_another_key_while_a_place_is_saved(
+    tmp_path, monkeypatch, capsys
+):
+    w = World(tmp_path, start="data folder")
+    w.move()
+    w.new.rename(tmp_path / "in-a-drawer")
+    backup = tmp_path / "theirs.json"
+    backup.write_text(key_backup.export_backup(vals(9), WORDS, CHEAP))
+    monkeypatch.setattr(key_backup, "_ask_passphrase", lambda: WORDS)
+
+    code = key_backup.main(
+        ["restore", str(backup)],
+        data_dir=tmp_path / "data",
+        key_file=w.ledger.key_file,
+        db_paths=[],
+        location_file=w.location,
+    )
+
+    assert code == 1 and "another key" in capsys.readouterr().err
+    assert w.location.exists() and not w.ledger.key_file.exists()

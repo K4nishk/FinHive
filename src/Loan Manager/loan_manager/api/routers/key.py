@@ -52,6 +52,7 @@ MOVE_REFUSALS = {
     "wrong_words": (400, "Those words do not open this backup"),
     "not_a_backup": (400, "That file is not a FinHive key backup"),
     "does_not_open_ledger": (400, "That backup does not open this ledger"),
+    "other_key": (400, "That backup is of another key, not the one FinHive was using"),
     "new_copy_lost": (
         503,
         "The key could not be written back after the old copy was removed. Check that you have "

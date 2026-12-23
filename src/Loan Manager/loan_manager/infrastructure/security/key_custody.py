@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -74,6 +75,33 @@ def read_matching(store: KeyStore, ring: KeyRing | None) -> dict[str, str]:
     return values
 
 
+def settled_check(values: Mapping[str, str], key_file: Path) -> dict[str, str]:
+    """The check values to record for `values`: every master, except the newest one while its
+    rotation has not finished, so that the key from before it is still taken."""
+    from loan_manager.infrastructure.security import key_rotation  # lazy: it builds on this
+
+    check = key_location.check_values(values)
+    current = values.get("FINHIVE_KEY_VERSION", "1")
+    if current != "1" and not (current.isdigit() and key_rotation.settled(key_file, int(current))):
+        check.pop(current, None)
+    return check
+
+
+def record_check(location_file: Path, key_file: Path, values: Mapping[str, str]) -> None:
+    """Add what `values` holds to the saved place's check values. An entry is never changed or
+    removed, and a key that does not match adds nothing."""
+    try:
+        location = key_location.load(location_file)
+        if location is None or not key_location.matches(location.check, values):
+            return
+        before = dict(location.check or {})
+        check = {**settled_check(values, key_file), **before}
+        if check != before:
+            key_location.save(location_file, replace(location, check=check))
+    except (OSError, KeyStoreError) as exc:  # the next good start tries again
+        logger.warning("the key's check value was not recorded (%s)", type(exc).__name__)
+
+
 def _covers(values: Mapping[str, str], other: Mapping[str, str]) -> bool:
     """True when `values` holds every master `other` holds, the same."""
     masters = {k: v for k, v in _key_vars(other).items() if k.startswith(_MASTER_PREFIX)}
@@ -133,10 +161,13 @@ def load_saved_key(
         raise KeyNotThereError
     store = key_location.open_store(location)
     values = store.read()
+    if not key_location.matches(location.check, values):
+        raise OtherKeyError
     ring = _verify_reads(ring_of(values), dbs, SOURCE, engine)
     protect = getattr(store, "protect", None)
     if protect is not None:
         protect()
+    record_check(location_file, local_key_file, values)
     _remove_leftover(location_file, local_key_file, store, values)
     return ring
 
@@ -179,7 +210,7 @@ def saved_key_problem(env: Mapping[str, str] | None = None) -> str | None:
     try:
         load_or_create_keys(env=env)
     except KeyStoreError as exc:
-        return {"not_saved": "unprotected"}.get(exc.code, exc.code)
+        return {"not_saved": "unprotected", "other_key": "wrong_key"}.get(exc.code, exc.code)
     except KeyConfigurationError:
         return "wrong_key"
     return None

@@ -140,6 +140,7 @@ def _restore(body: RestoreRequest) -> JSONResponse | None:
             folder=folder,
             location_file=config.key_location_file(),
             dbs=[config.DB_PATH],
+            key_file=config.KEY_FILE,
         )
     except key_location.PlaceRefused as refused:
         return place_refused(refused)

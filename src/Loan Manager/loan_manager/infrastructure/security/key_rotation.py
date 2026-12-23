@@ -119,6 +119,14 @@ def _load_state(path: Path) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def settled(key_file: Path, version: int) -> bool:
+    """False while a rotation to `version` has not finished re-encrypting."""
+    state = _load_state(_state_path(Path(key_file)))
+    if state is None:
+        return version == 1
+    return state.get("version") == version and bool(state.get("reencrypted"))
+
+
 def _save_state(path: Path, state: Mapping[str, Any]) -> None:
     """Write `rotation.json` in one step (a temporary file, then `os.replace`). It holds dates and
     version numbers only."""

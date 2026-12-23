@@ -172,6 +172,7 @@ def write_and_prove(
     location_file: Path,
     dbs: list[Path],
     engine: Engine | None,
+    check: Mapping[str, str],
 ) -> bytes | None:
     """Put `values` at `destination` and make it the saved place, or raise `MoveRefused` with
     the saved place as it was. A key already there that `values` does not cover stays.
@@ -213,7 +214,7 @@ def write_and_prove(
         undo()
         raise MoveRefused("location_not_saved") from None
     try:
-        location = key_location.KeyLocation("folder", str(destination.folder))
+        location = key_location.KeyLocation("folder", str(destination.folder), check)
         key_location.save(location_file, location)
         saved = key_location.load(location_file)
         if saved is None or key_location.open_store(saved).read() != values:
@@ -225,6 +226,21 @@ def write_and_prove(
     return previous
 
 
+def _known_check(location_file: Path) -> dict[str, str]:
+    """The check values of the owner's key, none when no location file can say."""
+    try:
+        location = key_location.load(location_file)
+    except KeyStoreError:
+        return {}
+    return dict((location.check if location else None) or {})
+
+
+def _check_of(values: Mapping[str, str], key_file: Path | None) -> dict[str, str]:
+    if key_file is None:
+        return key_location.check_values(values)
+    return key_custody.settled_check(values, key_file)
+
+
 def restore(
     *,
     backup_text: str,
@@ -232,6 +248,7 @@ def restore(
     folder: str,
     location_file: Path,
     dbs: list[Path],
+    key_file: Path | None = None,
 ) -> None:
     """A lost drive: the key backup and its words put the key at a new place (already checked).
     `MoveRefused`: `wrong_words`, `not_a_backup`, `does_not_open_ledger`, or one of the write's
@@ -242,6 +259,9 @@ def restore(
         raise MoveRefused("wrong_words") from None
     except key_backup.NotAKeyBackupError:
         raise MoveRefused("not_a_backup") from None
+    known = _known_check(location_file)
+    if not key_location.matches(known, values):
+        raise MoveRefused("other_key")
     try:
         check_key_reads(key_custody.ring_of(values), dbs, "the key backup")
     except KeyStoreError:
@@ -249,7 +269,12 @@ def restore(
     except KeyConfigurationError:
         raise MoveRefused("does_not_open_ledger") from None
     write_and_prove(
-        FolderKeyStore(folder), values, location_file=location_file, dbs=dbs, engine=None
+        FolderKeyStore(folder),
+        values,
+        location_file=location_file,
+        dbs=dbs,
+        engine=None,
+        check={**_check_of(values, key_file), **known},
     )
 
 
@@ -261,6 +286,7 @@ def move(
     location_file: Path,
     dbs: list[Path],
     engine: Engine | None = None,
+    key_file: Path | None = None,
 ) -> Moved:
     """Move the key from `source` to `folder` (already checked by `key_location.check_new_place`).
     The caller holds the Container's `key_lock`, so no rotation runs beside this."""
@@ -272,7 +298,12 @@ def move(
     if _same_folder(source, destination):
         raise MoveRefused("same_place")
     previous = write_and_prove(
-        destination, values, location_file=location_file, dbs=dbs, engine=engine
+        destination,
+        values,
+        location_file=location_file,
+        dbs=dbs,
+        engine=engine,
+        check={**_check_of(values, key_file), **_known_check(location_file)},
     )
     # The new place is proven and saved. Only now does the old copy go.
     left = False

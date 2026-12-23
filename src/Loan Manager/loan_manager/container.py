@@ -601,6 +601,19 @@ class Container:
             sender=sender if sender is not None else key_reminders.sender_from_environment(),
         )
 
+    def _record_key_check(self) -> None:
+        """After a finished rotation the saved place's check values name the new key too."""
+        from loan_manager import config
+        from loan_manager.infrastructure.security import key_custody
+        from loan_manager.infrastructure.security.key_store import KeyStoreError
+
+        location_file = config.key_location_file()
+        try:
+            values = key_custody.read_matching(self.key_store(), self.get_key_ring())
+        except (OSError, KeyStoreError):
+            return  # the next good start records it
+        key_custody.record_check(location_file, config.KEY_FILE, values)
+
     def rotate_key(self) -> int:
         """"Rotate now": the new version, or `key_rotation.RotationRefused`. A hosted service
         takes its key from the environment and keeps its ledger in a server database: it is
@@ -613,7 +626,9 @@ class Container:
             raise key_rotation.RotationRefused("server_ledger")
         ring = self.get_key_ring()
         with self.key_lock:
-            return key_rotation.rotate(in_use=ring, **self._key_rotation_calls())
+            version = key_rotation.rotate(in_use=ring, **self._key_rotation_calls())
+            self._record_key_check()
+            return version
 
     def rotate_key_at_start(self) -> str:
         """Start-up (desktop and FinHive Web, Q147): finish a rotation that was cut off, rotate
@@ -630,7 +645,10 @@ class Container:
                 "key rotation not checked at start-up (%s)", type(exc).__name__
             )
             return "failed"
-        return key_rotation.at_start_up(ring=ring, **calls)
+        outcome = key_rotation.at_start_up(ring=ring, **calls)
+        if outcome in ("finished", "rotated"):
+            self._record_key_check()
+        return outcome
 
     def export_key_backup(self, owner_id: str | None = None) -> tuple[str, str, str]:
         """(file name, the 6-word passphrase, the backup file's text) for the key file. The
@@ -698,6 +716,7 @@ class Container:
                 ring=ring,
                 location_file=location_file,
                 dbs=[config.DB_PATH],
+                key_file=config.KEY_FILE,
             )
             self.backup_proof.forget(owner_id)
         key_rotation.record_backup_saved(config.KEY_FILE)  # the two words prove it was saved

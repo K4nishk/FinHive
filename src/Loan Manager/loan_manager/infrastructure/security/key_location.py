@@ -1,7 +1,8 @@
 """`data/key_location.json`: where the key is kept, and which places are allowed (lane KEY).
 
-The file holds the store kind and the folder, never the key. Once it exists, FinHive NEVER makes a
-new key: a missing drive, a damaged file or a kind this version does not know all mean "locked".
+The file holds the store kind, the folder and a one-way check value of the masters, never a key.
+Once it exists, FinHive NEVER makes a new key: a missing drive, a damaged file or a kind this
+version does not know all mean "locked".
 
 A place inside FinHive's folder or its data folder is refused, however it is spelled: `..`, a
 symlink, a Windows junction, another case, a UNC or mapped name of the same folder. The text is
@@ -11,12 +12,13 @@ forbidden ones by identity (`os.path.samefile`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
 import unicodedata
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -29,6 +31,8 @@ from loan_manager.infrastructure.security.key_store import (
 
 VERSION = 1
 MAX_PATH_CHARS = 1000
+_MASTER_PREFIX = "FINHIVE_MASTER_KEY_V"
+_CHECK_DOMAIN = b"finhive key check v1\x00"  # a master is 32 random bytes: nothing to guess
 
 
 class LocationUnreadableError(KeyStoreError):
@@ -56,6 +60,25 @@ class PlaceRefused(KeyStoreError):
 class KeyLocation:
     store: str
     path: str
+    check: Mapping[str, str] | None = field(default=None, compare=False)  # version -> hash
+
+
+def check_values(values: Mapping[str, str]) -> dict[str, str]:
+    """A one-way value per master in the key file variables `values`."""
+    return {
+        name.removeprefix(_MASTER_PREFIX): hashlib.sha256(
+            _CHECK_DOMAIN + value.strip().encode("utf-8")
+        ).hexdigest()
+        for name, value in values.items()
+        if name.startswith(_MASTER_PREFIX)
+    }
+
+
+def matches(check: Mapping[str, str] | None, values: Mapping[str, str]) -> bool:
+    """True when `values` holds every master `check` names. Newer masters may be there too: a
+    rotation that has not finished must not lock the owner out."""
+    held = check_values(values)
+    return all(held.get(version) == value for version, value in (check or {}).items())
 
 
 def is_saved(file: Path) -> bool:
@@ -76,17 +99,25 @@ def load(file: Path) -> KeyLocation | None:
     try:
         doc: Any = json.loads(Path(file).read_text(encoding="utf-8"))
         store, path = doc["store"], doc["path"]
+        check = doc.get("check")
+        if check is not None and not (
+            isinstance(check, dict) and all(isinstance(v, str) for v in check.values())
+        ):
+            raise ValueError
         if doc["version"] != VERSION or not isinstance(store, str) or not isinstance(path, str):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         raise LocationUnreadableError from None
     if store != "folder" or not path:
         raise LocationUnreadableError
-    return KeyLocation(store, path)
+    return KeyLocation(store, path, check or None)
 
 
 def save(file: Path, location: KeyLocation) -> None:
-    body = json.dumps({"version": VERSION, "store": location.store, "path": location.path})
+    doc: dict[str, Any] = {"version": VERSION, "store": location.store, "path": location.path}
+    if location.check:
+        doc["check"] = dict(location.check)
+    body = json.dumps(doc)
     write_atomically(file, body.encode("utf-8"))
 
 

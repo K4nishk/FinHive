@@ -64,6 +64,11 @@ class NotAKeyBackupError(KeyBackupError):
         super().__init__("that file is not a FinHive key backup")
 
 
+class OtherKeyBackupError(KeyBackupError):
+    def __init__(self) -> None:
+        super().__init__("this backup is of another key, not the one FinHive was using")
+
+
 class KeyFileExistsError(KeyBackupError):
     def __init__(self) -> None:
         super().__init__("a key file is already in place")
@@ -230,9 +235,12 @@ def main(
         try:
             if saved:
                 _refuse_when_the_saved_place_has_it(location_file, target)
+            words = _ask_passphrase()
+            if saved:
+                _refuse_another_key(location_file, text, words)
             restore(
                 text,
-                _ask_passphrase(),
+                words,
                 key_file=target,
                 db_paths=[config.DB_PATH] if db_paths is None else db_paths,
             )
@@ -269,6 +277,18 @@ def main(
         return 0
     finally:
         slot.release()
+
+
+def _refuse_another_key(location_file: Path, text: str, words: str) -> None:
+    from loan_manager.infrastructure.security import key_location
+    from loan_manager.infrastructure.security.key_store import KeyStoreError
+
+    try:
+        location = key_location.load(location_file)
+    except KeyStoreError:
+        return
+    if location and not key_location.matches(location.check, open_backup(text, words)):
+        raise OtherKeyBackupError
 
 
 def _refuse_when_the_saved_place_has_it(location_file: Path, key_file: Path) -> None:
