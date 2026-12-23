@@ -1,0 +1,72 @@
+"""Where a ledger's accounts are, and what a reseeded demo ledger keeps (Q208 item 5).
+
+Accounts (password hashes, the signing key) live in a data folder; memberships live in each
+ledger. A demo ledger is a second ledger that `demo-reset` deletes and makes again. So its
+accounts are kept beside it (its first owner is its own, and the real ledger's first start is
+untouched), and a reseed carries its memberships over, or every sign-in would end in "no access".
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import insert, inspect, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from loan_manager import config
+from loan_manager.infrastructure.auth.models import MembershipModel
+from loan_manager.infrastructure.database.session import create_sqlite_engine
+from loan_manager.infrastructure.repositories.sqlalchemy_meta_repo import (
+    SqlAlchemyLoanMetaRepository,
+)
+from loan_manager.infrastructure.seed.demo_marker import is_demo_ledger
+
+logger = logging.getLogger(__name__)
+
+Rows = list[dict[str, Any]]
+
+
+def accounts_data_dir(session_factory: Callable[[], Session]) -> Path:
+    """The folder whose `auth/` holds the accounts of the open ledger: the data folder, except
+    for a demo ledger kept somewhere else (its own folder)."""
+    if (
+        config.hosted_mode()
+        or config.database_url_setting() is not None
+        or config.DB_PATH.resolve() == config.DEFAULT_DB_PATH.resolve()
+    ):
+        return config.DATA_DIR
+    session = session_factory()
+    try:
+        demo = inspect(session.get_bind()).has_table("loan_meta") and is_demo_ledger(
+            SqlAlchemyLoanMetaRepository(session)
+        )
+    finally:
+        session.close()
+    return config.DB_PATH.parent if demo else config.DATA_DIR
+
+
+def read_memberships(db_path: Path) -> Rows:
+    """Every membership row of the ledger at `db_path`, before it is replaced. Nothing to keep
+    when it has no such table or cannot be read: the reseed must still work."""
+    engine = create_sqlite_engine(db_path)
+    try:
+        with engine.connect() as connection:
+            if not inspect(connection).has_table(MembershipModel.__tablename__):
+                return []
+            return [dict(r._mapping) for r in connection.execute(select(MembershipModel.__table__))]
+    except SQLAlchemyError as exc:
+        logger.warning("memberships not carried over (%s)", type(exc).__name__)
+        return []
+    finally:
+        engine.dispose()
+
+
+def write_memberships(session_factory: Callable[[], Session], rows: Rows) -> None:
+    if not rows:
+        return
+    with session_factory.begin() as session:  # type: ignore[attr-defined]
+        session.execute(insert(MembershipModel), rows)

@@ -29,6 +29,7 @@ from loan_manager.domain.services.reference_id_service import ReferenceIdService
 from loan_manager.domain.services.status_engine import StatusEngine
 from loan_manager.domain.value_objects.money import Money
 from loan_manager.domain.value_objects.reference_id import ReferenceId
+from loan_manager.infrastructure.auth.accounts_home import read_memberships, write_memberships
 from loan_manager.infrastructure.database.models import Base
 from loan_manager.infrastructure.database.session import create_sqlite_engine
 from loan_manager.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
@@ -99,6 +100,7 @@ def assert_seed_target(
     *,
     protected: Path | None = None,
     replace: bool = False,
+    before_delete: Callable[[], None] | None = None,
 ) -> None:
     """Refuse to seed onto `protected`, by identity, not by path spelling.
 
@@ -139,7 +141,8 @@ def assert_seed_target(
     A `db_path` that already exists and is non-empty is refused unless
     `replace=True`, in which case the file and its `-wal`/`-shm` sidecars
     (WAL journalling, KCH-231) are removed before the caller creates a fresh
-    engine over the same path.
+    engine over the same path. `before_delete` runs after every refusal and before
+    the first file goes: it is how a reseed reads what it must keep.
     """
     protected = config.DEFAULT_DB_PATH if protected is None else protected
     db_resolved = db_path.expanduser().resolve()
@@ -169,6 +172,8 @@ def assert_seed_target(
                 f"{db_path} already exists and is not empty -- pass --replace "
                 "to overwrite it, or choose a different --db path."
             )
+        if before_delete is not None:
+            before_delete()
         for suffix in _SIDECAR_SUFFIXES:
             sidecar = db_path.with_name(db_path.name + suffix)
             if sidecar.exists():
@@ -425,8 +430,14 @@ def main(argv: list | None = None) -> int:
         _log_cli_error(f"Cannot seed demo database.\n\n{exc}")
         return 1
 
+    # demo-reset keeps who may do what (Q208): read it before the old file goes.
+    kept: list[dict] = []
     try:
-        assert_seed_target(db_path, replace=args.replace)
+        assert_seed_target(
+            db_path,
+            replace=args.replace,
+            before_delete=lambda: kept.extend(read_memberships(db_path)),
+        )
     except SeedRefused as exc:
         _log_cli_error(f"Refusing to seed: {exc}")
         return 1
@@ -436,6 +447,7 @@ def main(argv: list | None = None) -> int:
         Base.metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
         count = seed_demo_book(session_factory, today=today)
+        write_memberships(session_factory, kept)
         _log_cli(logging.INFO, f"Seeded {count} demo loans into {db_path}")
     finally:
         engine.dispose()

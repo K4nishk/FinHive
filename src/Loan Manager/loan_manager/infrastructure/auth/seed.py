@@ -84,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from loan_manager import config
     from loan_manager.infrastructure.alembic_migrations import upgrade_to_head
+    from loan_manager.infrastructure.auth.accounts_home import accounts_data_dir
     from loan_manager.infrastructure.database.session import create_sqlite_engine
 
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     upgrade_to_head(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     repo = SqlAlchemyMembershipRepository(sessions)
-    provider = LocalIdentityProvider(Path(config.DATA_DIR) / "auth", sessions)
+    provider = LocalIdentityProvider(accounts_data_dir(sessions) / "auth", sessions)
     seed(provider, repo, getpass.getpass, org_name=args.org_name)
     return 0
 
