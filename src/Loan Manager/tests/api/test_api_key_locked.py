@@ -239,15 +239,17 @@ def test_the_purge_starts_at_the_unlock_and_stops_with_the_service(drive, monkey
     ],
     ids=["no-headers", "no-session-header", "another-origin"],
 )
-def test_look_again_is_refused_unless_it_comes_from_this_page(drive, opened, headers):
+def test_look_again_is_refused_unless_it_comes_from_this_page(drive, opened, claimed, headers):
     drive.unplug()
-    client = _client(_gate())
+    gate = _gate()
     drive.plug()
+    try:
+        got = _client(gate).post("/api/key/look-again", headers=headers)
 
-    got = client.post("/api/key/look-again", headers=headers)
-
-    assert got.status_code == 403
-    assert opened == []
+        assert got.status_code == 403
+        assert opened == []
+    finally:
+        gate.close()  # were it let through, the ledger would be open
 
 
 def test_a_start_that_fails_at_the_unlock_stays_locked_and_logs_no_path(drive, caplog, tmp_path):
