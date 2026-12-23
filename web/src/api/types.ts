@@ -16,7 +16,6 @@ export type SecurityStatus = Schemas["SecurityStatus"];
 export type Security = Schemas["SecuritySummary"];
 export type SecurityDetail = Schemas["SecurityDetail"];
 export type SecurityCreate = Schemas["SecurityCreateRequest"];
-export type DepositExtend = Schemas["DepositExtendRequest"];
 export type Matches = Schemas["MatchesResponse"];
 export type ImportTarget = Schemas["ImportCreated"]["target"];
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Q209: the Deposits tab is the same grid over its own list. It has no paid off, bulk or approval
-// controls, and a row with a twin in the other list says so on both sides. Made-up data only.
+// Q209: the Deposits tab is the same grid over its own list. Extend and paid off go to Approvals (Q222, Q223); there is
+// no bulk delete, and a row with a twin in the other list says so on both sides. Made-up data only.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -51,18 +51,17 @@ describe("the Deposits tab", () => {
     expect(footer()).toContain(`of ${deposits.length} deposits`);
   });
 
-  it("offers New Deposit and a report, and no paid off, bulk or approval control", async () => {
+  it("offers Extend, paid off and the approval column, and no bulk delete", async () => {
     renderApp();
     await openDeposits();
     expect(screen.getByRole("button", { name: /New Deposit/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Extend/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Extend deposit/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
-    expect(screen.queryByText("Approval")).toBeNull();
     expect(screen.getByRole("button", { name: /^Report on all \d+ shown$/ })).toBeTruthy();
     fireEvent.click((await screen.findAllByRole("button", { name: /^Actions for deposit/ }))[0]!, { button: 0 });
     fireEvent.keyDown(screen.getAllByRole("button", { name: /^Actions for deposit/ })[0]!, { key: "Enter" });
     expect(await screen.findByRole("menuitem", { name: /Extend/ })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /paid off/i })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /paid off/i })).toBeTruthy();
   });
 
   it("creates a deposit under a deposit id", async () => {

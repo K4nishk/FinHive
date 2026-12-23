@@ -37,7 +37,6 @@ import { AMOUNT_PROBLEM, MAX_AMOUNT, wholeNumber } from "@/lib/money";
 import { formatInr } from "@/lib/utils";
 import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
-import { DepositExtendDialog } from "./DepositExtendDialog";
 import { ExactValueFilter } from "./ExactValueFilter";
 import { SECURITIES, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
@@ -151,12 +150,12 @@ export function SpreadsheetTab({
   const canWrite = can(role, "security.write");
   const securitiesQuery = useSecurities(ledger);
   const awaitingQuery = useAwaitingRefs();
-  const awaitingApproval = (ledger.approvals ? awaitingQuery.data : undefined) ?? EMPTY;
+  const awaitingApproval = awaitingQuery.data ?? EMPTY;
   const matchesQuery = useMatches();
   const matched = ledger.list === "securities" ? matchesQuery.data?.securities : matchesQuery.data?.deposits;
   const twins = useMemo<ReadonlySet<string>>(() => new Set(matched ?? []), [matched]);
   const { editCell, saving } = useCellEdits(ledger);
-  const { remove, create, bulkDelete, extend, extendNow, paidOff } = useSecurityWrites(ledger);
+  const { remove, create, bulkDelete, extend, paidOff } = useSecurityWrites(ledger);
   const gridRef = useRef<AgGridReact<Security>>(null);
 
   const [quickFilter, setQuickFilter] = useState(""); // in state only, never in the URL (Q36)
@@ -168,8 +167,6 @@ export function SpreadsheetTab({
   const [confirm, setConfirm] = useState<{ securities: Security[] } | null>(null);
   const [extendPreset, setExtendPreset] = useState<{ period: string } | undefined>(undefined);
 
-  const [extendRow, setExtendRow] = useState<Security | null>(null); // Deposits: one row, at once
-
   const askDelete = useCallback((securities: Security[]) => setConfirm({ securities }), []);
 
   const context = useMemo<SecurityGridContext>(
@@ -178,8 +175,8 @@ export function SpreadsheetTab({
       awaitingApproval,
       onDuplicate: (security) => create.mutate(duplicateOf(security)),
       onDelete: (security) => askDelete([security]),
-      onExtend: (security) => (ledger.approvals ? setExtendSecurities([security]) : setExtendRow(security)),
-      onPaidOff: ledger.approvals ? (security) => setPaidOffSecurity(security) : undefined,
+      onExtend: (security) => setExtendSecurities([security]),
+      onPaidOff: (security) => setPaidOffSecurity(security),
       noun: ledger.noun,
     }),
     [canWrite, awaitingApproval, create, askDelete, ledger],
@@ -228,23 +225,19 @@ export function SpreadsheetTab({
         cellClassRules: statusClass,
         cellEditor: "agSelectCellEditor",
         // A list with no paid off does not offer it (the server refuses it by edit anyway).
-        cellEditorParams: { values: SECURITY_STATUSES.filter((s) => ledger.approvals || s !== "Paidoff") },
+        cellEditorParams: { values: SECURITY_STATUSES },
         ...exactFilter,
       },
-      ...(ledger.approvals
-        ? [
-            {
-              colId: "approval",
-              headerName: "Approval",
-              width: 150,
-              sortable: false,
-              filter: false,
-              editable: false,
-              valueGetter: (p: ValueGetterParams<Security>) =>
-                p.data && awaitingApproval.has(p.data.reference_id) ? "Awaiting approval" : "",
-            },
-          ]
-        : []),
+      {
+        colId: "approval",
+        headerName: "Approval",
+        width: 150,
+        sortable: false,
+        filter: false,
+        editable: false,
+        valueGetter: (p: ValueGetterParams<Security>) =>
+          p.data && awaitingApproval.has(p.data.reference_id) ? "Awaiting approval" : "",
+      },
       ...(canWrite
         ? [
             {
@@ -478,18 +471,21 @@ export function SpreadsheetTab({
             </Button>
           </>
         ) : null}
-        {canWrite && ledger.approvals ? (
+        {canWrite ? (
           <>
             <Button
               variant="outline"
               disabled={actionable.length === 0}
               onClick={() => setExtendSecurities(actionable)}
             >
-              <CalendarPlus /> {actionable.length > 1 ? `Extend ${actionable.length} securities` : "Extend security"}
+              <CalendarPlus />{" "}
+              {actionable.length > 1 ? `Extend ${actionable.length} ${ledger.nouns}` : `Extend ${ledger.noun}`}
             </Button>
-            <Button variant="outline" disabled={deletable.length === 0} onClick={() => askDelete(deletable)}>
-              <Trash2 /> {deletable.length > 1 ? `Delete ${deletable.length} securities` : "Delete security"}
-            </Button>
+            {ledger.bulkDelete ? (
+              <Button variant="outline" disabled={deletable.length === 0} onClick={() => askDelete(deletable)}>
+                <Trash2 /> {deletable.length > 1 ? `Delete ${deletable.length} securities` : "Delete security"}
+              </Button>
+            ) : null}
             {__API_MOCK__ ? (
               <Button
                 variant="ghost"
@@ -582,17 +578,9 @@ export function SpreadsheetTab({
         busy={create.isPending}
         noun={ledger.noun}
       />
-      <DepositExtendDialog
-        deposit={extendRow}
-        onOpenChange={(open) => (open ? undefined : setExtendRow(null))}
-        busy={extendNow.isPending}
-        onSubmit={(body) => {
-          const security = extendRow!;
-          setExtendRow(null);
-          extendNow.mutate({ security, body });
-        }}
-      />
       <ExtendDialog
+        noun={ledger.noun}
+        nouns={ledger.nouns}
         securities={extendSecurities}
         onOpenChange={(open) => (open ? undefined : setExtendSecurities([]))}
         busy={extend.isPending}

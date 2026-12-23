@@ -1,6 +1,6 @@
 // The two lists of the ledger (Q209). One grid, one set of hooks and one set of API calls serve
-// both; this is everything that differs between them. A deposit is not paid off, extended in bulk or
-// deleted in bulk, so its screen shows no control for them. Both lists tick rows for a report.
+// both; this is everything that differs between them. A deposit is not
+// deleted in bulk, so its screen shows no control for that. Both lists tick rows for a report.
 
 export interface Ledger {
   list: "securities" | "deposits";
@@ -9,8 +9,8 @@ export interface Ledger {
   noun: string;
   nouns: string;
   Noun: string;
-  /** Paid off, bulk extend and delete, and the approval column. */
-  approvals: boolean;
+  /** Deleting several rows at once, which goes to approval. */
+  bulkDelete: boolean;
   /** The mark on a row that has a twin in the other list, and the column it sits in. */
   twinLabel: string;
 }
@@ -21,7 +21,7 @@ export const SECURITIES: Ledger = {
   noun: "security",
   nouns: "securities",
   Noun: "Security",
-  approvals: true,
+  bulkDelete: true,
   twinLabel: "Also in Deposits",
 };
 
@@ -31,7 +31,7 @@ export const DEPOSITS: Ledger = {
   noun: "deposit",
   nouns: "deposits",
   Noun: "Deposit",
-  approvals: false,
+  bulkDelete: false,
   twinLabel: "Also in Securities",
 };
 

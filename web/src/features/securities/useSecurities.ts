@@ -5,7 +5,6 @@ import { ApiError } from "@/api/client";
 import {
   createSecurity,
   deleteSecurity,
-  extendDeposit,
   extendSecurities,
   fetchMatches,
   getSecurity,
@@ -14,14 +13,7 @@ import {
   requestBulkDelete,
   requestPaidOff,
 } from "@/api/securities";
-import type {
-  DepositExtend,
-  ExtendRequest,
-  Security,
-  SecurityCreate,
-  SecurityPatch,
-  PaidOffRequest,
-} from "@/api/types";
+import type { ExtendRequest, Security, SecurityCreate, SecurityPatch, PaidOffRequest } from "@/api/types";
 import { approvalsKey } from "@/features/approvals/useApprovals";
 import { EditBatcher } from "./editBatcher";
 import { SECURITIES, type Ledger } from "./ledger";
@@ -220,18 +212,18 @@ export function useSecurityWrites(ledger: Ledger = SECURITIES) {
   /** Q74: one security and several both go to the owner as a report (202). A 200 (today's real API for one id) still reads as applied. */
   const extend = useMutation({
     mutationFn: ({ securities, terms }: { securities: Security[]; terms: Omit<ExtendRequest, "reference_ids"> }) =>
-      extendSecurities(securities, terms),
+      extendSecurities(securities, terms, ledger.base),
     onSuccess: (outcome, { securities }) => {
       if (outcome.kind === "applied") {
         replaceSecurity(client, key, outcome.security);
         rematch(client);
-        toast.success(`Security ${outcome.security.reference_id} extended.`);
+        toast.success(`${ledger.Noun} ${outcome.security.reference_id} extended.`);
       } else {
         void client.invalidateQueries({ queryKey: approvalsKey });
         toast.success(
           securities.length === 1
-            ? `Security ${securities[0]!.reference_id} sent for approval as ${outcome.reportId}.`
-            : `${securities.length} securities sent for approval as ${outcome.reportId}.`,
+            ? `${ledger.Noun} ${securities[0]!.reference_id} sent for approval as ${outcome.reportId}.`
+            : `${securities.length} ${ledger.nouns} sent for approval as ${outcome.reportId}.`,
         );
       }
     },
@@ -241,6 +233,7 @@ export function useSecurityWrites(ledger: Ledger = SECURITIES) {
           error,
           securities.length === 1 ? securities[0]!.reference_id : undefined,
           "Nothing was extended.",
+          ledger,
         ),
       );
       if (error instanceof ApiError && error.code === "edit_conflict") void client.invalidateQueries({ queryKey: key });
@@ -250,29 +243,16 @@ export function useSecurityWrites(ledger: Ledger = SECURITIES) {
   /** 201 and a report: the security stays until the owner approves. */
   const paidOff = useMutation({
     mutationFn: ({ security, body }: { security: Security; body: PaidOffRequest }) =>
-      requestPaidOff(security.reference_id, body),
+      requestPaidOff(security.reference_id, body, ledger.base),
     onSuccess: (reportId, { security }) => {
       void client.invalidateQueries({ queryKey: approvalsKey });
-      toast.success(`Security ${security.reference_id}: paid-off request ${reportId} sent for approval.`);
+      toast.success(`${ledger.Noun} ${security.reference_id}: paid-off request ${reportId} sent for approval.`);
     },
-    onError: (error, { security }) => toast.error(describeError(error, security.reference_id, "Nothing was sent.")),
+    onError: (error, { security }) =>
+      toast.error(describeError(error, security.reference_id, "Nothing was sent.", ledger)),
   });
 
-  /** The Deposits list: applied at once, one row. */
-  const extendNow = useMutation({
-    mutationFn: ({ security, body }: { security: Security; body: DepositExtend }) => extendDeposit(security, body),
-    onSuccess: (saved) => {
-      replaceSecurity(client, key, saved);
-      rematch(client);
-      toast.success(`${ledger.Noun} ${saved.reference_id} extended.`);
-    },
-    onError: (error, { security }) => {
-      toast.error(describeError(error, security.reference_id, "Nothing was extended.", ledger));
-      if (error instanceof ApiError && error.code === "edit_conflict") void client.invalidateQueries({ queryKey: key });
-    },
-  });
-
-  return { remove, create, bulkDelete, extend, extendNow, paidOff };
+  return { remove, create, bulkDelete, extend, paidOff };
 }
 
 /** A copy of a security's fields, for the server to save under a new reference id it mints itself. */

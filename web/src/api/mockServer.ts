@@ -18,7 +18,7 @@ import { outcomeFor, type Action } from "@/auth/permissions";
 import { addMonthsIst } from "@/features/reports/ReportLifecycle";
 import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
-import { addToDate, todayIso } from "@/lib/dates";
+import { todayIso } from "@/lib/dates";
 import { calcRow, depositRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
 import { DEMO_DELETED_ID, seedSecurities, type Stored } from "./mockSeed";
 import {
@@ -373,7 +373,10 @@ function bulkDelete({ body }: Ctx): Response {
 }
 
 /** Every extension goes to approval as a report, one security or several (Q74: one id is 202, not 200). */
-function extendSecurities({ body }: Ctx): Response {
+const extendSecurities = (ctx: Ctx) => extendRows(ctx, "securities");
+const extendDeposits = (ctx: Ctx) => extendRows(ctx, "deposits");
+
+function extendRows({ body }: Ctx, list: ReportList): Response {
   const refs = requireRefs(body);
   if (refs instanceof Response) return refs;
   const period = Number(body.extension_period);
@@ -383,20 +386,24 @@ function extendSecurities({ body }: Ctx): Response {
   const tds = body.tds_flag === true;
   const commission = body.commission_rate == null ? "0" : String(body.commission_rate);
   if (parseRateOrNull(commission) === null) return problem(422, "validation_failed", "The request is not valid");
-  const securities = resolveActive(refs);
+  const securities = resolveActive(refs, list);
   if (securities instanceof Response) return securities;
   const interest = body.interest_rate == null ? "0" : String(body.interest_rate);
-  const report = queueExtend(securities, { months: period, unit, interest, tds, commission });
+  const report = queueExtend(securities, { months: period, unit, interest, tds, commission }, list);
   return json(202, { report_id: report.report_id, status: "pending" });
 }
 
-function markPaidOff({ params, body }: Ctx): Response {
-  const security = findSecurity(params[0]!);
+const markPaidOff = (ctx: Ctx) => paidOffRow(ctx, "securities");
+const markDepositPaidOff = (ctx: Ctx) => paidOffRow(ctx, "deposits");
+
+function paidOffRow({ params, body }: Ctx, list: ReportList): Response {
+  const security = findIn(list)(params[0]!);
   if (!security) return notFound();
   if (isArchived(security)) return notActive();
   if (typeof body?.paidoff_date !== "string" || body.interest_rate == null)
     return problem(422, "validation_failed", "The request is not valid");
-  const report = queuePaidoff(security, { paidoff_date: body.paidoff_date, interest_rate: String(body.interest_rate) });
+  const terms = { paidoff_date: body.paidoff_date, interest_rate: String(body.interest_rate) };
+  const report = queuePaidoff(security, terms, list);
   return json(201, { report_id: report.report_id });
 }
 
@@ -520,17 +527,22 @@ function extendRecord(
   });
 }
 
-function queueExtend(securities: Stored[], p: ExtendTerms): MockReport {
+function queueExtend(securities: Stored[], p: ExtendTerms, list: ReportList = "securities"): MockReport {
   const unit = p.unit ?? "months";
-  return newReport(p.mode ?? (unit === "days" ? "Daily" : "Monthly"), (id) =>
-    securities.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit)),
+  return newReport(
+    p.mode ?? (unit === "days" ? "Daily" : "Monthly"),
+    (id) => securities.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit, list)),
+    list,
   );
 }
 
-function queuePaidoff(security: Stored, p: { paidoff_date: string; interest_rate: string }): MockReport {
-  return newReport("Paidoff", (id) => [
-    baseRecord(id, security, 1, { interest_rate: p.interest_rate, paidoff_date: p.paidoff_date }),
-  ]);
+function queuePaidoff(
+  security: Stored,
+  p: { paidoff_date: string; interest_rate: string },
+  list: ReportList = "securities",
+): MockReport {
+  const fields = { interest_rate: p.interest_rate, paidoff_date: p.paidoff_date };
+  return newReport("Paidoff", (id) => [baseRecord(id, security, 1, fields)], list);
 }
 
 const pendingReports = () => state.reports.filter((r) => r.status === "pending");
@@ -587,10 +599,11 @@ function expiresAt(report: MockReport): string {
 }
 
 function applyReport(report: MockReport): void {
-  if (report.list_name === "deposits") return; // figures only: no deposit changes (Q211)
   for (const record of report.records) {
     const ref = record.reference_id;
-    const security = ref ? findSecurity(ref) : undefined;
+    const security = ref ? findIn(report.list_name)(ref) : undefined;
+    // A deposits interest report has no new dates: it changes no deposit (Q211).
+    if (report.list_name === "deposits" && isExtendMode(report.mode) && !record.post_extension_due_date) continue;
     if (!ref || !security) continue; // a deleted security is skipped when an owner forces the approval
     // A 0-day row ("Same day") is a record only: the security keeps its dates and status (Q68).
     if (isExtendMode(report.mode) && record.extension_period === 0) continue;
@@ -657,16 +670,18 @@ function revert(ctx: Ctx): Response {
   const report = loadForAction(ctx);
   if (report instanceof Response) return report;
   if (report.status !== "approved") return problem(409, "not_approved", "Only an approved report can be reverted");
-  if (report.mode === "Paidoff") return problem(409, "paidoff_not_undoable", "A paid-off report cannot be undone");
-  if (!isExtendMode(report.mode))
+  const deposits = report.list_name === "deposits";
+  if (report.mode === "Paidoff" && !deposits)
+    return problem(409, "paidoff_not_undoable", "A paid-off report cannot be undone");
+  if (!isExtendMode(report.mode) && report.mode !== "Paidoff")
     return problem(409, "unrecognized_report_mode", "This kind of report cannot be undone");
   const changed = refsOf(report).some((ref) => {
-    const security = findSecurity(ref);
+    const security = findIn(report.list_name)(ref);
     return security !== undefined && ref in report.after && security.row_version !== report.after[ref];
   });
   if (changed) return problem(409, "changed_since_approval", "A security changed after the approval");
   for (const ref of refsOf(report)) {
-    const security = findSecurity(ref);
+    const security = findIn(report.list_name)(ref);
     if (security && report.before[ref]) touch(security, report.before[ref]!); // a 0-day row never touched its security
   }
   const result = mark(report, "reverted", ctx.role);
@@ -1012,15 +1027,11 @@ export function simulateOtherReportEdit(reportId: string): boolean {
 
 // ---- Import ----------------------------------------------------------------------------------
 
-/** The deposits stand-in knows only which ids exist: a row naming one is refused, as the API does. */
-function ledgerView(target: "securities" | "deposits") {
-  if (target === "deposits") {
-    const held = new Set(state.deposits.map((d) => d.reference_id));
-    return { active: new Set<string>(), archived: held, deleted: state.deleted };
-  }
+function ledgerView(target: ReportList) {
+  const rows: Stored[] = target === "deposits" ? state.deposits : state.securities;
   return {
-    active: new Set(state.securities.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
-    archived: new Set(state.securities.filter(isArchived).map((l) => l.reference_id)),
+    active: new Set(rows.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
+    archived: new Set(rows.filter(isArchived).map((l) => l.reference_id)),
     deleted: state.deleted,
   };
 }
@@ -1073,7 +1084,9 @@ function commitImport({ params, query }: Ctx): Response {
   rows.forEach((row, i) => {
     if (refused.has(i + 2)) return;
     const given = cell(row, "reference_id");
-    const reference = /^\d{4}_\d{2}_\d{3,}$/.test(given) ? given : null; // a legacy id is replaced by a new one
+    const reference = (entry.target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : /^\d{4}_\d{2}_\d{3,}$/).test(given)
+      ? given
+      : null; // a legacy id is replaced by a new one
     const fields: SecurityCreate = {
       borrower_name: cell(row, "borrower_name"),
       borrower_group: cell(row, "borrower_group"),
@@ -1083,10 +1096,7 @@ function commitImport({ params, query }: Ctx): Response {
       giving_date: cell(row, "giving_date") || todayIso(), // a blank giving date is only a note in the preview
       due_date: cell(row, "due_date") || null,
     };
-    if (entry.target === "deposits") {
-      insertDeposit(fields); // the stand-in mints every deposit id
-      inserted += 1;
-    } else if (reference && replaceIds.has(reference)) {
+    if (reference && replaceIds.has(reference)) {
       const normal = normalise(fields);
       replacements.push({
         ref: reference,
@@ -1100,6 +1110,9 @@ function commitImport({ params, query }: Ctx): Response {
           due_date: fields.due_date ?? null,
         },
       });
+    } else if (entry.target === "deposits") {
+      insertDeposit(fields); // the stand-in mints every deposit id
+      inserted += 1;
     } else {
       insertSecurity(fields, reference ?? mintReferenceId(fields.giving_date));
       inserted += 1;
@@ -1108,8 +1121,10 @@ function commitImport({ params, query }: Ctx): Response {
   const skipped = now.total_invalid;
   const common = { inserted, skipped, skipped_items: now.problems, skipped_truncated: now.problems_truncated };
   if (replacements.length > 0) {
-    const report = newReport("Replace", (id) =>
-      replacements.map((r, i) => baseRecord(id, { ...findSecurity(r.ref)!, ...r.change }, i + 1)),
+    const report = newReport(
+      "Replace",
+      (id) => replacements.map((r, i) => baseRecord(id, { ...findIn(entry.target)(r.ref)!, ...r.change }, i + 1)),
+      entry.target,
     );
     for (const r of replacements) report.replacements[r.ref] = r.change;
     const accepted: ImportCommitAccepted = {
@@ -1303,17 +1318,6 @@ function deleteDeposit({ params, ifMatch }: Ctx): Response {
   return new Response(null, { status: 204 });
 }
 
-function extendDeposit({ params, body, ifMatch }: Ctx): Response {
-  const deposit = findDeposit(params[0]!);
-  if (!deposit) return noDeposit();
-  const stale = checkVersion(ifMatch, deposit.row_version);
-  if (stale) return stale;
-  if (!deposit.due_date) return problem(422, "due_date_required", "The deposit has no due date");
-  const due = addToDate(deposit.due_date, body.extension_period, body.extension_period_unit ?? "months");
-  touch(deposit, { giving_date: deposit.due_date, due_date: due, status: "Active" });
-  return depositResponse(200, deposit);
-}
-
 /** `D2026_12_1`: the next free number in the giving month, not zero-padded. */
 function mintDepositId(givingDate: string): string {
   const prefix = `D${givingDate.slice(0, 7).replace("-", "_")}_`;
@@ -1458,7 +1462,8 @@ const ROUTES: Route[] = [
   ["GET", /^\/api\/deposits\/([^/]+)$/, null, readDeposit],
   ["PATCH", /^\/api\/deposits\/([^/]+)$/, "security.write", patchDeposit],
   ["DELETE", /^\/api\/deposits\/([^/]+)$/, "security.delete", deleteDeposit],
-  ["POST", /^\/api\/deposits\/([^/]+)\/extend$/, "security.write", extendDeposit],
+  ["POST", /^\/api\/deposits\/extend$/, "security.write", extendDeposits],
+  ["POST", /^\/api\/deposits\/([^/]+)\/paid-off$/, "report.write", markDepositPaidOff],
   ["GET", /^\/api\/securities$/, null, listPage],
   ["POST", /^\/api\/securities$/, "security.write", createSecurity],
   ["GET", /^\/api\/securities\/export$/, "export", exportSecurities],

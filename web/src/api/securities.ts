@@ -1,6 +1,5 @@
 import { etagOf, request, requestJson } from "./client";
 import type {
-  DepositExtend,
   Matches,
   ExtendRequest,
   Security,
@@ -72,8 +71,9 @@ export type ExtendOutcome = { kind: "applied"; security: SecurityDetail } | { ki
 export async function extendSecurities(
   securities: Versioned[],
   terms: Omit<ExtendRequest, "reference_ids">,
+  base: Base = BASE,
 ): Promise<ExtendOutcome> {
-  const response = await request(`${BASE}/extend`, {
+  const response = await request(`${base}/extend`, {
     method: "POST",
     body: { ...terms, reference_ids: securities.map((l) => l.reference_id) },
     ifMatch: securities.length === 1 ? etagOf(securities[0]!.row_version) : undefined,
@@ -84,8 +84,8 @@ export async function extendSecurities(
 }
 
 /** 201 and a report: the security stays until the owner approves it. */
-export async function requestPaidOff(referenceId: string, body: PaidOffRequest): Promise<string> {
-  const result = await requestJson<{ report_id: string }>(`${BASE}/${encodeURIComponent(referenceId)}/paid-off`, {
+export async function requestPaidOff(referenceId: string, body: PaidOffRequest, base: Base = BASE): Promise<string> {
+  const result = await requestJson<{ report_id: string }>(`${base}/${encodeURIComponent(referenceId)}/paid-off`, {
     method: "POST",
     body,
   });
@@ -96,15 +96,6 @@ export async function requestPaidOff(referenceId: string, body: PaidOffRequest):
 export async function fetchSecuritiesExport(base: Base = BASE): Promise<string> {
   const response = await request(`${base}/export?format=csv`);
   return response.text();
-}
-
-/** One deposit, extended at once (no approvals on the Deposits list yet). */
-export function extendDeposit(deposit: Versioned, body: DepositExtend): Promise<SecurityDetail> {
-  return requestJson<SecurityDetail>(`/api/deposits/${encodeURIComponent(deposit.reference_id)}/extend`, {
-    method: "POST",
-    body,
-    ifMatch: etagOf(deposit.row_version),
-  });
 }
 
 /** The reference ids of each list that have a twin in the other (Q209). */

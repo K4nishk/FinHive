@@ -9,13 +9,7 @@ import { toast } from "sonner";
 import { actOnApproval, type ApprovalAction } from "@/api/approvals";
 import { ApiError } from "@/api/client";
 import { saveModifications } from "@/api/reports";
-import {
-  REPORT_STATUSES,
-  type ApiReportStatus,
-  type ApprovalConflicts,
-  type ApprovalSummary,
-  type ReportList,
-} from "@/api/types";
+import { REPORT_STATUSES, type ApiReportStatus, type ApprovalConflicts, type ApprovalSummary } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
@@ -36,7 +30,7 @@ import {
 import { useRowPreviews } from "@/features/reports/useRowPreviews";
 import { navigate, printPathOf } from "@/lib/route";
 import { cn, formatDate, formatInr, formatWhen } from "@/lib/utils";
-import { conflictLines, describeChange, interpretApprovalError, reportLabel } from "./approvalFlow";
+import { conflictLines, describeChange, interpretApprovalError, isInterestOnly, reportLabel } from "./approvalFlow";
 import { approvalsKey, useApproval, useApprovalList } from "./useApprovals";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -86,12 +80,12 @@ const DEPOSITS_TEXT: Record<ApprovalAction, string> = {
   revert: "The report is marked Reverted. No deposit changes, because the approval changed none.",
 };
 
-function confirmText({ action, force }: Asking, list: ReportList): string {
-  if (list === "deposits")
+function confirmText({ action, force }: Asking, interestOnly: boolean, nouns: string): string {
+  if (interestOnly)
     return force ? `The conflicts above are overridden. ${DEPOSITS_TEXT.approve}` : DEPOSITS_TEXT[action];
   return force
-    ? "The conflicts above are overridden. A security that was deleted is skipped; the others change as the rows say."
-    : COPY[action].text;
+    ? `The conflicts above are overridden. A ${nouns === "deposits" ? "deposit" : "security"} that was deleted is skipped; the others change as the rows say.`
+    : COPY[action].text.replace("securities", nouns).replace("security", nouns === "deposits" ? "deposit" : "security");
 }
 
 /** Modify is for Monthly, Daily and Both reports only: never Paid-off (Q102), Create, Update, Delete or Replace. */
@@ -357,7 +351,7 @@ export function ApprovalsTab() {
                 {report.mode}
               </span>
               <span className="text-sm text-muted-foreground">
-                {reportLabel(report.mode, report.list_name)} · proposed by{" "}
+                {reportLabel(report.mode, report.list_name, report.records)} · proposed by{" "}
                 {report.actor === "AGENT" ? "the agent" : "a form"} on {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
@@ -535,7 +529,11 @@ export function ApprovalsTab() {
         open={asking !== null}
         onOpenChange={(open) => (open ? undefined : setAsking(null))}
         title={asking?.force ? "Approve anyway?" : COPY[asking?.action ?? "approve"].title}
-        description={confirmText(asking ?? { action: "approve", force: false }, list_name)}
+        description={confirmText(
+          asking ?? { action: "approve", force: false },
+          isInterestOnly(report?.mode ?? "Monthly", list_name, report?.records),
+          ledgerOf(list_name).nouns,
+        )}
         confirmLabel={asking?.force ? "Approve anyway" : COPY[asking?.action ?? "approve"].label}
         destructive={asking?.force || COPY[asking?.action ?? "approve"].destructive}
         onConfirm={() => asking && report && void decide(report, asking)}
