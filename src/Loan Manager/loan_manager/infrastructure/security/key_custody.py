@@ -87,7 +87,9 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def _remove_leftover(local_key_file: Path, store: KeyStore, values: Mapping[str, str]) -> None:
+def _remove_leftover(
+    location_file: Path, local_key_file: Path, store: KeyStore, values: Mapping[str, str]
+) -> None:
     """A move that stopped after the place was saved leaves the old copy behind. It goes now that
     the saved place has been read and proven; a copy the place does not cover stays."""
     local = LocalKeyFile(local_key_file)
@@ -102,6 +104,24 @@ def _remove_leftover(local_key_file: Path, store: KeyStore, values: Mapping[str,
         local.delete()
     except (OSError, KeyConfigurationError) as exc:
         logger.warning("the old key file could not be removed (%s)", type(exc).__name__)
+        return
+    _keep_a_copy(location_file, local, store, values)
+
+
+def _keep_a_copy(
+    location_file: Path, local: LocalKeyFile, store: KeyStore, values: Mapping[str, str]
+) -> None:
+    """The "old copy" just removed was the saved place's key under another name: write it back,
+    and if the place cannot take it, keep it in the data folder and ask for a place again."""
+    from loan_manager.infrastructure.security import key_move  # lazy: it builds on this module
+
+    if key_move.put_back(store, values):
+        return
+    if key_move.put_back(local, values):
+        location_file.unlink(missing_ok=True)
+        logger.error("the key could not be written back to its saved place: kept in FinHive")
+        return
+    logger.error("the key could not be written back anywhere: restore it from the key backup")
 
 
 def load_saved_key(
@@ -117,7 +137,7 @@ def load_saved_key(
     protect = getattr(store, "protect", None)
     if protect is not None:
         protect()
-    _remove_leftover(local_key_file, store, values)
+    _remove_leftover(location_file, local_key_file, store, values)
     return ring
 
 

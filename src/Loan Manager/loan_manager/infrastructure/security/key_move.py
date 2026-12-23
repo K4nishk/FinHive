@@ -123,6 +123,25 @@ def _same_folder(source: KeyStore, destination: FolderKeyStore) -> bool:
     return False
 
 
+def _holds(store: KeyStore, values: Mapping[str, str]) -> bool:
+    try:
+        return store.read() == values
+    except (OSError, KeyStoreError):
+        return False
+
+
+def put_back(store: KeyStore, values: Mapping[str, str]) -> bool:
+    """True when `store` holds `values`, writing them from memory if it does not: removing an
+    "old copy" takes the key with it when one folder has two names the OS cannot match."""
+    if _holds(store, values):
+        return True
+    try:
+        store.write(values)
+    except (OSError, KeyStoreError):
+        return False
+    return _holds(store, values)
+
+
 def _restore_location(location_file: Path, previous: bytes | None) -> None:
     try:
         if previous is None:
@@ -141,9 +160,10 @@ def write_and_prove(
     location_file: Path,
     dbs: list[Path],
     engine: Engine | None,
-) -> None:
+) -> bytes | None:
     """Put `values` at `destination` and make it the saved place, or raise `MoveRefused` with
-    the saved place as it was. A key already there that `values` does not cover stays."""
+    the saved place as it was. A key already there that `values` does not cover stays.
+    Returns the location file as it was before."""
     try:
         there = destination.exists()
         if there and not key_custody._covers(values, destination.read()):
@@ -188,6 +208,7 @@ def write_and_prove(
         _restore_location(location_file, previous)
         undo()
         raise MoveRefused("location_not_saved") from None
+    return previous
 
 
 def restore(
@@ -236,13 +257,20 @@ def move(
     destination = FolderKeyStore(folder)
     if _same_folder(source, destination):
         raise MoveRefused("same_place")
-    write_and_prove(
+    previous = write_and_prove(
         destination, values, location_file=location_file, dbs=dbs, engine=engine
     )
     # The new place is proven and saved. Only now does the old copy go.
+    left = False
     try:
         source.delete()
     except (OSError, KeyStoreError) as exc:
         logger.warning("the key moved, but its old copy stayed (%s)", type(exc).__name__)
-        return Moved(old_copy_left=True)
-    return Moved(old_copy_left=False)
+        left = True
+    if not put_back(destination, values):
+        if put_back(source, values):
+            _restore_location(location_file, previous)
+            raise MoveRefused("not_saved")
+        logger.error("the key was removed with its old copy and could not be written back")
+        raise MoveRefused("new_copy_lost")
+    return Moved(old_copy_left=left)
