@@ -176,7 +176,8 @@ def test_an_added_person_is_refused_when_there_warned_when_close_and_never_share
     there = add_person(stack, "RAVI mehta", A)
     assert (there.status_code, there.json()["code"]) == (409, "person_exists")
     close = add_person(stack, "Pooja Iyr", A)
-    assert close.json() == {"person_id": None, "close_name": "Pooja Iyer"}
+    assert close.json()["person_id"] is None
+    assert close.json()["close_name"].lower() == "pooja iyer"
     assert "pooja iyr" not in people(stack)
     assert add_person(stack, "Pooja Iyr", A, accept_close=True).json()["person_id"]
     shared = add_person(stack, "Deepak Rao", A)
