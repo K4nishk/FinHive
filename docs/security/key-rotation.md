@@ -6,7 +6,10 @@ Lane W-ACCT, wave 4 release (decisions Q139 to Q149). The code is in
 ## What it is
 
 FinHive encrypts every name, group, amount and agent note in the ledger with AES-256-GCM
-(ARB D-15). The master key lives in `data/encryption/master_key.key`. A rotation:
+(ARB D-15). The master key lives in `data/encryption/master_key.key` until the owner gives it a
+place outside FinHive (see `docs/KEY_MANAGEMENT.md`, "where the key file is kept"). After that,
+read "the key file" below as the file at the saved place, and plug that drive in first. The
+rotation record stays in `data/encryption/`. A rotation:
 
 1. Makes a backup of the ledger. If the backup fails, nothing changes.
 2. Adds a new master key to the key file and makes it the current version. The old master keys
@@ -75,6 +78,10 @@ the key file:
 6. Start FinHive. FinHive limits the key file to your user account.
 7. Open Account settings, Encryption key, and make sure that it shows "the key file FinHive made".
 8. Select **Rotate now**, then **Download key backup**.
+
+**Note:** these steps are for an install with no saved place. If `data/key_location.json` exists,
+FinHive reads the key from that place and does not read `data/encryption/master_key.key`. Put
+the lines in the key file at the saved place instead.
 
 If `master_key.key` is there already at step 4, stop and keep both. Find out which key your
 ledger uses before you change either. FinHive does not start with a key that cannot read the

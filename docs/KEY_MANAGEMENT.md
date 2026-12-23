@@ -37,6 +37,89 @@ encryption key's use").
 source for a KMS-backed one at M3 changes only what gets passed in, not any
 caller.
 
+## FinHive Loan Manager: where the key file is kept
+
+This section applies to FinHive Web on a PC (lane KEY, decisions Q212 to Q214). A hosted
+FinHive and a key set in `.env` are not changed: they have no set-up step and no locked screen.
+
+### What it is
+
+The master key file and the ledger it opens are kept apart. At the first start FinHive makes the
+key in `data/encryption/master_key.key`, as before. After the owner signs in, FinHive asks for a
+new place, and it cannot be used until the key is there. A client who upgrades sees the same step.
+
+`data/key_location.json` holds the kind of store and the folder path. It never holds the key.
+
+### In plain words
+
+A key taped to the lid of a cash box protects nothing: whoever takes the box has both. So the
+key goes on your own key ring, a pendrive, and the box stays on the desk.
+
+### A real case
+
+Someone copies the whole FinHive folder to a USB stick while the owner is at lunch. Before this
+change the copy held the ledger and its key. Now it holds a locked ledger and no key.
+
+### Give the key a place (owner)
+
+1. Sign in as the owner.
+2. Choose a drive, or select **Another folder** and type the path.
+3. Type your password, then select **Save the backup file**.
+4. Write down the 6 words. Keep them and the file apart from the drive.
+5. Type word 2 and word 5, then select **Save the key here and check it**.
+
+FinHive writes the new copy, reads it back and proves that it opens the ledger. It then saves
+the location, and only after that it deletes the old copy. If a step fails, the old key stays in
+use and nothing changes. To move the key later: **Account settings**, **Change location**.
+
+FinHive refuses a folder inside the FinHive folder, the data folder or the ledger's folder. This
+includes links, junctions, `..` and another letter case. A network or mapped-drive name is
+refused when Windows reports it as the same folder. It also refuses a folder that holds another
+key.
+
+**Note:** most pendrives use exFAT, which cannot limit who reads a file. FinHive allows them and
+says so on the screen. Whoever holds such a drive holds the key.
+
+**Note:** on an NTFS drive FinHive limits the key file to your Windows account. A new PC or a new
+account may not be able to read it. Restore from the backup file there.
+
+### Start, and the locked screen
+
+FinHive reads the key once, at start. After that you can remove the drive.
+
+If the key is not at its saved place, FinHive is **locked**. It opens no ledger, runs no job and
+answers every data request with 423. It **never makes a new key**, because a new key cannot read
+old data.
+
+- Drive not plugged in: plug it in, then select **Look again**.
+- Drive lost or broken: select **The drive is lost or broken**. Give the backup file, the 6 words
+  and a new place. After 5 wrong tries, wait 15 minutes.
+
+Without the drive, the backup file and its 6 words, nobody can open the data.
+
+A rotation and a key backup use the saved place, so the drive must be plugged in for both.
+
+The command-line restore (`python -m loan_manager.infrastructure.security.key_backup restore
+<backup file>`) still works while FinHive is closed. It refuses when the saved place holds its
+key. Else it puts the key in the data folder, and FinHive asks for a new place again.
+
+### Who moved the key
+
+`data/encryption/key_moves.json` holds the last 50 entries: the time, the user number and one of
+`set`, `moved` or `restored`. It holds no path and no key. **Account settings** shows them.
+
+### What a deleted old copy leaves behind
+
+FinHive deletes the old file. It does not wipe the disk, and a wipe is not reliable on an SSD.
+The bytes can stay until the disk uses that space again. Copies that other programs made also
+stay: Windows File History and restore points, OneDrive, Time Machine, disk images and
+antivirus quarantine.
+
+**CAUTION:** If another person could have had the old copy, select **Rotate now** after the move,
+then save a new key backup. If you do not, the old copy still opens the ledger. A rotation does
+not protect older ledger backups: the old key still opens them. Delete the old ones you do not
+need.
+
 ## Rotation
 
 Rotation is incremental -- never a big-bang re-encrypt of every row:
