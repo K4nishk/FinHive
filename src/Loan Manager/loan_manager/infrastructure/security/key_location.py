@@ -23,6 +23,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from loan_manager.infrastructure.security import key_log
+from loan_manager.infrastructure.security.key_provider import _fsync_dir
 from loan_manager.infrastructure.security.key_store import (
     FolderKeyStore,
     KeyStore,
@@ -92,6 +94,13 @@ def is_saved(file: Path) -> bool:
     return True
 
 
+def was_lost(key_file: Path) -> bool:
+    """The key was moved out of FinHive once (the record of moves says so) and the data folder
+    has no key file: with no location file this is a lost location, never a first start."""
+    key_file = Path(key_file)
+    return not key_file.exists() and (key_file.parent / key_log.FILE_NAME).exists()
+
+
 def load(file: Path) -> KeyLocation | None:
     """The saved place, None when none was ever saved. Raises `LocationUnreadableError`."""
     if not is_saved(file):
@@ -132,6 +141,7 @@ def write_atomically(file: Path, body: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, file)
+        _fsync_dir(file.parent)  # a power cut must not lose the place after the old key went
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -205,7 +205,9 @@ def saved_key_problem(env: Mapping[str, str] | None = None) -> str | None:
     env = os.environ if env is None else env
     if config.hosted_mode(env) or _key_vars(env) or config.database_url_setting(env):
         return None
-    if not key_location.is_saved(config.key_location_file()):
+    if not (
+        key_location.is_saved(config.key_location_file()) or key_location.was_lost(config.KEY_FILE)
+    ):
         return None
     try:
         load_or_create_keys(env=env)

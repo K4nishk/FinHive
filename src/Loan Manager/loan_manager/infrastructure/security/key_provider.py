@@ -680,6 +680,8 @@ def load_or_create_keys(
             return key_custody.load_saved_key(
                 Path(location_file), dbs=dbs, engine=engine, local_key_file=path
             )
+        if key_location.was_lost(path):
+            raise key_location.LocationUnreadableError
     if path.exists():
         # Q92: a key file that already exists (made by an older version, on an older Python, or
         # copied in) has the access list of its folder. Fix it on every launch, never delete it.
@@ -720,8 +722,10 @@ def load_or_create_keys(
             ) from exc
         return _verify_reads(ring, dbs, str(path), engine)
 
+    # A run on another ledger (the demo) must not make a key beside the encrypted main one.
+    guarded = dbs if key_file is not None else [*dbs, Path(config.DEFAULT_DB_PATH)]
     try:
-        locked = [db for db in dbs if holds_encrypted_rows(db)]
+        locked = [db for db in dict.fromkeys(guarded) if holds_encrypted_rows(db)]
     except sqlite3.DatabaseError as exc:
         raise KeyConfigurationError(
             f"No master key was found, and a database could not be checked for "
