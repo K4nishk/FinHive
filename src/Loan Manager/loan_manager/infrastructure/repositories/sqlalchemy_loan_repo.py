@@ -56,9 +56,9 @@ def loan_model_to_entity(model: LoanModel) -> Loan:
     )
 
 
-def loan_entity_to_model(loan: Loan) -> LoanModel:
-    """Map domain entity to ORM model."""
-    model = LoanModel(
+def loan_entity_to_model(loan: Loan, model_class: type = LoanModel) -> LoanModel:
+    """Map domain entity to ORM model (`LoanModel`, or `DepositModel` for a deposit)."""
+    model = model_class(
         reference_id=str(loan.reference_id),
         borrower_name=loan.borrower_name,
         borrower_group=loan.borrower_group,
@@ -78,18 +78,17 @@ def loan_entity_to_model(loan: Loan) -> LoanModel:
     return model
 
 
-# The model's unique index, and the hosted schema's UNIQUE (org_id, reference_id).
-_REFERENCE_ID_CONSTRAINTS = frozenset({"ix_loans_reference_id", "loans_org_id_reference_id_key"})
-
-
 class SqlAlchemyLoanRepository(ILoanRepository):
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, model: type = LoanModel) -> None:
+        """`model` is the list this repository reads and writes: the loans, or the deposits
+        (`DepositModel`, the same columns). One repository never sees both."""
         self._session = session
+        self._model = model
 
     def get_by_reference_id(self, ref_id: str) -> Optional[Loan]:
         model = (
-            self._session.query(LoanModel)
-            .filter(LoanModel.reference_id == ref_id)
+            self._session.query(self._model)
+            .filter(self._model.reference_id == ref_id)
             .first()
         )
         if model is None:
@@ -110,13 +109,13 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         Substring/fuzzy matching moves to `EntityResolver` in the
         application layer (KCH-236), not reproduced here.
         """
-        query = self._session.query(LoanModel).filter(LoanModel.is_active == True)  # noqa: E712
+        query = self._session.query(self._model).filter(self._model.is_active == True)  # noqa: E712
 
         if filters:
             key_indexes = candidate_key_index()
             if filters.get("borrower_group"):
                 query = query.filter(
-                    LoanModel.borrower_group_bidx.in_(
+                    self._model.borrower_group_bidx.in_(
                         [
                             compute_blind_index(filters["borrower_group"], k, column="borrower_group")
                             for k in key_indexes
@@ -125,7 +124,7 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 )
             if filters.get("borrower_name"):
                 query = query.filter(
-                    LoanModel.borrower_name_bidx.in_(
+                    self._model.borrower_name_bidx.in_(
                         [
                             compute_blind_index(filters["borrower_name"], k, column="borrower_name")
                             for k in key_indexes
@@ -134,7 +133,7 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 )
             if filters.get("depositor_name"):
                 query = query.filter(
-                    LoanModel.depositor_name_bidx.in_(
+                    self._model.depositor_name_bidx.in_(
                         [
                             compute_blind_index(filters["depositor_name"], k, column="depositor_name")
                             for k in key_indexes
@@ -143,7 +142,7 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 )
             if filters.get("depositor_group"):
                 query = query.filter(
-                    LoanModel.depositor_group_bidx.in_(
+                    self._model.depositor_group_bidx.in_(
                         [
                             compute_blind_index(filters["depositor_group"], k, column="depositor_group")
                             for k in key_indexes
@@ -161,7 +160,7 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         if loan.id is not None:
             raise ValueError("add() takes a loan that has no id yet; use update()")
         ref_id_str = str(loan.reference_id)
-        model = loan_entity_to_model(loan)
+        model = loan_entity_to_model(loan, self._model)
         # A SAVEPOINT, so a lost race undoes this INSERT only and the
         # rows already staged in the unit of work survive. On SQLite this
         # is only safe because the engine begins its own transactions:
@@ -178,7 +177,7 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 self._session.add(model)
                 self._session.flush()
         except IntegrityError as exc:
-            if not self._is_reference_id_clash(exc):
+            if not self._is_reference_id_clash(exc, self._model.__tablename__):
                 raise
             raise DuplicateReferenceIdError(ref_id_str) from None
         return loan_model_to_entity(model)
@@ -194,10 +193,10 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         model = None
         if loan.id is not None:
             model = (
-                self._session.query(LoanModel)
+                self._session.query(self._model)
                 .filter(
-                    LoanModel.id == loan.id,
-                    LoanModel.reference_id == str(loan.reference_id),
+                    self._model.id == loan.id,
+                    self._model.reference_id == str(loan.reference_id),
                 )
                 .first()
             )
@@ -213,8 +212,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         """Overwrite the loan that holds `reference_id` (the import's
         owner-approved overwrite)."""
         model = (
-            self._session.query(LoanModel)
-            .filter(LoanModel.reference_id == reference_id)
+            self._session.query(self._model)
+            .filter(self._model.reference_id == reference_id)
             .first()
         )
         if model is None or (loan.id is not None and loan.id != model.id):
@@ -253,8 +252,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         return loan_model_to_entity(model)
 
     @staticmethod
-    def _is_reference_id_clash(exc: IntegrityError) -> bool:
-        """True only for a UNIQUE violation on `loans.reference_id`.
+    def _is_reference_id_clash(exc: IntegrityError, table: str = "loans") -> bool:
+        """True only for a UNIQUE violation on this list's `reference_id`.
 
         The driver's error code decides the kind (a NOT NULL error that names
         the column is not a clash); the text only names the column. Nothing
@@ -273,7 +272,9 @@ class SqlAlchemyLoanRepository(ILoanRepository):
                 or getattr(orig, "constraint_name", None)
                 or ""
             )
-            return constraint in _REFERENCE_ID_CONSTRAINTS or "reference_id" in text
+            # The model's unique index, and the hosted schema's UNIQUE (org_id, reference_id).
+            names = {f"ix_{table}_reference_id", f"{table}_org_id_reference_id_key"}
+            return constraint in names or "reference_id" in text
         # SQLite: "UNIQUE constraint failed: loans.reference_id" (or a column list).
         name = getattr(orig, "sqlite_errorname", None)
         if name is not None:
@@ -281,15 +282,15 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         else:  # Python < 3.11 has no error name; the message starts the same way
             unique = text.startswith("unique constraint failed")
         columns = [c.strip() for c in text.partition(":")[2].split(",")]
-        return unique and "loans.reference_id" in columns
+        return unique and f"{table}.reference_id" in columns
 
     def delete(self, reference_id: str, expected_version: int | None = None) -> None:
         """Delete the loan. With `expected_version` (Q43) the delete lands only if the stored
         `row_version` equals it, else `StaleVersionError` carries the stored one (0 when the
         loan is already gone)."""
         model = (
-            self._session.query(LoanModel)
-            .filter(LoanModel.reference_id == reference_id)
+            self._session.query(self._model)
+            .filter(self._model.reference_id == reference_id)
             .first()
         )
         if model is None:
@@ -314,11 +315,11 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         for start in range(0, len(refs), _BULK_STATUS_CHUNK):
             chunk = refs[start : start + _BULK_STATUS_CHUNK]
             checked_update(
-                self._session.query(LoanModel).filter(LoanModel.reference_id.in_(chunk)),
+                self._session.query(self._model).filter(self._model.reference_id.in_(chunk)),
                 {
                     "status": case(
                         {ref: wanted[ref] for ref in chunk},
-                        value=LoanModel.reference_id,
+                        value=self._model.reference_id,
                     ),
                     "updated_at": datetime.now(),
                 },
@@ -333,8 +334,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         """
         for update in updates:
             checked_update(
-                self._session.query(LoanModel).filter(
-                    LoanModel.reference_id == update["reference_id"]
+                self._session.query(self._model).filter(
+                    self._model.reference_id == update["reference_id"]
                 ),
                 {
                     "giving_date": update["giving_date"],
@@ -347,8 +348,8 @@ class SqlAlchemyLoanRepository(ILoanRepository):
 
     def set_inactive(self, reference_id: str) -> None:
         checked_update(
-            self._session.query(LoanModel).filter(
-                LoanModel.reference_id == reference_id
+            self._session.query(self._model).filter(
+                self._model.reference_id == reference_id
             ),
             {"is_active": False, "status": LoanStatus.PAIDOFF.value, "updated_at": datetime.now()},
             synchronize_session="fetch",
@@ -373,12 +374,12 @@ class SqlAlchemyLoanRepository(ILoanRepository):
         """
         # Mapped columns only. `hasattr` alone would accept `metadata`,
         # `registry` or any method and then try to sort whatever came back.
-        if field not in LoanModel.__mapper__.columns.keys():
+        if field not in self._model.__mapper__.columns.keys():
             return []
 
-        query = self._session.query(LoanModel)
+        query = self._session.query(self._model)
         if active_only:
-            query = query.filter(LoanModel.is_active == True)  # noqa: E712
+            query = query.filter(self._model.is_active == True)  # noqa: E712
 
         try:
             values = {getattr(model, field) for model in query.all()}
@@ -398,12 +399,12 @@ class SqlAlchemyLoanRepository(ILoanRepository):
     ) -> list[tuple[str, str | None]]:
         """Like `get_unique_values`, with each value's group read from the same rows: one
         query. Mapped columns only."""
-        columns = LoanModel.__mapper__.columns
+        columns = self._model.__mapper__.columns
         if field not in columns or (group_field is not None and group_field not in columns):
             return []
-        query = self._session.query(LoanModel)
+        query = self._session.query(self._model)
         if active_only:
-            query = query.filter(LoanModel.is_active == True)  # noqa: E712
+            query = query.filter(self._model.is_active == True)  # noqa: E712
         try:
             pairs = {
                 (getattr(m, field), getattr(m, group_field) if group_field else None)

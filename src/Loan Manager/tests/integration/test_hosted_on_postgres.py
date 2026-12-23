@@ -204,7 +204,7 @@ def test_a_pending_migration_on_a_hosted_server_database_refuses_to_start(pg_led
     assert text == lifecycle.UPGRADE_PENDING_STEP
     assert "python -m loan_manager.tools.upgrade_ledger --backup-confirmed" in text
     # the start changed nothing: it is still one revision behind
-    assert pending_upgrade(_engine()) == ("0013", "0016")
+    assert pending_upgrade(_engine()) == ("0013", "0017")
 
 
 def test_the_upgrade_command_clears_the_pending_refusal(pg_ledger: URL, capsys) -> None:
@@ -257,7 +257,7 @@ def test_an_old_ledger_with_loans_and_no_revision_is_pending_not_exempt(
     DatabaseSession.initialize()
     with _engine().begin() as connection:
         connection.execute(text("DROP TABLE alembic_version"))
-    assert pending_upgrade_on_server(_engine()) == ("base", "0016")
+    assert pending_upgrade_on_server(_engine()) == ("base", "0017")
     DatabaseSession.get_engine().dispose()
     with pytest.raises(StartupError) as refused:
         _start()

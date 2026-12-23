@@ -36,6 +36,7 @@ from sqlalchemy import event
 
 from finhive.db.blind_index import compute_blind_index
 from loan_manager.infrastructure.database.models import (
+    DepositModel,
     LoanHistoryModel,
     LoanModel,
     ReportRecordModel,
@@ -53,6 +54,7 @@ from loan_manager.infrastructure.security.key_provider import (
 _BIDX_SOURCE_COLUMNS: dict[type, tuple[str, ...]] = {
     LoanModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
     LoanHistoryModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
+    DepositModel: ("borrower_name", "borrower_group", "depositor_name", "depositor_group"),
     ReportRecordModel: ("borrower_name", "depositor_name", "depositor_group"),
 }
 

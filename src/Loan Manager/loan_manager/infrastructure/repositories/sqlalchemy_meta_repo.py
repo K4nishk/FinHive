@@ -11,13 +11,15 @@ from loan_manager.infrastructure.database.models import LoanMetaModel, ReportMet
 
 
 class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, model: type = LoanMetaModel) -> None:
+        """`model` is the counter table: the loans' (`loan_meta`) or the deposits'."""
         self._session = session
+        self._model = model
 
     def get_last_order(self, year_month: str) -> Optional[int]:
         model = (
-            self._session.query(LoanMetaModel)
-            .filter(LoanMetaModel.year_month == year_month)
+            self._session.query(self._model)
+            .filter(self._model.year_month == year_month)
             .first()
         )
         if model is None:
@@ -26,14 +28,14 @@ class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
 
     def set_last_order(self, year_month: str, order: int) -> None:
         model = (
-            self._session.query(LoanMetaModel)
-            .filter(LoanMetaModel.year_month == year_month)
+            self._session.query(self._model)
+            .filter(self._model.year_month == year_month)
             .first()
         )
         if model:
             model.last_order = order
         else:
-            model = LoanMetaModel(year_month=year_month, last_order=order)
+            model = self._model(year_month=year_month, last_order=order)
             self._session.add(model)
         self._session.flush()
 
@@ -45,8 +47,8 @@ class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
         even where their reads are stale. A month with no row yet gets one; a writer that
         loses the race to insert it raises the winner's row instead."""
         raised = checked_update(
-            self._session.query(LoanMetaModel).filter(
-                LoanMetaModel.year_month == year_month, LoanMetaModel.last_order < order
+            self._session.query(self._model).filter(
+                self._model.year_month == year_month, self._model.last_order < order
             ),
             {"last_order": order},
             synchronize_session="fetch",
@@ -55,15 +57,15 @@ class SqlAlchemyLoanMetaRepository(ILoanMetaRepository):
             self._session.flush()
             return
         exists = (
-            self._session.query(LoanMetaModel.year_month)
-            .filter(LoanMetaModel.year_month == year_month)
+            self._session.query(self._model.year_month)
+            .filter(self._model.year_month == year_month)
             .first()
         )
         if exists is not None:
             return  # already at or above `order`
         try:
             with self._session.begin_nested():
-                self._session.add(LoanMetaModel(year_month=year_month, last_order=order))
+                self._session.add(self._model(year_month=year_month, last_order=order))
                 self._session.flush()
         except IntegrityError:  # another writer made the row first: raise theirs
             self.raise_last_order(year_month, order)

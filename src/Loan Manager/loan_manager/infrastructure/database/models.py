@@ -7,7 +7,13 @@ from sqlalchemy import (
     JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary,
     Numeric, SmallInteger, String, UniqueConstraint, Index
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    declared_attr,
+    mapped_column,
+    relationship,
+)
 
 from loan_manager.infrastructure.database.encrypted_types import (
     EncryptedDecimal,
@@ -61,8 +67,11 @@ class HostedBase(DeclarativeBase):
     """
 
 
-class LoanModel(Base):
-    __tablename__ = "loans"
+class LedgerRowColumns:
+    """The columns of one ledger row. `loans` and `deposits` (Q209) both have exactly these, so
+    the encryption, blind indexes, key version and row version of one are those of the other.
+    Two tables, not a "kind" column: a report, an Ask tool or an export of the loans can never
+    pick up a deposit by forgetting a filter."""
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     reference_id: Mapped[str] = mapped_column(String(20), unique=True, nullable=False, index=True)
@@ -101,11 +110,32 @@ class LoanModel(Base):
     # `"v<row_version>"`. `server_default` so Alembic 0005's ADD COLUMN backfills 1.
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
-    __mapper_args__ = {"version_id_col": row_version}
+    @declared_attr.directive
+    def __mapper_args__(cls) -> dict:  # noqa: N805 - SQLAlchemy calls it on the class
+        return {"version_id_col": cls.row_version}
+
+
+class LoanModel(LedgerRowColumns, Base):
+    __tablename__ = "loans"
+
+
+class DepositModel(LedgerRowColumns, Base):
+    """The Deposits list (Alembic 0017)."""
+
+    __tablename__ = "deposits"
 
 
 class LoanMetaModel(Base):
     __tablename__ = "loan_meta"
+
+    year_month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    last_order: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class DepositMetaModel(Base):
+    """The last reference id number of each month of the Deposits list (as `loan_meta`)."""
+
+    __tablename__ = "deposit_meta"
 
     year_month: Mapped[str] = mapped_column(String(7), primary_key=True)
     last_order: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -66,7 +66,8 @@ R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
-HEAD = R0016  # the head; the later migration tests compare with it
+R0017 = "0017_deposits"
+HEAD = R0017  # the head; the later migration tests compare with it
 
 VERSIONED = ("loans", "reports", "report_records")
 # What the wave 3 migrations (and 0009, wave 4) add. The "old" columns of a table are all the
@@ -278,10 +279,11 @@ def test_there_is_one_alembic_head_and_the_chain_below_it_is_unbroken():
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [R0016]
+    assert script.get_heads() == [R0017]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain[:13] == [
-        R0016, R0015, R0014, R0013, R0012, R0011, R0010, R0009, R0008, R0007, R0006, R0005, R0004
+    assert chain[:14] == [
+        R0017, R0016, R0015, R0014, R0013, R0012, R0011, R0010, R0009, R0008, R0007, R0006,
+        R0005, R0004,
     ]
 
 

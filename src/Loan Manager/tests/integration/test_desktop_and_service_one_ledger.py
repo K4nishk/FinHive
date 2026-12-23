@@ -28,7 +28,7 @@ from .test_startup_upgrade_race import R0008, _ledger_at_0008, _revision
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_one_ledger_child.py")
 UPGRADE_CHILD = Path(__file__).with_name("_upgrade_race_child.py")
-HEAD = "0016_ask_usage"
+HEAD = "0017_deposits"
 
 
 def _env(tmp_path: Path, db: Path) -> dict[str, str]:

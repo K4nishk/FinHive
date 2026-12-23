@@ -25,7 +25,7 @@ from tests.sqlite_support import committed_connection
 APP_ROOT = Path(__file__).resolve().parents[2]  # src/Loan Manager
 CHILD = Path(__file__).with_name("_upgrade_race_child.py")
 R0008 = "0008_user_preferences"
-HEAD = "0016_ask_usage"
+HEAD = "0017_deposits"
 INDEX = "ix_agent_turns_asked_by_created_at"
 
 

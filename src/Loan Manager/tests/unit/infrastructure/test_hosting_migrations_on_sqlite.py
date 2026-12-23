@@ -24,6 +24,7 @@ R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
+HEAD = "0017_deposits"
 
 
 def _engine(tmp_path):
@@ -40,7 +41,7 @@ def test_the_chain_is_linear_from_0012_to_0016() -> None:
     cfg = Config()
     cfg.set_main_option("script_location", str(SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == [R0016]
+    assert script.get_heads() == [HEAD]
     assert script.get_revision(R0016).down_revision == R0015
     assert script.get_revision(R0015).down_revision == R0014
     assert script.get_revision(R0014).down_revision == R0013
@@ -67,7 +68,7 @@ def test_on_sqlite_the_hosting_pair_goes_down_and_up_again(tmp_path) -> None:
         upgrade_to_head(engine)
         before = _tables(engine)
         downgrade_to(engine, R0012)
-        assert _tables(engine) == before
+        assert _tables(engine) == before - {"deposits", "deposit_meta"}  # 0017 goes down too
         upgrade_to_head(engine)
         assert _tables(engine) == before
     finally:

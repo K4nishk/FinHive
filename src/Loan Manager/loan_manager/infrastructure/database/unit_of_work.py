@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from loan_manager.application.errors import LedgerBusyError
 from loan_manager.application.interfaces.unit_of_work import IUnitOfWork
+from loan_manager.infrastructure.database.models import DepositMetaModel, DepositModel
 from loan_manager.infrastructure.database.session import SQLITE_WRITE_LOCK, is_lock_timeout
 from loan_manager.infrastructure.repositories.sqlalchemy_loan_repo import SqlAlchemyLoanRepository
 from loan_manager.infrastructure.repositories.sqlalchemy_report_repo import SqlAlchemyReportRepository
@@ -28,6 +29,9 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         self.reports = SqlAlchemyReportRepository(session)
         self.loan_meta = SqlAlchemyLoanMetaRepository(session)
         self.history = SqlAlchemyLoanHistoryRepository(session)
+        # The Deposits list (Q209): the same repositories over its own two tables.
+        self.deposits = SqlAlchemyLoanRepository(session, DepositModel)
+        self.deposit_meta = SqlAlchemyLoanMetaRepository(session, DepositMetaModel)
         self.report_meta = SqlAlchemyReportMetaRepository(session)
 
     def __enter__(self) -> "SqlAlchemyUnitOfWork":
