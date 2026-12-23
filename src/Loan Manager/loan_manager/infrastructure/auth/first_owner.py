@@ -28,6 +28,14 @@ def is_unclaimed(
     return not provider.has_accounts() and memberships.org_of_any() is None
 
 
+def nobody_can_sign_in(
+    provider: LocalIdentityProvider, memberships: SqlAlchemyMembershipRepository
+) -> bool:
+    """True when no member of the ledger has an account here: every sign-in is refused. With
+    the ledger claimed, the way back is the account command."""
+    return not any(provider.email_of(user_id) for user_id in memberships.user_ids())
+
+
 def create_first_owner(
     provider: LocalIdentityProvider,
     memberships: SqlAlchemyMembershipRepository,

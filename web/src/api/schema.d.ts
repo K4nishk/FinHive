@@ -2284,6 +2284,18 @@ export interface components {
              * @description True when this PC may make the first owner account now
              */
             needed: boolean;
+            /**
+             * No Sign In
+             * @description True when no one can sign in and no owner can be made here: the account command is the way in
+             * @default false
+             */
+            no_sign_in: boolean;
+            /**
+             * Demo
+             * @description With `no_sign_in`: the open ledger is a demo kept outside the data folder
+             * @default false
+             */
+            demo: boolean;
         };
         /**
          * SharedLoan

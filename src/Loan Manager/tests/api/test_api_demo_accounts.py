@@ -154,3 +154,39 @@ def test_a_reseed_carries_every_membership_and_nothing_is_read_from_a_refused_ta
         ("u1", Role.OWNER, True),
         ("u2", Role.VIEWER, False),
     ]
+
+
+def test_the_demo_the_windows_test_left_says_how_to_get_back_in(launcher, monkeypatch):
+    """There the account command ran on the demo ledger while accounts lived in the data folder:
+    demo.db has members, and the demo's own folder has no account."""
+    from loan_manager.infrastructure.auth import seed as account_command
+    from loan_manager.infrastructure.auth.local_provider import LocalIdentityProvider
+
+    launcher.seed()
+    with launcher.service(launcher.demo_db):
+        account_command.seed(
+            LocalIdentityProvider(config.DATA_DIR / "auth", DatabaseSession.get_session),
+            Container().memberships(),
+            lambda _prompt: launcher.password,
+            out=lambda _line: None,
+        )
+    launcher.seed("--replace")  # demo-reset keeps those members, and must not be a dead end
+
+    with launcher.service(launcher.demo_db) as client:
+        assert client.get("/api/auth/setup").json() == {
+            "needed": False,
+            "no_sign_in": True,
+            "demo": True,
+        }
+
+    monkeypatch.setattr(config, "DB_PATH", launcher.demo_db)
+    monkeypatch.setattr(account_command.getpass, "getpass", lambda _p: launcher.password)
+    assert account_command.main([]) == 0
+
+    with launcher.service(launcher.demo_db) as client:
+        assert client.get("/api/auth/setup").json() == {"needed": False}
+        signed = client.post(
+            "/api/auth/token",
+            json={"email": "owner@finhive.local", "password": launcher.password},
+        )
+        assert signed.status_code == 200

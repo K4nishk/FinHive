@@ -310,6 +310,59 @@ def test_the_log_names_the_event_and_no_email_or_password(stack, caplog):
     assert not [line for line in ours if EMAIL in line or stack.password in line]
 
 
+# ---- no one can sign in, and the screen cannot make an owner (review M3) ------------------------
+
+
+def _run_the_account_command(stack, password: str) -> None:
+    from loan_manager.infrastructure.auth import seed as account_command
+
+    account_command.seed(
+        stack.container.identity_provider(),
+        stack.container.memberships(),
+        lambda _prompt: password,
+        out=lambda _line: None,
+    )
+
+
+def test_accounts_the_old_demo_left_get_the_account_command_and_keep_their_password(stack):
+    """The demo used to save its accounts in the data folder, so the real ledger has accounts and
+    no member: no one can sign in, and the set-up screen must not claim the ledger."""
+    old, new = stack.password, secrets.token_urlsafe(16)
+    stack.container.identity_provider().add_account("owner@finhive.local", old)
+    client = stack.client()
+
+    assert client.get(SETUP).json() == {"needed": False, "no_sign_in": True}
+    assert _make(client, stack.password).status_code == 409
+    assert _members(stack) == []
+
+    _run_the_account_command(stack, new)
+
+    assert client.get(SETUP).json() == {"needed": False}
+    token = _token(client, "owner@finhive.local", old)  # not the newly typed one
+    assert client.get("/api/me", headers=token).json()["role"] == "owner"
+
+
+def test_members_whose_accounts_are_gone_get_the_account_command(stack):
+    stack.container.memberships().add(Membership("gone", "org-old", "Old Org", Role.OWNER, True))
+    client = stack.client()
+
+    assert client.get(SETUP).json() == {"needed": False, "no_sign_in": True}
+
+    _run_the_account_command(stack, stack.password)
+
+    assert client.get(SETUP).json() == {"needed": False}
+    token = _token(client, "owner@finhive.local", stack.password)
+    assert client.get("/api/me", headers=token).json()["role"] == "owner"
+
+
+def test_only_this_pc_is_told_that_no_one_can_sign_in(stack, monkeypatch):
+    stack.container.memberships().add(Membership("gone", "org-old", "Old Org", Role.OWNER, True))
+
+    assert stack.client("10.0.0.7").get(SETUP).json() == {"needed": False}
+    monkeypatch.setenv(config.HOSTED_ENV, "1")
+    assert stack.client().get(SETUP).json() == {"needed": False}
+
+
 # ---- item 4: the bookkeeper and the viewer ----------------------------------------------------
 
 

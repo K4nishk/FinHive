@@ -10,11 +10,13 @@ const json = (body: unknown, status = 200) =>
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 let calls: Call[];
 let needed: boolean;
+let setupAnswer: object | null;
 let createAnswer: () => Response;
 
 beforeEach(() => {
   calls = [];
   needed = true;
+  setupAnswer = null;
   createAnswer = () => new Response(null, { status: 204 });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -25,7 +27,7 @@ beforeEach(() => {
       body: init.body ? JSON.parse(String(init.body)) : undefined,
     });
     if (url === "/api/auth/refresh") return json({ code: "invalid_token" }, 401);
-    if (url === "/api/auth/setup" && method === "GET") return json({ needed });
+    if (url === "/api/auth/setup" && method === "GET") return json(setupAnswer ?? { needed });
     if (url === "/api/auth/setup") return createAnswer();
     if (url === "/api/auth/token") return json({ access_token: "tok", expires_in: 3600, token_type: "bearer" });
     if (url === "/api/me") return json({ role: "owner" });
@@ -127,5 +129,48 @@ describe("the first start: no account exists yet", () => {
 
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Create the owner's account" })).toBeNull();
+  });
+});
+
+const HEADING = "No account can open this ledger";
+const COMMAND = "-m loan_manager.infrastructure.auth.seed";
+
+describe("no one can sign in, and no owner can be made here", () => {
+  it("gives the account command and says an existing account keeps its password", async () => {
+    setupAnswer = { needed: false, no_sign_in: true };
+    open();
+
+    expect(await screen.findByRole("heading", { name: HEADING })).toBeTruthy();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(".venv\\Scripts\\python.exe " + COMMAND);
+    expect(text).toContain(".venv/bin/python " + COMMAND);
+    expect(text).toContain("Close FinHive");
+    expect(text).toContain("If owner@finhive.local already exists, it keeps its old password.");
+    expect(text).not.toContain("FINHIVE_DB_PATH");
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  });
+
+  it("says how to point the command at the demo ledger", async () => {
+    setupAnswer = { needed: false, no_sign_in: true, demo: true };
+    open();
+
+    expect(await screen.findByRole("heading", { name: HEADING })).toBeTruthy();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain('$env:FINHIVE_DB_PATH = "$env:USERPROFILE\\finhive-demo\\demo.db"');
+    expect(text).toContain('export FINHIVE_DB_PATH="$HOME/finhive-demo/demo.db"');
+  });
+
+  it("shows the sign-in form once someone can sign in", async () => {
+    setupAnswer = { needed: false, no_sign_in: true };
+    open();
+    const again = await screen.findByRole("button", { name: "Check again" });
+    setupAnswer = { needed: false };
+
+    await act(async () => {
+      fireEvent.click(again);
+    });
+
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 });

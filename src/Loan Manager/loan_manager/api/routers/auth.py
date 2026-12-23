@@ -67,7 +67,11 @@ from loan_manager.application.interfaces.identity import (
     InvalidTokenError,
     SessionTokens,
 )
-from loan_manager.infrastructure.auth.first_owner import create_first_owner, is_unclaimed
+from loan_manager.infrastructure.auth.first_owner import (
+    create_first_owner,
+    is_unclaimed,
+    nobody_can_sign_in,
+)
 from loan_manager.infrastructure.auth.local_provider import MIN_PASSWORD_LENGTH, REFRESH_TTL_S
 from loan_manager.infrastructure.auth.throttle import SignInThrottle
 
@@ -109,6 +113,15 @@ class SignOutRequest(BaseModel):
 
 class SetupStatusResponse(BaseModel):
     needed: bool = Field(description="True when this PC may make the first owner account now")
+    no_sign_in: bool = Field(
+        default=False,
+        description="True when no one can sign in and no owner can be made here: the account "
+        "command is the way in",
+    )
+    demo: bool = Field(
+        default=False,
+        description="With `no_sign_in`: the open ledger is a demo kept outside the data folder",
+    )
 
 
 class FirstOwnerRequest(BaseModel):
@@ -321,13 +334,28 @@ def _from_this_pc(request: Request) -> bool:
     return (name if colon and port.isdigit() else host) in LOOPBACK_NAMES
 
 
-@router.get("/setup", response_model=SetupStatusResponse, summary="Is the first owner needed")
+@router.get(
+    "/setup",
+    response_model=SetupStatusResponse,
+    response_model_exclude_defaults=True,
+    summary="Is the first owner needed",
+)
 def read_setup(request: Request, container: ContainerDep) -> SetupStatusResponse:
-    needed = False
-    if _from_this_pc(request):
-        provider = container.identity_provider()
-        needed = provider.name == "local" and is_unclaimed(provider, container.memberships())
-    return SetupStatusResponse(needed=needed)
+    if not _from_this_pc(request):
+        return SetupStatusResponse(needed=False)
+    provider = container.identity_provider()
+    if provider.name != "local":
+        return SetupStatusResponse(needed=False)
+    memberships = container.memberships()
+    if is_unclaimed(provider, memberships):
+        return SetupStatusResponse(needed=True)
+    if not nobody_can_sign_in(provider, memberships):
+        return SetupStatusResponse(needed=False)
+    from loan_manager.infrastructure.auth.accounts_home import accounts_data_dir
+    from loan_manager.infrastructure.database.session import DatabaseSession
+
+    demo = accounts_data_dir(DatabaseSession.get_session) != config.DATA_DIR
+    return SetupStatusResponse(needed=False, no_sign_in=True, demo=demo)
 
 
 @router.post(
