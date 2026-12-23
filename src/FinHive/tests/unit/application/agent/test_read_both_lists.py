@@ -51,3 +51,17 @@ def test_a_named_list_is_read_alone() -> None:
     registry = _registry([_entry(1000)], [_entry(500)])
     result = _call(registry, "query_securities", {"status": "active", "list": "deposit_list"})
     assert result["total_amount"] == "500.00"
+
+
+def test_interest_uses_the_maths_of_the_list_it_reads() -> None:
+    security, deposit = _entry(1000), _entry(1001)
+    registry = _registry([security], [deposit])
+    args = {"rate": 10, "months": 1}
+    lent = _call(registry, "calculate_interest", {"ref_id": str(security.reference_id), **args})
+    held = _call(
+        registry,
+        "calculate_interest",
+        {"ref_id": str(deposit.reference_id), "list": "deposit_list", **args},
+    )
+    assert str(lent.get("security_list", lent)["interest"]) == "8.33"
+    assert str(held["interest"]) == "8.00"

@@ -49,7 +49,9 @@ def build_read_registry(uow_factory: Callable, clock: Clock) -> ToolRegistry:
             "get_portfolio_summary": GetPortfolioSummaryTool(
                 get_all_securities, clock, get_all_deposits
             ).execute,
-            "calculate_interest": CalculateInterestTool(get_all_securities).execute,
+            "calculate_interest": CalculateInterestTool(
+                get_all_securities, get_all_deposits
+            ).execute,
             "format_inr": FormatInrTool().execute,
         }
     )

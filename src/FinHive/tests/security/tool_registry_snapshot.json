@@ -20,6 +20,14 @@
           "maximum": 120,
           "minimum": 1,
           "type": "integer"
+        },
+        "list": {
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string",
+          "default": null
         }
       },
       "required": [

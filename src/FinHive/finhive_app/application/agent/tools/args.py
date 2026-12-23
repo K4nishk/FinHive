@@ -186,6 +186,7 @@ class CalculateInterestArgs(ToolArgs):
     ref_id: RefId
     rate: PercentRate
     months: Months
+    list: ListName = None
 
 
 class FormatInr(ToolArgs):
