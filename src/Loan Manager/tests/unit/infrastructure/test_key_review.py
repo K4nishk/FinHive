@@ -433,3 +433,62 @@ def test_a_new_drive_letter_is_tried_on_windows():
     found = key_places.same_folder_elsewhere("E:\\keys\\mine", places, pathmod=ntpath)
 
     assert found == ["F:\\keys\\mine"]
+
+
+# ---- N1 to N3 --------------------------------------------------------------------------------
+
+
+def test_a_link_waiting_at_the_half_written_name_is_not_written_through(tmp_path):
+    drive = tmp_path / "usb"
+    drive.mkdir()
+    target = tmp_path / "elsewhere"
+    (drive / "master_key.next").symlink_to(target)
+    store = FolderKeyStore(drive)
+
+    store.write(vals(5))
+
+    assert not target.exists()
+    assert not (drive / "master_key.key").is_symlink() and store.read() == vals(5)
+
+
+def test_a_folder_swapped_for_one_inside_finhive_after_the_check_gets_no_key(tmp_path):
+    w = World(tmp_path, start="data folder")
+    inside = tmp_path / "data" / "swapped-in"
+    inside.mkdir()
+    (tmp_path / "driveB").mkdir()
+    w.new.symlink_to(inside)
+
+    with pytest.raises(key_move.MoveRefused) as refused:
+        w.move()
+
+    assert refused.value.code == "not_saved"
+    assert list(inside.iterdir()) == [] and w.old_file.exists() and not w.location.exists()
+
+
+def _backup_asking(**kdf) -> str:
+    doc = json.loads(key_backup.export_backup(vals(1), WORDS, CHEAP))
+    doc["kdf"].update(kdf)
+    return json.dumps(doc)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[" * 100_000,
+        _backup_asking(time_cost=float("inf")),
+        _backup_asking(memory_kib=256 * 1024),
+    ],
+    ids=["nested too deep", "infinity", "too much memory"],
+)
+def test_a_backup_that_would_break_or_starve_the_service_is_not_opened(monkeypatch, text):
+    def derived(*_args):
+        raise AssertionError("argon2 ran")
+
+    monkeypatch.setattr(key_backup, "_derive", derived)
+
+    with pytest.raises(key_backup.NotAKeyBackupError):
+        key_backup.open_backup(text, WORDS)
+
+
+def test_finhives_own_backups_still_open():
+    assert key_backup.open_backup(key_backup.export_backup(vals(1), WORDS), WORDS) == vals(1)

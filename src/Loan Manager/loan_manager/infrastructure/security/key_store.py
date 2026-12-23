@@ -232,7 +232,10 @@ class FolderKeyStore:
             if created or self._folder_is_ours():
                 self._protect(self.folder, directory=True)
             self._promote_next()
-            fd = os.open(self._next, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            self._next.unlink(missing_ok=True)
+            # A new file or nothing: never through a link someone left under this name.
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self._next, flags, 0o600)
             try:
                 self._protect(self._next, directory=False)  # still empty: restrict, then write
                 os.write(fd, body)
@@ -258,6 +261,8 @@ class FolderKeyStore:
                 return
         except KeyDamagedError:
             pass
+        if self._next.is_symlink():  # FinHive never makes one
+            return
         try:
             complete = self._load(self._next, marked=True) is not None
         except KeyDamagedError:

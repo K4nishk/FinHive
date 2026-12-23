@@ -15,6 +15,8 @@ export const TEXT = {
   driveNote: "Another drive.",
   networkNote: "A network drive. FinHive locks at start when it cannot be reached.",
   pcNote: "Always there, but anyone who copies this PC's disk gets the key and the data together.",
+  besideFinHive:
+    "Do not choose a folder that has the FinHive folder inside it: a copy of that folder would hold the key and your data together.",
   noAccessRules:
     "This drive cannot limit who can read the file (most pendrives cannot). Whoever holds the drive holds the key.",
   taken: "That folder holds another key. Choose an empty folder.",

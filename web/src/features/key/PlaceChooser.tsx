@@ -86,6 +86,9 @@ export function PlaceChooser(props: {
       {!typing && props.places.some((p) => p.folder === props.value && !p.keeps_access_rules) ? (
         <p className="text-sm text-destructive">{TEXT.noAccessRules}</p>
       ) : null}
+      <p role="note" className="text-sm text-muted-foreground">
+        {TEXT.besideFinHive}
+      </p>
       <Option label={TEXT.passwordManager} note={TEXT.passwordManagerNote} disabled />
       <Option label={TEXT.insideFinHive} note={TEXT.insideFinHiveNote} disabled />
     </fieldset>

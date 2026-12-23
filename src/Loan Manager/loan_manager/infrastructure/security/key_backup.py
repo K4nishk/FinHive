@@ -47,7 +47,7 @@ _SALT_BYTES = 16
 _NONCE_BYTES = 12
 # The most a backup file may ask argon2 for. The web's restore takes an uploaded file, and its
 # settings are read before anything proves it: without a limit one upload takes all memory.
-_KDF_LIMITS = {"time_cost": 10, "memory_kib": 1024 * 1024, "parallelism": 16}
+_KDF_LIMITS = {"time_cost": 10, "memory_kib": 128 * 1024, "parallelism": 16}
 
 
 class KeyBackupError(Exception):
@@ -136,7 +136,7 @@ def open_backup(text: str, words: str) -> dict[str, str]:
         sealed = b64decode(doc["ciphertext"])
     except NotAKeyBackupError:
         raise
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         raise NotAKeyBackupError from None
     try:
         key = _derive(words, salt, kdf)

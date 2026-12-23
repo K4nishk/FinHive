@@ -253,6 +253,11 @@ describe("the set-up step", () => {
     expect(screen.getByText(TEXT.noAccessRules)).toBeTruthy();
   });
 
+  it("warns against a folder that has FinHive inside it", async () => {
+    gate();
+    expect((await screen.findByRole("note")).textContent).toContain("has the FinHive folder inside it");
+  });
+
   it("shows anyone but the owner that the owner has a step to do", async () => {
     who.role = "bookkeeper";
     gate();

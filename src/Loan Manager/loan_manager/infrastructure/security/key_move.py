@@ -191,6 +191,11 @@ def write_and_prove(
             with contextlib.suppress(OSError, KeyStoreError):
                 destination.delete()
 
+    try:  # look again now that the folder exists: it may have been swapped since the check
+        destination.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key_location.check_new_place(str(destination.folder))
+    except (OSError, key_location.PlaceRefused):
+        raise MoveRefused("not_saved") from None
     try:
         destination.write(values)
         back = destination.read()
