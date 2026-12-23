@@ -443,3 +443,57 @@ def test_a_file_is_not_a_folder(finhive, tmp_path):
     file.write_text("x", encoding="utf-8")
 
     assert _refused(str(file), [finhive]) == "not_a_folder"
+
+
+# ---- the app's own forbidden folders -----------------------------------------------------------
+
+
+@pytest.fixture
+def installed(tmp_path, monkeypatch):
+    """An installed FinHive under `tmp_path`: the release folder, its data folder elsewhere (as
+    `FINHIVE_DATA_DIR` allows) and a ledger elsewhere again (`FINHIVE_DB_PATH`)."""
+    from loan_manager import config
+
+    release = tmp_path / "release"
+    (release / "src" / "Loan Manager").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "ledgers").mkdir()
+    monkeypatch.setattr(config, "BASE_DIR", release / "src" / "Loan Manager")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "elsewhere" / "data")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "ledgers" / "loans.db")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "inside",
+    ["release", "release/web/dist", "release/keys", "elsewhere/data/keys", "ledgers/keys"],
+)
+def test_the_release_the_data_folder_and_the_ledgers_folder_are_refused(installed, inside):
+    with pytest.raises(key_location.PlaceRefused):
+        key_location.check_new_place(str(installed / inside))
+
+
+@pytest.mark.parametrize("outside", ["elsewhere/keys", "usb/FinHive key"])
+def test_a_folder_outside_all_three_is_allowed(installed, outside):
+    chosen = str(installed / outside)
+
+    assert key_location.check_new_place(chosen) == os.path.realpath(chosen)
+
+
+def test_an_app_folder_that_is_not_under_src_is_its_own_boundary(tmp_path, monkeypatch):
+    from loan_manager import config
+
+    monkeypatch.setattr(config, "BASE_DIR", tmp_path / "app")
+
+    assert config.finhive_folder() == tmp_path / "app"
+
+
+def test_a_real_symlink_into_finhive_is_refused_where_the_system_makes_one(installed):
+    link = installed / "shortcut"
+    try:
+        link.symlink_to(installed / "release", target_is_directory=True)
+    except OSError:  # Windows without the right: the faked test above covers the branch
+        return
+
+    with pytest.raises(key_location.PlaceRefused):
+        key_location.check_new_place(str(link / "keys"))

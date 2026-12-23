@@ -127,6 +127,19 @@ def _samefile(pathmod: ModuleType, a: str, b: str) -> bool:
         return False
 
 
+def forbidden_folders() -> list[Path]:
+    """Where the key may not be: FinHive's own folder, its data folder, and the folder of the
+    ledger this run opens (`FINHIVE_DB_PATH` can put it elsewhere)."""
+    from loan_manager import config
+
+    return [config.finhive_folder(), config.DATA_DIR, Path(config.DB_PATH).parent]
+
+
+def check_new_place(text: str) -> str:
+    """The resolved folder for what the owner chose or typed, or `PlaceRefused`."""
+    return check_place(text, forbidden_folders())
+
+
 def check_place(
     text: str,
     forbidden: Iterable[Path | str],
