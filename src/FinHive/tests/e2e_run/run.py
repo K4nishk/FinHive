@@ -803,7 +803,7 @@ class Supabase:
         self.people: dict[str, list[str]] = {}  # email -> [user id, password]
         self.sessions: dict[str, str] = {}  # session id -> email
         self.refreshes: dict[str, str] = {}  # refresh token -> session id
-        self.down = False  # True: every call answers 503
+        self.down = 0  # 503 or 429: every call answers that
         self.weak = False  # True: every new password is "too weak"
         self.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.signer.public_key()))
@@ -818,7 +818,8 @@ class Supabase:
                 sent = json.loads(self.rfile.read(length) or b"{}")
                 path, _, query = self.path.partition("?")
                 if outer.down:
-                    code, body = outer.refuse(503, "unexpected_failure")
+                    error = "over_request_rate_limit" if outer.down == 429 else "unexpected_failure"
+                    code, body = outer.refuse(outer.down, error)
                 else:
                     code, body = outer.answer(self.command, path, query, self.headers, sent)
                 data = json.dumps(body).encode()
@@ -1091,12 +1092,12 @@ def account_checks(run: Run, fake: Supabase, pw: str) -> str:
     run.check("An email that has an account is 409", said == (409, "email_exists"), said)
 
     another_address(run)
-    fake.down = True
+    fake.down = 503
     other = add | {"email": "later@example.test"}
     answers = [
         refusal(run.call("POST", "/api/account/password", step, owner)) for _ in range(6)
     ] + [refusal(run.call("POST", "/api/account/team", other, owner))]
-    fake.down = False
+    fake.down = 0
     works = run.call("POST", "/api/account/password", step, owner)
     run.secrets.append(works[1].get("password", ""))
     run.check(
@@ -1104,6 +1105,27 @@ def account_checks(run: Run, fake: Supabase, pw: str) -> str:
         set(answers) == {(503, "signin_unavailable")} and works[0] == 200,
         (answers, works[0]),
     )
+
+    another_address(run)
+    good = {"email": OWNER, "password": pw}
+    for status in (503, 429):
+        signed = run.sign_in(OWNER, pw)[1]
+        keep = {"refresh_token": signed.get("refresh_token", "")}
+        fake.down = status
+        answers = [refusal(run.sign_in(OWNER, pw)) for _ in range(6)]
+        answers.append(refusal(run.call("POST", "/api/auth/refresh", keep)))
+        fake.down = 0
+        after = (
+            run.call("GET", "/api/securities", token=signed.get("access_token"))[0],
+            run.call("POST", "/api/auth/refresh", keep)[0],
+            run.call("POST", "/api/auth/token", good)[0],
+        )
+        run.check(
+            f"Supabase answers {status}: sign-in and refresh are 503, the session and the "
+            "password work afterwards",
+            set(answers) == {(503, "signin_unavailable")} and after == (200, 200, 200),
+            (answers, after),
+        )
 
     # ---- the same server without the secret key -----------------------------------------------
     said = run.start({"SUPABASE_SECRET_KEY": None})
