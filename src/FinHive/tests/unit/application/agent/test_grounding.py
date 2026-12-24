@@ -829,3 +829,148 @@ def test_a_deposit_id_is_one_id_fact_like_a_security_id() -> None:
     """Q220: a deposit's id starts with D. Its digits must never pass unread or as a count."""
     facts = g.extract_facts("D2026_09_1 and 2026_09_001 are overdue.")
     assert facts == (Fact(FactKind.REF_ID, "D2026_09_1"), Fact(FactKind.REF_ID, "2026_09_001"))
+
+
+@pytest.mark.parametrize("text", ["d2026_12_99 is overdue", "(d2026_12_99)"])
+def test_a_lower_case_deposit_id_is_an_id_fact_in_upper_case(text) -> None:
+    fact = Fact(FactKind.REF_ID, "D2026_12_99")
+    assert g.extract_facts(text) == (fact,)
+    assert g.faithfulness_proxy(text, [{"ref_ids": ["D2026_12_1"]}]).unsupported == (fact,)
+    assert g.faithfulness_proxy(text, [{"ref_ids": ["D2026_12_99"]}]).unsupported == ()
+
+
+# --- figures of the two lists -----------------------------------------------
+# Securities: 7 overdue, AMOUNT_1. Deposits: 2 overdue, AMOUNT_2.
+
+_SECURITY_RESULT = {"count": 7, "total_amount": "AMOUNT_1", "ref_ids": ["2026_03_1"]}
+_DEPOSIT_RESULT = {"count": 2, "total_amount": "AMOUNT_2", "ref_ids": ["D2026_03_4"]}
+_BOTH = [
+    {"ok": True, "security_list": _SECURITY_RESULT, "deposit_list": _DEPOSIT_RESULT},
+    "what is overdue?",
+]
+_SWAP = {"7": "2", "2": "7", "AMOUNT_1": "AMOUNT_2", "AMOUNT_2": "AMOUNT_1"}
+
+
+def _swapped(text: str) -> str:
+    return re.sub(r"\bAMOUNT_[12]\b|(?<![\w])[27](?![\w])", lambda m: _SWAP[m[0]], text)
+
+
+_CLEAR = [
+    "You have 2 overdue deposits and 7 overdue securities.",
+    "7 of your securities and 2 of the deposits are overdue.",
+    "The deposits total AMOUNT_2 and the securities total AMOUNT_1.",
+    "AMOUNT_1 is outstanding in securities and AMOUNT_2 in deposits.",
+    "7 overdue securities (AMOUNT_1) and 2 overdue deposits (AMOUNT_2).",
+    "There are 7 securities, AMOUNT_1 in total, and 2 deposits, AMOUNT_2 in total.",
+    "Securities: 7 overdue, AMOUNT_1. Deposits: 2 overdue, AMOUNT_2.",
+    "Securities: 7, Deposits: 2",
+    "**Securities:** 7 overdue, totalling AMOUNT_1\n**Deposits:** 2 overdue, totalling AMOUNT_2",
+    "- Securities: 7 overdue, AMOUNT_1\n- Deposits: 2 overdue, AMOUNT_2",
+    "Securities \u2014 7 overdue, AMOUNT_1; deposits \u2014 2 overdue, AMOUNT_2.",
+    "For securities, 7 are overdue. For deposits, 2 are overdue.",
+    "## Securities\n\n- Overdue: 7\n- Total: AMOUNT_1\n\n## Deposits\n\n- Overdue: 2\n"
+    "- Total: AMOUNT_2",
+    "- **Securities**\n  - 7 overdue\n- **Deposits**\n  - 2 overdue",
+    "**Securities**\n7 overdue, AMOUNT_1\n\n**Deposits**\n2 overdue, AMOUNT_2",
+    "AMOUNT_1 (securities) and AMOUNT_2 (deposits)",
+    "| List | Overdue | Total |\n|---|---|---|\n| Securities | 7 | AMOUNT_1 |\n"
+    "| Deposits | 2 | AMOUNT_2 |",
+    "| | Securities | Deposits |\n|---|---|---|\n| Overdue | 7 | 2 |\n"
+    "| Total | AMOUNT_1 | AMOUNT_2 |",
+]
+
+
+@pytest.mark.parametrize("text", _CLEAR)
+def test_figures_swapped_between_the_lists_are_unsupported(text) -> None:
+    assert _unsupported(text, _BOTH) == []
+    assert _unsupported(_swapped(text), _BOTH) != []
+
+
+def test_every_swapped_figure_is_named() -> None:
+    assert _unsupported("7 overdue deposits and 2 overdue securities", _BOTH) == [
+        ("count", "7"), ("count", "2"),
+    ]
+    assert _unsupported("Deposits total AMOUNT_1.", _BOTH) == [("amount_token", "AMOUNT_1")]
+
+
+@pytest.mark.parametrize("text", [
+    "Securities and deposits have 7 and 2 overdue respectively.",
+    "Overdue securities and deposits: 7 and 2.",
+    "You have 7 securities and 2 deposits, AMOUNT_1 and AMOUNT_2 in total.",
+    "7 securities and 2 deposits are overdue, totalling AMOUNT_1 and AMOUNT_2.",
+    "There are more securities than deposits: 7 and 2.",
+    "The 7 overdue securities outnumber the 2 overdue deposits.",
+    "Deposits: 2 overdue, compared with 7 on the other list.",
+    "Securities: 7 overdue, against 2 for deposits.",
+    "Apart from deposits, 7 are overdue.",
+    "Excluding deposits 7 are overdue.",
+    "In the deposits list, 2 securities are overdue.",
+    "You have 2 overdue securities in the deposits list.",
+    "Security D2026_03_4 is one of the 2, and its principal is AMOUNT_2.",
+    "The security D2026_03_4 has a total of AMOUNT_2.",
+    "Securities 7 Deposits 2",
+    "Securities: 7 Deposits: 2",
+    "Overdue deposits\n- 2 in all\n\nThe other list has 7.",
+    "- Deposits: 2\n- Across both lists the larger total is AMOUNT_1",
+    "| List | Overdue securities | Total |\n|---|---|---|\n| Deposits | 2 | AMOUNT_2 |",
+    "| Metric | Securities | Deposits |\n|---|---|---|\n| Overdue securities | 7 | 2 |",
+    "AMOUNT_1 and AMOUNT_2 are the totals of securities and deposits.",
+    "Your 2 deposits are due in 7 days.",
+    "**Deposits**\n2 overdue\nAMOUNT_1 is the larger total.",
+])
+def test_a_correct_answer_about_both_lists_is_not_refused(text) -> None:
+    assert _unsupported(text, _BOTH) == []
+
+
+def test_a_total_said_of_both_lists_is_not_tied_to_the_empty_one() -> None:
+    ctx = [{"security_list": _SECURITY_RESULT, "deposit_list": {"count": 0, "ref_ids": []}}]
+    for text in (
+        "There are 7 securities and 0 deposits, AMOUNT_1 in total.",
+        "7 overdue securities and 0 overdue deposits totalling AMOUNT_1.",
+        "AMOUNT_1 across 0 deposits and 7 securities.",
+    ):
+        assert _unsupported(text, ctx) == [], text
+
+
+def test_the_question_and_an_unlisted_result_support_either_list() -> None:
+    ctx = [*_BOTH, {"days_left": 9}, "show the top 5 deposits over AMOUNT_3"]
+    assert _unsupported("The top 5 deposits over AMOUNT_3 come to 2 deposits.", ctx) == []
+    assert _unsupported("9 deposits", ctx) == []
+
+
+def test_a_formatted_amount_does_not_support_the_wrong_list() -> None:
+    ctx = [*_BOTH, {"ok": True, "formatted": "AMOUNT_1"}]
+    assert _unsupported("Securities total AMOUNT_1.", ctx) == []
+    assert _unsupported("Deposits total AMOUNT_1.", ctx) == [("amount_token", "AMOUNT_1")]
+
+
+def test_with_one_list_in_the_context_the_list_word_is_not_checked() -> None:
+    assert _unsupported("7 deposits", [{"security_list": _SECURITY_RESULT}]) == []
+
+
+_SWAPPED_TEXT = "7 overdue deposits and 2 overdue securities"
+_RIGHT_TEXT = "2 overdue deposits and 7 overdue securities"
+
+
+def test_results_of_two_calls_that_each_name_a_list_are_told_apart() -> None:
+    def rows(result):
+        return {k: v for k, v in result.items() if k != "ref_ids"}
+
+    events = [
+        _act("query_securities", {"list": "security_list"}), _obs(rows(_SECURITY_RESULT)),
+        _act("query_securities", {"list": "deposit_list"}), _obs(rows(_DEPOSIT_RESULT)),
+    ]
+    ctx = g.turn_context(events)
+    assert _unsupported(_RIGHT_TEXT, ctx) == []
+    assert _unsupported(_SWAPPED_TEXT, ctx) == [("count", "7"), ("count", "2")]
+    scores = g.production_scores(events, [_completion(_SWAPPED_TEXT)])
+    assert scores["facts_unsupported"] == 2
+
+
+def test_a_flat_result_shows_its_list_by_its_ids_or_its_own_list_value() -> None:
+    """An earlier turn's result comes without its call, and a proposal names its list."""
+    by_ids = [_SECURITY_RESULT, _DEPOSIT_RESULT]
+    proposal = {"list": "deposit_list", "item_count": 2, "items": [{"ref_id": "D2026_03_4"}]}
+    for ctx in (by_ids, [_SECURITY_RESULT, proposal]):
+        assert _unsupported(_RIGHT_TEXT, ctx) == []
+        assert _unsupported(_SWAPPED_TEXT, ctx) == [("count", "7"), ("count", "2")]
