@@ -135,13 +135,27 @@ class TokenBudgetExceededError(PlaintextLeakError):
 # own literal prefix.
 TOKEN_RE = re.compile(r"\b(?:[BDGQN][0-9]{3}|AMOUNT_[0-9]+)\b")
 
-# A PAN (5 letters, 4 digits, 1 letter), also with an invisible character inside. The scan reads
-# letters, so it does not take a PAN for a name. It leaves as an N token, and the leak guard
-# refuses a body that still holds one.
+# A PAN (5 letters, 4 digits, 1 letter), also with invisible characters inside, or written in groups
+# ("ABCPD 1234 E"). It leaves as an N token, and the leak guard refuses a body that still holds
+# one. In groups and in small letters, a last "a" or "i" does not count: "March 2026 a" is no PAN.
 _HIDDEN = "[\u00ad\u200b-\u200f\u2060\ufeff]*"
+_GAP = rf"{_HIDDEN}(?:[ \t\u00a0\-\u2010-\u2015./]{{1,3}}{_HIDDEN})?"
+
+
+def _pan_shape(letter: str, gap: str, group: str, last: str) -> str:
+    return rf"{letter}(?:{gap}{letter}){{4}}{group}[0-9](?:{gap}[0-9]){{3}}{group}{last}"
+
+
 PAN_RE = re.compile(
-    rf"(?<![A-Za-z0-9])[A-Za-z](?:{_HIDDEN}[A-Za-z]){{4}}(?:{_HIDDEN}[0-9]){{4}}{_HIDDEN}[A-Za-z]"
-    r"(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9])(?:"
+    + "|".join(
+        (
+            _pan_shape("[A-Za-z]", _HIDDEN, _HIDDEN, "[A-Za-z]"),
+            _pan_shape("[A-Z]", _GAP, _GAP, "[A-Z]"),
+            _pan_shape("[A-Za-z]", _HIDDEN, _GAP, "[B-HJ-Zb-hj-z]"),
+        )
+    )
+    + r")(?![A-Za-z0-9])"
 )
 
 # The four NAME_FIELDS from EntityResolver, each pointing at the TokenKind
@@ -639,8 +653,8 @@ class TokenMap:
                 "token this system issues, but ingress never trusts a literal "
                 "token-shaped string typed by the user"
             )
-        text = self._pass_amounts(text)
-        return self._pass_pans(self._scan_and_emit(text, ScanMode.INGRESS))
+        text = self._pass_amounts(self._pass_pans(text))  # before the scan reads part of a PAN
+        return self._scan_and_emit(text, ScanMode.INGRESS)
 
     def _pass_pans(self, text: str) -> str:
         def repl(match: re.Match[str]) -> str:
@@ -880,8 +894,8 @@ class TokenMap:
         ingress amount grammar, then (3) one entity-index scan: SYSTEM mode
         for tool-authored text, INGRESS mode for an echo of typed text."""
         text = self._scrub_issued_amounts(text)
-        text = self._pass_amounts(text)
-        return self._pass_pans(self._scan_and_emit(text, mode))
+        text = self._pass_amounts(self._pass_pans(text))
+        return self._scan_and_emit(text, mode)
 
     def _scrub_issued_amounts(self, text: str) -> str:
         amount_entries = [

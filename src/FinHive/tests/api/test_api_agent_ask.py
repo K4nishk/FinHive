@@ -521,6 +521,7 @@ def test_rating_a_real_turn_moves_the_health_thumbs_count(stack):
 
 @pytest.mark.parametrize(
     "typed", ["ABCPD1234E", "abcpd1234e", "PAN:ABCPD1234E.", "x_ABCPD1234E", "ABCPD\u200b1234E"]
+    + ["ABCPD 1234 E", "ABCPD-1234-E", "abcpd 1234 e", "ABCPD/1234E", "A B C P D 1 2 3 4 E"],
 )
 def test_a_typed_pan_is_sent_as_a_token_and_comes_back_in_the_answer(stack, typed):
     port = fake(rec("I cannot look up N001."))
@@ -530,9 +531,17 @@ def test_a_typed_pan_is_sent_as_a_token_and_comes_back_in_the_answer(stack, type
 
     assert got.json()["outcome"] == "answered"
     sent = json.dumps(port.requests).lower()
-    assert "abcpd" not in sent and "1234e" not in sent
+    assert "abcpd" not in sent and "1234" not in sent and "a b c" not in sent
     assert "N001" in port.requests[0]["messages"][-1]["content"]
-    assert "1234e" in got.json()["answer"].lower()
+    assert typed.strip(".").removeprefix("PAN:").removeprefix("x_") in got.json()["answer"]
+
+
+@pytest.mark.parametrize("typed", ["since March 2026 a lot was given", "in March 2026 I gave more"])
+def test_a_month_and_a_year_before_a_short_word_is_not_a_pan(stack, typed):
+    port = fake(rec("Noted."))
+    stack.use(port)
+    assert stack.ask(f"How many {typed}").json()["outcome"] == "answered"
+    assert "2026" in port.requests[0]["messages"][-1]["content"]
 
 
 def test_a_pan_the_model_writes_is_not_sent_back_to_it(stack):
