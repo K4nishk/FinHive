@@ -200,8 +200,8 @@ From the `FinHive` folder:
 for the demo.)
 
 Expected, before the window opens:
-- first run only: a framed notice **"A new encryption key was created for Loan
-  Manager"** with the key file's path. Back that file up now (§3.1);
+- first run only: a framed notice **"A new encryption key was created for
+  FinHive"** with the key file's path. Back that file up now (§3.1);
 - first run only: `Seeded 27 demo loans into …demo.db`;
 - then `Using the demo ledger: …demo.db`.
 

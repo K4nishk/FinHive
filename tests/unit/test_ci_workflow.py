@@ -163,7 +163,7 @@ def test_the_mvp1_matrix_has_room_for_the_whole_suite() -> None:
 
 
 def test_the_finhive_app_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_sqlite() -> None:
-    """Lane PG: `tests/api` of the Loan Manager on a Postgres 16 service, Python 3.12.
+    """Lane PG: `tests/api` of the FinHive app on a Postgres 16 service, Python 3.12.
 
     Without FINHIVE_TEST_POSTGRES_URL the harness runs every test on SQLite and the job would
     report green having proved nothing about Postgres; with it, a wrong URL fails at the first

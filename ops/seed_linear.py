@@ -179,7 +179,7 @@ query($teamId: ID!, $after: String, $first: Int!) {
 """
 
 
-# Build order across milestones — M1.1 (Loan Manager MVP1.1, the active product per
+# Build order across milestones — M1.1 (FinHive MVP1.1, the active product per
 # CLAUDE.md) runs right after M0, ahead of the paused M1a-M5 web track, regardless of
 # KCH number. A number-only sort put M1.1 (KCH-222+) behind M5's lower numbers.
 MILESTONE_ORDER = ["M0", "M1.1", "M1a", "M1b", "M2", "M3", "M4", "M5"]

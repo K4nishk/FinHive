@@ -1,9 +1,9 @@
 ---
 name: e2e-testing
-description: Persona-driven end-to-end testing for FinHive Loan Manager. Invoke to run as a simulated user against the app — first-launch startup sweep on Windows and macOS, MVP1 parity sweep, new-user signup/onboarding, or a Bot Readiness crawler sweep for security, accessibility, and best-practice defects. Also use when the user reports a bug from manual testing, when converting testing feedback into permanent regression tests, or when asked to review user-journey coverage.
+description: Persona-driven end-to-end testing for FinHive. Invoke to run as a simulated user against the app — first-launch startup sweep on Windows and macOS, MVP1 parity sweep, new-user signup/onboarding, or a Bot Readiness crawler sweep for security, accessibility, and best-practice defects. Also use when the user reports a bug from manual testing, when converting testing feedback into permanent regression tests, or when asked to review user-journey coverage.
 ---
 
-# E2E Testing — FinHive Loan Manager
+# E2E Testing — FinHive
 
 
 ## What this skill does
@@ -40,9 +40,10 @@ an MVP1 workflow behaving differently → **A**; web signup/login → **B**; lea
 hostile input → **C**.
 
 **Target resolution order**: the URL the user names → `BASE_URL` env var → the current
-PR's Vercel preview → `http://localhost:5173`. For the desktop app (MVP1 / MVP1.1),
-launch with `./run_local_mac.sh` / `.\run_local_windows.bat` from the repo root (add `demo`
-for the demo ledger, `demo-reset` to reseed it); `--web` starts the paused MVP2 web app.
+PR's Vercel preview → `http://127.0.0.1:8765/`, where FinHive runs on this computer. Start it
+with `./run_local_mac.sh` / `.\run_local_windows.bat` from the repo root; it opens in the browser.
+Add `demo` for the demo ledger, or `demo-reset` to reseed it. `--web` starts the paused MVP2
+web app (`http://localhost:5173`).
 
 State the target you resolved before you start. Never assume production.
 

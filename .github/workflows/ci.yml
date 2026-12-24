@@ -363,7 +363,7 @@ jobs:
           echo "MVP1 regression matrix result: ${MATRIX_RESULT}"
           test "${MATRIX_RESULT}" = "success"
 
-  # Lane PG: the Loan Manager's API suite on Postgres 16, the hosted pilot's database
+  # Lane PG: the FinHive app's API suite on Postgres 16, the hosted pilot's database
   # (Supabase runs 16). FINHIVE_TEST_POSTGRES_URL makes tests/postgres_support.py create one
   # throwaway database per session and point the app's ledger at it; without it every test
   # would run on SQLite and this job would prove nothing, so the URL is pinned by

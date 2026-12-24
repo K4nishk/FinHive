@@ -12,7 +12,7 @@
 - **Before any commit: run the `verify-change` skill** — CI-parity test commands,
   see-it-fail-first, staging and secret scan, PR stacking.
 - **Writing, moving or reviewing FinHive code, touching the UI, or filing a Linear
-  issue? Load the `loan-manager-conventions` skill** — layers in detail, DI, UI rules,
+  issue? Load the `finhive-conventions` skill** — layers in detail, DI, UI rules,
   coding conventions, library constraints, repo map, Linear specifics.
 - **Decisions**: `/output/Loan Manager/mvp2/ARB_DECISIONS.md` is LIVE and
   authoritative. Read the M1.1 block before any architectural choice — several
@@ -65,7 +65,7 @@ cheapest path that ships correct code.
 Four-layer Clean Architecture, dependency inward only:
 `Presentation → Application → Domain ← Infrastructure`. Put new code in the right layer;
 if it needs an import that crosses a boundary the wrong way, restructure. Detail, DI and
-the UI conventions: the `loan-manager-conventions` skill.
+the UI conventions: the `finhive-conventions` skill.
 
 ---
 

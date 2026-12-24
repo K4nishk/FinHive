@@ -111,7 +111,7 @@ def test_no_doc_or_skill_still_says_3_10_or_higher() -> None:
         ROOT / "docs" / "AskFinHive_instructions.md",
         ROOT / "docs" / "LOCAL_SETUP_MACOS.md",
         ROOT / "docs" / "LOCAL_SETUP_WINDOWS.md",
-        ROOT / ".claude" / "skills" / "loan-manager-conventions" / "SKILL.md",
+        ROOT / ".claude" / "skills" / "finhive-conventions" / "SKILL.md",
         ROOT / ".claude" / "skills" / "e2e-testing" / "plans" / "persona-d-startup.md",
     ]
     stale = re.compile(r"3\.10 or (higher|newer)|3\.10\+|Python >= 3\.10|3\.10[–-]3\.13")
