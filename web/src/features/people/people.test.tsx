@@ -181,3 +181,11 @@ it("every reason has its own words", () => {
   expect(new Set(words).size).toBe(5);
   expect(words.every((w) => w.length > 10)).toBe(true);
 });
+
+it("labels both boxes of Add person on screen", async () => {
+  await show("bookkeeper");
+  press(screen, "Add person");
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Name").tagName).toBe("LABEL");
+  expect(within(dialog).getByText("PAN").tagName).toBe("LABEL");
+});

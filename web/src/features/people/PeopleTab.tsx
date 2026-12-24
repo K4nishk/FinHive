@@ -286,18 +286,21 @@ function PanDialog({ person, owner, onClose }: { person: Person; owner: boolean;
           void save();
         }}
       >
-        <Input
-          aria-label="PAN"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={20}
-          value={pan}
-          onChange={(e) => {
-            setPan(e.target.value.toUpperCase());
-            setProblem(null);
-            setShared(false);
-          }}
-        />
+        <label className="grid gap-1 text-sm">
+          PAN
+          <Input
+            aria-label="PAN"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={20}
+            value={pan}
+            onChange={(e) => {
+              setPan(e.target.value.toUpperCase());
+              setProblem(null);
+              setShared(false);
+            }}
+          />
+        </label>
         {problem ? (
           <p role="alert" className="text-sm text-destructive">
             {problem}
@@ -363,27 +366,33 @@ function AddPersonDialog({ owner, onClose }: { owner: boolean; onClose: () => vo
           void save();
         }}
       >
-        <Input
-          aria-label="Name"
-          autoComplete="off"
-          maxLength={200}
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            edited();
-          }}
-        />
-        <Input
-          aria-label="PAN"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={20}
-          value={pan}
-          onChange={(e) => {
-            setPan(e.target.value.toUpperCase());
-            edited();
-          }}
-        />
+        <label className="grid gap-1 text-sm">
+          Name
+          <Input
+            aria-label="Name"
+            autoComplete="off"
+            maxLength={200}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              edited();
+            }}
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          PAN
+          <Input
+            aria-label="PAN"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={20}
+            value={pan}
+            onChange={(e) => {
+              setPan(e.target.value.toUpperCase());
+              edited();
+            }}
+          />
+        </label>
         {problem ? (
           <p role="alert" className="text-sm text-destructive">
             {problem}
