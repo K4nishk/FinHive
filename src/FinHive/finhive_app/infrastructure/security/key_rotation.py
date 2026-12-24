@@ -100,6 +100,7 @@ class KeyStatus:
     backup_due: bool = False  # a rotation happened and no key backup was downloaded since (Q149)
     hosted: bool = False  # True: a hosted server ledger counts a year from its ledger row (Q199)
     days_left: int | None = None  # hosted only: days to `due_on`, negative once it has passed
+    backup_outdated: bool = False  # the last key backup does not hold the key in use now
 
 
 # ---- rotation.json ----------------------------------------------------------------------------
@@ -146,13 +147,15 @@ def _day(value: Any) -> date | None:
         return None
 
 
-def record_backup_export(key_file: Path, today: date) -> None:
-    """Note the day the owner last exported a key backup (shown on the Account page). It does
+def record_backup_export(key_file: Path, today: date, version: int | None = None) -> None:
+    """Note the day the owner last exported a key backup, and the key version it holds (shown on
+    the Account page). It does
     NOT clear the "download a fresh key backup" banner: the owner may never have seen the words
     (Q183, review N4). `record_backup_saved` does."""
     path = _state_path(key_file)
     state = _load_state(path) or {}
     state["backup_exported_on"] = today.isoformat()
+    state["backup_version"] = version
     _save_state(path, state)
 
 
@@ -162,6 +165,20 @@ def record_backup_saved(key_file: Path) -> None:
     state = _load_state(path) or {}
     state["backup_due"] = False
     _save_state(path, state)
+
+
+def _backup_outdated(state: Mapping[str, Any], version: int) -> bool:
+    """A backup noted without its version (before this was kept) is judged by its day. On the day
+    of the rotation it counts as old until the owner confirms the words of a new one."""
+    exported = _day(state.get("backup_exported_on"))
+    if exported is None:
+        return False
+    if state.get("backup_version") is not None:
+        return state["backup_version"] != version
+    rotated = _day(state.get("rotated_on"))
+    if rotated is None:
+        return False
+    return exported < rotated or (exported == rotated and state.get("backup_due") is True)
 
 
 def hosted_status(
@@ -209,7 +226,16 @@ def status(
     elif today >= due - timedelta(days=WARN_DAYS_BEFORE):
         banner = "due_soon"
     backup_due = state.get("backup_due") is True
-    return KeyStatus("file", version, rotated, due, banner, exported, backup_due)
+    return KeyStatus(
+        "file",
+        version,
+        rotated,
+        due,
+        banner,
+        exported,
+        backup_due=backup_due,
+        backup_outdated=_backup_outdated(state, version),
+    )
 
 
 # ---- re-encryption ----------------------------------------------------------------------------

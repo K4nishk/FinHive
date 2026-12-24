@@ -2207,6 +2207,11 @@ export interface components {
              */
             backup_due: boolean;
             /**
+             * Backup Outdated
+             * @description True when the last key backup was made for an earlier key, so it does not open the ledger as it is now
+             */
+            backup_outdated: boolean;
+            /**
              * Hosted
              * @description True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop
              */

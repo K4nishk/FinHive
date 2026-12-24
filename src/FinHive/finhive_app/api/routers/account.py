@@ -567,6 +567,10 @@ class KeyStatusResponse(BaseModel):
     backup_due: bool = Field(
         description="True after a rotation until the next key backup download (Q149)"
     )
+    backup_outdated: bool = Field(
+        description="True when the last key backup was made for an earlier key, so it does not "
+        "open the ledger as it is now",
+    )
     hosted: bool | None = Field(
         default=None,
         description="True on a hosted server ledger (Q199): due_on is a year after rotated_on, "
@@ -698,6 +702,7 @@ def read_key(principal: OwnerDep, container: ContainerDep) -> KeyStatusResponse:
         banner=s.banner,
         backup_exported_on=s.backup_exported_on,
         backup_due=s.backup_due,
+        backup_outdated=s.backup_outdated,
         **hosted,
     )
 

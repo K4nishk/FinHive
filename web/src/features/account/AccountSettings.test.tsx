@@ -72,6 +72,7 @@ const KEY: KeyStatus = {
   banner: null,
   backup_exported_on: null,
   backup_due: false,
+  backup_outdated: false,
 };
 
 let calls: { method: string; url: string; body: unknown }[];
@@ -321,6 +322,16 @@ describe("encryption key (owner)", () => {
       "status",
     );
     expect(screen.getByRole("link", { name: "How key rotation works" })).toBeTruthy();
+  });
+
+  it.each([
+    [true, /^10\/12\/2026\. This backup is for the old key: it does not open the ledger as it is now\.$/],
+    [false, /^10\/12\/2026$/],
+  ])("the last key backup says when it is for the old key (%s)", async (old, shown) => {
+    answers["GET /api/account/key"] = () =>
+      json({ ...KEY, version: 2, backup_exported_on: "2026-12-10", backup_outdated: old });
+    show("owner");
+    expect((await screen.findByText("Last key backup")).nextElementSibling!.textContent).toMatch(shown);
   });
 
   it("a failed rotation says why and keeps the session", async () => {

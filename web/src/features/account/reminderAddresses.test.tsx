@@ -28,6 +28,7 @@ const HOSTED: KeyStatus = {
   banner: null,
   backup_exported_on: null,
   backup_due: false,
+  backup_outdated: false,
   hosted: true,
   days_left: 200,
 };

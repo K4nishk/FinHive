@@ -467,7 +467,10 @@ function EncryptionKey() {
           <dt className="text-muted-foreground">Next rotation</dt>
           <dd>{s.due_on ? formatDate(s.due_on) : "Not automatic"}</dd>
           <dt className="text-muted-foreground">Last key backup</dt>
-          <dd>{s.backup_exported_on ? formatDate(s.backup_exported_on) : "Never"}</dd>
+          <dd>
+            {s.backup_exported_on ? formatDate(s.backup_exported_on) : "Never"}
+            {s.backup_outdated ? ". This backup is for the old key: it does not open the ledger as it is now." : null}
+          </dd>
         </dl>
       ) : null}
       <p className="text-sm text-muted-foreground">
