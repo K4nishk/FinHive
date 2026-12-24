@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getApproval, listApprovals } from "@/api/approvals";
-import type { ApiReportStatus } from "@/api/types";
+import type { ApiReportStatus, ReportList } from "@/api/types";
 
 export const approvalsKey = ["approvals"] as const;
 
@@ -16,12 +16,12 @@ export function useApproval(reportId: string | null) {
   });
 }
 
-/** Securities named by a pending report: those grid rows show "awaiting approval". */
-export function useAwaitingRefs() {
+/** One list's rows named by a pending report: those grid rows show "awaiting approval". */
+export function useAwaitingRefs(list: ReportList) {
   return useQuery({
-    queryKey: [...approvalsKey, "awaiting"],
+    queryKey: [...approvalsKey, "awaiting", list],
     queryFn: async (): Promise<ReadonlySet<string>> => {
-      const pending = (await listApprovals("pending")).filter((p) => p.list_name === "securities");
+      const pending = (await listApprovals("pending")).filter((p) => p.list_name === list);
       const details = await Promise.all(pending.map((p) => getApproval(p.report_id)));
       return new Set(details.flatMap((d) => d.records.flatMap((r) => (r.reference_id ? [r.reference_id] : []))));
     },
