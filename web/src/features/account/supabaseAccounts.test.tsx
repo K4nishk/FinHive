@@ -17,8 +17,7 @@ const NEW = "plank.ocean.velvet.tundra.lime";
 const STARTS =
   "Save it in your password manager now. Your new password starts when you tick “I saved it in a safe place” and click Done. If you close this first, nothing changes.";
 const UNSURE = "We could not confirm the change. Try your new password first. If it does not work, use your old one.";
-const NO_KEY =
-  "To add members or reset passwords here, the server needs a Supabase secret key. Until then, do both in the Supabase dashboard.";
+const NO_KEY = "To add members or reset passwords here, the server needs a Supabase secret key.";
 
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {
@@ -213,7 +212,10 @@ describe("the new codes", () => {
   it.each([
     ["signin_unavailable", "The sign-in service did not answer. Try again in a minute."],
     ["password_refused", "That new password was not accepted. Make a new one with 24 random characters."],
-    ["team_key_missing", "The server needs a Supabase secret key for this. Until then, use the Supabase dashboard."],
+    [
+      "team_key_missing",
+      "The server needs a Supabase secret key for this. The guide under My team shows how to do it by hand.",
+    ],
     ["session_unavailable", "Could not renew the sign-in. Your session is kept. Try again."],
     ["unsupported_provider", "This server cannot do that for your kind of sign-in."],
   ])("%s", (code, text) => {

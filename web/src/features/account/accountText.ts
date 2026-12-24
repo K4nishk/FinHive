@@ -12,6 +12,10 @@ export const ENVIRONMENT_BANNER = "Your key is set in .env";
 /** Q141, Q142, Q148: every key banner links to the plain-words page in the repository. */
 export const ROTATION_GUIDE_URL = "https://github.com/K4nishk/FinHive/blob/development/docs/security/key-rotation.md";
 
+/** Q230: how to add members and reset passwords with, and without, the Supabase secret key. */
+export const SUPABASE_GUIDE_URL =
+  "https://github.com/K4nishk/FinHive/blob/development/docs/security/supabase-accounts.md";
+
 export interface Banner {
   tone: "warning" | "info";
   text: string;
@@ -100,7 +104,8 @@ const MESSAGES: Record<string, string> = {
   session_unavailable: "Could not renew the sign-in. Your session is kept. Try again.",
   signin_unavailable: "The sign-in service did not answer. Try again in a minute.",
   password_refused: "That new password was not accepted. Make a new one with 24 random characters.",
-  team_key_missing: "The server needs a Supabase secret key for this. Until then, use the Supabase dashboard.",
+  team_key_missing:
+    "The server needs a Supabase secret key for this. The guide under My team shows how to do it by hand.",
   key_from_environment: `${ENVIRONMENT_BANNER}. Change it there.`,
   key_not_there: "The key is not at its saved place. Plug in your key drive, then try again. Nothing changed.",
   key_not_saved:

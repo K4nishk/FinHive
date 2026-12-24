@@ -42,6 +42,7 @@ import {
   ROTATED_NOTICE,
   ROTATION_GUIDE_URL,
   savedFailureText,
+  SUPABASE_GUIDE_URL,
   type Banner,
 } from "./accountText";
 import { AddMemberDialog } from "./AddMemberDialog";
@@ -337,9 +338,16 @@ function TeamPasswords() {
     <div className="flex max-w-xl flex-col gap-3">
       <Heading>My team</Heading>
       <p className="text-sm text-muted-foreground">
-        {canAdd
-          ? "A reset works at once: the old password stops and that person is signed out. Give them the new one yourself. They must change it when they sign in."
-          : "To add members or reset passwords here, the server needs a Supabase secret key. Until then, do both in the Supabase dashboard."}
+        {canAdd ? (
+          "A reset works at once: the old password stops and that person is signed out. Give them the new one yourself. They must change it when they sign in."
+        ) : (
+          <>
+            To add members or reset passwords here, the server needs a Supabase secret key.{" "}
+            <a className="underline" href={SUPABASE_GUIDE_URL} target="_blank" rel="noopener noreferrer">
+              How to do both without it
+            </a>
+          </>
+        )}
       </p>
       <div>
         <Button size="sm" disabled={!canAdd} onClick={() => setAdding(true)}>

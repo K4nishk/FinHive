@@ -147,7 +147,8 @@ let inFlight: Promise<RefreshResult> | null = null;
 /**
  * Trades the cookie for a new access token. One call at a time: requests that fail together share
  * it, so the cookie is rotated once. Only a 401 means the session is over; a network error, a 429
- * (the shared body limit) or a 5xx (503 `signin_unavailable` too) leaves the cookie as it was, so the caller may try again.
+ * (the shared body limit) or a 5xx (503 `signin_unavailable` too) leaves the cookie as it was, so
+ * the caller may try again.
  */
 export function refreshOnce(): Promise<RefreshResult> {
   inFlight ??= (async (): Promise<RefreshResult> => {
