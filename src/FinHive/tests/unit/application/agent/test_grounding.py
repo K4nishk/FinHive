@@ -787,7 +787,7 @@ def test_production_scores_shape_and_string_scores() -> None:
     scores = g.production_scores(
         events, [_completion("3 securities, 2026_03_001, AMOUNT_1 and 2026_03_009, 12%")])
     assert scores == {
-        "grounding_version": "5", "faithfulness_proxy": "0.6000", "facts_total": 5,
+        "grounding_version": "6", "faithfulness_proxy": "0.6000", "facts_total": 5,
         "facts_unsupported": 2, "unsupported_kinds": ["rate", "ref_id"],
         "raw_money_leak": False, "context_precision_proxy": None, "trace_relevancy_proxy": None,
     }

@@ -47,9 +47,10 @@ from finhive_app.application.agent.llm_port import Completion
 from finhive_app.application.agent.tokeniser import MONEY_RE, TOKEN_RE
 from finhive_app.application.agent.trace import TraceEvent, TraceKind
 
+# 6: with both lists read, a figure tied to one list must be that list's own (Q225);
 # 5: a month span must match the turn's `months` (Q55), years 1-10 (N2), no hyphen compound (S2);
 # 4: only a standard span is no fact (Q54); 3: spans (Q53); 2: dates (Q42)
-GROUNDING_VERSION = "5"
+GROUNDING_VERSION = "6"
 
 _FOUR_DP = Decimal("0.0001")
 _ONE = Decimal(1)
