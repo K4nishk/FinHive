@@ -146,6 +146,7 @@ describe("your password with Supabase", () => {
       "That new password was not accepted. Make a new one with 24 random characters. Your old password still works.",
     ],
     [503, "signin_unavailable", UNSURE],
+    [500, "password_changed_unfinished", "Your new password is set. Sign out, then sign in with it."],
     [500, "something_new", UNSURE],
     [0, "no connection", UNSURE],
   ])("a failed change (%s %s) says only what is certain", async (status, code, text) => {

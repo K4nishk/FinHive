@@ -145,6 +145,9 @@ export function savedFailureText(error: unknown): string {
   if (error instanceof ApiError && (error.status === 429 || NOT_CHANGED.includes(error.code))) {
     return `${failureText(error)} Your old password still works.`;
   }
+  if (error instanceof ApiError && error.code === "password_changed_unfinished") {
+    return "Your new password is set. Sign out, then sign in with it.";
+  }
   return "We could not confirm the change. Try your new password first. If it does not work, use your old one.";
 }
 

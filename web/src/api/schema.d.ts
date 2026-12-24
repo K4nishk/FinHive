@@ -3767,6 +3767,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Validation failed */
             422: {
                 headers: {
@@ -3829,7 +3838,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Only the app's own sign-in can change passwords */
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3849,6 +3858,15 @@ export interface operations {
             };
             /** @description Too many wrong passwords; wait `Retry-After` */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3880,6 +3898,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Supabase sign-in: the current password is wrong (`wrong_password`), or the body is missing (`bad_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Not signed in */
             401: {
                 headers: {
@@ -3898,7 +3925,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No new password is waiting (`nothing_pending`) */
+            /** @description No new password is waiting (`nothing_pending`), or Supabase or FinHive refused the new password (`password_refused`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3909,6 +3936,33 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: the new password IS set, but FinHive could not finish (`password_changed_unfinished`): sign in again with the new password */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3956,7 +4010,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Only the app's own sign-in can change passwords */
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4027,7 +4081,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description That email has an account (`email_exists`), or another sign-in provider is used */
+            /** @description That email has an account (`email_exists`), the server has no Supabase admin key (`team_key_missing`), Supabase refused the password (`password_refused`), or another sign-in provider is used */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4047,6 +4101,15 @@ export interface operations {
             };
             /** @description Too many wrong passwords; wait `Retry-After` */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4143,6 +4206,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     switch_member_on_api_account_team__user_id__on_post: {
@@ -4232,6 +4304,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     reset_password_api_account_team__user_id__password_post: {
@@ -4296,7 +4377,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description That member's password is not reset here (`not_resettable`), or another sign-in provider is used */
+            /** @description That member's password is not reset here (`not_resettable`), the server has no Supabase admin key (`team_key_missing`), Supabase refused the password (`password_refused`), or another sign-in provider is used */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4316,6 +4397,15 @@ export interface operations {
             };
             /** @description Too many wrong passwords; wait `Retry-After` */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
