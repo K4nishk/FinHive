@@ -2,6 +2,7 @@
 // The session (Q96): the access token stays in memory, the refresh token is the API's cookie, a reload
 // signs in again through it, and what a failure says never repeats what was typed.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { request, SESSION_UNAVAILABLE, setTransportForTests } from "@/api/client";
 import {
   getAccessToken,
   getSessionState,
@@ -130,6 +131,16 @@ describe("signing in", () => {
     expect(result).toEqual({ ok: false, message: "Too many sign-in attempts. Try again in 120 seconds." });
   });
 
+  it("says the sign-in service did not answer, not that the password is wrong", async () => {
+    answers.set("POST /api/auth/token", () => json({ code: "signin_unavailable" }, 503));
+    const result = await signIn(typed.email, typed.password);
+    expect(result).toEqual({
+      ok: false,
+      message: "The sign-in service did not answer. Wait a minute, then try again.",
+    });
+    expect(getAccessToken()).toBeNull();
+  });
+
   it("says so when the API cannot be reached", async () => {
     const result = await signIn(typed.email, typed.password);
     expect(result).toEqual({ ok: false, message: "Cannot reach FinHive. Is it still running?" });
@@ -235,6 +246,33 @@ describe("a server that cannot be asked", () => {
     expect(result.ok).toBe(false);
     expect(getAccessToken()).toBeNull();
     expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false);
+  });
+});
+
+describe("an outage while a screen is open (rule 12)", () => {
+  afterEach(() => setTransportForTests(null));
+
+  it.each([
+    ["a 503", () => json({ code: "signin_unavailable" }, 503)],
+    ["no connection", () => Promise.reject(new TypeError("network down"))],
+  ])("%s on refresh fails that request only, and the next one tries again", async (_name, refresh) => {
+    answerSignedIn();
+    await startSession();
+    setTransportForTests(async () =>
+      getAccessToken() === "tok-2" ? json({ ok: true }) : json({ code: "token_expired" }, 401),
+    );
+    answers.set("POST /api/auth/refresh", refresh);
+    const emptied = vi.fn();
+    const off = onSignedOut(emptied);
+
+    await expect(request("/api/reports")).rejects.toMatchObject({ code: SESSION_UNAVAILABLE, status: 503 });
+    expect(getSessionState().status).toBe("signedIn");
+    expect(emptied).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.url === "/api/auth/sign-out")).toBe(false);
+
+    answers.set("POST /api/auth/refresh", () => json({ access_token: "tok-2" }));
+    expect((await request("/api/reports")).status).toBe(200);
+    off();
   });
 });
 

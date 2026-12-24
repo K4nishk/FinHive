@@ -147,7 +147,7 @@ let inFlight: Promise<RefreshResult> | null = null;
 /**
  * Trades the cookie for a new access token. One call at a time: requests that fail together share
  * it, so the cookie is rotated once. Only a 401 means the session is over; a network error, a 429
- * (the shared body limit) or a 5xx leaves the cookie as it was, so the caller may try again.
+ * (the shared body limit) or a 5xx (503 `signin_unavailable` too) leaves the cookie as it was, so the caller may try again.
  */
 export function refreshOnce(): Promise<RefreshResult> {
   inFlight ??= (async (): Promise<RefreshResult> => {
@@ -206,6 +206,14 @@ function retryAfter(response: Response): string {
   return Number.isFinite(seconds) && seconds > 0 ? ` Try again in ${Math.ceil(seconds)} seconds.` : " Try again later.";
 }
 
+async function problemCode(response: Response): Promise<unknown> {
+  try {
+    return ((await response.json()) as { code?: unknown }).code;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function signIn(email: string, password: string): Promise<SignInResult> {
   let response: Response;
   try {
@@ -220,6 +228,9 @@ export async function signIn(email: string, password: string): Promise<SignInRes
   }
   if (response.status === 401) return { ok: false, message: "Email or password is wrong." };
   if (response.status === 429) return { ok: false, message: `Too many sign-in attempts.${retryAfter(response)}` };
+  if (response.status === 503 && (await problemCode(response)) === "signin_unavailable") {
+    return { ok: false, message: "The sign-in service did not answer. Wait a minute, then try again." };
+  }
   if (!response.ok) return { ok: false, message: "Sign-in failed. Try again." };
   accessToken = ((await response.json()) as AccessAnswer).access_token;
   const role = await readRole(accessToken);

@@ -214,6 +214,7 @@ describe("the new codes", () => {
     ["signin_unavailable", "The sign-in service did not answer. Try again in a minute."],
     ["password_refused", "That new password was not accepted. Make a new one with 24 random characters."],
     ["team_key_missing", "The server needs a Supabase secret key for this. Until then, use the Supabase dashboard."],
+    ["session_unavailable", "Could not renew the sign-in. Your session is kept. Try again."],
     ["unsupported_provider", "This server cannot do that for your kind of sign-in."],
   ])("%s", (code, text) => {
     expect(failureText(new ApiError({ type: "x", title: "t", status: 409, code }))).toBe(text);

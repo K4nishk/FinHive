@@ -97,6 +97,7 @@ const MESSAGES: Record<string, string> = {
   not_found: "That person is not in your organisation.",
   not_resettable: "Change the owner's password under Your password.",
   unsupported_provider: "This server cannot do that for your kind of sign-in.",
+  session_unavailable: "Could not renew the sign-in. Your session is kept. Try again.",
   signin_unavailable: "The sign-in service did not answer. Try again in a minute.",
   password_refused: "That new password was not accepted. Make a new one with 24 random characters.",
   team_key_missing: "The server needs a Supabase secret key for this. Until then, use the Supabase dashboard.",
