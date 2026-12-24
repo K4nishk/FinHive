@@ -62,7 +62,9 @@ export FINHIVE_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:54330/postgres
 .venv/bin/python tests/e2e_run/run.py real
 ```
 
-**You must see** `server: 43 of 43 passed` and `real: 23 of 23 passed`.
+**You must see** `server: 43 of 43 passed` and `real: 36 of 36 passed`.
+
+<!-- TODO-LEAD: confirm the `real` count of 36 after the first run with the merged server, route and screen changes. -->
 
 Then stop that database server and delete its folder:
 
@@ -76,7 +78,11 @@ What the two stages check:
 | Subject | PC | Server | Real data |
 |---|---|---|---|
 | First start, newest database version, refusal of a wrong setting | Yes | Yes | Yes |
-| Password change, temporary password, reset, switch off, lock after 5 wrong tries | Yes | Yes | Lock only |
+| Password change, temporary password, reset, switch off | Yes | Yes | Yes, at the Supabase stand-in |
+| Lock after 5 wrong tries | Yes | Yes | Yes |
+| New password changes nothing until you save it; a hand-made or weak one is refused | No | No | Yes |
+| Server without the Supabase secret key: add and reset are refused, the rest works | Not used there | Not used there | Yes |
+| Supabase down or over its limit: 503, never "wrong password" | Not used there | Not used there | Yes |
 | Roles: owner, bookkeeper, viewer | Yes | Yes | Yes |
 | Securities, deposits, extension, approval, revert, paid-off, import, PAN, interest figures | Yes | Yes | Yes |
 | Key change, and the old key no longer opens the data | Yes | Yes | No |
@@ -86,7 +92,7 @@ What the two stages check:
 | The web app is deleted and started again, and the data is still there | No | No | Yes |
 | The logs hold no password, PAN, name or key | Yes | Yes | Yes |
 
-"Real data" uses a stand-in for Supabase on your own computer. It does not call Supabase.
+"Real data" uses a stand-in for Supabase on your own computer. It does not call Supabase. It makes up its own secret key on each run.
 
 ### Stage 3: the key and the passwords, by hand
 
@@ -102,6 +108,20 @@ Start the demo (`run_windows.bat demo` or `run_mac.sh demo`). On a first start, 
 | E6 | As the owner, click **Switch off** beside the member | The member cannot sign in |
 | E7 | **Encryption key**, **Rotate now** | You sign in again, **Version** goes up by 1, and FinHive asks for a new key backup |
 
+#### Supabase mode, on a test project
+
+Do these checks on the online app with Supabase sign-in, with made-up data and a test Supabase project. The set-up is in `docs/security/supabase-accounts.md`. Nobody has done these checks yet.
+
+| # | Do this | Expected result |
+|---|---|---|
+| S1 | **Your password**: make a new password, and close the dialog before you say that you saved it | The old password still signs in |
+| S2 | Make a new password again, and say that you saved it | You sign in again. Only the new password works |
+| S3 | **My team**, **Add a member**: a test address, bookkeeper. Sign in as that member in a private window | "Choose a new password" shows, and nothing else opens until they do |
+| S4 | As the owner, reset that member | Their open window asks them to sign in. The old password does not work |
+| S5 | Switch the member off, then on | Off: their next click is refused. On: they can work again |
+| S6 | Deploy without `SUPABASE_SECRET_KEY`, then add a member and reset one | Both are refused. Your own password change and the switch still work |
+| S7 | Read the log of the service | No email address, password or key |
+
 ## Result of the run on 24 December 2026
 
 Claude ran this on a Mac, on the branch `stack/next-9`.
@@ -110,13 +130,15 @@ Claude ran this on a Mac, on the branch `stack/next-9`.
 |---|---|
 | Stage 1, PC | 39 of 39 passed |
 | Stage 2, server | 43 of 43 passed, after the fix of the fault above |
-| Stage 2, real data | 23 of 23 passed |
+| Stage 2, real data | TODO-LEAD: run it again with the Supabase password and team screens |
 | Stage 3 | E1 to E5 passed in a browser. E6 and E7 passed in the automatic test. The new key was also made on the screen, during the first start |
-| All other tests | 9,426 server tests and 710 screen tests passed |
+| All other tests | TODO-LEAD: new numbers of server tests and screen tests |
 
 Stage 2 ran on a Postgres server that was already there. The `initdb` and `pg_ctl` commands above have not been run in this form.
 
-**Not run:** anything on Windows, the real Google Cloud, Cloudflare and Supabase, a live Ask FinHive question, and a page on paper.
+<!-- TODO-LEAD: fill in the two rows above, and check the branch name and the Stage 3 row. -->
+
+**Not run:** the Supabase checks S1 to S7, anything on Windows, the real Google Cloud, Cloudflare and Supabase, a live Ask FinHive question, and a page on paper.
 
 ## Go or no-go
 
@@ -129,7 +151,7 @@ Stage 2 ran on a Postgres server that was already there. The `initdb` and `pg_ct
 
 What is missing before real data goes online:
 
-1. **Passwords and the team.** With Supabase sign-in, FinHive's own screens for a new password, a reset and a new member do not work. FinHive says "Passwords are changed in your sign-in provider". Today the owner must do this in the Supabase dashboard, and give the role with the command `add_member`.
+1. **A run of the passwords and team screens on a real Supabase project.** The screens work with Supabase sign-in, but only a stand-in tested them. Do the set-up in `docs/security/supabase-accounts.md`, then the checks S1 to S7. It includes "Require current password when changing password" and a review of the Supabase rate limits.
 2. **No tool to move a PC ledger to the server.** Securities and deposits can go in as CSV files. Reports, approvals, PAN history and accounts cannot.
 3. **The go-live list is not done:** the client's written OK, the data-protection check, a backup and restore on the real database, and a test on the real servers.
 
