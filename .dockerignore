@@ -4,6 +4,20 @@
 # A top-level folder is written `/name`: .gcloudignore includes this file and reads it with gitignore
 # rules, where a bare `api` would also drop `finhive_app/api` from the Cloud Build upload.
 
+# First, nothing at all; then only what the Dockerfile needs. The build takes the working folder, not
+# the commit, so a stray sheet or key in it must stay out whatever its name. The lists further down
+# still apply inside the folders that are let in.
+/*
+!/Dockerfile
+!/pyproject.toml
+!/finhive
+!/src
+/src/*
+!/src/FinHive
+/src/FinHive/*
+!/src/FinHive/requirements.txt
+!/src/FinHive/finhive_app
+
 # Secrets and ledgers: never in the image, never in a layer. (`data` is named by path, not as
 # `**/data`: the package has a source folder `use_cases/data`.)
 .env

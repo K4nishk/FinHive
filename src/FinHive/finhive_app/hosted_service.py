@@ -61,6 +61,17 @@ def serve(app: Any, port: int) -> None:
     uvicorn.Server(config).run()
 
 
+def _guarded(app: Any, container: Any) -> Any:
+    """The app behind the two guards only this service has: a call must come through the site, and
+    a visitor of the demo cannot change its shared accounts."""
+    from finhive_app.api.demo_ephemeral import SharedAccountsGuard, demo_ephemeral
+    from finhive_app.api.host_guard import ProxyKeyGuard
+
+    if demo_ephemeral():
+        app = SharedAccountsGuard(app, container)
+    return ProxyKeyGuard(app, config.proxy_key() or "")  # start-up refused a missing key
+
+
 def main(argv: Sequence[str] | None = None, *, run: Callable[[Any, int], None] = serve) -> int:
     """Returns the exit code (0 stopped, 1 refused). `run` is for tests."""
     from finhive_app.api.lifecycle import StartupError
@@ -91,6 +102,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Any, int], None] =
         from finhive_app.api.app import create_embedded_app
 
         app = create_embedded_app(container, recovery_pending=recovery_pending, port=port)
+        app = _guarded(app, container)
         logger.info("hosted service listening on port %s", port)
         run(app, port)
     except StartupError as exc:

@@ -78,6 +78,13 @@ NO_PROXY_KEY_STEP = (
 )
 
 
+SHORT_PROXY_KEY_STEP = (
+    "FINHIVE_PROXY_KEY is too short: use at least 16 random characters, and the same value in the "
+    "Pages project"
+)
+MIN_PROXY_KEY_LENGTH = 16  # who has this key chooses the address the rate limits count
+
+
 # Fail closed (handoff 2026-12-19 step 2; Q201): real data signs in with Supabase only. A forgotten
 # variable used to run local sign-in with no accounts: nobody could sign in, and the log showed
 # nothing wrong. Local accounts on Cloud Run would also sit on a disk lost at each start. Before
@@ -103,8 +110,11 @@ def _refuse_unsafe_hosted_settings() -> None:
         from finhive_app.api.app import HOSTED_NO_HOSTS
 
         raise _refuse(HOSTED_NO_HOSTS)
-    if config.proxy_key() is None:
+    proxy_key = config.proxy_key()
+    if proxy_key is None:
         raise _refuse(NO_PROXY_KEY_STEP)
+    if len(proxy_key) < MIN_PROXY_KEY_LENGTH:
+        raise _refuse(SHORT_PROXY_KEY_STEP)
     if config.public_origin_is_wrong():
         raise _refuse(WRONG_PUBLIC_ORIGIN_STEP)
     from finhive_app.infrastructure.auth.settings import hosted_auth_problem

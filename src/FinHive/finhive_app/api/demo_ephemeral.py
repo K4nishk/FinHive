@@ -16,15 +16,24 @@ Where each secret comes from (T4): the master key from `FINHIVE_KEY_VERSION` and
 a refusal; with none set the shared one is used, as before). Cloud Run maps them from Secret
 Manager. A refusal names the setting,
 never a value. Outside hosted mode the switch does nothing.
+
+Everyone who has the link and the password uses the same three accounts, so no visitor may change
+the password of one or switch one off: the next person could not sign in (`SharedAccountsGuard`).
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
+
+from fastapi.concurrency import run_in_threadpool
 
 from finhive_app import config
+from finhive_app.api.errors import problem_response
 from finhive_app.api.lifecycle import StartupError, _refuse
+from finhive_app.api.middleware import SECURITY_HEADERS
 
 DEMO_EPHEMERAL_ENV = "FINHIVE_DEMO_EPHEMERAL"
 DEMO_PASSWORD_ENV = "FINHIVE_DEMO_PASSWORD"  # noqa: S105 - the NAME of a setting, not a secret
@@ -173,3 +182,51 @@ def _passwords_by_account(passwords: dict[str, str]):
         return passwords[current[0]]
 
     return ask
+
+
+_OWN_PASSWORD = frozenset({"/api/account/password", "/api/account/password/saved"})
+_TEAM_CHANGE = re.compile(r"/api/account/team/([^/]+)/(?:password|off)")
+
+
+class SharedAccountsGuard:
+    """ASGI middleware for the demo: 403 for a change to the sign-in of one of its three shared
+    accounts. A member that a visitor adds is not shared, so the team screen can still be shown."""
+
+    def __init__(self, app: Callable[..., Awaitable[None]], container: Any) -> None:
+        self.app = app
+        self._container = container
+
+    def _names_a_shared_account(self, path: str, headers: Mapping[bytes, bytes]) -> bool:
+        from finhive_app.application.interfaces.identity import InvalidTokenError
+
+        provider = self._container.identity_provider()
+        if path in _OWN_PASSWORD:
+            scheme, _, token = headers.get(b"authorization", b"").decode("latin-1").partition(" ")
+            try:
+                email = provider.verify(token.strip()).email if scheme.lower() == "bearer" else None
+            except InvalidTokenError:
+                return False  # the route answers 401
+        else:
+            team = _TEAM_CHANGE.fullmatch(path)
+            email = provider.email_of(team[1]) if team else None
+        return email in DEMO_ROLE_PASSWORD_ENVS
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        path = str(scope.get("path", ""))
+        if (
+            scope["type"] == "http"
+            and scope.get("method") == "POST"
+            and (path in _OWN_PASSWORD or _TEAM_CHANGE.fullmatch(path))
+            and await run_in_threadpool(
+                self._names_a_shared_account, path, dict(scope.get("headers", ()))
+            )
+        ):
+            refusal = problem_response(
+                403,
+                "demo_account_fixed",
+                "Everyone uses this demo account, so it cannot be changed",
+                headers=SECURITY_HEADERS,
+            )
+            await refusal(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

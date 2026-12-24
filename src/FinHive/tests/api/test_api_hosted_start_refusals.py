@@ -82,6 +82,15 @@ def test_a_blank_proxy_key_counts_as_none(env):
     assert "FINHIVE_PROXY_KEY" in str(refused.value)
 
 
+def test_a_proxy_key_short_enough_to_guess_refuses_and_is_not_shown(env):
+    env(FINHIVE_HOSTED="1", FINHIVE_ALLOWED_HOSTS=HOST, FINHIVE_PROXY_KEY="short-key-15-ch")
+    with pytest.raises(StartupError) as refused:
+        _start()
+    assert str(refused.value) == lifecycle.SHORT_PROXY_KEY_STEP
+    assert "FINHIVE_PROXY_KEY" in str(refused.value) and "short-key" not in str(refused.value)
+    assert not config.DB_PATH.exists()
+
+
 def test_with_hosts_and_a_proxy_key_it_starts(env):
     env(
         FINHIVE_HOSTED="1",

@@ -15,7 +15,10 @@
 //    two headers the API's `ApiPlatformMiddleware` reads (it believes the first only with the second);
 //  - drops the browser's `Host`, so the upstream request carries the host of `API_ORIGIN`;
 //  - passes method, path, query, the other headers (`If-Match` among them) and the body on.
-// And with the response: status, `ETag` and every `Set-Cookie` (each one, not folded) unchanged.
+//  - drops `Forwarded` and `X-Forwarded-*`: the address above is the only one the API may see;
+//  - refuses a body above 6 MiB, and stops waiting after 125 s.
+// And with the response: status, `ETag` and every `Set-Cookie` (each one, not folded) unchanged. It adds
+// the security headers that are missing, and drops the ones that describe the hosting.
 
 export interface ProxyEnv {
   API_ORIGIN?: string;
@@ -31,11 +34,33 @@ export const CLIENT_IP_HEADER = "X-FinHive-Client-IP";
 export const PROXY_KEY_HEADER = "X-FinHive-Proxy-Key";
 /** The one `X-FinHive-*` header a browser may send: the web app asks the API for cookie mode with it. */
 const BROWSER_MAY_SEND = new Set(["x-finhive-session"]);
+/** Above the API's largest body (5 MiB, `ROUTE_BODY_CAPS`), so the API's own 413 stays the usual one. */
+const MAX_BODY_BYTES = 6 * 1024 * 1024;
+/** Above the API's own limit (120 s, `FINHIVE_REQUEST_TIMEOUT_SECONDS`), so its 504 comes first. */
+const UPSTREAM_TIMEOUT_MS = 125_000;
+/** `_headers` does not reach what a Function answers. Set only when the answer has none of its own. */
+const DEFAULT_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+};
+/** Google's front end adds these: they name the host behind the site, or its other ports. */
+const NOT_FOR_THE_BROWSER = ["Server", "Alt-Svc", "Via", "X-Cloud-Trace-Context"];
+
+function withDefaults(headers: Headers): Headers {
+  for (const [name, value] of Object.entries(DEFAULT_HEADERS)) if (!headers.has(name)) headers.set(name, value);
+  // The API sends no HTML: a page here is the hosting's own error page, so nothing in it may run.
+  if (headers.get("Content-Type")?.includes("html") && !headers.has("Content-Security-Policy")) {
+    headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  }
+  return headers;
+}
 
 function problem(status: number, code: string, title: string): Response {
   return new Response(JSON.stringify({ code, title }), {
     status,
-    headers: { "Content-Type": "application/problem+json", "Cache-Control": "no-store" },
+    headers: withDefaults(new Headers({ "Content-Type": "application/problem+json" })),
   });
 }
 
@@ -65,11 +90,15 @@ export async function onRequest({ request, env }: ProxyContext): Promise<Respons
   const key = env.FINHIVE_PROXY_KEY?.trim();
   if (!origin || !key) return problem(503, "proxy_not_configured", "Service not available");
 
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY_BYTES) {
+    return problem(413, "payload_too_large", "Request too large");
+  }
+
   const headers = new Headers(request.headers);
   for (const name of [...headers.keys()]) {
-    if (name.toLowerCase().startsWith("x-finhive-") && !BROWSER_MAY_SEND.has(name.toLowerCase())) {
-      headers.delete(name);
-    }
+    const lower = name.toLowerCase();
+    const forged = lower.startsWith("x-finhive-") && !BROWSER_MAY_SEND.has(lower);
+    if (forged || lower === "forwarded" || lower.startsWith("x-forwarded-")) headers.delete(name);
   }
   // The upstream request names its own host (the one in `API_ORIGIN`): never the browser's.
   headers.delete("host");
@@ -78,9 +107,11 @@ export async function onRequest({ request, env }: ProxyContext): Promise<Respons
   headers.set(PROXY_KEY_HEADER, key);
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const waiting = new AbortController();
   const init: RequestInit & { duplex?: "half" } = {
     method: request.method,
     headers,
+    signal: waiting.signal,
     redirect: "manual", // a redirect goes back to the browser as it is
   };
   if (hasBody) {
@@ -89,15 +120,21 @@ export async function onRequest({ request, env }: ProxyContext): Promise<Respons
   }
 
   let upstream: Response;
+  const timer = setTimeout(() => waiting.abort(), UPSTREAM_TIMEOUT_MS); // until the answer starts
   try {
     upstream = await fetch(new Request(new URL(incoming.pathname + incoming.search, origin), init));
   } catch {
+    if (waiting.signal.aborted) return problem(504, "upstream_timeout", "Request took too long");
     return problem(502, "bad_gateway", "Service not available"); // no detail: it could name the host
+  } finally {
+    clearTimeout(timer);
   }
-  // The same status, body and headers; `new Headers(...)` keeps each Set-Cookie as its own line.
+  // `new Headers(...)` keeps each Set-Cookie as its own line.
+  const answered = new Headers(upstream.headers);
+  for (const name of NOT_FOR_THE_BROWSER) answered.delete(name);
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
-    headers: new Headers(upstream.headers),
+    headers: withDefaults(answered),
   });
 }

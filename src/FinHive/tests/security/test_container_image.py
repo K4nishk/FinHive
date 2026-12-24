@@ -263,6 +263,32 @@ def test_cloud_build_upload_still_leaves_out_secrets_and_ledgers(tmp_path):
     assert sorted(_gcloud_ignored(tmp_path, secret_paths)) == sorted(secret_paths)
 
 
+def test_a_file_nobody_thought_of_is_not_uploaded(tmp_path):
+    """The build takes the working folder, not the commit. A client's sheet, a cloud key or a note
+    that lies in the clone must stay on the Mac, whatever its name."""
+    strays = [
+        "client list.xlsx",
+        "service-account.json",
+        "notes/pans.csv",
+        "src/FinHive/ledger-export.csv",
+        "src/FinHive/backup/finhive-2026.zip",
+        "src/client.csv",
+        ".dev.vars",
+        "finhive/secret.pem",
+        "src/FinHive/finhive_app/.env",
+        "src/FinHive/finhive_app/data.db",
+    ]
+    assert sorted(_gcloud_ignored(tmp_path, strays)) == sorted(strays)
+
+
+def test_the_app_is_compiled_in_the_image_and_its_data_folder_is_private():
+    """The app runs as a user who cannot write to /app and with no bytecode writing, so without
+    this every cold start compiles all of it again. The data folder holds the sign-in key."""
+    runs = "\n".join(_all("RUN"))
+    assert re.search(r"python -m compileall [^\n]*\bfinhive_app\b", runs)
+    assert re.search(r"chmod 700 /tmp/finhive-data", runs)
+
+
 def test_the_upload_check_gives_git_the_same_paths_on_windows(tmp_path, monkeypatch):
     """PR #160 Windows run: text-mode stdin there writes each "\n" as "\r\n", so git read
     `data/finhive.db\r`, matched no pattern, and the check reported secrets as uploaded. The fake
