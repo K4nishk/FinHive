@@ -130,13 +130,13 @@ Claude ran this on a Mac, on the branch `stack/next-9`.
 | Stage 2, server | 43 of 43 passed, after the fix of the fault above |
 | Stage 2, real data | 39 of 39 passed, with the Supabase password and team screens (stand-in) |
 | Stage 3 | E1 to E5 passed in a browser. E6 and E7 passed in the automatic test. The new key was also made on the screen, during the first start |
-| All other tests | TODO-LEAD: new numbers of server tests and screen tests |
+| All other tests | 9,591 server tests and 734 screen tests passed. On Postgres, 644 tests passed. A part of the server tests also ran on Python 3.11: 1,158 passed |
 
 Stage 2 ran on a Postgres server that was already there. The `initdb` and `pg_ctl` commands above have not been run in this form.
 
 A walk with a browser in real-data mode found one more fault: after sign-in, the online app never got past "Loading...". The fault was in `web/src/features/key/useKeyState.ts` and is fixed. The automatic test did not see it, because it does not use a browser.
 
-<!-- TODO-LEAD: fill in the "All other tests" row, and check the branch name and the Stage 3 row. -->
+The online demo with made-up data was then opened in a browser on the same Mac: sign-in, Securities, Deposits and Account settings worked. The password and team screens were also used in a browser, with the stand-in for Supabase.
 
 **Not run:** the Supabase checks S1 to S7, anything on Windows, the real Google Cloud, Cloudflare and Supabase, a live Ask FinHive question, and a page on paper.
 
@@ -145,7 +145,7 @@ A walk with a browser in real-data mode found one more fault: after sign-in, the
 | For | Decision |
 |---|---|
 | Your own test on Windows | **Go** |
-| The online demo with made-up data | **Go** for the redeploy, then check D1 to D3 |
+| The online demo with made-up data | **Go** for the redeploy, from a commit that contains `2df3e90`, then check D1 to D3 |
 | The zip for the client | **Wait** for a passed Windows test and Kanishk's OK |
 | Real client data online | **No-go.** See the list below |
 
