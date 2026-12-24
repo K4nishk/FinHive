@@ -303,8 +303,7 @@ def _pc_ring(env: Mapping[str, str]) -> KeyRing:
 def _copy_in_memory(path: Path) -> Iterator[Connection]:
     """A consistent copy of the ledger in memory, taken with SQLite's own backup call from a
     read-only connection. The copy is still encrypted, and no file of it is ever made."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.pool import StaticPool
+    from finhive_app.infrastructure.database.session import create_copy_engine
 
     with closing(sqlite3.connect(":memory:", check_same_thread=False)) as copy:
         try:
@@ -315,10 +314,7 @@ def _copy_in_memory(path: Path) -> Iterator[Connection]:
             sound = False
         if not sound:
             raise Refused(NOT_READ)
-        engine = create_engine(
-            "sqlite://", creator=lambda: copy, poolclass=StaticPool, hide_parameters=True
-        )
-        with engine.connect() as connection:
+        with create_copy_engine(copy).connect() as connection:
             yield connection
 
 

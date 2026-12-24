@@ -253,6 +253,7 @@ No record in this repository shows that any of these is done. Do not move real c
 - [ ] The server's key in Secret Manager, and a second copy in a safe place away from the backups.
 - [ ] `python -m finhive_app.tools.check_rls` passes on the real database.
 - [ ] A test on the real servers: Google Cloud, Cloudflare and Supabase together.
+- [ ] A security test of the real servers by a separate person. Claude reviewed the code and did not attack a running copy.
 
 ## The takeaway
 

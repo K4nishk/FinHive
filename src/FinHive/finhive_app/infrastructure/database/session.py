@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from sqlalchemy import create_engine, event, inspect
@@ -110,6 +111,15 @@ def configure_sqlite_transactions(engine: Engine) -> Engine:
     event.listen(engine, "savepoint", _begin_before_first_savepoint)
     event.listen(engine, "begin", _begin_immediate_when_asked)
     return engine
+
+
+def create_copy_engine(copy: sqlite3.Connection) -> Engine:
+    """An engine on one open SQLite connection, such as a copy of a ledger in memory."""
+    from sqlalchemy.pool import StaticPool
+
+    return create_engine(
+        "sqlite://", creator=lambda: copy, poolclass=StaticPool, hide_parameters=True
+    )
 
 
 def create_sqlite_engine(db_path: Path) -> Engine:
