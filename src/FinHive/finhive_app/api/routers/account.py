@@ -99,6 +99,11 @@ class AccountResponse(BaseModel):
     pending_expires_at: datetime | None = Field(
         description="A new password waits for its first sign-in until then; null when none"
     )
+    sign_in: Literal["finhive", "supabase"] = Field(
+        default="finhive",
+        description="Who keeps the passwords. `supabase`: a new password starts only when "
+        "`/password/saved` sends it back, and every session of the user then ends",
+    )
 
 
 class PasswordChangeRequest(BaseModel):
@@ -106,6 +111,17 @@ class PasswordChangeRequest(BaseModel):
 
     current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_CHARS)
     kind: Kind = "words"
+
+
+class PasswordSavedRequest(BaseModel):
+    """Supabase sign-in only: nothing was changed or kept until the user saved it (Q230)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_CHARS)
+    new_password: str = Field(
+        min_length=1, max_length=MAX_PASSWORD_CHARS, description="The one `/password` answered"
+    )
 
 
 class PasswordResetRequest(BaseModel):
@@ -156,7 +172,9 @@ class MemberSwitchRequest(BaseModel):
 class TeamMember(BaseModel):
     user_id: str
     user_number: int = Field(ge=1)
-    email: str
+    email: str | None = Field(
+        description="Null when the sign-in service cannot be asked (no admin key, or no answer)"
+    )
     role: Role
     can_reset: bool
     active: bool = Field(description="False when switched off: they cannot sign in")
@@ -165,6 +183,11 @@ class TeamMember(BaseModel):
 
 class TeamResponse(BaseModel):
     members: list[TeamMember]
+    can_add: bool = Field(
+        default=True,
+        description="False when the server has no Supabase admin key: adding a member and a reset "
+        "then answer 409 `team_key_missing`",
+    )
 
 
 _AUTH = {
@@ -311,7 +334,9 @@ def change_password(
     },
     summary="I saved my new password",
 )
-def confirm_saved(principal: PrincipalDep, container: ContainerDep) -> Response:
+def confirm_saved(
+    principal: PrincipalDep, container: ContainerDep, body: PasswordSavedRequest | None = None
+) -> Response:
     provider = _local(container)
     if provider is None:
         return _unsupported()

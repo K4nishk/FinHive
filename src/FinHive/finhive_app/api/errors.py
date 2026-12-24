@@ -18,12 +18,16 @@ from sqlalchemy.exc import OperationalError
 from finhive_app.api.models.common import FieldProblem, Problem
 from finhive_app.application.errors import LedgerBusyError, SecurityMovedError, StaleVersionError
 from finhive_app.application.interfaces.identity import (
+    EmailTakenError,
     ForbiddenError,
     IdentityError,
     InvalidCredentialsError,
     InvalidTokenError,
     NoMembershipError,
     PasswordChangeRequiredError,
+    PasswordRefusedError,
+    SignInServiceError,
+    TeamKeyMissingError,
     TokenExpiredError,
 )
 from finhive_app.infrastructure.database.session import is_lock_timeout
@@ -35,6 +39,10 @@ _IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
     NoMembershipError: (403, "no_membership", "No access to this organisation"),
     ForbiddenError: (403, "forbidden", "Your role cannot do this"),
     PasswordChangeRequiredError: (403, "password_change_required", "Choose a new password first"),
+    SignInServiceError: (503, "signin_unavailable", "The sign-in service did not answer"),
+    PasswordRefusedError: (409, "password_refused", "The sign-in service refused that password"),
+    EmailTakenError: (409, "email_exists", "That email already has an account"),
+    TeamKeyMissingError: (409, "team_key_missing", "The server has no key to manage accounts"),
 }
 
 # The framework raises HTTPException for a route it cannot find (404) or a method it does not

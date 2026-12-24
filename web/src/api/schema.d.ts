@@ -1422,6 +1422,13 @@ export interface components {
              * @description A new password waits for its first sign-in until then; null when none
              */
             pending_expires_at: string | null;
+            /**
+             * Sign In
+             * @description Who keeps the passwords. `supabase`: a new password starts only when `/password/saved` sends it back, and every session of the user then ends
+             * @default finhive
+             * @enum {string}
+             */
+            sign_in: "finhive" | "supabase";
         };
         /**
          * ApiReportStatus
@@ -2549,6 +2556,19 @@ export interface components {
             kind: "words" | "random";
         };
         /**
+         * PasswordSavedRequest
+         * @description Supabase sign-in only: nothing was changed or kept until the user saved it (Q230).
+         */
+        PasswordSavedRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * New Password
+             * @description The one `/password` answered
+             */
+            new_password: string;
+        };
+        /**
          * PendingApproval
          * @description The body of every 202: the change was not made, it waits in the approval queue (an
          *     owner decides). `report_id` is the approval's id (`reports` is the one queue, decision Q2);
@@ -3261,8 +3281,11 @@ export interface components {
             user_id: string;
             /** User Number */
             user_number: number;
-            /** Email */
-            email: string;
+            /**
+             * Email
+             * @description Null when the sign-in service cannot be asked (no admin key, or no answer)
+             */
+            email: string | null;
             role: components["schemas"]["Role"];
             /** Can Reset */
             can_reset: boolean;
@@ -3281,6 +3304,12 @@ export interface components {
         TeamResponse: {
             /** Members */
             members: components["schemas"]["TeamMember"][];
+            /**
+             * Can Add
+             * @description False when the server has no Supabase admin key: adding a member and a reset then answer 409 `team_key_missing`
+             * @default true
+             */
+            can_add: boolean;
         };
         /** TokenResponse */
         TokenResponse: {
@@ -3838,7 +3867,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordSavedRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {

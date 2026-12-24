@@ -59,6 +59,7 @@ class VerifiedIdentity:
     user_id: str  # the token's `sub`
     email: str
     provider: str  # "local" or "supabase"
+    issued_at: int | None = None  # the token's `iat`; None when the provider does not say
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,8 @@ class Membership:
     org_name: str
     role: Role
     active: bool = True
+    must_change_password: bool = False  # Supabase sign-in: a password someone else gave (Q230)
+    signed_in_after: int | None = None  # Unix seconds: an older access token is refused (Q230)
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,29 @@ class IdentityProvider(Protocol):
     def sign_out(self, refresh_token: str) -> None: ...
 
 
+class PasswordService(Protocol):
+    """Passwords and accounts at an outside sign-in service (Q230). `team_ready` is False when the
+    service's admin key is not set: then only the first two calls work. Every call raises
+    `SignInServiceError` when the service cannot be reached or gives an unknown answer."""
+
+    team_ready: bool
+
+    def password_is_right(self, user_id: str, email: str, password: str) -> bool: ...
+
+    def change_own_password(self, user_id: str, email: str, current: str, new: str) -> None:
+        """Raises InvalidCredentialsError (wrong current) or PasswordRefusedError."""
+
+    def create_account(self, email: str, password: str) -> str:
+        """The new user id. Raises EmailTakenError or PasswordRefusedError."""
+
+    def delete_account(self, user_id: str) -> None: ...
+
+    def set_password(self, user_id: str, password: str) -> None:
+        """Also ends that person's sessions at the service. May raise PasswordRefusedError."""
+
+    def email_of(self, user_id: str) -> str | None: ...
+
+
 class MembershipRepository(Protocol):
     """Backed by the `memberships` table (an Alembic migration in lane E).
     Columns: user_id, org_id, org_name, role, active, created_at, updated_at."""
@@ -111,6 +137,22 @@ class IdentityError(Exception):
 
 class InvalidCredentialsError(IdentityError):
     """401 invalid_credentials. One message for an unknown email and a wrong password."""
+
+
+class SignInServiceError(IdentityError):
+    """503 signin_unavailable. The outside sign-in service did not answer as expected."""
+
+
+class PasswordRefusedError(IdentityError):
+    """409 password_refused. The sign-in service's own rules refuse the new password."""
+
+
+class EmailTakenError(IdentityError):
+    """409 email_exists. The sign-in service already has an account with that email."""
+
+
+class TeamKeyMissingError(IdentityError):
+    """409 team_key_missing. The server has no admin key for the sign-in service."""
 
 
 class InvalidTokenError(IdentityError):

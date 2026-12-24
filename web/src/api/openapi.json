@@ -799,6 +799,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PasswordSavedRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -8528,6 +8545,16 @@
             ],
             "title": "Pending Expires At",
             "description": "A new password waits for its first sign-in until then; null when none"
+          },
+          "sign_in": {
+            "type": "string",
+            "enum": [
+              "finhive",
+              "supabase"
+            ],
+            "title": "Sign In",
+            "description": "Who keeps the passwords. `supabase`: a new password starts only when `/password/saved` sends it back, and every session of the user then ends",
+            "default": "finhive"
           }
         },
         "type": "object",
@@ -11413,6 +11440,31 @@
         ],
         "title": "PasswordResetRequest"
       },
+      "PasswordSavedRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "New Password",
+            "description": "The one `/password` answered"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordSavedRequest",
+        "description": "Supabase sign-in only: nothing was changed or kept until the user saved it (Q230)."
+      },
       "PendingApproval": {
         "properties": {
           "report_id": {
@@ -13390,8 +13442,16 @@
             "title": "User Number"
           },
           "email": {
-            "type": "string",
-            "title": "Email"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "description": "Null when the sign-in service cannot be asked (no admin key, or no answer)"
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -13431,6 +13491,12 @@
             },
             "type": "array",
             "title": "Members"
+          },
+          "can_add": {
+            "type": "boolean",
+            "title": "Can Add",
+            "description": "False when the server has no Supabase admin key: adding a member and a reset then answer 409 `team_key_missing`",
+            "default": true
           }
         },
         "type": "object",
