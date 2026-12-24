@@ -120,49 +120,51 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
           <h2 className={`print-borrower mb-1 text-sm ${BORROWER_HEADING_BOX}`} data-testid="print-borrower">
             <span className={BORROWER_NAME_STYLE}>{section.name}</span>
           </h2>
-          <table className="w-full table-fixed border-collapse text-left">
-            <ReportColGroup list={list} />
-            <thead>
-              <tr className="border-y border-black">
-                {columns.map((c) => (
-                  <th key={c.key} className={`${c.numeric ? NUM_CELL : TEXT_CELL} font-semibold`}>
-                    {c.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {section.rows.map((r) => (
-                <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
+          <div className="overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[46rem] table-fixed border-collapse text-left print:min-w-0">
+              <ReportColGroup list={list} />
+              <thead>
+                <tr className="border-y border-black">
                   {columns.map((c) => (
-                    <td key={c.key} className={cellClass(c)}>
-                      {printCell(r, c.key, list)}
-                    </td>
+                    <th key={c.key} className={`${c.numeric ? NUM_CELL : TEXT_CELL} font-semibold`}>
+                      {c.label}
+                    </th>
                   ))}
                 </tr>
-              ))}
-              <PrintTotal
-                label={TOTAL_LABEL}
-                rows={section.rows}
-                list={list}
-                testId="subtotal-row"
-                className="border-t border-black"
-              />
-            </tbody>
-            {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
-            {i === sections.length - 1 ? (
-              <tbody className="print-grand-total">
-                <GrandTotalSpacer columns={columns.length} />
+              </thead>
+              <tbody>
+                {section.rows.map((r) => (
+                  <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
+                    {columns.map((c) => (
+                      <td key={c.key} className={cellClass(c)}>
+                        {printCell(r, c.key, list)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
                 <PrintTotal
-                  label={GRAND_TOTAL_LABEL}
-                  rows={report.records}
+                  label={TOTAL_LABEL}
+                  rows={section.rows}
                   list={list}
-                  testId="totals-row"
-                  className="border-t-2 border-black"
+                  testId="subtotal-row"
+                  className="border-t border-black"
                 />
               </tbody>
-            ) : null}
-          </table>
+              {/* A tbody, not a tfoot: a table footer would repeat on every printed page. */}
+              {i === sections.length - 1 ? (
+                <tbody className="print-grand-total">
+                  <GrandTotalSpacer columns={columns.length} />
+                  <PrintTotal
+                    label={GRAND_TOTAL_LABEL}
+                    rows={report.records}
+                    list={list}
+                    testId="totals-row"
+                    className="border-t-2 border-black"
+                  />
+                </tbody>
+              ) : null}
+            </table>
+          </div>
         </section>
       ))}
       <footer className="print-reference mt-6 text-sm" data-testid="report-reference">
