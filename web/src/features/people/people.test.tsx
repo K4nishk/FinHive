@@ -189,3 +189,10 @@ it("labels both boxes of Add person on screen", async () => {
   expect(within(dialog).getByText("Name").tagName).toBe("LABEL");
   expect(within(dialog).getByText("PAN").tagName).toBe("LABEL");
 });
+
+it("scrolls sideways on a narrow screen instead of squeezing the names", async () => {
+  await show();
+  const table = document.querySelector("table")!;
+  expect(table.className).toContain("min-w-[");
+  expect(table.parentElement!.className).toContain("overflow-x-auto");
+});

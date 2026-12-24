@@ -142,8 +142,8 @@ export function PeopleTab() {
       ) : people.isPending ? (
         <p className="text-sm text-muted-foreground">Loading people…</p>
       ) : (
-        <div className="rounded-md border border-border">
-          <table className="w-full table-fixed text-left text-sm">
+        <div className="shrink-0 overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[56rem] table-fixed text-left text-sm">
             <thead className="bg-muted text-xs text-muted-foreground">
               <tr>
                 <th className="p-2 font-medium">Name</th>
