@@ -29,8 +29,9 @@ import {
 } from "@/features/reports/modifyDraft";
 import { useRowPreviews } from "@/features/reports/useRowPreviews";
 import { navigate, printPathOf } from "@/lib/route";
-import { cn, formatDate, formatInr, formatWhen } from "@/lib/utils";
-import { conflictLines, describeChange, interpretApprovalError, isInterestOnly, reportLabel } from "./approvalFlow";
+import { cn, formatDate, formatWhen } from "@/lib/utils";
+import { ChangeTable } from "./ChangeTable";
+import { conflictLines, interpretApprovalError, isInterestOnly, reportLabel } from "./approvalFlow";
 import { approvalsKey, useApproval, useApprovalList } from "./useApprovals";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -410,7 +411,7 @@ export function ApprovalsTab() {
               <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
                 <p className="text-muted-foreground">
                   {report.list_name === "deposits"
-                    ? "Editing a draft. Each changed row shows its new amounts now, worked out by the server; nothing is saved until you press Save changes. The interest rate and the commission rate change on their own, both as yearly rates."
+                    ? "Editing a draft. Each changed row shows its new amounts now, worked out by the server, and an extension its new due date; nothing is saved until you press Save changes. The interest rate and the commission rate change on their own, both as yearly rates."
                     : "Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server; nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its commission rate follows, because the report's total rate stays the same."}
                 </p>
                 {blocked ? (
@@ -500,30 +501,7 @@ export function ApprovalsTab() {
                 label={`Rows of ${report.report_id}`}
               />
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
-                <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">
-                    <tr>
-                      <th className="p-2 font-medium">Reference</th>
-                      <th className="p-2 font-medium">Borrower</th>
-                      <th className="p-2 text-right font-medium">Amount</th>
-                      <th className="p-2 font-medium">Due on</th>
-                      <th className="p-2 font-medium">Change</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.records.map((record, i) => (
-                      <tr key={`${record.reference_id}-${i}`} className="border-t border-border">
-                        <td className="whitespace-nowrap p-2">{record.reference_id}</td>
-                        <td className="p-2">{record.borrower_name}</td>
-                        <td className="whitespace-nowrap p-2 text-right">{formatInr(record.amount)}</td>
-                        <td className="whitespace-nowrap p-2">{formatDate(record.due_date)}</td>
-                        <td className="p-2">{describeChange(report.mode, record, report.list_name)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ChangeTable report={report} />
             )}
           </>
         )}

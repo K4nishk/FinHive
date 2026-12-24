@@ -45,7 +45,7 @@ describe("the proposal card", () => {
     expect(region.getByText("Deposit D2026_05_1 · zorbaxquill")).toBeTruthy();
   });
 
-  it("does not for a security", async () => {
+  it("says Security for a security", async () => {
     const region = await card("securities", "2026_05_001");
     expect(region.getByText("Security 2026_05_001 · zorbaxquill")).toBeTruthy();
     expect(region.queryByText(/Deposit/)).toBeNull();

@@ -30,6 +30,7 @@ import {
   TotalRow,
   cellClass,
   columnsOf,
+  movesDueDates,
   dateOrDash,
   moneyOf,
   totalFigures,
@@ -86,14 +87,22 @@ function printCell(r: ReportRow, key: ReportColumnKey, list: ReportList): string
   }
 }
 
-function PrintTotal(props: { label: string; rows: ReportRow[]; list: ReportList; testId: string; className: string }) {
+function PrintTotal(props: {
+  label: string;
+  rows: ReportRow[];
+  list: ReportList;
+  moves: boolean;
+  testId: string;
+  className: string;
+}) {
   const t = totalsOfRows(props.rows);
   return (
     <TotalRow
       label={props.label}
       amount={moneyOf(props.list)(t.amount)}
       figures={totalFigures(props.list, t)}
-      blank={props.list === "deposits" ? 2 : 3}
+      // The columns between the Depositor and Interest.
+      blank={columnsOf(props.list, props.moves).findIndex((c) => c.key === "interest") - 2}
       testId={props.testId}
       className={props.className}
     />
@@ -103,7 +112,8 @@ function PrintTotal(props: { label: string; rows: ReportRow[]; list: ReportList;
 export function ReportSheet({ report }: { report: ReportDetail }) {
   const sections = groupBorrowers(report.records);
   const list = report.list_name;
-  const columns = columnsOf(list);
+  const moves = movesDueDates(report.records); // of the report, so every borrower's table lines up
+  const columns = columnsOf(list, moves);
   return (
     <article
       aria-label={list === "deposits" ? "Deposits interest report" : "Security interest report"}
@@ -121,7 +131,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
             <span className={BORROWER_NAME_STYLE}>{section.name}</span>
           </h2>
           <table className="w-full table-fixed border-collapse text-left">
-            <ReportColGroup list={list} />
+            <ReportColGroup list={list} moves={moves} />
             <thead>
               <tr className="border-y border-black">
                 {columns.map((c) => (
@@ -145,6 +155,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                 label={TOTAL_LABEL}
                 rows={section.rows}
                 list={list}
+                moves={moves}
                 testId="subtotal-row"
                 className="border-t border-black"
               />
@@ -157,6 +168,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                   label={GRAND_TOTAL_LABEL}
                   rows={report.records}
                   list={list}
+                  moves={moves}
                   testId="totals-row"
                   className="border-t-2 border-black"
                 />
