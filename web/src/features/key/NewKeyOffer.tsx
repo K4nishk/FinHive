@@ -1,5 +1,5 @@
 // Once the key has left FinHive's own folder: an offer to replace it (Q228). Nothing is forced, and
-// Account settings still has "Rotate now". After a new key FinHive asks for a new key backup itself.
+// Account settings still has "Rotate now". After a new key, the next sign-in in this tab asks for a new backup.
 import { useState } from "react";
 import { rotateKey } from "@/api/accountSettings";
 import { ApiError } from "@/api/client";
@@ -7,6 +7,7 @@ import { signOut } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import { failureText, ROTATED_NOTICE } from "@/features/account/accountText";
 import { TEXT } from "./keyText";
+import { oweNewKeyBackup } from "./newKeyFlag";
 
 export function NewKeyOffer({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -18,10 +19,14 @@ export function NewKeyOffer({ onClose }: { onClose: () => void }) {
     setFailure(null);
     try {
       await rotateKey();
+      oweNewKeyBackup();
       await signOut(ROTATED_NOTICE); // every web session ended with the old sign-in key
     } catch (error) {
       // The new key is there already and only a restart is missing: a second try would make another.
-      if (error instanceof ApiError && error.code === "reencrypt_pending") setInPlace(true);
+      if (error instanceof ApiError && error.code === "reencrypt_pending") {
+        oweNewKeyBackup();
+        setInPlace(true);
+      }
       setFailure(failureText(error));
     } finally {
       setBusy(false);

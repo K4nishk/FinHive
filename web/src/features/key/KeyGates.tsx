@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { TEXT } from "./keyText";
 import { KeyCard, LockedScreen } from "./LockedScreen";
 import { MoveKeyFlow } from "./MoveKeyFlow";
+import { NewKeyBackup } from "./NewKeyBackup";
+import { newKeyBackupOwed } from "./newKeyFlag";
 import { NewKeyOffer } from "./NewKeyOffer";
 import { keyStateKey, useKeyState } from "./useKeyState";
 
@@ -30,6 +32,8 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
   const [settingUp, setSettingUp] = useState(false);
   const [moved, setMoved] = useState<Moved | null>(null);
   const [offerClosed, setOfferClosed] = useState(false);
+  // Read once, when the sign-in mounts this: a key made later in this session asks at the next one.
+  const [backupOwed, setBackupOwed] = useState(newKeyBackupOwed);
   const needed = state.data?.state === "setup";
 
   // Once the owner has started, the "ready" screen stays until it is closed, whatever a refetch says.
@@ -39,7 +43,10 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
 
   if (mock) return <>{children}</>;
   if (state.isPending) return loading;
-  if (!needed && !settingUp) return <>{children}</>;
+  if (!needed && !settingUp) {
+    if (backupOwed && role === "owner") return <NewKeyBackup onSaved={() => setBackupOwed(false)} />;
+    return <>{children}</>;
+  }
   if (role !== "owner") {
     return (
       <KeyCard title={TEXT.waitingTitle}>

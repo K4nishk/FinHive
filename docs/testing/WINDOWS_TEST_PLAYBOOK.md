@@ -87,7 +87,7 @@ If a step fails, stop and send the output to Claude.
    3. Write down the 6 words. Type the two words that the screen asks for.
    4. Click **Save the key here and check it**. FinHive asks **Make a new key?** This is check N20.
    5. Click **Make a new key**, and sign in again.
-   6. On **Account settings**, click **Download key backup**. Write down its 6 words. The first backup no longer opens this key.
+   6. FinHive shows **Save a backup of the new key** before the app opens. Type the owner's password and click **Save the backup file**. Click **Reveal** and write down the 6 words. Tick **I wrote down the 6 words** and click **Done**. The first backup no longer opens this key.
 
 6. Make the bookkeeper and viewer accounts. Keep the pendrive in. Close the FinHive window, and run this in the same PowerShell window:
 

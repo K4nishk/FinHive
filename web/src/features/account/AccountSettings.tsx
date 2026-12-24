@@ -27,6 +27,7 @@ import {
 import type { Role } from "@/api/types";
 import { signOut } from "@/auth/session";
 import { KeyPlaceSection } from "@/features/key/KeyPlaceSection";
+import { clearNewKeyBackup } from "@/features/key/newKeyFlag";
 import { saveFile } from "@/features/key/saveFile";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -431,6 +432,7 @@ function EncryptionKey() {
     setWords(null); // the words leave the page whatever the answer
     try {
       await confirmKeyBackupSaved(); // only this clears the fresh-backup banner (Q183)
+      clearNewKeyBackup();
     } catch (error) {
       setFailure(failureText(error));
     }

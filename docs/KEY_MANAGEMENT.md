@@ -70,7 +70,11 @@ change the copy held the ledger and its key. Now it holds a locked ledger and no
 4. Write down the 6 words. Keep them and the file apart from the drive.
 5. Type word 2 and word 5, then select **Save the key here and check it**.
 6. FinHive offers a new key once, because the old key was in its own folder. Select **Make a new
-   key** or **Not now**. After a new key, sign in again and save a new key backup.
+   key** or **Not now**.
+7. After a new key, sign in again. Before the app opens, FinHive shows **Save a backup of the new
+   key**. Type your password, save the file, write down the 6 words and confirm. The backup from
+   step 3 does not open the new key. If you close the browser tab first, a banner asks for the
+   backup instead.
 
 FinHive writes the new copy, reads it back and proves that it opens the ledger. It then saves
 the location, and only after that it deletes the old copy. It reads the new place once more

@@ -36,6 +36,9 @@ export const TEXT = {
   makeNewKey: "Make a new key",
   makingNewKey: "Making the new key...",
   notNow: "Not now",
+  newBackupTitle: "Save a backup of the new key",
+  newBackupLead:
+    "The backup you saved before does not open the new key. Keep the new file and its 6 words apart from the key drive.",
   goOn: "Continue",
   readyTitle: "FinHive is ready",
   readyLead: "Plug in the drive when you start FinHive. After that you can take it out.",
