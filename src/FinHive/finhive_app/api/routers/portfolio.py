@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from finhive_app.api.deps import ContainerDep, PrincipalDep
 from finhive_app.api.models.common import Problem
+from finhive_app.api.models.securities import SecurityDate
 from finhive_app.application.dtos.portfolio_dto import PortfolioSummaryDTO, SummaryPeriod
 from finhive_app.application.use_cases.portfolio.get_portfolio_summary import (
     GetPortfolioSummary,
@@ -54,7 +55,7 @@ def read_portfolio_summary(
     principal: PrincipalDep,
     container: ContainerDep,
     period: Annotated[SummaryPeriod, Query()] = "month",
-    as_of: Annotated[date | None, Query()] = None,
+    as_of: Annotated[SecurityDate | None, Query()] = None,
 ) -> PortfolioSummaryResponse:
     use_case = GetPortfolioSummary(container.get_uow, container.clock)
     return PortfolioSummaryResponse.from_dto(use_case.execute(period=period, as_of=as_of))

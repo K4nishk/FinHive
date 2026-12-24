@@ -88,6 +88,8 @@ class SqlAlchemySecurityRepository(ISecurityRepository):
         self._model = model
 
     def get_by_reference_id(self, ref_id: str) -> Optional[Security]:
+        if "\x00" in ref_id:
+            return None  # PostgreSQL text cannot hold it: the query fails there (a 500)
         model = (
             self._session.query(self._model)
             .filter(self._model.reference_id == ref_id)

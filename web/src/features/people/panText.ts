@@ -42,8 +42,9 @@ export function panErrorText(error: unknown): string {
   return "That did not work. Nothing was saved.";
 }
 
-/** The names in neither list, as a CSV: names only (Q216). A cell that Excel would run is made text. */
+/** The names in neither list, as a CSV: names only (Q216). A cell that Excel would run is made text, also
+ *  after a `;`, where an Excel with `;` as its separator starts a new cell (as the server's export does). */
 export function namesCsv(names: string[]): string {
-  const cell = (name: string) => `"${(/^[=+\-@\t\r]/.test(name) ? `'${name}` : name).replaceAll('"', '""')}"`;
+  const cell = (name: string) => `"${name.replace(/(^|[;\r\n])(?=[=+\-@\t\r])/g, "$1'").replaceAll('"', '""')}"`;
   return ["Party", ...names.map(cell)].join("\r\n") + "\r\n";
 }

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import random
+import string
+import tracemalloc
+
 import pytest
 from finhive_app.domain.entities.person_pan import PersonPan
 from finhive_app.domain.services.people import NearNames, distance, person_key
@@ -51,3 +55,30 @@ def test_near_names(typed, found):
 def test_the_nearest_of_two_wins_and_the_distance_is_right():
     assert NearNames(["ravi mehtas", "ravi mehtass"]).find("ravi mehtasss") == "ravi mehtass"
     assert (distance("kitten", "sitting"), distance("", "ab"), distance("a", "a")) == (3, 2, 0)
+
+
+def test_many_long_names_take_little_memory():
+    """One name of 60 letters took 0.6 MB, so 10,000 of them took 6 GB (lane h2)."""
+    rng = random.Random(1)  # noqa: S311 - made-up names
+    names = ["".join(rng.choices(string.ascii_lowercase, k=60)) for _ in range(200)]
+    tracemalloc.start()
+    try:
+        near = NearNames(names)
+        used, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert used < 1_000_000
+    assert near.find(names[7][:-1]) == names[7]
+
+
+def test_the_nearest_name_is_the_one_a_full_comparison_finds():
+    rng = random.Random(2)  # noqa: S311 - made-up names
+    names = sorted({"".join(rng.choices("abc ", k=rng.randint(1, 11))).strip() for _ in range(300)})
+    near = NearNames(names)
+    for _ in range(300):
+        typed = "".join(rng.choices("abc ", k=rng.randint(1, 11))).strip()
+        allowed = 2 if len(typed) >= 8 else 1
+        words = [n for n in names if sorted(n.split()) == sorted(typed.split())]
+        close = sorted((distance(typed, n), n) for n in names if distance(typed, n) <= allowed)
+        expected = words[0] if words else close[0][1] if close else None
+        assert near.find(typed) == expected

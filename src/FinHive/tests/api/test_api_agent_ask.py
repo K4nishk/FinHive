@@ -514,3 +514,34 @@ def test_rating_a_real_turn_moves_the_health_thumbs_count(stack):
     assert rated.status_code == 204
     after = metrics.feedback_counts(since)
     assert (after.up, after.down) == (0, 1)
+
+
+# ---- a PAN never reaches the model (lane h2) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "typed", ["ABCPD1234E", "abcpd1234e", "PAN:ABCPD1234E.", "x_ABCPD1234E", "ABCPD\u200b1234E"]
+)
+def test_a_typed_pan_is_sent_as_a_token_and_comes_back_in_the_answer(stack, typed):
+    port = fake(rec("I cannot look up N001."))
+    stack.use(port)
+
+    got = stack.ask(f"Whose is {typed} please")
+
+    assert got.json()["outcome"] == "answered"
+    sent = json.dumps(port.requests).lower()
+    assert "abcpd" not in sent and "1234e" not in sent
+    assert "N001" in port.requests[0]["messages"][-1]["content"]
+    assert "1234e" in got.json()["answer"].lower()
+
+
+def test_a_pan_the_model_writes_is_not_sent_back_to_it(stack):
+    port = fake(
+        rec("Looking up ABCPD1234E.", [("c1", "get_current_context", {})]), rec("Never sent.")
+    )
+    stack.use(port)
+
+    got = stack.ask("How many securities are there?")
+
+    assert got.json()["outcome"] == "blocked_plaintext"
+    assert len(port.requests) == 1

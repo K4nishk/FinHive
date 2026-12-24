@@ -135,6 +135,15 @@ class TokenBudgetExceededError(PlaintextLeakError):
 # own literal prefix.
 TOKEN_RE = re.compile(r"\b(?:[BDGQN][0-9]{3}|AMOUNT_[0-9]+)\b")
 
+# A PAN (5 letters, 4 digits, 1 letter), also with an invisible character inside. The scan reads
+# letters, so it does not take a PAN for a name. It leaves as an N token, and the leak guard
+# refuses a body that still holds one.
+_HIDDEN = "[\u00ad\u200b-\u200f\u2060\ufeff]*"
+PAN_RE = re.compile(
+    rf"(?<![A-Za-z0-9])[A-Za-z](?:{_HIDDEN}[A-Za-z]){{4}}(?:{_HIDDEN}[0-9]){{4}}{_HIDDEN}[A-Za-z]"
+    r"(?![A-Za-z0-9])"
+)
+
 # The four NAME_FIELDS from EntityResolver, each pointing at the TokenKind
 # that owns it. borrower_group and depositor_group intentionally share
 # GROUP — see module docstring.
@@ -631,7 +640,17 @@ class TokenMap:
                 "token-shaped string typed by the user"
             )
         text = self._pass_amounts(text)
-        return self._scan_and_emit(text, ScanMode.INGRESS)
+        return self._pass_pans(self._scan_and_emit(text, ScanMode.INGRESS))
+
+    def _pass_pans(self, text: str) -> str:
+        def repl(match: re.Match[str]) -> str:
+            token = self.token_for(TokenKind.NOVEL, match.group(0))
+            before = text[match.start() - 1 : match.start()]
+            after = text[match.end() : match.end() + 1]
+            glued = "-" if before and _touches(before) else ""
+            return glued + token + ("-" if after and _touches(after) else "")
+
+        return PAN_RE.sub(repl, text)
 
     def _pass_amounts(self, text: str) -> str:
         def repl(match: re.Match[str]) -> str:
@@ -710,6 +729,8 @@ class TokenMap:
             leak = self._index.first_leak(text, _token_spans(text), dynamic=issued_texts)
             if leak is not None:
                 raise PlaintextLeakError(f"known name found in outbound body: {leak!r}")
+            if PAN_RE.search(text):
+                raise PlaintextLeakError("a PAN found in outbound message")
             if MONEY_RE.search(text):
                 raise PlaintextLeakError(
                     f"money-shaped text found in outbound message: {text!r}"
@@ -860,7 +881,7 @@ class TokenMap:
         for tool-authored text, INGRESS mode for an echo of typed text."""
         text = self._scrub_issued_amounts(text)
         text = self._pass_amounts(text)
-        return self._scan_and_emit(text, mode)
+        return self._pass_pans(self._scan_and_emit(text, mode))
 
     def _scrub_issued_amounts(self, text: str) -> str:
         amount_entries = [
@@ -1041,7 +1062,8 @@ def assert_no_plaintext(body: Mapping[str, Any], token_map: TokenMap) -> None:
       G4 money: `MONEY_RE`, or a literal rendering of a known amount
          (`_is_money_shaped_amount`, same lookbehind as `MONEY_RE`), over
          string AND number leaves; a numeric leaf under a duration/count/
-         percentage key is never money.
+         percentage key is never money;
+      G5 a PAN (`PAN_RE`).
 
     A string leaf, once checked, is cached per token map (D4): it is never
     re-checked for Q/N texts issued later (review 1 M2(a)), only for amounts
