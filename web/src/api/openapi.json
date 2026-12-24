@@ -921,7 +921,7 @@
             }
           },
           "429": {
-            "description": "Too many wrong passwords; wait `Retry-After`",
+            "description": "Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1107,7 +1107,7 @@
             }
           },
           "400": {
-            "description": "The current password is wrong (`wrong_password`)",
+            "description": "The current password is wrong (`wrong_password`), or that is not an email address (`invalid_address`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1507,7 +1507,7 @@
             }
           },
           "404": {
-            "description": "No such member of your organisation",
+            "description": "No such member of your organisation (`not_found`), or their account was deleted at Supabase (`account_missing`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1527,7 +1527,7 @@
             }
           },
           "429": {
-            "description": "Too many wrong passwords; wait `Retry-After`",
+            "description": "Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After`",
             "content": {
               "application/json": {
                 "schema": {
@@ -10900,8 +10900,8 @@
           "email": {
             "type": "string",
             "maxLength": 254,
-            "pattern": "^\\s*[^@\\s]+@[^@\\s]+\\s*$",
-            "title": "Email"
+            "title": "Email",
+            "description": "A malformed one is 400 `invalid_address`"
           },
           "role": {
             "type": "string",

@@ -138,7 +138,12 @@ describe("your password with Supabase", () => {
   });
 
   it.each([
-    [400, "wrong_password", "The current password is wrong. Your old password still works."],
+    [400, "wrong_password", "The current password is wrong. If you changed it a moment ago, use the new one."],
+    [
+      429,
+      "password_change_busy",
+      "Another change of this password is running. Wait a minute, then try the new password first.",
+    ],
     [429, "rate_limited", "Too many attempts. Wait a few minutes, then try again. Your old password still works."],
     [
       409,

@@ -97,6 +97,8 @@ export function keyBanner(
 const MESSAGES: Record<string, string> = {
   wrong_password: "The current password is wrong.",
   rate_limited: "Too many attempts. Wait a few minutes, then try again.",
+  password_change_busy: "Another change of this password is running. Wait a minute, then try the new password first.",
+  account_missing: "That person's sign-in account was deleted in Supabase. Switch them off here, then add them again.",
   nothing_pending: "There is no new password waiting. Make a new one.",
   not_found: "That person is not in your organisation.",
   not_resettable: "Change the owner's password under Your password.",
@@ -131,17 +133,22 @@ const MESSAGES: Record<string, string> = {
 /** One plain sentence for a failed request. Never the server's detail text or the input. */
 export function failureText(error: unknown): string {
   if (error instanceof ApiError) {
-    const code = error.status === 429 ? "rate_limited" : error.code;
+    const code = error.status === 429 && !(error.code in MESSAGES) ? "rate_limited" : error.code;
     return MESSAGES[code] ?? "That did not work. Try again.";
   }
   return "FinHive could not be reached. Try again.";
 }
 
 /** Codes that prove Supabase was not changed. */
-const NOT_CHANGED = ["wrong_password", "rate_limited", "password_refused"];
+const NOT_CHANGED = ["rate_limited", "password_refused"];
 
 /** Q230: a failed `/password/saved` with Supabase sign-in. Says the old password works only when certain. */
 export function savedFailureText(error: unknown): string {
+  if (error instanceof ApiError && error.code === "password_change_busy") return failureText(error);
+  if (error instanceof ApiError && error.code === "wrong_password") {
+    // Another change may have gone through since this one started.
+    return `${failureText(error)} If you changed it a moment ago, use the new one.`;
+  }
   if (error instanceof ApiError && (error.status === 429 || NOT_CHANGED.includes(error.code))) {
     return `${failureText(error)} Your old password still works.`;
   }

@@ -2303,7 +2303,10 @@ export interface components {
         };
         /** MemberAddRequest */
         MemberAddRequest: {
-            /** Email */
+            /**
+             * Email
+             * @description A malformed one is 400 `invalid_address`
+             */
             email: string;
             /**
              * Role
@@ -3970,7 +3973,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many wrong passwords; wait `Retry-After` */
+            /** @description Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After` */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -4081,7 +4084,7 @@ export interface operations {
                     "application/json": components["schemas"]["GeneratedPasswordResponse"];
                 };
             };
-            /** @description The current password is wrong (`wrong_password`) */
+            /** @description The current password is wrong (`wrong_password`), or that is not an email address (`invalid_address`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4395,7 +4398,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No such member of your organisation */
+            /** @description No such member of your organisation (`not_found`), or their account was deleted at Supabase (`account_missing`) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4422,7 +4425,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many wrong passwords; wait `Retry-After` */
+            /** @description Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After` */
             429: {
                 headers: {
                     [name: string]: unknown;
