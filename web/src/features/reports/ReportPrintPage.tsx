@@ -13,6 +13,7 @@ import { ArrowLeft, Printer } from "lucide-react";
 import { useState } from "react";
 import type { ReportDetail, ReportList, ReportRow } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
 import { formatDate, formatWhenIst } from "@/lib/utils";
@@ -92,6 +93,7 @@ function PrintTotal(props: {
   rows: ReportRow[];
   list: ReportList;
   moves: boolean;
+  balance: boolean;
   testId: string;
   className: string;
 }) {
@@ -100,7 +102,7 @@ function PrintTotal(props: {
     <TotalRow
       label={props.label}
       amount={moneyOf(props.list)(t.amount)}
-      figures={totalFigures(props.list, t)}
+      figures={totalFigures(props.list, t, props.balance)}
       // The columns between the Depositor and Interest.
       blank={columnsOf(props.list, props.moves).findIndex((c) => c.key === "interest") - 2}
       testId={props.testId}
@@ -109,11 +111,11 @@ function PrintTotal(props: {
   );
 }
 
-export function ReportSheet({ report }: { report: ReportDetail }) {
+export function ReportSheet({ report, balance = true }: { report: ReportDetail; balance?: boolean }) {
   const sections = groupBorrowers(report.records);
   const list = report.list_name;
   const moves = movesDueDates(report.records); // of the report, so every borrower's table lines up
-  const columns = columnsOf(list, moves);
+  const columns = columnsOf(list, moves, balance);
   return (
     <article
       aria-label={list === "deposits" ? "Deposits interest report" : "Security interest report"}
@@ -132,7 +134,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
           </h2>
           <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full min-w-[46rem] table-fixed border-collapse text-left print:min-w-0">
-              <ReportColGroup list={list} moves={moves} />
+              <ReportColGroup list={list} moves={moves} balance={balance} />
               <thead>
                 <tr className="border-y border-black">
                   {columns.map((c) => (
@@ -157,6 +159,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                   rows={section.rows}
                   list={list}
                   moves={moves}
+                  balance={balance}
                   testId="subtotal-row"
                   className="border-t border-black"
                 />
@@ -170,6 +173,7 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
                     rows={report.records}
                     list={list}
                     moves={moves}
+                    balance={balance}
                     testId="totals-row"
                     className="border-t-2 border-black"
                   />
@@ -196,8 +200,36 @@ export function ReportSheet({ report }: { report: ReportDetail }) {
   );
 }
 
+const BALANCE_CHOICES = [
+  [true, "With Balance"],
+  [false, "Without Balance"],
+] as const;
+
+/** With or without the Balance column, on a deposits report's paper only. */
+function BalanceChoice(props: { value: boolean | null; onChange: (balance: boolean) => void }) {
+  return (
+    <div className="flex gap-1" role="group" aria-label="Balance column">
+      {BALANCE_CHOICES.map(([choice, label]) => (
+        <Button
+          key={label}
+          size="sm"
+          variant={props.value === choice ? "default" : "outline"}
+          aria-pressed={props.value === choice}
+          onClick={() => props.onChange(choice)}
+        >
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 export function ReportPrintPage({ reportId }: { reportId: string }) {
   const { data: report, isPending, isError } = useApproval(reportId);
+  // A deposits report is asked about first: nothing is drawn (or can be printed) before the answer.
+  const [balance, setBalance] = useState<boolean | null>(null);
+  const deposits = report?.list_name === "deposits";
+  const asking = deposits && balance === null;
   const [note, setNote] = useState<string | null>(null);
 
   function print() {
@@ -214,9 +246,10 @@ export function ReportPrintPage({ reportId }: { reportId: string }) {
         <Button variant="outline" size="sm" onClick={leavePrint}>
           <ArrowLeft /> Back
         </Button>
-        <Button size="sm" onClick={print} disabled={!report}>
+        <Button size="sm" onClick={print} disabled={!report || asking}>
           <Printer /> Print
         </Button>
+        {deposits && balance !== null ? <BalanceChoice value={balance} onChange={setBalance} /> : null}
         {note ? (
           <span role="status" className="text-xs text-destructive">
             {note}
@@ -229,7 +262,15 @@ export function ReportPrintPage({ reportId }: { reportId: string }) {
           This report could not be loaded.
         </p>
       ) : null}
-      {report ? <ReportSheet report={report} /> : null}
+      {report && !asking ? <ReportSheet report={report} balance={balance ?? true} /> : null}
+      <Dialog
+        open={asking}
+        onOpenChange={(open) => (open ? undefined : leavePrint())}
+        title="Print the Balance column?"
+        description="You can change this on the next page, before you print."
+      >
+        <BalanceChoice value={null} onChange={setBalance} />
+      </Dialog>
     </div>
   );
 }

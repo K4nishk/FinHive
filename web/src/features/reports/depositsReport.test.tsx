@@ -16,7 +16,8 @@ import { RoleProvider } from "@/auth/role";
 import { balanceOf, calcRow, depositRow, showRupees, yearlyRate } from "@/lib/money";
 import { mathLines } from "./DepositMath";
 import { blockingMessage, commissionText, editsOf, startDraft } from "./modifyDraft";
-import { ReportSheet } from "./ReportPrintPage";
+import { ReportPrintPage, ReportSheet } from "./ReportPrintPage";
+import { ReportsTab } from "./ReportsTab";
 import { DEPOSIT_COLUMNS, REPORT_COLUMNS } from "./reportColumns";
 
 beforeAll(() => {
@@ -108,15 +109,16 @@ describe("the deposits sums", () => {
 });
 
 describe("the calculator for deposits", () => {
-  it("works out ticked deposits only, with a monthly commission, and sends the report to Approvals", async () => {
+  it("reports on the deposits shown, on the Deposits tab itself, and sends the report to Approvals", async () => {
     renderApp();
     fireEvent.click(screen.getByTitle("Deposits"));
     const all = await deposits();
     fireEvent.click(await screen.findByRole("button", { name: `Report on all ${all.length} shown` }));
-    expect(await screen.findByText(`${all.length} deposits chosen on the Deposits tab.`)).toBeTruthy();
-    const lists = screen.getByRole("group", { name: "Report on" });
-    expect(within(lists).getByRole("button", { name: "Deposits" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByLabelText("Borrower")).toBeNull(); // the ticks stand in for the filters
+    const dialog = await screen.findByRole("dialog", { name: `Report on ${all.length} deposits` });
+    expect(dialog.textContent).toContain(all[0]!.reference_id);
+    expect(screen.queryByLabelText("Close Reports")).toBeNull(); // the Reports tab did not open
+    expect(within(dialog).queryByLabelText("Borrower")).toBeNull(); // the choice is made: nothing to filter again
+    expect(within(dialog).queryByRole("group", { name: "Report on" })).toBeNull();
     type("Annual Interest Rate (%)", "12");
     type("Commission Rate (%)", "0.15");
     expect(screen.getByText("= 1.8% a year")).toBeTruthy();
@@ -137,7 +139,8 @@ describe("the calculator for deposits", () => {
     });
 
     fireEvent.click(button(/Send for approval/));
-    await screen.findByText(/^Sent as/);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(`Showing ${all.length} of ${all.length} deposits`, { exact: false })).toBeTruthy();
     const made = (await listApprovals("pending")).find((r) => r.list_name === "deposits")!;
     expect(made.record_count).toBe(all.length);
     const rows = (await getApproval(made.report_id)).records;
@@ -165,6 +168,62 @@ describe("the calculator for deposits", () => {
     expect(answer.lines.map((l) => l.reference_id)).toEqual([b!.reference_id]);
     expect(answer.lines[0]!.post_extension_due_date).toBeNull();
     expect(a!.reference_id).not.toBe(b!.reference_id);
+  });
+});
+
+describe("Mode, Unit and Period stay in step", () => {
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+  const terms = () => [value("Mode"), value("Period"), value("Unit")];
+
+  async function openWithOneDeposit() {
+    const [one] = await deposits();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RoleProvider>
+          <ReportsTab picked={{ list: "deposits", ids: [one!.reference_id] }} />
+        </RoleProvider>
+      </QueryClientProvider>,
+    );
+    type("Annual Interest Rate (%)", "12");
+    type("Commission Rate (%)", "0.15");
+    const row = `tr[data-record="${one!.reference_id}"] td:nth-child(4)`;
+    return {
+      ref: one!.reference_id,
+      shows: (p: string) => waitFor(() => expect(document.querySelector(row)?.textContent).toBe(p)),
+    };
+  }
+
+  it("choosing Both keeps 90 days, and never makes it 90 months", async () => {
+    const { shows } = await openWithOneDeposit();
+    expect(terms()).toEqual(["Daily", "90", "days"]);
+    await shows("90D");
+    type("Mode", "Both");
+    expect(terms()).toEqual(["Both", "90", "days"]);
+    await shows("90D");
+  });
+
+  it("the Unit can be chosen in any mode, and the mode and the starting period follow it", async () => {
+    const { shows } = await openWithOneDeposit();
+    type("Unit", "months");
+    expect(terms()).toEqual(["Monthly", "3", "months"]);
+    await shows("3M");
+    type("Period", "6"); // the person's own period is kept
+    type("Mode", "Daily");
+    expect(terms()).toEqual(["Daily", "6", "days"]);
+    await shows("6D");
+  });
+
+  it("in Both, the Unit above sets every row, and a row can still differ after it", async () => {
+    const { ref, shows } = await openWithOneDeposit();
+    type("Mode", "Both");
+    const own = `Unit for ${ref}`;
+    await screen.findByLabelText(own);
+    type(own, "months");
+    await shows("90M");
+    type("Unit", "months");
+    type("Unit", "days");
+    expect(value(own)).toBe("days");
+    await shows("90D");
   });
 });
 
@@ -280,6 +339,48 @@ describe("the math and the paper", () => {
     expect([...container.querySelector("thead tr")!.children].map((h) => h.textContent)).toEqual(LABELS);
     const sum = report.records.reduce((n, r) => n + Number(r.balance_amount), 0);
     expect(screen.getByTestId("totals-row").lastElementChild!.textContent).toBe(showRupees(sum));
+  });
+
+  const openPrint = (id: string) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ReportPrintPage reportId={id} />
+      </QueryClientProvider>,
+    );
+  const labels = () => [...document.querySelector(".print-sheet thead tr")!.children].map((h) => h.textContent);
+
+  it("asks With or Without Balance before it shows the paper, and leaves the column and its totals out", async () => {
+    const report = await depositsReport();
+    openPrint(report.report_id);
+    const dialog = await screen.findByRole("dialog", { name: "Print the Balance column?" });
+    expect(document.querySelector(".print-sheet")).toBeNull(); // nothing to print before the answer
+    fireEvent.click(within(dialog).getByRole("button", { name: "Without Balance" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(labels()).toEqual(LABELS.slice(0, -1));
+    expect(document.querySelector(".print-sheet")!.textContent).not.toContain("Balance");
+    const commission = report.records.reduce((n, r) => n + Number(r.commission_amount), 0);
+    for (const id of ["totals-row", "subtotal-row"])
+      expect(
+        [...screen.getAllByTestId(id)[0]!.children].reduce((n, c) => n + (c as HTMLTableCellElement).colSpan, 0),
+      ).toBe(8);
+    expect(screen.getByTestId("totals-row").lastElementChild!.textContent).toBe(showRupees(commission));
+
+    fireEvent.click(button("With Balance")); // changed on the page itself
+    expect(labels()).toEqual(LABELS);
+    expect(button("With Balance").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks nothing for a securities report", async () => {
+    const [one] = (await listAllSecurities()).filter((s) => s.status !== "Paidoff");
+    const { report_id } = await sendForApproval({
+      ...TERMS,
+      list_name: "securities",
+      records: [{ reference_id: one!.reference_id }],
+    });
+    openPrint(report_id);
+    await waitFor(() => expect(document.querySelector(".print-sheet")).not.toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Balance column" })).toBeNull();
   });
 
   it("fits the paper a securities report fits: its fixed columns are no wider", () => {

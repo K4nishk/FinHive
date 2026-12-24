@@ -41,6 +41,8 @@ Click **Show me**, wait until it stops, then say the sentence. **Next** goes on.
 | 13 | Correct a report | "One borrower wants 10 days, another paid. Change only those rows." **Print view** shows the paper |
 | 14 | Approve it | "Now the dates move, and not before." |
 
+**Show a deposits report too.** On **Deposits**, tick two rows and click **Report on 2 ticked**. Type 12 for the interest rate and 0.15 for the commission rate, then click **Send for approval**. Open the report on **Approvals** and click **Print**. Say: "You choose if the paper shows the Balance."
+
 **Only 5 minutes?** Show steps 1, 3, 5, 12 and 14.
 
 ## Questions to ask the client

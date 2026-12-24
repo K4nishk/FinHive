@@ -144,8 +144,8 @@ export function SpreadsheetTab({
   ledger = SECURITIES,
 }: {
   onOpenExport: () => void;
-  /** Opens Reports with these rows chosen. */
-  onReport?: (picked: PickedRows) => void;
+  /** Makes a report from these rows; `sent` clears the ticks once it has gone. */
+  onReport?: (picked: PickedRows, sent: () => void) => void;
   ledger?: Ledger;
 }) {
   const { role } = useRole();
@@ -324,7 +324,7 @@ export function SpreadsheetTab({
     if (ids.length === 0) toast.error(`These ${ledger.nouns} are paid off, so there is nothing to report on.`);
     else if (ids.length > MAX_REPORT_ROWS)
       toast.error(`A report holds at most ${MAX_REPORT_ROWS} ${ledger.nouns}. Filter or tick fewer.`);
-    else onReport?.({ list: ledger.list, ids });
+    else onReport?.({ list: ledger.list, ids }, () => gridRef.current?.api.deselectAll());
   }
 
   async function confirmDelete(securities: Security[]) {

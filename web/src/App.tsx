@@ -58,6 +58,9 @@ const AskPanel = MOCK
   ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel })))
   : lazy(() => import("@/features/ask/AskPanelLive").then((m) => ({ default: m.AskPanel })));
 const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
+const DepositReportDialog = lazy(() =>
+  import("@/features/reports/DepositReportDialog").then((m) => ({ default: m.DepositReportDialog })),
+);
 const PeopleTab = lazy(() => import("@/features/people/PeopleTab").then((m) => ({ default: m.PeopleTab })));
 const PreferencesTab = DEV_TOOLS
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
@@ -105,6 +108,7 @@ export function App() {
   const [tabs, setTabs] = useState<string[]>(["securities"]);
   const [active, setActive] = useState("securities");
   const [picked, setPicked] = useState<PickedRows | null>(null); // rows ticked on a list, for Reports
+  const [depositReport, setDepositReport] = useState<{ picked: PickedRows; sent: () => void } | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(__DEMO_FILE__);
   const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
@@ -173,6 +177,7 @@ export function App() {
     setTabs(["securities"]);
     setActive("securities");
     setPicked(null);
+    setDepositReport(null);
     setAskOpen(false);
     setNotesOn(false);
     setResetKey((k) => k + 1);
@@ -322,12 +327,26 @@ export function App() {
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
             {active === "securities" ? <SpreadsheetTab onOpenExport={() => open("export")} onReport={report} /> : null}
             {active === "deposits" ? (
-              <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} onReport={report} />
+              <SpreadsheetTab
+                ledger={DEPOSITS}
+                onOpenExport={() => open("deposits-export")}
+                onReport={(picked, sent) => setDepositReport({ picked, sent })}
+              />
             ) : null}
             {active === "deposits-export" ? <ExportTab ledger={DEPOSITS} /> : null}
             <Suspense fallback={null}>
               {active === "people" ? <PeopleTab /> : null}
               {active === "approvals" ? <ApprovalsTab /> : null}
+              {active === "deposits" && depositReport ? (
+                <DepositReportDialog
+                  picked={depositReport.picked}
+                  onClose={() => setDepositReport(null)}
+                  onSent={() => {
+                    depositReport.sent();
+                    setDepositReport(null);
+                  }}
+                />
+              ) : null}
               {active === "reports" ? (
                 <ReportsTab
                   onOpenApprovals={() => open("approvals")}

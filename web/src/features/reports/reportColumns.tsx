@@ -101,19 +101,21 @@ const MOVING_DEPOSIT_COLUMNS: readonly ReportColumn[] = DEPOSIT_COLUMNS.flatMap(
 export const movesDueDates = (records: readonly { post_extension_due_date?: string | null }[]): boolean =>
   records.some((r) => r.post_extension_due_date);
 
-export const columnsOf = (list: ReportList, moves = false): readonly ReportColumn[] => {
+/** `balance: false` is the paper of a deposits report without its Balance column. */
+export const columnsOf = (list: ReportList, moves = false, balance = true): readonly ReportColumn[] => {
   if (list !== "deposits") return REPORT_COLUMNS;
-  return moves ? MOVING_DEPOSIT_COLUMNS : DEPOSIT_COLUMNS;
+  const columns = moves ? MOVING_DEPOSIT_COLUMNS : DEPOSIT_COLUMNS;
+  return balance ? columns : columns.filter((c) => c.key !== "balance");
 };
 
 /** A deposits figure is a whole rupee; a securities one keeps its paise. */
 export const moneyOf = (list: ReportList) => (list === "deposits" ? showRupees : showMoney);
 
 /** The figures of a total row, in column order from Interest on. */
-export function totalFigures(list: ReportList, t: Totals): string[] {
+export function totalFigures(list: ReportList, t: Totals, balance = true): string[] {
   const money = moneyOf(list);
   const figures = [t.interest, t.tds, t.cheque, t.commission].map(money);
-  return list === "deposits" ? [...figures, money(balanceOf(t.interest, t.commission))] : figures;
+  return list === "deposits" && balance ? [...figures, money(balanceOf(t.interest, t.commission))] : figures;
 }
 
 /** A date cell with no date (a Paid-off row has none: the security is closed) shows a dash, not a blank. */
@@ -135,10 +137,10 @@ export const BORROWER_HEADING_BOX = "bg-highlight text-highlight-foreground text
 export const BORROWER_NAME_STYLE = "font-bold italic underline uppercase";
 
 /** The `<colgroup>` of a fixed-layout table, so every borrower's table lines up. */
-export function ReportColGroup({ list, moves }: { list: ReportList; moves?: boolean }) {
+export function ReportColGroup(props: { list: ReportList; moves?: boolean; balance?: boolean }) {
   return (
     <colgroup>
-      {columnsOf(list, moves).map((c) => (
+      {columnsOf(props.list, props.moves, props.balance).map((c) => (
         <col key={c.key} style={{ width: c.width }} />
       ))}
     </colgroup>

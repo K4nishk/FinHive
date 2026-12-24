@@ -211,19 +211,19 @@ Write down the deposit's reference. The next checks call it **your D id**.
 |---|---|---|
 | N14 ★ | Do the steps below | The figures match. After you approve, **Due on** is the same as before |
 
-1. On **Deposits**, tick Asha Test. Click **Report on 1 ticked**.
+1. On **Deposits**, tick Asha Test. Click **Report on 1 ticked**. A window opens on the same tab.
 2. Type `12` for the interest rate and `0.15` for the commission rate. Keep **a month** and `90` days. Tick **TDS**.
-3. Check the row: Interest 3,699, TDS 370, CHQ 3,329, Commission 555, Balance 3,144.
-4. Click **Send for approval**, then **Open Approvals**. Open the report and click **Modify**.
+3. Check the row: Interest 3,699, TDS 370, CHQ 3,329, Commission 555, Balance 3,144. Choose **Both** as the mode: the period stays 90 days. Choose **Daily** again.
+4. Click **Send for approval**. The window closes and you are still on **Deposits**. Open **Approvals**, open the report and click **Modify**.
 5. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
-6. Click **Print**. The page shows the same figures. Click **Back**.
+6. Click **Print**. FinHive asks **With Balance** or **Without Balance**. Choose **Without Balance**: the page has no Balance column. Click **With Balance** at the top: the column is back, with the same figures. Click **Back**.
 7. Click **Approve**, and approve again in the box.
 
 #### Extend and pay off, through Approvals
 
 | # | Do this | Expected result |
 |---|---|---|
-| N26 ★ | On **Deposits**, tick Asha Test and click **Report on 1 ticked**. Type `12` for the interest rate and `0` for the commission rate. Click **Send for approval**. Go back to **Deposits** and tick Asha Test again | **Extend deposit** is off, and a line says "1 ticked deposit waits for approval." Then **Reject** that report on **Approvals**, before the next check |
+| N26 ★ | On **Deposits**, tick Asha Test and click **Report on 1 ticked**. Type `12` for the interest rate and `0` for the commission rate. Click **Send for approval**. On **Deposits**, tick Asha Test again | **Extend deposit** is off, and a line says "1 ticked deposit waits for approval." Then **Reject** that report on **Approvals**, before the next check |
 | N16 ★ | On **Deposits**, tick Asha Test and click **Extend deposit**. Type `3` months, `12` interest and `0` commission. Click **Extend** | The box says "New due date: 15/9/2027". The deposit waits for approval, and **Due on** is still 15/6/2027 |
 | N23 ★ | On **Approvals**, open **Deposits: Extend** | You see everything before you approve: Due 15/6/2027, New due date 15/9/2027, Interest 3,750 |
 | N16 | Click **Approve**, and again in the box. Look at **Deposits**. Then open the report under **Approved** and click **Revert** | After the approval, **Due on** is 15/9/2027 and **Given on** is 15/6/2027. After the revert, the old dates are back |
