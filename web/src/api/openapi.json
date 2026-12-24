@@ -400,6 +400,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The outside sign-in service did not answer (`signin_unavailable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -506,6 +516,26 @@
           },
           "403": {
             "description": "Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Outside sign-in service only: too many refused refreshes from this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The outside sign-in service did not answer (`signin_unavailable`)",
             "content": {
               "application/json": {
                 "schema": {

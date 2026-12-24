@@ -51,7 +51,7 @@ BAD_ORG_NAME = f"--org-name must be 1 to {MAX_ORG_NAME} characters."
 ONE_ACTION = "Use one of: add (--user-id and --role), --list, or --remove (--user-id)."
 NOT_OPENED = "Cannot open the ledger database. Nothing was changed."
 NOT_UPGRADED = (
-    "The ledger has no memberships table yet: run python -m finhive_app.tools.upgrade_ledger "
+    "The ledger is not up to date yet: run python -m finhive_app.tools.upgrade_ledger "
     "first. Nothing was changed."
 )
 BUSY = "Another process is bringing the ledger up to date. Try again in a minute."
@@ -159,7 +159,10 @@ def _run(engine, args, user_id: str | None, role: Role | None, org_name: str) ->
     from finhive_app.infrastructure.auth.membership_repo import SqlAlchemyMembershipRepository
 
     try:
-        if not inspect(engine).has_table("memberships"):
+        found = inspect(engine)
+        if not found.has_table("memberships") or "signed_in_after" not in {
+            column["name"] for column in found.get_columns("memberships")
+        }:
             return _refuse(NOT_UPGRADED)
         repo = SqlAlchemyMembershipRepository(sessionmaker(bind=engine, expire_on_commit=False))
         # The same lock the upgrade takes: two first members at once would make two organisations.

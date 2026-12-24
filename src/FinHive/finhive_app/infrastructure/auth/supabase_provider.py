@@ -25,10 +25,22 @@ from finhive_app.application.interfaces.identity import (
 JWKS_TTL_S = 600  # trust a fetched key set this long
 JWKS_MIN_REFETCH_S = 60  # and refetch for an unknown key id at most this often
 LEEWAY_S = 30  # clock skew allowed on exp and iat
-# The answers that judge the password or the token. Any other (429, 5xx, a refused public key)
-# says nothing about it, so it is an outage (Q230, rule 12).
+# The answers that judge the password or the token, when Supabase itself gives them. Any other
+# (429, 5xx, a refused public key) says nothing about it, so it is an outage (Q230, rule 12).
 _REFUSALS = (400, 403, 422)
 _ASYMMETRIC = ["RS256", "ES256"]  # never HS256 (a public key as an HMAC secret) or "none"
+
+
+def _from_supabase(response: httpx.Response) -> bool:
+    """Its errors name a code (`error` in older versions). A proxy or a firewall in between can
+    answer 403 too, with a page of its own: that is no verdict on a password."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and any(
+        isinstance(body.get(k), str) for k in ("error_code", "error")
+    )
 
 
 class SupabaseIdentityProvider:
@@ -64,7 +76,7 @@ class SupabaseIdentityProvider:
             )
         except httpx.HTTPError:
             raise SignInServiceError("sign-in service unreachable") from None
-        if response.status_code in _REFUSALS:
+        if response.status_code in _REFUSALS and _from_supabase(response):
             if grant == "password":
                 raise InvalidCredentialsError("invalid credentials")
             raise InvalidTokenError("refresh refused")
@@ -100,7 +112,7 @@ class SupabaseIdentityProvider:
                 if jwk.key_id and jwk.algorithm_name in _ASYMMETRIC:
                     keys[jwk.key_id] = jwk
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-            raise InvalidTokenError("cannot load signing keys") from None
+            raise SignInServiceError("cannot load signing keys") from None
         self._keys = keys
         self._fetched_at = self._now()
 

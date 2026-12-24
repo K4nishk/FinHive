@@ -182,6 +182,10 @@ _SET_COOKIE = {
         "schema": {"type": "string"},
     }
 }
+_NO_ANSWER = {
+    "model": Problem,
+    "description": "The outside sign-in service did not answer (`signin_unavailable`)",
+}
 _SIGN_IN_ERRORS: dict[int | str, dict] = {
     401: {"model": Problem, "description": "Email or password is wrong"},
     403: _CROSS_SITE,
@@ -193,6 +197,7 @@ _SIGN_IN_ERRORS: dict[int | str, dict] = {
             "Retry-After": {"description": "Seconds to wait", "schema": {"type": "integer"}}
         },
     },
+    503: _NO_ANSWER,
 }
 _REFRESH_ERRORS: dict[int | str, dict] = {
     401: {
@@ -205,6 +210,11 @@ _REFRESH_ERRORS: dict[int | str, dict] = {
     },
     403: _CROSS_SITE,
     200: {"description": "Tokens refreshed", "headers": _SET_COOKIE},
+    429: {
+        "model": Problem,
+        "description": "Outside sign-in service only: too many refused refreshes from this address",
+    },
+    503: _NO_ANSWER,
 }
 
 _throttle_lock = threading.Lock()
@@ -326,16 +336,30 @@ MAX_REFUSED_REFRESHES = 20
 REFUSED_REFRESH_WINDOW_S = 5 * 60
 
 
-def _refresh_throttle(request: Request) -> SignInThrottle:
+def _outside_throttle(request: Request, name: str) -> SignInThrottle:
     with _throttle_lock:
-        throttle = getattr(request.app.state, "refresh_throttle", None)
+        throttle = getattr(request.app.state, name, None)
         if throttle is None:
-            throttle = request.app.state.refresh_throttle = SignInThrottle(
+            throttle = SignInThrottle(
                 max_failures=MAX_REFUSED_REFRESHES,
                 window_seconds=REFUSED_REFRESH_WINDOW_S,
                 per_client_accounts=True,  # no account is known here: only the address counts
             )
+            setattr(request.app.state, name, throttle)
     return throttle
+
+
+def _end_session(request: Request, container, token: str) -> None:
+    """Sign out at the provider. It never says whether the token was good, so with an outside
+    service every sign-out of an address counts (its own counter, not the refreshes'). Past the
+    limit the service is not called: the browser's cookie goes, the session there runs out."""
+    provider = container.identity_provider()
+    if provider.name != "local":
+        throttle = _outside_throttle(request, "sign_out_throttle")
+        if throttle.begin(throttle_client(request), "")[1] is None:
+            logger.warning("sign_out_not_sent")
+            return
+    provider.sign_out(token)
 
 
 def _refresh(request: Request, container, token: str) -> SessionTokens | JSONResponse:
@@ -344,7 +368,7 @@ def _refresh(request: Request, container, token: str) -> SessionTokens | JSONRes
     provider = container.identity_provider()
     if provider.name == "local":
         return provider.refresh(token)
-    throttle, client = _refresh_throttle(request), throttle_client(request)
+    throttle, client = _outside_throttle(request, "refresh_throttle"), throttle_client(request)
     wait, stamp = throttle.begin(client, "")
     if stamp is None:
         logger.warning("refresh_locked_out")
@@ -546,13 +570,13 @@ def sign_out(
     if not wants_cookie(session_mode):
         if body is None:
             raise _body_missing()
-        container.identity_provider().sign_out(body.refresh_token)
+        _end_session(request, container, body.refresh_token)
         return Response(status_code=204)
     if (refusal := _cross_site(request)) is not None:
         return refusal
     token = request.cookies.get(REFRESH_COOKIE)
     if token and len(token) <= MAX_TOKEN_CHARS:
-        container.identity_provider().sign_out(token)
+        _end_session(request, container, token)
     answer = Response(status_code=204)
     _clear_refresh_cookie(answer, request)
     return answer

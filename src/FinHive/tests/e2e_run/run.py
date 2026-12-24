@@ -84,6 +84,7 @@ class Run:
             k: v
             for k, v in os.environ.items()
             if not k.startswith(("FINHIVE_", "OPENROUTER", "SUPABASE", "SMTP"))
+            and not k.lower().endswith("_proxy")  # a proxy would answer for the stand-in
         }
         self.env |= {
             "PYTHONPATH": os.pathsep.join([str(APP), str(REPO)]),
@@ -380,7 +381,7 @@ def password_checks(run: Run, owner_pw: str) -> str:
         (code, still) == (200, 200) and len(new) > 12,
         (code, still),
     )
-    saved = run.call("POST", "/api/account/password/saved", {}, first)[0]
+    saved = run.call("POST", "/api/account/password/saved", token=first)[0]
     signed = run.sign_in(OWNER, new)
     run.check(
         "The new password signs in after 'I saved it'",
@@ -406,7 +407,7 @@ def password_checks(run: Run, owner_pw: str) -> str:
         "password"
     ]
     run.secrets.append(own)
-    run.call("POST", "/api/account/password/saved", {}, start)
+    run.call("POST", "/api/account/password/saved", token=start)
     member_token = run.token("new@example.test", own)
     code = run.call("GET", "/api/securities", token=member_token)[0]
     run.check("After the change the member can work", code == 200, code)
@@ -492,7 +493,7 @@ def pc(run: Run) -> None:
         people[email] = run.call(
             "POST", "/api/account/password", {"current_password": temporary}, start
         )[1]["password"]
-        run.call("POST", "/api/account/password/saved", {}, start)
+        run.call("POST", "/api/account/password/saved", token=start)
         run.secrets += [temporary, people[email]]
     ledger_checks(run, owner, run.token(BOOK, people[BOOK]), run.token(VIEW, people[VIEW]))
     count = len(run.items("/api/deposits", owner))
@@ -836,6 +837,7 @@ class Supabase:
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
     def add(self, email: str, password: str) -> str:
+        email = email.lower()
         self.people[email] = [str(uuid.uuid4()), password]
         return self.people[email][0]
 

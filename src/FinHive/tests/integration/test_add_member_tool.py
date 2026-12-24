@@ -237,6 +237,15 @@ def test_a_ledger_that_is_not_upgraded_is_refused_without_making_tables(capsys) 
     assert not inspect(engine).has_table("memberships")
 
 
+def test_a_ledger_from_before_the_newest_columns_is_refused_with_the_same_words(ledger, capsys) -> None:
+    _add(capsys, OWNER, "owner")
+    from sqlalchemy import text
+
+    with DatabaseSession.get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE memberships DROP COLUMN signed_in_after"))
+    assert _run(capsys, "--list") == (1, "", add_member.NOT_UPGRADED + "\n")
+
+
 def test_a_database_that_cannot_be_opened_names_nothing(monkeypatch, capsys) -> None:
     unreachable = "postgresql://leaky_user:leaky_pw@127.0.0.1:47111/leaky_db?connect_timeout=2"
     monkeypatch.setenv(config.DATABASE_URL_ENV, unreachable)

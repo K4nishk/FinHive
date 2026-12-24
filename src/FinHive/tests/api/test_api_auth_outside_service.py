@@ -32,7 +32,7 @@ class _Provider:
             raise self.answer
         return self.answer
 
-    sign_in = refresh = _give
+    sign_in = refresh = sign_out = _give
 
 
 def _client(name: str = "supabase") -> tuple[TestClient, _Provider]:
@@ -106,3 +106,18 @@ def test_the_apps_own_sign_in_is_not_limited_here():
     provider.answer = InvalidTokenError("no")
     for _ in range(MAX_REFUSED_REFRESHES + 2):
         assert _refresh(client).status_code == 401
+
+
+@pytest.mark.parametrize("cookie", [True, False])
+def test_sign_outs_cannot_use_up_the_services_limit_and_always_look_done(cookie):
+    client, provider = _client()
+    for _ in range(MAX_REFUSED_REFRESHES + 3):
+        if cookie:
+            headers = {**COOKIE, "Cookie": f"{REFRESH_COOKIE}=R1"}
+            answer = client.post("/api/auth/sign-out", headers=headers)
+            assert REFRESH_COOKIE in answer.headers["set-cookie"]  # cleared, also past the limit
+        else:
+            answer = client.post("/api/auth/sign-out", json={"refresh_token": "junk"})
+        assert answer.status_code == 204
+    assert provider.calls == MAX_REFUSED_REFRESHES
+    assert _refresh(client, cookie).status_code == 200  # another count

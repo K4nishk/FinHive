@@ -105,7 +105,20 @@ def test_refresh_uses_refresh_grant_and_refusal_is_invalid_token():
     _provider(ok).refresh("old")
     assert "grant_type=refresh_token" in seen["url"]
     with pytest.raises(InvalidTokenError):
-        _provider(lambda r: httpx.Response(400)).refresh("old")
+        _provider(lambda r: httpx.Response(400, json={"error_code": "session_not_found"})).refresh(
+            "old"
+        )
+
+
+@pytest.mark.parametrize("status", [400, 403, 422])
+def test_a_refusal_that_is_not_supabases_own_is_an_outage(status):
+    """A proxy or a firewall in between: its 403 page says nothing about the password."""
+    for body in ({"text": "blocked"}, {"json": {"message": "blocked"}}, {"json": ["x"]}):
+        provider = _provider(lambda r, body=body: httpx.Response(status, **body))
+        with pytest.raises(SignInServiceError):
+            provider.sign_in("a", "b")
+        with pytest.raises(SignInServiceError):
+            provider.refresh("old")
 
 
 def _down(request):
@@ -240,8 +253,8 @@ def test_a_small_clock_skew_is_allowed():
     assert _provider(_jwks_handler(_jwks())).verify(_token(iat=ahead)).user_id == "user-1"
 
 
-def test_jwks_failure_is_a_refusal():
-    with pytest.raises(InvalidTokenError):
+def test_jwks_failure_is_an_outage_not_a_bad_token():
+    with pytest.raises(SignInServiceError):
         _provider(lambda r: httpx.Response(500)).verify(_token())
 
 
