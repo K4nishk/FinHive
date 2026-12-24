@@ -8,7 +8,7 @@ import type { ReportDetail, ReportRow } from "@/api/types";
 import { startDraft } from "./modifyDraft";
 import { ReportSheet } from "./ReportPrintPage";
 import { ReportTable } from "./ReportTable";
-import { GRAND_TOTAL_LABEL, REPORT_COLUMNS, REPORT_LABELS, TOTAL_LABEL } from "./reportColumns";
+import { columnsOf, GRAND_TOTAL_LABEL, REPORT_COLUMNS, REPORT_LABELS, TOTAL_LABEL } from "./reportColumns";
 
 afterEach(cleanup);
 
@@ -137,6 +137,16 @@ describe("one layout for screen and paper (Q191)", () => {
       fixed + MIN_DEPOSITOR_PX,
       `fixed ${fixed.toFixed(1)} px of ${printablePx.toFixed(1)} px`,
     ).toBeLessThanOrEqual(printablePx);
+  });
+
+  it("a deposits report with a new due date fits A4 too, and its cells still hold the widest figures", () => {
+    const columns = columnsOf("deposits", true);
+    expect(columns.map((c) => c.label)).toContain("New due date");
+    const fixed = columns.reduce((sum, c) => sum + fixedPx(c.width), 0);
+    expect(fixed + MIN_DEPOSITOR_PX, `fixed ${fixed.toFixed(1)} px`).toBeLessThanOrEqual(printableMm * MM_PX);
+    const widest: Record<string, string> = { amount: "12,34,56,789", due: "31/12/2026", newDue: "31/12/2026" };
+    for (const c of columns.filter((x) => x.numeric || x.key in widest))
+      expect(minChars(c.width), `${c.key}: ${c.width}`).toBeGreaterThanOrEqual(chOf(widest[c.key] ?? "99,99,999"));
   });
 
   it("a crore-sized Grand Total is one unbroken, right-aligned cell, on screen and on paper", () => {

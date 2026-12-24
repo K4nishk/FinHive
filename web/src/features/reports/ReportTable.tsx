@@ -24,6 +24,7 @@ import {
   GrandTotalSpacer,
   NUM_CELL as num,
   columnsOf,
+  movesDueDates,
   moneyOf,
   totalFigures,
   ReportColGroup,
@@ -67,6 +68,13 @@ export function rateWasOf(
   return { interest: formatRate(wasInterest), commission: formatRate(wasCommission) };
 }
 
+/** The new due date of a row that has one, for a draft's period. */
+function movedDue(record: ReportRow, row: RowDraft): string | null {
+  const period = periodOf(row.period);
+  if (!record.post_extension_due_date || !record.due_date || period === null) return null;
+  return period === 0 ? record.due_date : addToDate(record.due_date, period, row.unit);
+}
+
 /** What a row shows now: the saved values, or the draft's new ones while Modify is open. */
 export interface RowView {
   period: number;
@@ -96,7 +104,8 @@ export function viewOf(record: ReportRow, row?: RowDraft, preview?: Preview): Ro
       cheque: ready?.cheque ?? null,
       balance: ready?.balance ?? null,
       newGiving: ready?.newGiving ?? null,
-      newDue: ready?.newDue ?? null,
+      // The server's deposits sums carry no dates: an extension's row works its own out.
+      newDue: ready ? (ready.newDue ?? movedDue(record, row)) : null,
       pending: ready ? null : preview?.state === "failed" ? "failed" : "loading",
     };
   }
@@ -141,7 +150,8 @@ export function ReportTable(props: {
   label?: string;
 }) {
   const { records, draft, onRow, previews, list = "securities" } = props;
-  const columns = columnsOf(list);
+  const moves = movesDueDates(records);
+  const columns = columnsOf(list, moves);
   const modify = Boolean(draft && onRow);
   const sections = groupBorrowers(records);
   const figures = figuresFor(draft, previews);
@@ -171,7 +181,7 @@ export function ReportTable(props: {
         {reportRateLine(records, list)}
       </p>
       <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[980px]")}>
-        {modify ? null : <ReportColGroup list={list} />}
+        {modify ? null : <ReportColGroup list={list} moves={moves} />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>
             {columns.map((c) => (
@@ -197,6 +207,7 @@ export function ReportTable(props: {
             previews={previews}
             figures={figures}
             list={list}
+            moves={moves}
             lead={lead}
             width={width}
             totals={totals}
@@ -227,12 +238,13 @@ function SectionBody(props: {
   previews?: Record<number, Preview>;
   figures: (r: ReportRow) => Figures;
   list: ReportList;
+  moves: boolean;
   lead: number;
   width: number;
   totals: (t: Totals, waiting: boolean) => string[];
   waiting: boolean;
 }) {
-  const { section, draft, onRow, previews, figures, list, lead, width, totals, waiting } = props;
+  const { section, draft, onRow, previews, figures, list, moves, lead, width, totals, waiting } = props;
   const showMoney = moneyOf(list);
   const deposits = list === "deposits";
   const subtotal = totalsOfRows(section.rows, figures);
@@ -348,7 +360,7 @@ function SectionBody(props: {
                 ) : null}
               </td>
             )}
-            {deposits ? null : (
+            {deposits && !moves ? null : (
               <td className={cell}>
                 {wait ??
                   (was && !d && was.newDue !== v.newDue ? (
