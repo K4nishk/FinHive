@@ -90,6 +90,14 @@ cd C:\FHtest\src\FinHive
 | `npm.cmd run build` ends with no error | `ECONNRESET` means that the network failed: run `npm.cmd ci` and the build again |
 | `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few minutes | Stop. Send the output to Claude |
 
+Now run the automatic test. It uses made-up data in a temporary folder:
+
+```powershell
+.\.venv\Scripts\python.exe tests\e2e_run\run.py pc
+```
+
+It must end with `pc: 39 of 39 passed. Failed: none`. If not, send the FAIL lines to Claude, and go on. `E2E_PLAYBOOK.md`, in the same folder, says what it checks. It also covers the server version, the key and the passwords.
+
 Make a file for your results. Notepad opens it. Type `pass`, or `fail` and what you saw, after each number:
 
 ```powershell

@@ -1,0 +1,963 @@
+"""The automatic part of docs/testing/E2E_PLAYBOOK.md. It starts the real programs and uses them.
+
+    python tests/e2e_run/run.py pc        FinHive on this PC, with its own ledger file
+    python tests/e2e_run/run.py server    the web app, with a separate Postgres database
+    python tests/e2e_run/run.py real      the same, in real-data mode (a stand-in for Supabase)
+
+Run it from `src/FinHive`. All data is made up and lives in a temporary folder, on ports of its own.
+`server` and `real` need FINHIVE_TEST_POSTGRES_URL: they make a database of their own and drop it.
+Each check prints one line, PASS or FAIL. The exit code is 1 if any check fails. Not a pytest file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[2]
+REPO = APP.parents[1]
+sys.path[:0] = [str(APP), str(REPO)]
+
+PAN = "ABCPD1234E"
+NAME = "zubin testwala"
+OWNER, BOOK, VIEW = "owner@example.test", "book@example.test", "view@example.test"
+WEB = "https://finhive-web.example.test"
+HEAD = max(f.stem for f in (APP / "finhive_app").rglob("versions/0*.py"))
+START_PC = (
+    "import sys; from finhive_app import web_service as w; w.PORT = int(sys.argv[1]); "
+    "sys.exit(w.main([]))"
+)
+# Real-data mode accepts only an https Supabase address. This start sends that one address to the
+# stand-in on this computer. Nothing else of FinHive changes.
+SUPABASE = "https://made-up-project.supabase.test"
+START_REAL = f"""
+import os, sys, httpx
+from finhive_app.infrastructure.auth import supabase_provider as s
+class ToStandIn(httpx.HTTPTransport):
+    def handle_request(self, request):
+        assert str(request.url).startswith("{SUPABASE}")
+        here = httpx.URL(os.environ["E2E_STAND_IN"])
+        request.url = request.url.copy_with(scheme="http", host=here.host, port=here.port)
+        return super().handle_request(request)
+class Client(httpx.Client):
+    def __init__(self, **kw): super().__init__(transport=ToStandIn(), **kw)
+s.httpx = type("H", (), dict(Client=Client, HTTPError=httpx.HTTPError))
+from finhive_app.hosted_service import main
+sys.exit(main([]))
+"""
+SEED_ACCOUNTS = """
+import sys
+from finhive_app.container import Container
+from finhive_app.infrastructure.auth.seed import seed
+from finhive_app.infrastructure.database.session import DatabaseSession
+DatabaseSession.initialize()
+c = Container()
+seed(c.identity_provider(), c.memberships(), lambda _p: sys.argv[1], out=lambda _t: None)
+"""
+
+
+class Run:
+    """The checks of one track, and the programs and folders that it made."""
+
+    def __init__(self, track: str, port: int) -> None:
+        self.track, self.port, self.base = track, port, f"http://127.0.0.1:{port}"
+        self.tmp = Path(tempfile.mkdtemp(prefix=f"finhive-e2e-{track}-"))
+        self.failed: list[str] = []
+        self.count = 0
+        self.proc: subprocess.Popen | None = None
+        self.headers = {"Origin": self.base}
+        self.secrets: list[str] = [PAN, NAME]
+        self.env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("FINHIVE_", "OPENROUTER", "SUPABASE", "SMTP"))
+        }
+        self.env |= {
+            "PYTHONPATH": os.pathsep.join([str(APP), str(REPO)]),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "FINHIVE_DATA_DIR": str(self.tmp / "data"),
+        }
+
+    def check(self, text: str, ok: object, saw: object = "") -> bool:
+        self.count += 1
+        number = f"{self.track.upper()}-{self.count:02d}"
+        print(f"{'PASS' if ok else 'FAIL'}  {number}  {text}", flush=True)
+        if not ok:
+            self.failed.append(number)
+            print(f"            saw: {str(saw)[:400]}", flush=True)
+        return bool(ok)
+
+    # ---- programs -----------------------------------------------------------------------------
+
+    def settings(self, change: dict | None) -> dict[str, str]:
+        """This run's environment with `change` on top. A value of None removes the setting."""
+        return {k: v for k, v in (self.env | (change or {})).items() if v is not None}
+
+    def tool(self, *args: str, env: dict | None = None) -> tuple[int, str]:
+        done = subprocess.run(
+            [sys.executable, *args],
+            cwd=APP,
+            env=self.settings(env),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    def command(self) -> list[str]:
+        if self.track == "pc":
+            return [sys.executable, "-c", START_PC, str(self.port)]
+        if self.track == "real":
+            return [sys.executable, "-c", START_REAL]
+        return [sys.executable, "-m", "finhive_app.hosted_service"]
+
+    def start(self, env: dict | None = None) -> str:
+        """Start FinHive. "" when it answers, else what it printed before it stopped."""
+        self.stop()
+        out = self.tmp / "console.log"
+        with out.open("ab") as log:
+            before = log.tell()
+            self.proc = subprocess.Popen(
+                self.command(), cwd=APP, env=self.settings(env), stdout=log, stderr=log
+            )
+        until = time.monotonic() + 60
+        while time.monotonic() < until and self.proc.poll() is None:
+            with contextlib.suppress(OSError):
+                if self.call("GET", "/api/admin/health")[0] in (200, 423):
+                    return ""
+            time.sleep(0.2)
+        self.stop()
+        return out.read_bytes()[before:].decode("utf-8", "replace") or "stopped with no message"
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(30)
+        self.proc = None
+
+    def close(self) -> None:
+        self.stop()
+        if self.failed:
+            print(f"The files of this run are kept in {self.tmp}")
+        else:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- requests -----------------------------------------------------------------------------
+
+    def call(self, method, path, body=None, token=None, headers=None, raw=None):
+        data = raw if raw is not None else None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.base + path, method=method, data=data)
+        sent = {"Content-Type": "application/json"} | self.headers | (headers or {})
+        if token:
+            sent["Authorization"] = f"Bearer {token}"
+        for key, value in sent.items():
+            request.add_header(key, value)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                code, got = answer.status, answer.read()
+        except urllib.error.HTTPError as refused:
+            code, got = refused.code, refused.read()
+        try:
+            return code, json.loads(got) if got else {}
+        except ValueError:
+            return code, {"text": got[:300].decode("utf-8", "replace")}
+
+    def sign_in(self, email: str, password: str):
+        return self.call("POST", "/api/auth/token", {"email": email, "password": password})
+
+    def token(self, email: str, password: str) -> str:
+        code, got = self.sign_in(email, password)
+        if code != 200:
+            raise RuntimeError(f"sign-in failed: {code} {got}")
+        return got["access_token"]
+
+    def upload(self, path: str, text: str, token: str):
+        mark = "finhive-e2e-boundary"
+        body = (
+            f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="t.csv"\r\n'
+            f"Content-Type: text/csv\r\n\r\n{text}\r\n--{mark}--\r\n"
+        ).encode()
+        kind = {"Content-Type": f"multipart/form-data; boundary={mark}"}
+        return self.call("POST", path, token=token, raw=body, headers=kind)
+
+    def items(self, path: str, token: str) -> list[dict]:
+        code, got = self.call("GET", path, token=token)
+        if code != 200:
+            raise RuntimeError(f"{path}: {code} {got}")
+        return got["items"]
+
+    def decide(self, report: str, what: str, token: str):
+        version = self.call("GET", f"/api/approvals/{report}", token=token)[1].get("row_version")
+        match = {"If-Match": f'"v{version}"'}
+        return self.call("POST", f"/api/approvals/{report}/{what}", {}, token, match)
+
+    def last_checks(self, env: dict | None = None) -> None:
+        """The sign-in lock goes last: it locks this computer's address for 15 minutes."""
+        said = self.start(env)
+        tries = [self.sign_in("guess@example.test", f"wrong-{n}")[0] for n in range(6)]
+        self.check(
+            "After 5 wrong passwords the sign-in is locked",
+            not said and tries == [401] * 5 + [429],
+            (said, tries),
+        )
+        text = "".join(
+            f.read_text("utf-8", "replace") for f in self.tmp.rglob("*.log*") if f.is_file()
+        ).lower()
+        found = [n for n, s in enumerate(self.secrets) if s and s.lower() in text]
+        self.check(
+            "The logs hold no password, no PAN, no name and no key", text and not found, found
+        )
+
+
+def new_row(name: str, amount: int = 125000) -> dict:
+    return {
+        "borrower_name": name,
+        "borrower_group": "Test Group",
+        "depositor_name": "Ravi Depositor",
+        "amount": amount,
+        "giving_date": "2026-12-15",
+        "due_period": 6,
+    }
+
+
+def ledger_checks(run: Run, owner: str, book: str, view: str) -> str:
+    """The daily work, the same on a PC and on a server. Returns the deposit's reference."""
+    code, sec = run.call("POST", "/api/securities", new_row(NAME), owner)
+    code2, dep = run.call("POST", "/api/deposits", new_row(NAME), book)
+    ref = dep.get("reference_id", "")
+    run.check(
+        "A security and a deposit are saved, each with its own reference",
+        (code, code2) == (201, 201) and ref.startswith("D"),
+        (sec, dep),
+    )
+    twins = run.call("GET", "/api/deposits/matches", token=owner)[1]
+    run.check(
+        "The two rows are marked as also in the other list",
+        ref in twins["deposits"] and sec["reference_id"] in twins["securities"],
+        twins,
+    )
+    codes = [
+        run.call("POST", "/api/deposits", new_row("Not Allowed"), view)[0],
+        run.call("GET", "/api/account/team", token=book)[0],
+        run.call("GET", "/api/account/key", token=view)[0],
+        run.call("GET", "/api/securities")[0],
+    ]
+    run.check(
+        "A viewer cannot add, only the owner sees team and key",
+        codes == [403, 403, 403, 401],
+        codes,
+    )
+
+    ask = {"reference_ids": [ref], "extension_period": 3, "interest_rate": "12"}
+    code, got = run.call("POST", "/api/deposits/extend", ask, book)
+    report = got.get("report_id", "")
+    due = run.call("GET", f"/api/deposits/{ref}", token=owner)[1]["due_date"]
+    run.check(
+        "An extension waits for approval and moves no date",
+        (code, due) == (202, "2027-06-15"),
+        (got, due),
+    )
+    again = run.call("POST", "/api/deposits/extend", ask, owner)
+    run.check("A second extension is refused while one waits", again[0] == 409, again)
+    code = run.decide(report, "approve", book)[0]
+    run.check("A bookkeeper cannot approve", code == 403, code)
+    code, got = run.decide(report, "approve", owner)
+    due = run.call("GET", f"/api/deposits/{ref}", token=owner)[1]["due_date"]
+    run.check(
+        "The owner approves, and the date moves", (code, due) == (200, "2027-09-15"), (got, due)
+    )
+    code, got = run.decide(report, "revert", owner)
+    due = run.call("GET", f"/api/deposits/{ref}", token=owner)[1]["due_date"]
+    run.check("A revert brings the old date back", (code, due) == (200, "2027-06-15"), (got, due))
+
+    version = run.call("GET", f"/api/deposits/{ref}", token=owner)[1]["row_version"]
+    change = {"amount": 126000}
+    first = run.call("PATCH", f"/api/deposits/{ref}", change, owner, {"If-Match": f'"v{version}"'})
+    stale = run.call("PATCH", f"/api/deposits/{ref}", change, book, {"If-Match": f'"v{version}"'})
+    run.check(
+        "A change is saved, and a second change on the old version is refused",
+        first[0] == 200 and (stale[0], stale[1].get("code")) == (409, "edit_conflict"),
+        (first[0], stale),
+    )
+
+    # 126,000 for 3 months at 12% a year: 3,780 interest. 10% TDS: 378.
+    sums = {
+        "list_name": "deposits",
+        "mode": "Monthly",
+        "reference_ids": [ref],
+        "extension_period": 3,
+        "interest_rate": "12",
+        "commission_rate": "0",
+        "tds_flag": True,
+    }
+    code, got = run.call("POST", "/api/calculations", sums, owner)
+    total = got.get("totals", {})
+    figures = [float(total.get(k, 0)) for k in ("amount", "interest", "tds")]
+    run.check(
+        "The interest figures are right (3,780 and TDS 378)",
+        code == 200 and figures == [126000, 3780, 378],
+        (code, got),
+    )
+    version = run.call("GET", f"/api/deposits/{ref}", token=owner)[1]["row_version"]
+    paid = {"paidoff_date": "2026-12-24", "interest_rate": "12"}
+    code, got = run.call(
+        "POST", f"/api/deposits/{ref}/paid-off", paid, book, {"If-Match": f'"v{version}"'}
+    )
+    done = run.decide(got.get("report_id", ""), "approve", owner)[0]
+    gone = ref not in [d["reference_id"] for d in run.items("/api/deposits", owner)]
+    undone = run.decide(got.get("report_id", ""), "revert", owner)[0]
+    back = ref in [d["reference_id"] for d in run.items("/api/deposits", owner)]
+    run.check(
+        "A paid-off deposit leaves the list after approval, and a revert brings it back",
+        (code, done, gone, undone, back) == (201, 200, True, 200, True),
+        (code, got, done, gone, undone, back),
+    )
+
+    before = len(run.items("/api/deposits", owner))
+    securities = len(run.items("/api/securities", owner))
+    head = (
+        "borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,due_date\n"
+    )
+    rows = (
+        "Import One,Test Group,Ravi Depositor,,100000,15/12/2026,15/06/2027\n"
+        "Bad Row,Test Group,Nobody,,,16/12/2026,16/06/2027\n"
+    )
+    code, got = run.upload("/api/imports?target=deposits", head + rows, owner)
+    preview = got.get("preview", {})
+    unchanged = len(run.items("/api/deposits", owner)) == before
+    run.check(
+        "An import shows a preview first and saves nothing yet",
+        code == 201
+        and unchanged
+        and (preview.get("total_new"), preview.get("total_invalid")) == (1, 1),
+        got,
+    )
+    code, got = run.call("POST", f"/api/imports/{got.get('import_id')}/commit", token=owner)
+    after = len(run.items("/api/deposits", owner)), len(run.items("/api/securities", owner))
+    run.check(
+        "The commit adds one deposit and no security",
+        after == (before + 1, securities),
+        (code, got, after),
+    )
+
+    code, got = run.call("PUT", "/api/people/pan", {"name": NAME, "pan": PAN}, owner)
+    people = run.items("/api/people", owner)
+    masked = PAN not in json.dumps(people)
+    shown = run.call("POST", f"/api/people/{got.get('person_id')}/pan/reveal", {}, owner)
+    hidden = run.call("POST", f"/api/people/{got.get('person_id')}/pan/reveal", {}, view)
+    run.check(
+        "A PAN is hidden in the list, the owner can show it, a viewer cannot",
+        code == 200 and masked and PAN in json.dumps(shown[1]) and hidden[0] == 403,
+        (code, got, masked, shown[0], hidden[0]),
+    )
+    return ref
+
+
+def password_checks(run: Run, owner_pw: str) -> str:
+    """Password changes and the team. Returns the owner's new password."""
+    first = run.token(OWNER, owner_pw)
+    bad = run.call("POST", "/api/account/password", {"current_password": "not-my-password"}, first)
+    run.check("A password change needs the current password", bad[0] == 400, bad)
+    code, got = run.call("POST", "/api/account/password", {"current_password": owner_pw}, first)
+    new = got.get("password", "")
+    run.secrets.append(new)
+    still = run.sign_in(OWNER, owner_pw)[0]
+    run.check(
+        "FinHive makes the new password; the old one works until it is saved",
+        (code, still) == (200, 200) and len(new) > 12,
+        (code, still),
+    )
+    saved = run.call("POST", "/api/account/password/saved", {}, first)[0]
+    signed = run.sign_in(OWNER, new)
+    run.check(
+        "The new password signs in after 'I saved it'",
+        (saved, signed[0]) == (204, 200),
+        (saved, signed[0]),
+    )
+    old = run.sign_in(OWNER, owner_pw)[0], run.call("GET", "/api/securities", token=first)[0]
+    run.check("The old password and the old session are closed", old == (401, 401), old)
+
+    owner = signed[1]["access_token"]
+    add = {"email": "new@example.test", "role": "bookkeeper", "current_password": new}
+    code, member = run.call("POST", "/api/account/team", add, owner)
+    temporary = member.get("password", "")
+    run.secrets.append(temporary)
+    start = run.token("new@example.test", temporary)
+    blocked = run.call("GET", "/api/securities", token=start)[0]
+    run.check(
+        "A new member's temporary password opens nothing but the change",
+        (code, blocked) == (201, 403),
+        (code, blocked),
+    )
+    own = run.call("POST", "/api/account/password", {"current_password": temporary}, start)[1][
+        "password"
+    ]
+    run.secrets.append(own)
+    run.call("POST", "/api/account/password/saved", {}, start)
+    member_token = run.token("new@example.test", own)
+    code = run.call("GET", "/api/securities", token=member_token)[0]
+    run.check("After the change the member can work", code == 200, code)
+
+    team = run.call("GET", "/api/account/team", token=owner)[1]["members"]
+    person = next(m["user_id"] for m in team if m["email"] == "new@example.test")
+    mine = {"current_password": new}
+    off = run.call("POST", f"/api/account/team/{person}/off", mine, owner)[0]
+    shut = (
+        run.call("GET", "/api/securities", token=member_token)[0],
+        run.sign_in("new@example.test", own)[0],
+    )
+    run.check(
+        "A member who is switched off is out at once",
+        off in (200, 204) and shut[0] in (401, 403) and shut[1] == 401,
+        (off, shut),
+    )
+    run.call("POST", f"/api/account/team/{person}/on", mine, owner)
+    code, got = run.call("POST", f"/api/account/team/{person}/password", mine, owner)
+    run.secrets.append(got.get("password", ""))
+    closed = run.sign_in("new@example.test", own)[0]
+    must = run.call("GET", "/api/me", token=run.token("new@example.test", got["password"]))[1]
+    run.check(
+        "An owner's reset closes the old password and must be changed",
+        (code, closed, must.get("must_change")) == (200, 401, True),
+        (code, closed, must),
+    )
+    return new
+
+
+def pc(run: Run) -> None:
+    keys, second = run.tmp / "key-drive", run.tmp / "new-key-drive"
+    keys.mkdir()
+    second.mkdir()
+    page = {"X-FinHive-Session": "cookie"}
+    db = run.tmp / "data/finhive.db"
+    pw = "Made-Up-Owner-2026"
+    run.secrets.append(pw)
+
+    said = run.start()
+    run.check("FinHive starts on an empty folder", not said, said)
+    health = run.call("GET", "/api/admin/health")[1]
+    run.check(
+        f"The ledger has the newest database version ({HEAD[:4]})",
+        health.get("ledger_revision") == HEAD,
+        health,
+    )
+    code = run.call("POST", "/api/auth/setup", {"email": OWNER, "password": pw}, headers=page)[0]
+    again = run.call("POST", "/api/auth/setup", {"email": BOOK, "password": pw}, headers=page)[0]
+    run.check(
+        "The first start makes one owner, and only one", code == 204 and again >= 400, (code, again)
+    )
+    owner = run.token(OWNER, pw)
+    state = run.call("GET", "/api/key/state")[1]["state"]
+    early = run.call("GET", "/api/securities", token=owner)[0]
+    run.check(
+        "FinHive opens no list before the key has its place",
+        state == "setup" and early >= 400,
+        (state, early),
+    )
+
+    code, backup = run.call("POST", "/api/account/key/backup", {"current_password": pw}, owner)
+    words = backup["passphrase"].replace(".", " ").split()
+    run.secrets.append(backup["passphrase"])
+    move = {"current_password": pw, "folder": str(keys), "words": ["wrong", "words"]}
+    wrong = run.call("POST", "/api/key/move", move, owner)[0]
+    move["words"] = [words[1], words[4]]
+    code, got = run.call("POST", "/api/key/move", move, owner)
+    inside = list((run.tmp / "data").rglob("master_key.key"))
+    run.check(
+        "The key moves only with the right backup words, and leaves no copy behind",
+        wrong >= 400 and code == 200 and not inside and (keys / "master_key.key").exists(),
+        (wrong, code, got, inside),
+    )
+
+    pw = password_checks(run, pw)
+    owner = run.token(OWNER, pw)
+    people = {}
+    for email, role in ((BOOK, "bookkeeper"), (VIEW, "viewer")):
+        add = {"email": email, "role": role, "current_password": pw}
+        temporary = run.call("POST", "/api/account/team", add, owner)[1]["password"]
+        start = run.token(email, temporary)
+        people[email] = run.call(
+            "POST", "/api/account/password", {"current_password": temporary}, start
+        )[1]["password"]
+        run.call("POST", "/api/account/password/saved", {}, start)
+        run.secrets += [temporary, people[email]]
+    ledger_checks(run, owner, run.token(BOOK, people[BOOK]), run.token(VIEW, people[VIEW]))
+    count = len(run.items("/api/deposits", owner))
+
+    second_start = run.tool("-c", START_PC, str(run.port))
+    run.check(
+        "A second FinHive on the same folder does not start twice",
+        "already open" in second_start[1].lower(),
+        second_start,
+    )
+
+    # ---- the encryption key -------------------------------------------------------------------
+    code, got = run.call("POST", "/api/account/key/rotate", {}, owner)
+    ended = run.call("GET", "/api/securities", token=owner)[0]
+    owner = run.token(OWNER, pw)
+    run.check(
+        "A new key is made (version 2), and every session ends",
+        code == 200 and got.get("version") == 2 and ended == 401,
+        (code, got, ended),
+    )
+    names = [d["borrower_name"] for d in run.items("/api/deposits", owner)]
+    run.check("All data reads back under the new key", len(names) == count and NAME in names, names)
+    status = run.call("GET", "/api/account/key", token=owner)[1]
+    run.check(
+        "FinHive asks for a backup of the new key",
+        status["backup_due"] or status["backup_outdated"],
+        status,
+    )
+    fresh = run.call("POST", "/api/account/key/backup", {"current_password": pw}, owner)[1]
+    run.secrets.append(fresh["passphrase"])
+    run.call("POST", "/api/account/key/backup/saved", {}, owner)
+
+    run.stop()
+    data = b"".join(f.read_bytes() for f in db.parent.glob("finhive.db*") if f.is_file())
+    readable = [
+        w for w in (PAN, NAME, "ravi depositor") if w.encode() in data.lower() or w.encode() in data
+    ]
+    run.check(
+        "The ledger file shows no name and no PAN",
+        b"SQLite format 3" in data and not readable,
+        readable,
+    )
+
+    said = run.start()
+    owner = run.token(OWNER, pw)
+    run.check(
+        "After a restart the data, the new password and the key are still there",
+        not said and len(run.items("/api/deposits", owner)) == count,
+        said,
+    )
+
+    run.stop()
+    keys.rename(run.tmp / "drive-in-a-pocket")
+    said = run.start()
+    locked = (
+        run.call("GET", "/api/key/state")[1],
+        run.call("GET", "/api/securities", token=owner)[0],
+    )
+    run.check(
+        "Without the key drive FinHive is locked and shows nothing",
+        not said and locked[0].get("state") == "locked" and locked[1] == 423,
+        (said, locked),
+    )
+    (run.tmp / "drive-in-a-pocket").rename(keys)
+    state = run.call("POST", "/api/key/look-again", {}, headers=page)[1]
+    run.check("The drive is back, and FinHive opens", state.get("state") == "open", state)
+
+    run.stop()
+    shutil.rmtree(keys)
+    run.start()
+    restore = {"backup": backup["file_text"], "words": backup["passphrase"], "folder": str(second)}
+    old = run.call("POST", "/api/key/restore", restore, headers=page)
+    restore |= {"backup": fresh["file_text"], "words": "six words that are not right"}
+    wrong = run.call("POST", "/api/key/restore", restore, headers=page)
+    run.check(
+        "A lost key: the old backup and wrong words do not open the ledger",
+        old[0] >= 400 and wrong[0] >= 400,
+        (old, wrong),
+    )
+    restore["words"] = fresh["passphrase"]
+    code, state = run.call("POST", "/api/key/restore", restore, headers=page)
+    owner = run.token(OWNER, pw)
+    run.check(
+        "A lost key: the new backup opens it, at a new place",
+        code == 200
+        and state.get("state") == "open"
+        and len(run.items("/api/deposits", owner)) == count,
+        (code, state),
+    )
+    run.last_checks()
+
+
+# ---- the web app with a separate database --------------------------------------------------------
+
+
+def new_key() -> str:
+    return base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+def hosted(run: Run, url) -> None:
+    host = f"127.0.0.1:{run.port}"
+    run.headers = {
+        "Origin": WEB,
+        "X-FinHive-Proxy-Key": "p" * 24,
+        "X-FinHive-Client-IP": "203.0.113.9",
+    }
+    run.env |= {
+        "PORT": str(run.port),
+        "FINHIVE_HOSTED": "1",
+        "FINHIVE_DATABASE_URL": url.render_as_string(hide_password=False),
+        "FINHIVE_ALLOWED_HOSTS": host,
+        "FINHIVE_PUBLIC_ORIGIN": WEB,
+        "FINHIVE_PROXY_KEY": "p" * 24,
+        "FINHIVE_KEY_VERSION": "1",
+        "FINHIVE_MASTER_KEY_V1": new_key(),
+    }
+    run.secrets.append(run.env["FINHIVE_MASTER_KEY_V1"])
+
+
+def stored_text(url) -> str:
+    """Every stored value of the database, as text."""
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as c:
+            tables = c.execute(text("select tablename from pg_tables where schemaname='finhive'"))
+            return "\n".join(
+                str(tuple(bytes(v) if isinstance(v, memoryview) else v for v in row))
+                for (name,) in tables.all()
+                for row in c.execute(text(f'select * from finhive."{name}"'))
+            )
+    finally:
+        engine.dispose()
+
+
+def server(run: Run, throwaway) -> None:
+    from finhive_app.infrastructure.database.row_security import tables_without_rls
+    from sqlalchemy import create_engine
+
+    with throwaway() as url:
+        hosted(run, url)
+        key1 = run.env["FINHIVE_MASTER_KEY_V1"]
+        for name, what in (
+            ("FINHIVE_PROXY_KEY", "the proxy key"),
+            ("FINHIVE_ALLOWED_HOSTS", "the allowed hosts"),
+            ("FINHIVE_MASTER_KEY_V1", "the encryption key"),
+        ):
+            said = run.start({name: None})
+            reason = "encryption key" if "MASTER" in name else name
+            run.check(
+                f"The server does not start without {what}, and says why",
+                reason in said and key1 not in said,
+                said or "it started",
+            )
+        said = run.start({"FINHIVE_GO_LIVE": "1"})
+        run.check(
+            "Real-data mode does not start without Supabase sign-in",
+            "supabase" in said,
+            said or "it started",
+        )
+
+        code, out = run.tool("-m", "finhive_app.tools.upgrade_ledger")
+        run.check(
+            "The database upgrade waits for a confirmed backup", code != 0 and "backup" in out, out
+        )
+        code, out = run.tool("-m", "finhive_app.tools.upgrade_ledger", "--backup-confirmed")
+        run.check("The database upgrade runs", code == 0, out)
+        code, out = run.tool("-m", "finhive_app.infrastructure.seed")
+        pw = "Made-Up-Server-2026"
+        run.secrets.append(pw)
+        made = run.tool("-c", SEED_ACCOUNTS, pw)
+        run.check(
+            "The made-up ledger and three accounts are in place",
+            code == 0 and made[0] == 0,
+            (out, made),
+        )
+
+        said = run.start()
+        health = run.call("GET", "/api/admin/health")[1]
+        run.check(
+            f"The server starts on the database, at version {HEAD[:4]}",
+            not said and health.get("ledger_revision") == HEAD,
+            said or health,
+        )
+        engine = create_engine(url)
+        open_tables = tables_without_rls(engine)
+        engine.dispose()
+        run.check("Row-level security is on for every table", not open_tables, open_tables)
+        codes = (
+            run.call("GET", "/api/admin/health", headers={"Host": "evil.example"})[0],
+            run.call("GET", "/api/docs")[0],
+        )
+        run.check("Another host name and the API pages are refused", codes == (400, 404), codes)
+
+        global OWNER
+        OWNER = "owner@finhive.local"
+        pw2 = password_checks(run, pw)
+        owner = run.token(OWNER, pw2)
+        ledger_checks(
+            run,
+            owner,
+            run.token("bookkeeper@finhive.local", pw),
+            run.token("viewer@finhive.local", pw),
+        )
+        count = len(run.items("/api/deposits", owner)), len(run.items("/api/securities", owner))
+
+        stored = stored_text(url)
+        readable = [w for w in (PAN, NAME, "ravi depositor", "vikram sharma") if w in stored]
+        run.check(
+            "The database shows no name and no PAN", len(stored) > 1000 and not readable, readable
+        )
+
+        # ---- the key, on a server ---------------------------------------------------------------
+        code, got = run.call("POST", "/api/account/key/rotate", {}, owner)
+        run.check(
+            "'Make a new key' is refused on a server, with a reason", code == 409, (code, got)
+        )
+        key2 = new_key()
+        both = {"FINHIVE_KEY_VERSION": "2", "FINHIVE_MASTER_KEY_V2": key2}
+        run.secrets.append(key2)
+        tool = ("-m", "finhive_app.tools.rotate_server_key")
+        refused = run.tool(*tool, env=both)
+        run.check("The server key change waits for a confirmed backup", refused[0] != 0, refused)
+        said = run.start(both)
+        run.check("The server runs with the old and the new key", not said, said)
+        code, out = run.tool(*tool, "--backup-confirmed", env=both)
+        moved = re.search(r"(\d+) rows re-encrypted under key version 2", out)
+        run.check(
+            "The key change moves the rows to key 2", code == 0 and moved and int(moved[1]) > 0, out
+        )
+        again = run.tool(*tool, "--backup-confirmed", env=both)
+        run.check(
+            "A second key change moves nothing",
+            again[0] == 0 and re.search(r"\b0 rows", again[1]),
+            again,
+        )
+        said = run.start()
+        run.check(
+            "The old key alone no longer opens the ledger",
+            "encryption key" in said,
+            said or "it started",
+        )
+        only2 = both | {"FINHIVE_MASTER_KEY_V1": None}
+        said = run.start(only2)
+        owner = run.token(OWNER, pw2)
+        now = len(run.items("/api/deposits", owner)), len(run.items("/api/securities", owner))
+        run.check(
+            "The new key alone opens it, with every row",
+            not said and now == count,
+            (said, now, count),
+        )
+
+        # ---- a backup of the database, restored somewhere else -----------------------------------
+        if shutil.which("pg_dump") and shutil.which("pg_restore"):
+            plain = url.set(drivername="postgresql")
+            file = run.tmp / "ledger.dump"
+            run.stop()
+            dump = subprocess.run(
+                ["pg_dump", "-Fc", "-f", str(file), plain.render_as_string(hide_password=False)],
+                capture_output=True,
+                text=True,
+            )
+            with throwaway() as other:
+                back = other.set(drivername="postgresql").render_as_string(hide_password=False)
+                rest = subprocess.run(
+                    ["pg_restore", "--no-owner", "-d", back, str(file)],
+                    capture_output=True,
+                    text=True,
+                )
+                said = run.start(
+                    only2 | {"FINHIVE_DATABASE_URL": other.render_as_string(hide_password=False)}
+                )
+                rows = (
+                    (0, 0)
+                    if said
+                    else tuple(
+                        len(run.items(p, run.token(OWNER, pw2)))
+                        for p in ("/api/deposits", "/api/securities")
+                    )
+                )
+                run.check(
+                    "A database backup restores into a new database and opens",
+                    rows == count,
+                    (dump.stderr, rest.stderr, said, rows),
+                )
+                run.stop()
+        else:
+            run.check(
+                "A database backup restores into a new database and opens",
+                False,
+                "pg_dump is not installed",
+            )
+        run.last_checks(only2)
+
+
+class Supabase:
+    """A stand-in for Supabase sign-in on this computer: passwords, tokens and public keys."""
+
+    def __init__(self) -> None:
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        self.people: dict[str, tuple[str, str]] = {}
+        signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signer.public_key()))
+        public |= {"kid": "k1", "alg": "RS256", "use": "sig"}
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args) -> None: ...
+
+            def answer(self, code: int, body: dict) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                self.answer(200, {"keys": [public]})
+
+            def do_POST(self) -> None:
+                sent = json.loads(
+                    self.rfile.read(int(self.headers["Content-Length"] or 0)) or b"{}"
+                )
+                person = outer.people.get(sent.get("email", ""))
+                if person is None or person[1] != sent.get("password"):
+                    return self.answer(400, {"error": "invalid_grant"})
+                now = int(time.time())
+                claims = {
+                    "sub": person[0],
+                    "email": sent["email"],
+                    "aud": "authenticated",
+                    "iat": now,
+                    "exp": now + 600,
+                    "iss": f"{SUPABASE}/auth/v1",
+                }
+                token = jwt.encode(claims, signer, algorithm="RS256", headers={"kid": "k1"})
+                self.answer(
+                    200,
+                    {"access_token": token, "refresh_token": "made-up", "expires_at": now + 600},
+                )
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.http.server_port}"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+
+def real(run: Run, throwaway) -> None:
+    import uuid
+
+    fake = Supabase()
+    with throwaway() as url:
+        hosted(run, url)
+        run.env |= {
+            "FINHIVE_GO_LIVE": "1",
+            "FINHIVE_AUTH_PROVIDER": "supabase",
+            "SUPABASE_URL": SUPABASE,
+            "E2E_STAND_IN": fake.url,
+            "SUPABASE_ANON_KEY": "made-up-anon-key",
+        }
+        roles = {OWNER: "owner", BOOK: "bookkeeper", VIEW: "viewer", "stranger@example.test": None}
+        pw = "Made-Up-Supabase-2026"
+        run.secrets.append(pw)
+        code, out = run.tool("-m", "finhive_app.tools.upgrade_ledger", "--backup-confirmed")
+        results = [code]
+        for email, role in roles.items():
+            fake.people[email] = (str(uuid.uuid4()), pw)
+            if role:
+                results.append(
+                    run.tool(
+                        "-m",
+                        "finhive_app.tools.add_member",
+                        "--user-id",
+                        fake.people[email][0],
+                        "--role",
+                        role,
+                    )[0]
+                )
+        run.check(
+            "The empty database is ready, with an owner, a bookkeeper and a viewer",
+            results == [0] * 4,
+            (results, out),
+        )
+        said = run.start()
+        run.check("Real-data mode starts with Supabase sign-in", not said, said)
+        if said:
+            return
+        got = {e: run.call("GET", "/api/me", token=run.token(e, pw)) for e in roles}
+        seen = {e: g[1].get("role") if g[0] == 200 else None for e, g in got.items()}
+        run.check(
+            "Each person gets the role that you gave, and a stranger gets nothing",
+            seen == roles,
+            seen,
+        )
+        bad = (
+            run.sign_in(OWNER, "not-the-password")[0],
+            run.call("GET", "/api/securities", token="made.up.token")[0],
+        )
+        run.check("A wrong password and a made-up token are refused", bad == (401, 401), bad)
+        owner, book, view = (run.token(e, pw) for e in (OWNER, BOOK, VIEW))
+        ledger_checks(run, owner, book, view)
+        count = len(run.items("/api/deposits", owner))
+
+        fake.people[OWNER] = (fake.people[OWNER][0], pw + "-new")
+        codes = run.sign_in(OWNER, pw)[0], run.sign_in(OWNER, pw + "-new")[0]
+        run.check(
+            "A password changed in Supabase works in FinHive at once", codes == (401, 200), codes
+        )
+        answers = [
+            run.call("POST", "/api/account/password", {"current_password": pw}, owner),
+            run.call("GET", "/api/account/team", token=owner),
+        ]
+        run.check(
+            "LIMIT: in this mode FinHive cannot change a password or the team; it says so",
+            all(a[0] == 409 and a[1].get("code") == "unsupported_provider" for a in answers),
+            answers,
+        )
+
+        run.stop()
+        shutil.rmtree(run.tmp / "data")
+        said = run.start()
+        rows = [] if said else run.items("/api/deposits", run.token(OWNER, pw + "-new"))
+        run.check(
+            "The web app is thrown away and started again empty: the data is still in the database",
+            len(rows) == count,
+            (said, len(rows)),
+        )
+        run.last_checks()
+    fake.http.shutdown()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("track", choices=("pc", "server", "real"))
+    track = parser.parse_args().track
+    run = Run(track, {"pc": 8871, "server": 8872, "real": 8873}[track])
+    try:
+        if track == "pc":
+            pc(run)
+        else:
+            from tests import postgres_support as pg
+
+            address = pg.server_url_for_tests()
+            if address is None:
+                print(f"Set {pg.TEST_POSTGRES_ENV} to a test server first. Nothing ran.")
+                return 2
+            {"server": server, "real": real}[track](run, lambda: pg.throwaway_database(address))
+    except Exception as exc:  # noqa: BLE001 - a stop in the middle is a failed run, with its place
+        import traceback
+
+        run.check("The run reached its end", False, f"{type(exc).__name__}: {exc}")
+        traceback.print_exc()
+    finally:
+        run.close()
+    print(
+        f"\n{track}: {run.count - len(run.failed)} of {run.count} passed. "
+        f"Failed: {', '.join(run.failed) or 'none'}"
+    )
+    return 1 if run.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
