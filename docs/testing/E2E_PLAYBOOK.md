@@ -152,7 +152,7 @@ The online demo with made-up data was then opened in a browser on the same Mac: 
 What is missing before real data goes online:
 
 1. **A run of the passwords and team screens on a real Supabase project.** The screens work with Supabase sign-in, but only a stand-in tested them. Do the set-up in `docs/security/supabase-accounts.md`, then the checks S1 to S7. It includes "Require current password when changing password" and a review of the Supabase rate limits.
-2. **No tool to move a PC ledger to the server.** Securities and deposits can go in as CSV files. Reports, approvals, PAN history and accounts cannot.
+2. **A rehearsal of the ledger move.** `move_ledger` copies a PC ledger to an empty server database. It was tested on a Postgres server on one Mac only. Do the rehearsal in `docs/CLOUD_MIGRATION.md` on a separate Supabase project first.
 3. **The go-live list is not done:** the client's written OK, the data-protection check, a backup and restore on the real database, and a test on the real servers.
 
 Also good to know: on a PC and online, 5 wrong passwords in 15 minutes lock that internet address, not only that person. In an office that shares one address, one person can lock out the others for 15 minutes.
