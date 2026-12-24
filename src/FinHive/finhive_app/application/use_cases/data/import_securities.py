@@ -105,6 +105,7 @@ MAX_TEXT_LENGTH = 200
 CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")  # C0: TAB, LF and CR too, in a one-line name
 MAX_AMOUNT = 10**12
 MAX_ORDER = 999_999_999
+MAX_REFERENCE_LENGTH = 40  # Python refuses to read a number of over 4,300 digits
 FIRST_DATE = date(1900, 1, 1)
 
 
@@ -456,7 +457,9 @@ class ImportSecurities:
             if value is not None and not FIRST_DATE <= value <= LAST_DATE:
                 plan.add_problem(out_of_range, f"{name} is outside 1900 to 2200", name)
         ref = plan.reference_id
-        if ref:
+        if ref and len(ref) > MAX_REFERENCE_LENGTH:
+            plan.add_problem(out_of_range, "reference_id is out of range", "reference_id")
+        elif ref:
             year, month, order = self._ref_id_service.parse(ref)
             if not (1900 <= year <= 2200 and 1 <= month <= 12 and order <= MAX_ORDER):
                 plan.add_problem(out_of_range, "reference_id is out of range", "reference_id")

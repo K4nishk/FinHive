@@ -56,6 +56,7 @@ class ReadLimits:
 
     max_rows: int  # lines below the header
     max_columns: int
+    max_characters: int  # the text of all cells of a workbook together
 
 
 class SpreadsheetReader(Protocol):

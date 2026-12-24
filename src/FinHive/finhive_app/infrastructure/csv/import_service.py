@@ -65,8 +65,10 @@ _NUMERIC_DATE = re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$")
 _DAY_MONTH_NAME = re.compile(r"^(\d{1,2})[\s-]+([A-Za-z]+)\.?[\s,-]+(\d{4})$")
 _MONTH_NAME_DAY = re.compile(r"^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$")
 _CURRENCY_PREFIX = re.compile(r"^(?:₹|rs\.?|inr)\s*")
-_CURRENCY_SUFFIX = re.compile(r"\s*(?:₹|rs\.?|inr)$")
+# No `\s*` in front: a cell of 130,000 spaces then took a minute to search (the caller strips).
+_CURRENCY_SUFFIX = re.compile(r"(?:₹|rs\.?|inr)$")
 _PLAIN_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_MAX_AMOUNT_LENGTH = 100  # far above any amount; reading a number of a million digits takes hours
 
 
 class _OverLimit(Exception):
@@ -166,9 +168,10 @@ def _bounded_xlsx_table(sheet, limits: ReadLimits) -> list[tuple[int, list]]:
     openpyxl pads every row out to the sheet's last used column, so one cell in column XFD makes
     each row 16,384 values wide (S1: 12 KB of file cost 253 MiB). `max_col` stops that at the
     source, and a value in the column just past the limit refuses the file as too wide. The read
-    stops at the first line past the row limit, so memory holds at most that many short rows."""
+    stops at the first line past the row limit, so memory holds at most that many short rows.
+    `limits.max_characters` bounds the text of all cells together."""
     table: list[tuple[int, list]] = []
-    non_blank = 0
+    non_blank = characters = 0
     scanned_cap = 2 * limits.max_rows + 2  # blank rows cost time, not memory: cap them as well
     rows = sheet.iter_rows(values_only=True, max_col=limits.max_columns + 1)
     for line, row in enumerate(rows, start=1):
@@ -177,6 +180,10 @@ def _bounded_xlsx_table(sheet, limits: ReadLimits) -> list[tuple[int, list]]:
         cells = list(row[: limits.max_columns])
         while cells and cells[-1] is None:  # the padding openpyxl adds out to max_col
             cells.pop()
+        # An XLSX keeps a repeated text once, so a small file can name one long text in every cell.
+        characters += sum(len(cell) for cell in cells if isinstance(cell, str))
+        if characters > limits.max_characters:
+            raise _OverLimit(Code.FILE_TOO_LARGE, "The file is too large once unpacked.")
         if cells:
             non_blank += 1
             table.append((line, cells))
@@ -392,12 +399,14 @@ def _amount(value: object) -> tuple[int | None, tuple[Code, str] | None]:
     text = _text(value)
     if not text:
         return None, (Code.REQUIRED_BLANK, "amount is blank")
-    cleaned = _CURRENCY_SUFFIX.sub("", _CURRENCY_PREFIX.sub("", text.lower()))
+    cleaned = _CURRENCY_SUFFIX.sub("", _CURRENCY_PREFIX.sub("", text.lower())).rstrip()
     cleaned = cleaned.replace(",", "").replace(" ", "")
     if cleaned.startswith("-"):
         return None, (Code.AMOUNT_NEGATIVE, f"amount '{text}' is negative")
     if not _PLAIN_NUMBER.fullmatch(cleaned):
         return None, (Code.AMOUNT_NOT_NUMBER, f"amount '{text}' is not a number")
+    if len(cleaned) > _MAX_AMOUNT_LENGTH:
+        return None, (Code.VALUE_OUT_OF_RANGE, "amount is too large")
     number = Decimal(cleaned)
     if number != number.to_integral_value():
         return None, (Code.AMOUNT_HAS_PAISE, f"amount '{text}' has paise; amounts are whole rupees")

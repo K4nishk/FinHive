@@ -171,6 +171,7 @@ describe("the import panel", () => {
 
 it("the download has names only, and no cell Excel would run", () => {
   expect(namesCsv(["Someone Else", '=HYPERLINK("x")'])).toBe('Party\r\n"Someone Else"\r\n"\'=HYPERLINK(""x"")"\r\n');
+  expect(namesCsv(["a;=1+1"])).toBe('Party\r\n"a;\'=1+1"\r\n'); // a reader with `;` starts a cell there
 });
 
 it("every reason has its own words", () => {

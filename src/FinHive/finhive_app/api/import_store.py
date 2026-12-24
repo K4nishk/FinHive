@@ -42,6 +42,8 @@ MAX_ROWS = 10_000
 # Our security sheet has 8 columns; a real one adds a few of its own. A file wider than this is not
 # a security sheet, and a reader pads every row out to the file's width (S1, S2).
 MAX_COLUMNS = 64
+# The text of all cells of an XLSX together: 10,000 rows of 64 columns of 60 letters.
+MAX_CHARACTERS = 40_000_000
 MAX_HEADER_LINE_BYTES = 16 * 1024
 
 
@@ -153,7 +155,7 @@ class GuardedReader:
         inner = self._inner
         bounded = getattr(inner, "bounded", None)
         if bounded is not None:  # bound the read itself, so a hostile XLSX never gets big
-            inner = bounded(ReadLimits(max_rows=MAX_ROWS, max_columns=MAX_COLUMNS))
+            inner = bounded(ReadLimits(MAX_ROWS, MAX_COLUMNS, MAX_CHARACTERS))
         try:
             parsed = inner.read(source)
         except Exception as exc:  # noqa: BLE001 - a hostile file can break a parser any way it likes
