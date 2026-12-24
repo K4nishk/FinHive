@@ -9,11 +9,16 @@ name ids (it logs each URL at INFO), so `setup_logging` keeps it at WARNING.
 from __future__ import annotations
 
 import contextlib
+import time
 import uuid
+from collections.abc import Callable
 
 import httpx
+import jwt
 
 from finhive_app.application.interfaces.identity import (
+    AccountMissingError,
+    EmailRefusedError,
     EmailTakenError,
     InvalidCredentialsError,
     PasswordChangeUnknownError,
@@ -24,6 +29,20 @@ from finhive_app.application.interfaces.identity import (
 
 # insufficient_aal: the account has a second factor on, and a password alone may not change it.
 _REFUSED = {(422, "weak_password"), (422, "same_password"), (401, "insufficient_aal")}
+
+
+# How Supabase says that the text is no email address. FinHive makes the password itself, so only
+# the email can be malformed when it makes an account.
+_BAD_EMAIL = ("validation_failed", "email_address_invalid")
+
+
+def _issued_at(token: str) -> int | None:
+    """The token's `iat`. Unverified: the token came from Supabase itself, over TLS."""
+    try:
+        iat = jwt.decode(token, options={"verify_signature": False}).get("iat")
+    except (jwt.PyJWTError, ValueError):
+        return None
+    return int(iat) if type(iat) in (int, float) else None
 
 
 def _json(response: httpx.Response) -> dict | None:
@@ -53,6 +72,8 @@ def _ok(response: httpx.Response) -> dict:
         raise PasswordRefusedError("password refused")
     if reason == (422, "email_exists"):
         raise EmailTakenError("email exists")
+    if reason == (404, "user_not_found"):
+        raise AccountMissingError("no such account")
     raise SignInServiceError("unexpected answer")
 
 
@@ -63,11 +84,19 @@ class SupabasePasswordService:
         anon_key: str,
         admin_key: str | None = None,
         client: httpx.Client | None = None,
+        now: Callable[[], float] = time.time,
     ) -> None:
         self._base = f"{url.rstrip('/')}/auth/v1"
         self._anon_key = anon_key
         self._admin_key = admin_key
         self._client = client or httpx.Client(timeout=10.0)
+        self._clock = now
+        self._ahead = 0.0  # Supabase's clock minus ours, from the last token opened here
+
+    def now(self) -> int:
+        """Rounded down twice (`iat` is whole seconds, and the answer took time to arrive), so a
+        token issued from now on is never older than this."""
+        return int(self._clock() + self._ahead)
 
     @property
     def team_ready(self) -> bool:
@@ -104,6 +133,9 @@ class SupabasePasswordService:
         if not isinstance(user, dict) or user.get("id") != user_id:
             self._end(token, "local")
             raise SignInServiceError("another account answered")
+        issued_at = _issued_at(token)
+        if issued_at is not None:
+            self._ahead = issued_at - self._clock()
         return token
 
     def _end(self, token: str, scope: str) -> None:
@@ -150,7 +182,11 @@ class SupabasePasswordService:
 
     def create_account(self, email: str, password: str) -> str:
         account = {"email": email, "password": password, "email_confirm": True}
-        return _uuid(_ok(self._admin("POST", json=account)).get("id"))
+        response = self._admin("POST", json=account)
+        code = (_json(response) or {}).get("error_code")
+        if response.status_code in (400, 422) and code in _BAD_EMAIL:
+            raise EmailRefusedError("not an email address")
+        return _uuid(_ok(response).get("id"))
 
     def delete_account(self, user_id: str) -> None:
         _ok(self._admin("DELETE", user_id))

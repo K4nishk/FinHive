@@ -241,15 +241,18 @@ The screen can use different words. The code is the same.
 | Code | Sentence from the server | What to do |
 |---|---|---|
 | 400 `wrong_password` | Your current password is not right | Type your own current password again |
+| 400 `invalid_address` | That is not a valid email address | Correct the email address of the new member. Nothing was made |
 | 401 `invalid_credentials` | Email or password is wrong | Check both. Then ask the owner for a reset |
 | 401 `token_expired` | Session expired | Sign in again. This is normal after a password change or a reset |
 | 403 `password_change_required` | Choose a new password first | Choose a new password |
 | 403 `no_membership` | No access to this organisation | The owner switches the person on, or gives a role with `add_member` |
 | 404 `not_found` | No such member | Reload the page |
+| 404 `account_missing` | Their sign-in account no longer exists | Somebody deleted the account in Supabase. Run `add_member --remove --user-id <UID>`, then click **Add a member** |
 | 409 `email_exists` | That email already has an account | See "An account without a member" below |
 | 409 `password_refused` | The sign-in service refused that password | Check the password rules (set-up step 1). Then see "A second factor" below |
 | 409 `team_key_missing` | The server has no key to manage accounts | Set `SUPABASE_SECRET_KEY`, or use the dashboard and `add_member` |
 | 429 `rate_limited` | Too many sign-in attempts. Try again later | Wait. FinHive locks an address after 5 wrong tries in 15 minutes |
+| 429 `password_change_busy` | Another change of this password is under way | Wait a minute. Then try the new password first. The other change can succeed |
 | 500 `password_changed_unfinished` | Your new password is set, but FinHive could not finish. Sign in again with it | Sign in with the new password. Then check the database, because FinHive could not write to it |
 | 503 `signin_unavailable` | The sign-in service did not answer | Wait and try again. Check the status of Supabase, the rate limits and the keys. A proxy or a firewall that answers instead of Supabase shows as this code too |
 
@@ -277,7 +280,7 @@ Supabase does not let an account with a second factor (MFA) change its password 
 - **Why it is optional:** without it, FinHive cannot make or change the account of another person. A leak from the server then cannot do that either.
 - **Where it can be:** in Secret Manager and in the environment of the server. Never in a file, a log, an answer, an error message or the web app.
 - **Step-up:** add, reset and switch ask for the current password of the owner.
-- **Signed out at once:** Supabase tokens can live for an hour. FinHive records the time of a change and refuses each older token.
+- **Signed out at once:** Supabase tokens can live for an hour. FinHive records the time of a change, by the clock of Supabase, and refuses each older token.
 - **An outage is not a wrong password:** FinHive answers 503 and does not count a wrong try.
 - **What the logs show:** `user u-` and 8 characters, for example `user u-1a2b3c4d` (made-up). Never an email address, a user id, a password or a key.
 

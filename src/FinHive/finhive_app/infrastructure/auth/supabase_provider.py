@@ -6,6 +6,7 @@ comes from the `memberships` table. Selected by settings only.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 
@@ -24,6 +25,7 @@ from finhive_app.application.interfaces.identity import (
 
 JWKS_TTL_S = 600  # trust a fetched key set this long
 JWKS_MIN_REFETCH_S = 60  # and refetch for an unknown key id at most this often
+JWKS_RETRY_S = 5  # after a failed fetch, answer the outage at once for this long
 LEEWAY_S = 30  # clock skew allowed on exp and iat
 # The answers that judge the password or the token, when Supabase itself gives them. Any other
 # (429, 5xx, a refused public key) says nothing about it, so it is an outage (Q230, rule 12).
@@ -69,6 +71,8 @@ class SupabaseIdentityProvider:
         self._now = now
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched_at: float | None = None
+        self._failed_at: float | None = None
+        self._fetching = threading.Lock()
 
     @property
     def issuer(self) -> str:
@@ -107,7 +111,29 @@ class SupabaseIdentityProvider:
     def refresh(self, refresh_token: str) -> SessionTokens:
         return self._token_request("refresh_token", {"refresh_token": refresh_token})
 
-    def _fetch_keys(self) -> None:
+    def _fetch_keys(self, kid: object) -> None:
+        """One fetch at a time, and none for JWKS_RETRY_S after a failed one: a fetch can hold its
+        worker thread for 10 s, and anybody can send a made-up token."""
+        with self._fetching:
+            if not self._keys_are_due(kid):
+                return  # another thread has just fetched them
+            if self._failed_at is not None and 0 <= self._now() - self._failed_at < JWKS_RETRY_S:
+                raise SignInServiceError("cannot load signing keys")
+            try:
+                self._load_keys()
+            except SignInServiceError:
+                self._failed_at = self._now()
+                raise
+            self._failed_at = None
+
+    def _keys_are_due(self, kid: object) -> bool:
+        if self._fetched_at is None:
+            return True  # first use
+        age = self._now() - self._fetched_at
+        # The cache is old (a removed key drops out), or a rotated key: at most once a minute.
+        return age >= JWKS_TTL_S or (kid not in self._keys and age >= JWKS_MIN_REFETCH_S)
+
+    def _load_keys(self) -> None:
         try:
             response = self._client.get(f"{self._base}/auth/v1/.well-known/jwks.json")
             response.raise_for_status()
@@ -130,11 +156,8 @@ class SupabaseIdentityProvider:
             kid = jwt.get_unverified_header(token).get("kid")
         except jwt.PyJWTError:
             raise InvalidTokenError("invalid token") from None
-        now = self._now()
-        if self._fetched_at is None or now - self._fetched_at >= JWKS_TTL_S:
-            self._fetch_keys()  # first use, or the cache is old: a removed key drops out
-        elif kid not in self._keys and now - self._fetched_at >= JWKS_MIN_REFETCH_S:
-            self._fetch_keys()  # a rotated key; at most once a minute
+        if self._keys_are_due(kid):
+            self._fetch_keys(kid)
         jwk = self._keys.get(kid) if isinstance(kid, str) else None
         if jwk is None:
             raise InvalidTokenError("unknown signing key")

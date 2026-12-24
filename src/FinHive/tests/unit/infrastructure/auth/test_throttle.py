@@ -257,3 +257,16 @@ def test_outside_hosted_mode_there_is_no_pacing_and_the_account_key_is_the_old_o
     _fail(throttle, times=MAX_FAILURES)
     assert throttle.pace(EMAIL) is None and throttle.pace(EMAIL) is None
     assert set(throttle._failures) == {account_key(EMAIL), "c:10.0.0.1"}
+
+
+def test_hosted_a_locked_client_cannot_use_up_the_accounts_one_attempt_a_second(hosted, clock):
+    """Past the ceiling, one locked-out address could hammer and take every slot: the owner,
+    somewhere else and with the right password, then got 429 for as long as it went on."""
+    for n in range(ACCOUNT_CEILING):
+        assert hosted.begin(f"198.51.100.{n // MAX_FAILURES}", EMAIL)[1] is not None
+    for _ in range(3):
+        clock.now += CEILING_DELAY_SECONDS
+        assert hosted.pace(EMAIL, "198.51.100.0") is None  # not paced: `begin` refuses it
+        assert hosted.begin("198.51.100.0", EMAIL)[0] > 1
+        assert hosted.pace(EMAIL, "203.0.113.9") is None  # the slot is still the owner's
+        assert hosted.pace(EMAIL, "203.0.113.10") == 1

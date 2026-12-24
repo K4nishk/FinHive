@@ -267,6 +267,24 @@ def test_jwks_failure_is_an_outage_not_a_bad_token():
         _provider(lambda r: httpx.Response(500)).verify(_token())
 
 
+def test_a_key_outage_costs_one_call_in_five_seconds_not_one_for_each_request():
+    """Each call can hold a worker thread for 10 s, and anybody can send a made-up token."""
+    calls, clock, down = [], _Clock(), [True]
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(503) if down[0] else httpx.Response(200, json=_jwks())
+
+    provider = _provider(handler, now=clock)
+    for _ in range(10):
+        with pytest.raises(SignInServiceError):
+            provider.verify(_token())
+    assert len(calls) == 1
+    down[0] = False
+    clock.t += 5
+    assert provider.verify(_token()).user_id == "user-1"
+
+
 def test_sign_out_refreshes_then_logs_the_new_session_out():
     seen = []
 

@@ -6,8 +6,11 @@ import json
 import logging
 
 import httpx
+import jwt
 import pytest
 from finhive_app.application.interfaces.identity import (
+    AccountMissingError,
+    EmailRefusedError,
     EmailTakenError,
     InvalidCredentialsError,
     PasswordChangeUnknownError,
@@ -38,11 +41,11 @@ ACCOUNTS = "/auth/v1/admin/users"
 class Fake:
     """Answers by (method, path); an exception is raised. Keeps every request."""
 
-    def __init__(self, answers: dict, key: str | None = ADMIN) -> None:
+    def __init__(self, answers: dict, key: str | None = ADMIN, **more) -> None:
         self.answers = answers
         self.calls: list[httpx.Request] = []
         client = httpx.Client(transport=httpx.MockTransport(self._answer))
-        self.service = SupabasePasswordService(URL + "/", ANON, key, client=client)
+        self.service = SupabasePasswordService(URL + "/", ANON, key, client=client, **more)
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
@@ -204,6 +207,10 @@ def test_the_team_calls_send_the_admin_key_both_ways():
     ("answer", "error"),
     [
         (_refusal(422, "email_exists"), EmailTakenError),
+        (_refusal(400, "validation_failed"), EmailRefusedError),
+        (_refusal(422, "validation_failed"), EmailRefusedError),  # older versions
+        (_refusal(400, "email_address_invalid"), EmailRefusedError),
+        (httpx.Response(400, text="a proxy"), SignInServiceError),
         (_refusal(422, "weak_password"), PasswordRefusedError),
         (httpx.Response(200, json={"id": "../../x"}), SignInServiceError),
         *((answer, SignInServiceError) for answer in UNCLEAR),
@@ -220,6 +227,31 @@ def test_a_reset_that_is_refused_or_fails():
         Fake({path: _refusal(422, "weak_password")}).service.set_password(UID, NEW)
     with pytest.raises(SignInServiceError):
         Fake({path: httpx.Response(503)}).service.set_password(UID, NEW)
+    with pytest.raises(AccountMissingError):  # deleted in the dashboard
+        Fake({path: _refusal(404, "user_not_found")}).service.set_password(UID, NEW)
+    with pytest.raises(SignInServiceError):  # not Supabase's own words: no verdict
+        Fake({path: httpx.Response(404, text="leaky")}).service.set_password(UID, NEW)
+
+
+@pytest.mark.parametrize("ahead", [300, -300])
+def test_the_time_is_the_services_own_as_its_newest_token_says(ahead):
+    here = [2_000_000_000.0]
+    token = jwt.encode({"iat": here[0] + ahead}, "made-up-signing-secret-of-32-bytes!")
+    signed_in = httpx.Response(200, json={"access_token": token, "user": {"id": UID}})
+    fake = Fake({SIGN_IN: signed_in}, now=lambda: here[0])
+    assert fake.service.now() == here[0]  # nothing known yet
+    fake.service.password_is_right(UID, EMAIL, OLD)
+    here[0] += 7
+    assert fake.service.now() == here[0] + ahead
+
+
+@pytest.mark.parametrize("claims", [{}, {"iat": "soon"}, {"iat": True}])
+def test_a_token_that_does_not_say_the_time_changes_nothing(claims):
+    token = jwt.encode(claims, "made-up-signing-secret-of-32-bytes!")
+    signed_in = httpx.Response(200, json={"access_token": token, "user": {"id": UID}})
+    fake = Fake({SIGN_IN: signed_in}, now=lambda: 2_000_000_000.0)
+    assert fake.service.password_is_right(UID, EMAIL, OLD) is True
+    assert fake.service.now() == 2_000_000_000
 
 
 def test_the_email_of_a_deleted_account_is_none_and_an_outage_is_an_error():

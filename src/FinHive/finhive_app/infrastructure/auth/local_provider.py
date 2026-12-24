@@ -62,6 +62,10 @@ class AccountExistsError(ValueError):
     """An account with that email is there already."""
 
 
+class _SessionsEndedError(InvalidTokenError):
+    """The account's sessions were ended while new tokens were being made."""
+
+
 def _write_private(path: Path, data: str) -> None:
     """Write `data` with owner-only permissions (mkstemp is 0600), then rename."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
@@ -427,8 +431,12 @@ class LocalIdentityProvider:
 
     # --- tokens ---------------------------------------------------------------
     def _issue(self, session: Session, account: dict) -> SessionTokens:
+        """Raises _SessionsEndedError when the account's sessions were ended (a reset, switched
+        off, a key rotation) after `account` was read: that deleted the refresh tokens there were,
+        so one stored later would outlive it."""
         now = int(self._now())
         expires_at = now + ACCESS_TTL_S
+        key = self._signing_key()
         access = jwt.encode(
             {
                 "sub": account["user_id"],
@@ -440,7 +448,7 @@ class LocalIdentityProvider:
                 "role": "authenticated",
                 SESSION_CLAIM: int(account.get("session", 0)),
             },
-            self._signing_key(),
+            key,
             algorithm=_ALGORITHM,
         )
         refresh = secrets.token_urlsafe(32)
@@ -454,6 +462,19 @@ class LocalIdentityProvider:
             )
         )
         session.commit()
+        # Stored first, then checked: whoever ends the sessions changes the file, then deletes.
+        current = self._by_id(self._accounts(), account["user_id"])
+        if (
+            current is None
+            or current.get("off")
+            or int(current.get("session", 0)) != int(account.get("session", 0))
+            or self._signing_key() != key
+        ):
+            session.execute(
+                delete(RefreshTokenModel).where(RefreshTokenModel.token_hash == _digest(refresh))
+            )
+            session.commit()
+            raise _SessionsEndedError("signed out since")
         return SessionTokens(access_token=access, refresh_token=refresh, expires_at=expires_at)
 
     # --- IdentityProvider ------------------------------------------------------
@@ -477,6 +498,8 @@ class LocalIdentityProvider:
         session = self._sessions()
         try:
             return self._issue(session, account)
+        except _SessionsEndedError:  # the password that was checked is not the password any more
+            raise InvalidCredentialsError("invalid credentials") from None
         finally:
             session.close()
 

@@ -26,6 +26,18 @@ _TABLES = text(
 )
 
 
+# What opens a table although its RLS is on. FinHive makes none of these: a policy (one made in
+# the Supabase dashboard lets a Data API role in), and a view, a materialized view or a foreign
+# table, which RLS does not cover (a view reads as its owner).
+_POLICIES = text(
+    "SELECT DISTINCT tablename FROM pg_policies WHERE schemaname = :schema ORDER BY tablename"
+)
+_VIEWS = text(
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = :schema AND c.relkind IN ('v', 'm', 'f') ORDER BY c.relname"
+)
+
+
 def _rows(bind: Engine | Connection) -> list[tuple[str, bool]]:
     if bind.dialect.name == "sqlite":
         return []
@@ -45,6 +57,16 @@ def finhive_tables(bind: Engine | Connection) -> list[str]:
 def tables_without_rls(bind: Engine | Connection) -> list[str]:
     """The tables in schema `finhive` whose row-level security is off, by name."""
     return [name for name, on in _rows(bind) if not on]
+
+
+def policies_and_views(engine: Engine) -> tuple[list[str], list[str]]:
+    """The tables of schema `finhive` that have a policy, and its views, by name."""
+    if engine.dialect.name == "sqlite":
+        return [], []
+    with engine.connect() as connection:
+        policies = connection.execute(_POLICIES, {"schema": FINHIVE_SCHEMA}).scalars().all()
+        views = connection.execute(_VIEWS, {"schema": FINHIVE_SCHEMA}).scalars().all()
+    return list(policies), list(views)
 
 
 def enable_row_level_security(connection: Connection) -> list[str]:

@@ -89,6 +89,21 @@ def test_the_check_names_a_table_whose_rls_is_off(pg_engine: Engine) -> None:
     assert check_rls.findings(pg_engine) == ["finhive.securities: row-level security is OFF"]
 
 
+def test_the_check_names_a_policy_or_a_view_that_opens_a_table_with_rls_on(
+    pg_engine: Engine,
+) -> None:
+    """FinHive has no policy and no view. A policy made in the Supabase dashboard lets a Data API
+    role in, and a view reads as its owner, whom RLS does not restrict."""
+    build_like_the_app(pg_engine)
+    with pg_engine.begin() as conn:
+        conn.execute(text("CREATE POLICY open_it ON finhive.securities USING (true)"))
+        conn.execute(text("CREATE VIEW finhive.peek AS SELECT * FROM finhive.memberships"))
+    assert check_rls.findings(pg_engine) == [
+        "finhive.securities: has a row-level security policy (FinHive makes none)",
+        "finhive.peek: a view, which row-level security does not cover",
+    ]
+
+
 def test_the_check_command_exits_1_when_a_table_has_rls_off_and_0_when_all_are_on(
     pg_engine: Engine, pg_url, capsys: pytest.CaptureFixture[str]
 ) -> None:

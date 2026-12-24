@@ -16,7 +16,11 @@ from finhive_app.application.interfaces.identity import (
     SessionTokens,
     SignInServiceError,
 )
-from finhive_app.infrastructure.auth.throttle import MAX_FAILURES
+from finhive_app.infrastructure.auth.throttle import (
+    ACCOUNT_CEILING,
+    MAX_FAILURES,
+    SignInThrottle,
+)
 
 COOKIE = {"X-FinHive-Session": "cookie"}
 BODY = {"email": "a@b.test", "password": "made-up"}
@@ -131,3 +135,21 @@ def test_an_outside_check_does_not_wait_for_the_two_argon2_slots(name, status, m
     auth_routes._VERIFY_SLOTS.acquire()
     client, _provider = _client(name)
     assert client.post("/api/auth/token", json=BODY).status_code == status
+
+
+def test_a_locked_address_that_hammers_does_not_keep_the_owner_out():
+    """Past the account's ceiling one attempt a second goes in. A locked-out address used to take
+    that place each time, so the owner's right password got 429 for as long as it went on."""
+    client, provider = _client()
+    clock = [1000.0]
+    client.app.state.sign_in_throttle = throttle = SignInThrottle(
+        per_client_accounts=True, now=lambda: clock[0]
+    )
+    for n in range(ACCOUNT_CEILING):
+        throttle.begin(f"198.51.100.{n // MAX_FAILURES}", BODY["email"])
+    attacker = TestClient(client.app, client=("198.51.100.0", 1))
+    owner = TestClient(client.app, client=("203.0.113.9", 1))
+    clock[0] += 1
+    assert attacker.post("/api/auth/token", json=BODY).status_code == 429
+    assert provider.calls == 0
+    assert owner.post("/api/auth/token", json=BODY).status_code == 200

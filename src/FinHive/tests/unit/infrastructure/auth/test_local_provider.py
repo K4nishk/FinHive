@@ -336,3 +336,50 @@ def test_add_account_enforces_the_password_policy(provider, bad):
     with pytest.raises(ValueError):
         provider.add_account("new@finhive.local", bad)
     assert provider._find("new@finhive.local") is None
+
+
+NEW_PASSWORD = "made-up.new.password.words"  # noqa: S105 - made up
+
+ENDS_THE_SESSIONS = {
+    "reset": lambda p, user_id: p.reset_password(user_id, NEW_PASSWORD),
+    "off": lambda p, user_id: [p.set_switched_off(user_id, off) for off in (True, False)],
+    "key": lambda p, user_id: p.rotate_signing_key(),
+}
+
+
+@pytest.mark.parametrize("ends", ENDS_THE_SESSIONS)
+@pytest.mark.parametrize("how", ["sign_in", "refresh"])
+def test_a_session_that_races_a_reset_does_not_outlive_it(
+    provider, password, ledger_sessions, monkeypatch, how, ends
+):
+    """The old password (or a stolen refresh token) is checked, THEN the owner resets, THEN the
+    new refresh token is stored: the reset had already deleted the others, so this one lived on
+    for 30 days."""
+    user_id, first = provider.user_id_for(EMAIL), provider.sign_in(EMAIL, password)
+    issue = provider._issue
+
+    def late(session, account):
+        ENDS_THE_SESSIONS[ends](provider, user_id)
+        return issue(session, account)
+
+    monkeypatch.setattr(provider, "_issue", late)
+    # A key rotation before the token is made is no race: the new key signs it. So rotate after.
+    if ends == "key":
+        monkeypatch.setattr(provider, "_issue", issue)
+        encode = lp.jwt.encode
+
+        def then_rotate(*args, **kwargs):
+            token = encode(*args, **kwargs)
+            provider.rotate_signing_key()
+            return token
+
+        monkeypatch.setattr(lp.jwt, "encode", then_rotate)
+    with pytest.raises((InvalidCredentialsError, InvalidTokenError)):
+        provider.sign_in(EMAIL, password) if how == "sign_in" else provider.refresh(
+            first.refresh_token
+        )
+    session = ledger_sessions()
+    try:
+        assert session.scalars(select(RefreshTokenModel)).all() == []
+    finally:
+        session.close()

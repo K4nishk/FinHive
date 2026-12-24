@@ -1,4 +1,5 @@
-"""The row-level security check (T8, H-Q33): fail if a FinHive table has RLS off.
+"""The row-level security check (T8, H-Q33): fail if a FinHive table has RLS off, or is opened by a
+policy or a view.
 
     python -m finhive_app.tools.check_rls
 
@@ -38,6 +39,15 @@ def findings(engine: Engine, finhive_names: set[str] | None = None) -> list[str]
     names = row_security.finhive_tables(engine)
     off = set(row_security.tables_without_rls(engine))
     out = [f"{FINHIVE_SCHEMA}.{name}: row-level security is OFF" for name in names if name in off]
+    policies, views = row_security.policies_and_views(engine)
+    out += [
+        f"{FINHIVE_SCHEMA}.{name}: has a row-level security policy (FinHive makes none)"
+        for name in policies
+    ]
+    out += [
+        f"{FINHIVE_SCHEMA}.{name}: a view, which row-level security does not cover"
+        for name in views
+    ]
     if not names:
         out.append(f"schema {FINHIVE_SCHEMA} holds no table (nothing was checked)")
     known = finhive_names if finhive_names is not None else _model_table_names()

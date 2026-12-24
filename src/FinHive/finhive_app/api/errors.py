@@ -18,6 +18,8 @@ from sqlalchemy.exc import OperationalError
 from finhive_app.api.models.common import FieldProblem, Problem
 from finhive_app.application.errors import LedgerBusyError, SecurityMovedError, StaleVersionError
 from finhive_app.application.interfaces.identity import (
+    AccountMissingError,
+    EmailRefusedError,
     EmailTakenError,
     ForbiddenError,
     IdentityError,
@@ -42,6 +44,8 @@ _IDENTITY_ERRORS: dict[type[IdentityError], tuple[int, str, str]] = {
     SignInServiceError: (503, "signin_unavailable", "The sign-in service did not answer"),
     PasswordRefusedError: (409, "password_refused", "The sign-in service refused that password"),
     EmailTakenError: (409, "email_exists", "That email already has an account"),
+    EmailRefusedError: (400, "invalid_address", "That is not a valid email address"),
+    AccountMissingError: (404, "account_missing", "Their sign-in account no longer exists"),
     TeamKeyMissingError: (409, "team_key_missing", "The server has no key to manage accounts"),
 }
 

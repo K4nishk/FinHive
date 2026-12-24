@@ -17,6 +17,8 @@ from fastapi.testclient import TestClient
 from finhive_app.api.app import create_app, service_routers
 from finhive_app.api.routers import account as account_routes
 from finhive_app.application.interfaces.identity import (
+    AccountMissingError,
+    EmailRefusedError,
     EmailTakenError,
     InvalidCredentialsError,
     Membership,
@@ -50,6 +52,10 @@ class FakeService:
         self.calls: list[str] = []
         self.fail: dict[str, Exception] = {}  # call name -> what it raises
         self.during = lambda name: None  # runs inside a call
+        self.behind = 0  # seconds its clock is behind this computer's
+
+    def now(self):
+        return int(time.time()) - self.behind
 
     def _call(self, name: str) -> None:
         self.calls.append(name)
@@ -285,6 +291,27 @@ def test_a_failed_write_after_the_change_does_not_say_that_nothing_changed(stack
     assert "password_change_unfinished" in caplog.text
 
 
+@pytest.mark.parametrize("behind", [120, 0, -120])
+@pytest.mark.parametrize("answer_lost", [False, True])
+def test_the_sign_out_uses_the_services_clock_and_lets_a_fresh_token_in(
+    stack, behind, answer_lost
+):
+    """With this server's clock ahead, a new sign-in was refused; behind, an old token lived on."""
+    stack.service.behind = behind
+    if answer_lost:
+        stack.service.fail["change_own_password"] = PasswordChangeUnknownError("lost")
+    start = stack.service.now()
+    assert _save(stack).status_code == (503 if answer_lost else 204)
+    issued = {"at": stack.service.now()}
+    stack.container.identity_provider = lambda: SimpleNamespace(
+        name="supabase",
+        verify=lambda token: VerifiedIdentity(token, EMAILS[token], "supabase", issued["at"]),
+    )
+    assert stack.call("GET", "", VIEW).status_code == 200
+    issued["at"] = start - 1
+    _is(stack.call("GET", "", VIEW), 401, "token_expired")
+
+
 # ---- the step-up: wrong passwords and outages -------------------------------------------------
 
 
@@ -410,6 +437,23 @@ def test_an_email_that_exists_is_409(stack):
     assert "delete_account" not in stack.service.calls  # never someone else's account
 
 
+@pytest.mark.parametrize("email", ["", "no-at-sign", "two words@x.test", "a@b@c.test", "@x.test"])
+def test_a_malformed_email_is_400_before_anything_is_asked(stack, email):
+    got = stack.call(
+        "POST", "/team", email=email, role="viewer", current_password=_pw(stack)
+    )
+    _is(got, 400, "invalid_address")
+    assert stack.service.calls == []
+
+
+def test_an_email_supabase_calls_malformed_is_400(stack):
+    rows = dict(stack.rows)
+    stack.service.fail["create_account"] = EmailRefusedError("format")
+    got = _add(stack, email="a..b@pilot")
+    _is(got, 400, "invalid_address")
+    assert "a..b@pilot" not in got.text and stack.rows == rows
+
+
 @pytest.mark.parametrize("delete_fails", [False, True])
 def test_a_membership_that_fails_takes_the_account_back(stack, delete_fails, caplog):
     stack.memberships.broken = {"add"}
@@ -465,6 +509,20 @@ def test_a_refused_reset_puts_the_flag_back_as_it_was(stack, before):
     assert stack.rows[VIEW].signed_in_after is not None
 
 
+@pytest.mark.parametrize("behind", [120, -120])
+def test_a_reset_signs_out_by_the_services_clock(stack, behind):
+    stack.service.behind = behind
+    before = stack.service.now()
+    assert _reset(stack).status_code == 200
+    assert before <= stack.rows[VIEW].signed_in_after <= stack.service.now()
+
+
+def test_a_reset_of_an_account_deleted_at_supabase_is_a_clear_404(stack):
+    stack.service.fail["set_password"] = AccountMissingError("gone")
+    _is(_reset(stack), 404, "account_missing")
+    assert stack.rows[VIEW].must_change_password is False  # no password was given
+
+
 def test_a_reset_with_no_answer_keeps_the_flag(stack):
     """The password may have changed at Supabase before the answer was lost (rule 15)."""
     stack.service.fail["set_password"] = SignInServiceError("timed out")
@@ -484,7 +542,8 @@ def test_a_reset_during_an_own_change_does_not_lose_the_flag(stack):
     stack.service.during = during
     mine = _generated()
     assert _save(stack, new=mine).status_code == 204
-    assert inside[0].status_code == 429 and "set_password" not in stack.service.calls
+    assert "set_password" not in stack.service.calls
+    _is(inside[0], 429, "password_change_busy")
     assert _pw(stack, VIEW) == mine and not stack.rows[VIEW].must_change_password
     assert _reset(stack).status_code == 200  # free again
     assert stack.rows[VIEW].must_change_password
@@ -499,7 +558,9 @@ def test_an_own_change_during_a_reset_waits_its_turn(stack):
 
     stack.service.during = during
     got = _reset(stack)
-    assert got.status_code == 200 and inside[0].status_code == 429
+    assert got.status_code == 200
+    _is(inside[0], 429, "password_change_busy")  # not `rate_limited`: the password may change
+    assert inside[0].headers["retry-after"] == "1"
     assert "change_own_password" not in stack.service.calls
     assert _pw(stack, VIEW) == got.json()["password"] and stack.rows[VIEW].must_change_password
 

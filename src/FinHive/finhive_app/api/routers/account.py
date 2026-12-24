@@ -69,8 +69,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -93,6 +93,8 @@ from finhive_app.api.routers.auth import (
     throttle_client,
 )
 from finhive_app.application.interfaces.identity import (
+    AccountMissingError,
+    EmailRefusedError,
     InvalidCredentialsError,
     Membership,
     PasswordChangeUnknownError,
@@ -113,6 +115,7 @@ logger = logging.getLogger(__name__)
 
 RESETTABLE = (Role.BOOKKEEPER, Role.VIEWER)
 Kind = Literal["words", "random"]
+_EMAIL = re.compile(r"\s*[^@\s]+@[^@\s]+\s*")
 
 
 class AccountResponse(BaseModel):
@@ -175,7 +178,7 @@ class GeneratedPasswordResponse(BaseModel):
 class MemberAddRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str = Field(max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\s*$")
+    email: str = Field(max_length=254, description="A malformed one is 400 `invalid_address`")
     role: Literal["bookkeeper", "viewer"] = Field(description="Never owner: there is one")
     current_password: str = Field(
         min_length=1, max_length=MAX_PASSWORD_CHARS, description="The OWNER's own password"
@@ -256,6 +259,11 @@ _WRONG_PASSWORD = {
     "description": "The current password is wrong (`wrong_password`)",
 }
 _THROTTLED = {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"}
+_CHANGE_THROTTLED = {
+    "model": Problem,
+    "description": "Too many wrong passwords (`rate_limited`), or another change of this password "
+    "is under way and may succeed (`password_change_busy`); wait `Retry-After`",
+}
 
 
 def _checked(
@@ -327,7 +335,7 @@ _changing_lock = threading.Lock()
 @contextmanager
 def _only_change(user_id: str) -> Iterator[bool]:
     """One password change per person at a time (one process serves the ledger), or an own change
-    could clear the must-change flag of a reset. False: another is under way, so answer 429. It
+    could clear the must-change flag of a reset. False: another is under way, so answer `_busy`. It
     never waits: a pile of waiting requests would hold the worker threads."""
     with _changing_lock:
         free = user_id not in _changing
@@ -339,6 +347,17 @@ def _only_change(user_id: str) -> Iterator[bool]:
         if free:
             with _changing_lock:
                 _changing.discard(user_id)
+
+
+def _busy() -> JSONResponse:
+    """Not `rate_limited`: the change under way may succeed, so nobody may say that the old
+    password still works."""
+    return problem_response(
+        429,
+        "password_change_busy",
+        "Another change of this password is under way",
+        headers={"Retry-After": str(BUSY_RETRY_AFTER_S)},
+    )
 
 
 def _when(stamp: int | None) -> datetime | None:
@@ -448,7 +467,7 @@ def change_password(
             "description": "No new password is waiting (`nothing_pending`), or Supabase or "
             "FinHive refused the new password (`password_refused`)",
         },
-        429: _THROTTLED,
+        429: _CHANGE_THROTTLED,
         500: {
             "model": Problem,
             "description": "Supabase sign-in: the new password IS set, but FinHive could not "
@@ -473,7 +492,7 @@ def confirm_saved(
             return problem_response(400, "bad_request", "Send the current and the new password")
         with _only_change(principal.user_id) as free:
             if not free:
-                return _too_many(BUSY_RETRY_AFTER_S)
+                return _busy()
             return _change_at_service(body, request, principal, container, service)
     if not provider.confirm_pending_saved(principal.user_id):
         return problem_response(409, "nothing_pending", "No new password is waiting")
@@ -503,7 +522,7 @@ def _change_at_service(
     except PasswordChangeUnknownError:  # it may be set: end the old sessions here all the same
         logger.error("password change by %s got no clear answer", who)
         container.memberships().set_signed_in_after(
-            principal.user_id, principal.org_id, int(time.time())
+            principal.user_id, principal.org_id, service.now()
         )
         raise
     if refusal is not None:
@@ -512,7 +531,7 @@ def _change_at_service(
     memberships = container.memberships()
     finished = True
     for write, value in (
-        (memberships.set_signed_in_after, int(time.time())),
+        (memberships.set_signed_in_after, service.now()),
         (memberships.set_must_change, False),
     ):
         try:
@@ -600,7 +619,11 @@ def _service_team(principal, container, service: PasswordService) -> TeamRespons
     response_model=GeneratedPasswordResponse,
     responses={
         **_AUTH,
-        400: _WRONG_PASSWORD,
+        400: {
+            "model": Problem,
+            "description": "The current password is wrong (`wrong_password`), or that is not an "
+            "email address (`invalid_address`)",
+        },
         409: {
             "model": Problem,
             "description": "That email has an account (`email_exists`), the server has no "
@@ -619,6 +642,8 @@ def add_member(
     container: ContainerDep,
 ) -> GeneratedPasswordResponse | JSONResponse:
     provider = _local(container)
+    if not _EMAIL.fullmatch(body.email):
+        raise EmailRefusedError("not an email address")
     if provider is None:
         service = container.password_service()
         if service is None:
@@ -803,14 +828,18 @@ def switch_member_on(
     responses={
         **_AUTH,
         400: _WRONG_PASSWORD,
-        404: {"model": Problem, "description": "No such member of your organisation"},
+        404: {
+            "model": Problem,
+            "description": "No such member of your organisation (`not_found`), or their account "
+            "was deleted at Supabase (`account_missing`)",
+        },
         409: {
             "model": Problem,
             "description": "That member's password is not reset here (`not_resettable`), the "
             "server has no Supabase admin key (`team_key_missing`), Supabase refused the password "
             "(`password_refused`), or another sign-in provider is used",
         },
-        429: _THROTTLED,
+        429: _CHANGE_THROTTLED,
         503: _UNAVAILABLE,
     },
     summary="Reset a team member's password (owner)",
@@ -873,19 +902,19 @@ def _reset_at_service(
     new = passphrase.generate_password(body.kind)
     with _only_change(user_id) as free:
         if not free:
-            return _too_many(BUSY_RETRY_AFTER_S)
+            return _busy()
         member = memberships.for_user(user_id)  # read again: they may just have changed it
         if member is None or member.org_id != principal.org_id:
             return problem_response(404, "not_found", "No such member")
         memberships.set_must_change(user_id, member.org_id, True)
-        memberships.set_signed_in_after(user_id, member.org_id, int(time.time()))
+        memberships.set_signed_in_after(user_id, member.org_id, service.now())
         try:
             with _OUTSIDE_SLOTS:
                 service.set_password(user_id, new)
         except SignInServiceError:
             logger.error("password reset of %s got no clear answer", _who(container, user_id))
             raise
-        except PasswordRefusedError:
+        except (PasswordRefusedError, AccountMissingError):  # no password was set
             memberships.set_must_change(user_id, member.org_id, member.must_change_password)
             raise
     logger.warning(

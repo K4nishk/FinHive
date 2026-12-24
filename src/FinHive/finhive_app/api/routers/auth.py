@@ -488,7 +488,8 @@ def sign_in(
     if cookie and (refusal := _cross_site(request)) is not None:
         return refusal
     throttle = sign_in_throttle(request)
-    if (wait := throttle.pace(body.email)) is not None:
+    client = throttle_client(request)
+    if (wait := throttle.pace(body.email, client)) is not None:
         # Hosted, past the account's ceiling: one attempt a second gets in, across all clients.
         # A 429 and no sleep: a sleeping route holds one of AnyIO's worker threads (C2 S6).
         return _too_many(wait)
@@ -497,7 +498,6 @@ def sign_in(
     if not slots.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
-        client = throttle_client(request)
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:
             logger.warning("sign_in_locked_out")

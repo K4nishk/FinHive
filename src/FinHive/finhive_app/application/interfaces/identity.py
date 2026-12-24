@@ -105,18 +105,23 @@ class PasswordService(Protocol):
 
     team_ready: bool
 
+    def now(self) -> int:
+        """Unix seconds by the SERVICE's clock (its tokens' `iat`), never later than it is there.
+        Known from the last session opened here; before that, this computer's clock."""
+
     def password_is_right(self, user_id: str, email: str, password: str) -> bool: ...
 
     def change_own_password(self, user_id: str, email: str, current: str, new: str) -> None:
         """Raises InvalidCredentialsError (wrong current) or PasswordRefusedError."""
 
     def create_account(self, email: str, password: str) -> str:
-        """The new user id. Raises EmailTakenError or PasswordRefusedError."""
+        """The new user id. Raises EmailTakenError, EmailRefusedError or PasswordRefusedError."""
 
     def delete_account(self, user_id: str) -> None: ...
 
     def set_password(self, user_id: str, password: str) -> None:
-        """Also ends that person's sessions at the service. May raise PasswordRefusedError."""
+        """Also ends that person's sessions at the service. May raise PasswordRefusedError or
+        AccountMissingError."""
 
     def email_of(self, user_id: str) -> str | None: ...
 
@@ -153,6 +158,14 @@ class PasswordRefusedError(IdentityError):
 
 class EmailTakenError(IdentityError):
     """409 email_exists. The sign-in service already has an account with that email."""
+
+
+class EmailRefusedError(IdentityError):
+    """400 invalid_address. The sign-in service says that this is no email address."""
+
+
+class AccountMissingError(IdentityError):
+    """404 account_missing. A member whose account was deleted at the sign-in service."""
 
 
 class TeamKeyMissingError(IdentityError):

@@ -125,12 +125,13 @@ class SignInThrottle:
         keys = (client_key(client), self._account(client, email))
         return (*keys, ceiling_key(email)) if self._per_client else keys
 
-    def pace(self, email: str) -> int | None:
+    def pace(self, email: str, client: str = "") -> int | None:
         """Hosted mode, past the account's ceiling: one attempt per CEILING_DELAY_SECONDS goes
         through across ALL clients; the others get the whole seconds to wait (the route answers
         429 with that `Retry-After`) and nothing is counted. None: this attempt may go on (and,
         past the ceiling, it is the one for this second). Always None outside hosted mode and
-        below the ceiling. A rate, not a lock-out: the owner is always let in one a second."""
+        below the ceiling. A rate, not a lock-out: the owner is always let in one a second.
+        A `client` that is locked out does not take that second's place: `begin` refuses it."""
         if not self._per_client:
             return None
         with self._lock:
@@ -138,6 +139,11 @@ class SignInThrottle:
             key = ceiling_key(email)
             if len(self._live(key, now)) < self._ceiling:
                 self._last_paced.pop(key, None)
+                return None
+            if any(
+                len(self._live(k, now)) >= self._max
+                for k in (client_key(client), self._account(client, email))
+            ):
                 return None
             last = self._last_paced.get(key)
             if last is not None and now - last < CEILING_DELAY_SECONDS:
