@@ -214,3 +214,19 @@ def test_a_deposits_report_can_only_be_a_calculation():
 
 def test_the_dates_of_the_made_up_rows_are_what_the_tests_think(s):
     assert _rows(s)[DEP1][:2] == (date(2026, 1, 1), date(2026, 8, 1))
+
+
+def test_both_lists_say_which_reports_move_due_dates(s):
+    """A queue item has no rows, so the server says it: interest only, or an extension."""
+    interest = _send(s).json()["report_id"]
+    securities = generate(s).json()["report_id"]
+    extension = s.client.post(
+        "/api/deposits/extend",
+        json={"reference_ids": [DEP1], "extension_period": 3, "interest_rate": "12"},
+        headers=s.auth(),
+    ).json()["report_id"]
+    expected = {interest: False, securities: True, extension: True}
+    for url in ("/api/reports?status=all", "/api/approvals"):
+        items = s.client.get(url, headers=s.auth()).json()["items"]
+        assert {i["report_id"]: i["moves_due_dates"] for i in items} == expected, url
+    assert _report(s, extension)["moves_due_dates"] is True

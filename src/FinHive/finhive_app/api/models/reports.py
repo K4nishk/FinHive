@@ -58,6 +58,9 @@ class ReportSummary(BaseModel):
     status: ApiReportStatus
     actor: ReportActor
     record_count: int
+    # True when any row has a new due date (an extension). A deposits interest report has none
+    # (Q211), so a list, which has no rows, can tell the two apart.
+    moves_due_dates: bool
     created_at: datetime
     updated_at: datetime
     # Q43: the report's own version. An approve, reject or revert names it in `If-Match`, so
@@ -124,6 +127,7 @@ def _head(dto: ReportDTO) -> dict[str, Any]:
         "status": to_api_status(dto.status),
         "actor": dto.actor,
         "record_count": len(dto.records),
+        "moves_due_dates": any(r.post_extension_due_date for r in dto.records),
         "created_at": dto.created_at,
         "updated_at": dto.updated_at,
         "row_version": dto.row_version,

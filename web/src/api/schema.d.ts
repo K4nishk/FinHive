@@ -1475,6 +1475,8 @@ export interface components {
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time
@@ -1515,6 +1517,8 @@ export interface components {
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time
@@ -2895,6 +2899,8 @@ export interface components {
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time

@@ -8655,6 +8655,10 @@
             "type": "integer",
             "title": "Record Count"
           },
+          "moves_due_dates": {
+            "type": "boolean",
+            "title": "Moves Due Dates"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -8747,6 +8751,7 @@
           "status",
           "actor",
           "record_count",
+          "moves_due_dates",
           "created_at",
           "updated_at",
           "row_version",
@@ -8777,6 +8782,10 @@
           "record_count": {
             "type": "integer",
             "title": "Record Count"
+          },
+          "moves_due_dates": {
+            "type": "boolean",
+            "title": "Moves Due Dates"
           },
           "created_at": {
             "type": "string",
@@ -8831,6 +8840,7 @@
           "status",
           "actor",
           "record_count",
+          "moves_due_dates",
           "created_at",
           "updated_at",
           "row_version"
@@ -12317,6 +12327,10 @@
             "type": "integer",
             "title": "Record Count"
           },
+          "moves_due_dates": {
+            "type": "boolean",
+            "title": "Moves Due Dates"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -12363,6 +12377,7 @@
           "status",
           "actor",
           "record_count",
+          "moves_due_dates",
           "created_at",
           "updated_at",
           "row_version"
