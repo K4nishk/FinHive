@@ -2,12 +2,14 @@
 // Lane KEY (Q212 to Q214): the locked screen, the restore, the set-up step and "Change location".
 // What each screen sends, what it shows on each refusal, and that the app stays behind the screen.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransportForTests } from "@/api/client";
 import { KeyGate, SetupGate } from "./KeyGates";
 import { KeyPlaceSection } from "./KeyPlaceSection";
+import { NewKeyOffer } from "./NewKeyOffer";
+import { AccountSettings } from "@/features/account/AccountSettings";
 import { ROTATED_NOTICE } from "@/features/account/accountText";
 import { TEXT } from "./keyText";
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   calls = [];
   who.role = "owner";
   who.signOut.mockClear();
+  sessionStorage.clear();
   answers = {
     "GET /api/key/state": () => json({ state: "setup", reason: null, saved_place: null }),
     "GET /api/key/places": () => json(PLACES),
@@ -246,6 +249,18 @@ describe("the set-up step", () => {
       await click(TEXT.makeNewKey);
       expect((await screen.findByRole("alert")).textContent).toContain("restart FinHive");
       expect(screen.queryByRole("button", { name: TEXT.makeNewKey })).toBeNull();
+      expect(sessionStorage.length).toBe(1); // the new key is in place, so it needs a backup too
+    });
+
+    it.each([
+      ["key_not_there", 409, "Plug in your key drive"],
+      ["key_not_saved", 503, "could not be saved"],
+    ])("says plainly what %s means", async (code, status, sentence) => {
+      answers["POST /api/account/key/rotate"] = () => refused(status, code, "server text");
+      await moveOut();
+      await click(TEXT.makeNewKey);
+      expect((await screen.findByRole("alert")).textContent).toContain(sentence);
+      expect(sessionStorage.length).toBe(0);
     });
   });
 
@@ -321,6 +336,119 @@ describe("the set-up step", () => {
     answers["GET /api/key/state"] = () => json({ state: "open", reason: null, saved_place: null });
     gate();
     expect(await screen.findByText(APP)).toBeTruthy();
+  });
+});
+
+describe("after the offer made a new key, at the next sign-in (Q214, Q228)", () => {
+  // A fresh mount of the gate is what a sign-in does: the sign-in screen replaces the whole app.
+  const signIn = () => {
+    cleanup();
+    show(
+      <SetupGate mock={false}>
+        <p>{APP}</p>
+      </SetupGate>,
+    );
+  };
+
+  async function makeNewKey() {
+    answers["GET /api/key/state"] = () => json({ state: "open", reason: null, saved_place: null });
+    answers["POST /api/account/key/backup/saved"] = () => new Response(null, { status: 204 });
+    show(<NewKeyOffer onClose={() => undefined} />);
+    await click(TEXT.makeNewKey);
+    await waitFor(() => expect(who.signOut).toHaveBeenCalledWith(ROTATED_NOTICE));
+    who.signOut.mockClear();
+  }
+
+  it("asks the owner for a backup of the new key before the app opens, once", async () => {
+    await makeNewKey();
+    signIn();
+    expect(await screen.findByRole("heading", { name: TEXT.newBackupTitle })).toBeTruthy();
+    expect(screen.queryByText(APP)).toBeNull();
+
+    type(TEXT.ownerPassword, "owner pass");
+    await click(TEXT.saveBackup);
+    const done = await screen.findByRole("button", { name: "Done" });
+    expect(sent("POST /api/account/key/backup")[0]!.body).toEqual({ current_password: "owner pass" });
+    expect(done).toHaveProperty("disabled", true);
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toMatch(/owner pass|bagel/);
+    fireEvent.click(screen.getByRole("checkbox", { name: /I wrote down the 6 words/ }));
+    fireEvent.click(done);
+    expect(await screen.findByText(APP)).toBeTruthy();
+    expect(sent("POST /api/account/key/backup/saved")).toHaveLength(1);
+
+    signIn();
+    expect(await screen.findByText(APP)).toBeTruthy();
+  });
+
+  it("lets the owner sign out, and asks again at the sign-in after that", async () => {
+    await makeNewKey();
+    signIn();
+    await click("Sign out");
+    expect(who.signOut).toHaveBeenCalled();
+    signIn();
+    expect(await screen.findByRole("heading", { name: TEXT.newBackupTitle })).toBeTruthy();
+  });
+
+  it("stays when the key drive is out or the words are not confirmed", async () => {
+    await makeNewKey();
+    answers["POST /api/account/key/backup"] = () => refused(409, "key_not_there", "server text");
+    signIn();
+    fireEvent.change(await screen.findByLabelText(TEXT.ownerPassword), { target: { value: "owner pass" } });
+    await click(TEXT.saveBackup);
+    expect((await screen.findByRole("alert")).textContent).toContain("Plug in your key drive");
+    expect(screen.queryByText(APP)).toBeNull();
+
+    answers["POST /api/account/key/backup"] = () => json({ filename: "f.json", passphrase: WORDS, file_text: "{}" });
+    answers["POST /api/account/key/backup/saved"] = () => refused(503, "ledger_busy", "busy");
+    type(TEXT.ownerPassword, "owner pass");
+    await click(TEXT.saveBackup);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /I wrote down the 6 words/ }));
+    await click("Done");
+    expect((await screen.findByRole("alert")).textContent).toContain("The ledger is busy");
+    expect(screen.queryByText(APP)).toBeNull();
+  });
+
+  it.each(["bookkeeper", "viewer"])("does not hold a %s who signs in on that tab", async (role) => {
+    await makeNewKey();
+    who.role = role;
+    signIn();
+    expect(await screen.findByText(APP)).toBeTruthy();
+    who.role = "owner"; // and the owner is still asked afterwards
+    signIn();
+    expect(await screen.findByRole("heading", { name: TEXT.newBackupTitle })).toBeTruthy();
+  });
+
+  it("is not asked after Rotate now in Account settings", async () => {
+    answers["GET /api/key/state"] = () => json({ state: "open", reason: null, saved_place: null });
+    answers["GET /api/account/key"] = () => json({ source: "file", version: 1, backup_due: false });
+    answers["GET /api/account"] = () => json({ user_number: 1, role: "owner" });
+    answers["GET /api/account/team"] = () => json({ members: [] });
+    show(<AccountSettings role="owner" />);
+    const rotate = await screen.findByRole("button", { name: "Rotate now" });
+    await waitFor(() => expect(rotate).toHaveProperty("disabled", false));
+    fireEvent.click(rotate);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rotate now" }));
+    await waitFor(() => expect(who.signOut).toHaveBeenCalledWith(ROTATED_NOTICE));
+    signIn();
+    expect(await screen.findByText(APP)).toBeTruthy();
+  });
+
+  it("is not asked again after a backup from Account settings", async () => {
+    await makeNewKey();
+    cleanup();
+    answers["GET /api/account/key"] = () => json({ source: "file", version: 2, backup_due: true });
+    answers["GET /api/account"] = () => json({ user_number: 1, role: "owner" });
+    answers["GET /api/account/team"] = () => json({ members: [] });
+    show(<AccountSettings role="owner" />);
+    const download = await screen.findByRole("button", { name: "Download key backup" });
+    await waitFor(() => expect(download).toHaveProperty("disabled", false));
+    fireEvent.click(download);
+    fireEvent.change(await screen.findByLabelText("Your password"), { target: { value: "owner pass" } });
+    await click("Download");
+    fireEvent.click(await screen.findByRole("checkbox", { name: /I wrote down the 6 words/ }));
+    await click("Done");
+    await waitFor(() => expect(sessionStorage.length).toBe(0));
   });
 });
 
