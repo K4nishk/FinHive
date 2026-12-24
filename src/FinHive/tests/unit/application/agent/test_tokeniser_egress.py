@@ -17,7 +17,12 @@ import json
 import re
 from decimal import Decimal
 
-from finhive_app.application.agent.tokeniser import TokenMap, assert_no_plaintext
+import pytest
+from finhive_app.application.agent.tokeniser import (
+    PlaintextLeakError,
+    TokenMap,
+    assert_no_plaintext,
+)
 from finhive_app.application.agent.tool_registry import ToolMode, parse_args, tool_schemas
 from finhive_app.application.agent.tools.args import (
     CalculateInterestArgs,
@@ -283,3 +288,25 @@ def test_recorded_bodies_contain_zero_fixture_names_or_amounts() -> None:
     # each).
     for body in fake.requests:
         assert_no_plaintext(body, token_map)
+
+
+def test_a_zero_total_never_refuses_a_later_zero_and_other_amounts_stay_guarded() -> None:
+    """A read with no match returns a 0.00 total, which gets an AMOUNT token like any other.
+    A zero is not a secret figure, so it must not make the guard refuse the next model call."""
+    token_map = TokenMap(BuildEntityResolver(GetAutocompleteValues(uow_factory_for([]))).execute())
+    observation = build_read_registry(uow_factory_for([]), FixedClock(FIXTURE_TODAY)).handler(
+        "query_securities"
+    )(parse_args("query_securities", {"status": "active", "list": "security_list"}))
+    assert observation["total_amount"] == "0.00"
+
+    def body(content: object) -> dict:
+        return {"messages": [{"role": "tool", "tool_call_id": "c1", "content": content}]}
+
+    sent = json.dumps(token_map.tokenise_observation(observation))
+    for content in (sent, "0", "0.00", "count: 0, total 0.00", 0, 0.0):
+        assert_no_plaintext(body(content), token_map)
+
+    token_map.tokenise_observation({"total_amount": "1000.00"})
+    for content in ("1000", "1000.00", "total 1,000", 1000, Decimal("1000.00")):
+        with pytest.raises(PlaintextLeakError):
+            assert_no_plaintext(body(content), token_map)
