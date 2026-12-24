@@ -10678,7 +10678,7 @@
             "type": "boolean",
             "title": "Old Copy Left"
           },
-          "offer_new_key": {
+          "offer_rotation": {
             "type": "boolean",
             "title": "Offer New Key",
             "description": "The key was in FinHive's own folder until now, so a copy may remain on this PC: offer `POST /api/account/key/rotate` once (Q228)"
@@ -10689,7 +10689,7 @@
           "saved_place",
           "keeps_access_rules",
           "old_copy_left",
-          "offer_new_key"
+          "offer_rotation"
         ],
         "title": "MoveResponse"
       },

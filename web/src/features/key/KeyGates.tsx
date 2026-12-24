@@ -52,7 +52,7 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
       </KeyCard>
     );
   }
-  if (moved?.offer_new_key && !offerClosed) {
+  if (moved?.offer_rotation && !offerClosed) {
     return (
       <KeyCard title={TEXT.newKeyTitle}>
         <p className="text-sm">{TEXT.moved}</p>
