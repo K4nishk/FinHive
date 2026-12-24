@@ -101,6 +101,15 @@ describe("the two imports", () => {
     );
   });
 
+  it("says why a row is skipped in plain words, with no code", async () => {
+    await openImport();
+    fireEvent.click(screen.getByRole("button", { name: "Import Deposits" }));
+    pick(file(",,grp,made up depositor,4321,2026-05-01,2026-09-01"));
+    expect(await screen.findByText("A required value is empty.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/required_blank|only a code/);
+    expect(screen.queryByRole("columnheader", { name: "Code" })).toBeNull();
+  });
+
   it("waits for a list before it reads a dropped file", async () => {
     await openImport();
     fireEvent.drop(screen.getByText(/Drop a CSV file here/).parentElement!, {

@@ -27,9 +27,9 @@ const TARGET_NAME: Record<ImportTarget, string> = { securities: "Securities", de
 /** What a refused upload or commit says, from the status and the codes only. */
 export function importErrorText(error: unknown): string {
   if (!(error instanceof ApiError)) return "The server could not be reached. Nothing was imported.";
-  if (error.status === 403) return "Your role cannot import (403).";
+  if (error.status === 403) return "Your role cannot import.";
   if (error.status === 413) return "That file is over 5 MB, the most an import accepts.";
-  if (error.status === 415) return "The upload must be a file (415).";
+  if (error.status === 415) return "Choose a CSV file to import.";
   if (error.status === 429) return "Too many previews are waiting. Commit or cancel one first.";
   if (error.code === "import_target_mismatch")
     return "That preview was made for the other list, so nothing was imported. Choose the file again.";
@@ -254,8 +254,8 @@ export function ImportTab() {
           </div>
           <div className="min-h-0 flex-1 space-y-4 overflow-auto">
             <p className="text-sm text-muted-foreground">
-              Nothing is saved yet. This preview waits {Math.round(created.expires_in / 60)} minutes. The file is
-              checked on the server and nothing of its text comes back, only a code, a line and a field.
+              Nothing is saved yet. This preview waits {Math.round(created.expires_in / 60)} minutes. The lists below
+              name lines and columns only, never the names or amounts in your file.
             </p>
             {preview.total_replace > 0 ? (
               <p className="text-sm">
@@ -269,17 +269,11 @@ export function ImportTab() {
             <Warnings preview={preview} />
             <ItemTable
               title={`Skipped rows (${preview.total_invalid})`}
-              chip="status-overdue"
               items={preview.problems}
               empty="No row will be skipped."
               truncated={preview.problems_truncated}
             />
-            <ItemTable
-              title={`Notes (${preview.notes.length})`}
-              chip="status-pending"
-              items={preview.notes}
-              empty="No notes."
-            />
+            <ItemTable title={`Notes (${preview.notes.length})`} items={preview.notes} empty="No notes." />
             <p className="text-xs text-muted-foreground">
               Columns read: {preview.columns_read.join(", ") || "none"}. Columns not recognised:{" "}
               {preview.ignored_columns}.
@@ -318,13 +312,11 @@ function Warnings({ preview }: { preview: ImportPreview }) {
 
 function ItemTable({
   title,
-  chip,
   items,
   empty,
   truncated,
 }: {
   title: string;
-  chip: string;
   items: ImportItem[];
   empty: string;
   truncated?: boolean;
@@ -340,8 +332,7 @@ function ItemTable({
             <thead className="bg-muted text-xs text-muted-foreground">
               <tr>
                 <th className="p-2 font-medium">Line</th>
-                <th className="p-2 font-medium">Field</th>
-                <th className="p-2 font-medium">Code</th>
+                <th className="p-2 font-medium">Column</th>
                 <th className="p-2 font-medium">What it means</th>
               </tr>
             </thead>
@@ -350,9 +341,6 @@ function ItemTable({
                 <tr key={i} className="border-t border-border">
                   <td className="p-2">{item.line ?? ""}</td>
                   <td className="p-2">{item.field ?? ""}</td>
-                  <td className="p-2">
-                    <span className={cn("chip whitespace-nowrap", chip)}>{item.code}</span>
-                  </td>
                   <td className="p-2 text-muted-foreground">{messageText(item.code)}</td>
                 </tr>
               ))}

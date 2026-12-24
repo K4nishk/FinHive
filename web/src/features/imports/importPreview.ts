@@ -178,7 +178,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
   };
 }
 
-/** Plain words for each code (the UI's text; the API sends only the code, a line and a field). */
+/** Plain words for each code. The API sends the code; the screen shows only these words. */
 export const MESSAGE_TEXT: Record<string, string> = {
   required_blank: "A required value is empty.",
   amount_not_number: "The amount is not a number.",
@@ -192,7 +192,25 @@ export const MESSAGE_TEXT: Record<string, string> = {
   value_out_of_range: "A value is longer or larger than any security could hold.",
   giving_date_blank: "No giving date; the security is added without one.",
   legacy_reference_id: "The id is not in the form YYYY_MM_NNN; a new one is assigned.",
+  value_has_control_character: "A name holds a line break or a character that cannot be printed.",
+  row_extra_cells: "The row has more cells than the first line has columns.",
+  dates_read_month_first: "Dates were read with the month first (MM/DD/YYYY).",
+  dates_ambiguous_day_first: "Some dates can be read two ways. They were read with the day first (DD/MM/YYYY).",
+  same_as_existing: "The same entry is already in the list.",
+  same_as_row: "The file has the same row twice.",
+  replacement_waiting: "Another replacement already waits for approval.",
+  row_save_failed: "A row could not be saved, so nothing was imported.",
+  ledger_busy: "FinHive is busy with another change. Try again in a moment.",
+  ledger_changed: "The ledger changed since the preview, so nothing was imported.",
+  file_encoding: "The file's text could not be read. Save it as CSV UTF-8 and try again.",
   file_empty: "The file has no rows.",
+  file_too_large: "The file is too large to import.",
+  file_too_many_rows: "The file has too many rows. Split it into smaller files.",
+  file_too_many_columns: "The file has too many columns.",
+  header_looks_like_data: "The first line must hold the column names, not an entry.",
+  header_unrecognised: "FinHive does not know the column names in the first line.",
+  header_duplicate: "Two columns have the same name.",
+  dates_mixed_order: "Some dates have the day first and others the month first. Use YYYY-MM-DD.",
   header_missing_required: "The file lacks a required column (borrower_name and amount).",
   file_unreadable: "The file could not be read.",
   file_type_not_allowed: "Only .csv and .xlsx files can be imported.",
@@ -207,4 +225,4 @@ export function warningText(item: ImportWarning): string {
   return messageText(item.code);
 }
 
-export const messageText = (code: string): string => MESSAGE_TEXT[code] ?? `Refused (${code}).`;
+export const messageText = (code: string): string => MESSAGE_TEXT[code] ?? "FinHive could not use this.";

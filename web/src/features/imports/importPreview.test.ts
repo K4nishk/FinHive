@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import openapi from "@/api/openapi.json";
 import { parseCsv } from "@/lib/csv";
-import { previewImport, type LedgerView } from "./importPreview";
+import { MESSAGE_TEXT, messageText, previewImport, type LedgerView } from "./importPreview";
 import { buildSampleCsv } from "./sample";
 
 const ledger: LedgerView = {
@@ -27,6 +28,14 @@ const check = (...rows: string[]) => {
   if (!result.ok) throw new Error(result.code);
   return result.preview;
 };
+
+describe("the words for a code", () => {
+  it("has a sentence for every code the API can send, and shows no raw code for one it does not know", () => {
+    const codes: string[] = openapi.components.schemas.ImportMessageCode.enum;
+    expect(codes.filter((code) => !(code in MESSAGE_TEXT))).toEqual([]);
+    expect(messageText("a_new_code")).not.toContain("a_new_code");
+  });
+});
 
 describe("import preview: W-I's shape (counts, then problems as code + line + field)", () => {
   it("a row with no id, or an unused id, is new", () => {

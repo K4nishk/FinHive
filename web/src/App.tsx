@@ -252,9 +252,7 @@ export function App() {
               </div>
             ))}
           </div>
-          <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">
-            {MOCK ? "Made-up data" : "Local API"}
-          </span>
+          <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">{MOCK ? "Made-up data" : null}</span>
           {MOCK && role === "owner" ? (
             <label
               className="hidden shrink-0 items-center gap-2 text-xs text-muted-foreground sm:flex"
