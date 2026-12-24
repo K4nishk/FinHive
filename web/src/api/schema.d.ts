@@ -2276,7 +2276,7 @@ export interface components {
             /** Old Copy Left */
             old_copy_left: boolean;
             /**
-             * Offer New Key
+             * Offer Rotation
              * @description The key was in FinHive's own folder until now, so a copy may remain on this PC: offer `POST /api/account/key/rotate` once (Q228)
              */
             offer_rotation: boolean;

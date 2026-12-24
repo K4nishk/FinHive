@@ -674,12 +674,12 @@ def _replay(turn5: str, protected=None, *, guard_each: bool = True):
         bodies.append(body)
         if not guard_each:
             return
-        t = time.perf_counter()
+        t = time.thread_time()
         try:
             tk.assert_no_plaintext(body, tm)
         except tk.PlaintextLeakError as exc:
             false_raises.append(str(exc)[:120])
-        guard_ms.append((time.perf_counter() - t) * 1000)
+        guard_ms.append((time.thread_time() - t) * 1000)
 
     def tool(name: str, args: dict) -> dict:
         ids[0] += 1
@@ -916,15 +916,26 @@ def test_f3_guard_replay_under_50ms_and_under_10ms_per_new_message(scale: str) -
                                                       guard_each=False)
     assert false_raises == []
     final = bodies[-1]
+    # CPU time, best of several: the guard is pure computation, so what a busy machine adds
+    # (waiting for a core) is noise, while a slower guard is slower in every run.
+    cold: list[float] = []
     with _tracing_suspended():
-        t = time.perf_counter()
-        tk.assert_no_plaintext(final, tm)
-        cold = (time.perf_counter() - t) * 1000
-    assert cold < 50, cold
+        for _ in range(5):
+            tm._guard_cache.clear()
+            tm._amount_regex.clear()
+            re.purge()
+            t = time.thread_time()
+            tk.assert_no_plaintext(final, tm)
+            cold.append((time.thread_time() - t) * 1000)
+    assert min(cold) < 50, cold
     # incremental: the real loop guards after every appended message
-    _tm2, _b2, _r2, false2, guard_ms, _r3 = _replay(rp.A9_USER_TURNS[4], protected)
-    assert false2 == []
-    assert statistics.median(guard_ms) < 10, statistics.median(guard_ms)
+    medians: list[float] = []
+    with _tracing_suspended():
+        for _ in range(3):
+            _tm2, _b2, _r2, false2, guard_ms, _r3 = _replay(rp.A9_USER_TURNS[4], protected)
+            assert false2 == []
+            medians.append(statistics.median(guard_ms))
+    assert min(medians) < 10, medians
 
 
 # ── helpers exercised directly ─────────────────────────────────────────────

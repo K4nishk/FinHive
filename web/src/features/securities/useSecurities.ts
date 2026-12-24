@@ -25,8 +25,9 @@ export const matchesKey = ["matches"] as const;
 const keyOf = (ledger: Ledger) => (ledger.list === "securities" ? securitiesKey : depositsKey);
 
 /** Every row of one list, held in memory only: no persister, no localStorage (decision Q36). */
-export function useSecurities(ledger: Ledger = SECURITIES) {
+export function useSecurities(ledger: Ledger = SECURITIES, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: keyOf(ledger),
     queryFn: ({ signal }) => listAllSecurities(signal, ledger.base),
     staleTime: 30_000,

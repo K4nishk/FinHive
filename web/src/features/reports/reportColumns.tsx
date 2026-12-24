@@ -64,7 +64,7 @@ export const REPORT_COLUMNS: readonly ReportColumn[] = [
 const RUPEES_WIDTH = "calc(10ch + 8px)";
 
 /**
- * A deposits report (the owner's rule of 2026-12-23): no date moves, so it shows the Due date the
+ * A deposits report (the owner's rule of 2026-12-23): an interest report moves no date, so it shows the Due date the
  * deposit has, and it ends with the Balance (Interest - Commission).
  */
 export const DEPOSIT_COLUMNS: readonly ReportColumn[] = [
@@ -79,8 +79,32 @@ export const DEPOSIT_COLUMNS: readonly ReportColumn[] = [
   { key: "balance", label: "Balance", numeric: true, width: RUPEES_WIDTH },
 ];
 
-export const columnsOf = (list: ReportList): readonly ReportColumn[] =>
-  list === "deposits" ? DEPOSIT_COLUMNS : REPORT_COLUMNS;
+/** A date column more on A4: the figures of whole rupees give up the room for it. */
+const NARROW_RUPEES = "calc(8.5ch + 8px)";
+const MOVING_WIDTHS: Partial<Record<ReportColumnKey, string>> = {
+  amount: "calc(11ch + 8px)",
+  interest: NARROW_RUPEES,
+  tds: NARROW_RUPEES,
+  cheque: NARROW_RUPEES,
+  commission: RUPEES_WIDTH,
+  balance: NARROW_RUPEES,
+};
+/** A deposits EXTENSION does move due dates (Q222): it shows the new one after the Period. */
+const MOVING_DEPOSIT_COLUMNS: readonly ReportColumn[] = DEPOSIT_COLUMNS.flatMap((c) => {
+  const column = { ...c, width: MOVING_WIDTHS[c.key] ?? c.width };
+  return c.key === "period"
+    ? [column, { key: "newDue", label: "New due date", numeric: false, width: DATE_WIDTH } as const]
+    : [column];
+});
+
+/** Whether any row has a new date: the server's `moves_due_dates`, read from the rows themselves. */
+export const movesDueDates = (records: readonly { post_extension_due_date?: string | null }[]): boolean =>
+  records.some((r) => r.post_extension_due_date);
+
+export const columnsOf = (list: ReportList, moves = false): readonly ReportColumn[] => {
+  if (list !== "deposits") return REPORT_COLUMNS;
+  return moves ? MOVING_DEPOSIT_COLUMNS : DEPOSIT_COLUMNS;
+};
 
 /** A deposits figure is a whole rupee; a securities one keeps its paise. */
 export const moneyOf = (list: ReportList) => (list === "deposits" ? showRupees : showMoney);
@@ -111,10 +135,10 @@ export const BORROWER_HEADING_BOX = "bg-highlight text-highlight-foreground text
 export const BORROWER_NAME_STYLE = "font-bold italic underline uppercase";
 
 /** The `<colgroup>` of a fixed-layout table, so every borrower's table lines up. */
-export function ReportColGroup({ list }: { list: ReportList }) {
+export function ReportColGroup({ list, moves }: { list: ReportList; moves?: boolean }) {
   return (
     <colgroup>
-      {columnsOf(list).map((c) => (
+      {columnsOf(list, moves).map((c) => (
         <col key={c.key} style={{ width: c.width }} />
       ))}
     </colgroup>
