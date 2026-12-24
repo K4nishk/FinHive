@@ -122,7 +122,7 @@ Do these checks on the online app with Supabase sign-in, with made-up data and a
 
 ## Result of the run on 24 December 2026
 
-Claude ran this on a Mac, on the branch `stack/next-9`.
+Claude ran this on a Mac, on the branch `stack/next-10`.
 
 | Check | Result |
 |---|---|
@@ -130,13 +130,13 @@ Claude ran this on a Mac, on the branch `stack/next-9`.
 | Stage 2, server | 43 of 43 passed, after the fix of the fault above |
 | Stage 2, real data | 39 of 39 passed, with the Supabase password and team screens (stand-in) |
 | Stage 3 | E1 to E5 passed in a browser. E6 and E7 passed in the automatic test. The new key was also made on the screen, during the first start |
-| All other tests | 9,591 server tests and 734 screen tests passed. On Postgres, 644 tests passed. A part of the server tests also ran on Python 3.11: 1,158 passed |
+| All other tests | 9,701 server tests and 744 screen tests passed. One of them failed first, and passed after a fix. On Postgres, 720 tests passed. A part of the server tests also ran on Python 3.11: 1,269 passed |
 
 Stage 2 ran on a Postgres server that was already there. The `initdb` and `pg_ctl` commands above have not been run in this form.
 
 A walk with a browser in real-data mode found one more fault: after sign-in, the online app never got past "Loading...". The fault was in `web/src/features/key/useKeyState.ts` and is fixed. The automatic test did not see it, because it does not use a browser.
 
-The online demo with made-up data was then opened in a browser on the same Mac: sign-in, Securities, Deposits and Account settings worked. The password and team screens were also used in a browser, with the stand-in for Supabase.
+The online demo with made-up data was then opened in a browser on the same Mac: every screen opened, a deposit was extended and approved, the viewer role worked, and the page fits a phone. The page came through the same forwarder code that Cloudflare runs. A direct call to the server was refused. The password and team screens were also used in a browser, with the stand-in for Supabase.
 
 **Not run:** the Supabase checks S1 to S7, anything on Windows, the real Google Cloud, Cloudflare and Supabase, a live Ask FinHive question, and a page on paper.
 
