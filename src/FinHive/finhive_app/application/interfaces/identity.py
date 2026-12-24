@@ -143,6 +143,10 @@ class SignInServiceError(IdentityError):
     """503 signin_unavailable. The outside sign-in service did not answer as expected."""
 
 
+class PasswordChangeUnknownError(SignInServiceError):
+    """The change was sent and no clear answer came back: the password may be the new one."""
+
+
 class PasswordRefusedError(IdentityError):
     """409 password_refused. The sign-in service's own rules refuse the new password."""
 

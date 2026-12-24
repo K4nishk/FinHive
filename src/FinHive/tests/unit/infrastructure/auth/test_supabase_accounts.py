@@ -10,6 +10,7 @@ import pytest
 from finhive_app.application.interfaces.identity import (
     EmailTakenError,
     InvalidCredentialsError,
+    PasswordChangeUnknownError,
     PasswordRefusedError,
     SignInServiceError,
     TeamKeyMissingError,
@@ -146,10 +147,10 @@ def test_a_failed_last_sign_out_does_not_hide_a_change_that_was_made():
     [
         (_refusal(422, "weak_password"), PasswordRefusedError),
         (_refusal(422, "same_password"), PasswordRefusedError),
-        (_refusal(422, "something_new"), SignInServiceError),
+        (_refusal(422, "something_new"), PasswordChangeUnknownError),
         (_refusal(401, "insufficient_aal"), PasswordRefusedError),  # a second factor is on
-        (_refusal(401, "bad_jwt"), SignInServiceError),
-        (httpx.ConnectError("leaky"), SignInServiceError),
+        (_refusal(401, "bad_jwt"), PasswordChangeUnknownError),
+        (httpx.ConnectError("leaky"), PasswordChangeUnknownError),
     ],
 )
 def test_a_refused_change_says_why_and_ends_only_its_own_session(answer, error):

@@ -84,6 +84,7 @@ from finhive_app.api.deps import ContainerDep, OwnerDep, PrincipalDep
 from finhive_app.api.errors import ledger_busy_problem, problem_response
 from finhive_app.api.models.common import Problem
 from finhive_app.api.routers.auth import (
+    _OUTSIDE_SLOTS,
     _VERIFY_SLOTS,
     BUSY_RETRY_AFTER_S,
     MAX_PASSWORD_CHARS,
@@ -94,6 +95,7 @@ from finhive_app.api.routers.auth import (
 from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
     Membership,
+    PasswordChangeUnknownError,
     PasswordRefusedError,
     PasswordService,
     Role,
@@ -256,11 +258,13 @@ _WRONG_PASSWORD = {
 _THROTTLED = {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"}
 
 
-def _checked(request: Request, principal, check: Callable[[], bool]) -> JSONResponse | None:
+def _checked(
+    request: Request, principal, check: Callable[[], bool], slots: threading.BoundedSemaphore
+) -> JSONResponse | None:
     """Run `check` (is this the signed-in person's own password?) under the sign-in throttle and
     the slot limit. None when it is right; otherwise the answer to send: 400 `wrong_password`,
     counted like a failed sign-in, or 429. An error in `check` is not a verdict, so not counted."""
-    if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check
+    if not slots.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)
     try:
         throttle = sign_in_throttle(request)
@@ -278,7 +282,7 @@ def _checked(request: Request, principal, check: Callable[[], bool]) -> JSONResp
             return problem_response(400, "wrong_password", "Your current password is not right")
         throttle.succeed(client, principal.email, stamp)
     finally:
-        _VERIFY_SLOTS.release()
+        slots.release()
     return None
 
 
@@ -298,7 +302,7 @@ def _step_up(
             logger.warning(refused_line, provider.user_number(principal.user_id) or 0)
         return right
 
-    return _checked(request, principal, check)
+    return _checked(request, principal, check, _VERIFY_SLOTS)  # argon2 holds 64 MiB a check
 
 
 def _service_step_up(
@@ -313,7 +317,7 @@ def _service_step_up(
             logger.warning("%s refused for %s: wrong password", what, who)
         return right
 
-    return _checked(request, principal, check)
+    return _checked(request, principal, check, _OUTSIDE_SLOTS)
 
 
 _changing: set[str] = set()  # user ids whose password is being changed or reset at Supabase
@@ -494,7 +498,14 @@ def _change_at_service(
             return False
         return True
 
-    refusal = _checked(request, principal, change)
+    try:
+        refusal = _checked(request, principal, change, _OUTSIDE_SLOTS)
+    except PasswordChangeUnknownError:  # it may be set: end the old sessions here all the same
+        logger.error("password change by %s got no clear answer", who)
+        container.memberships().set_signed_in_after(
+            principal.user_id, principal.org_id, int(time.time())
+        )
+        raise
     if refusal is not None:
         return refusal
     # The password HAS changed: try both writes, and never answer as if nothing had happened.
@@ -563,7 +574,7 @@ def _service_team(principal, container, service: PasswordService) -> TeamRespons
         email = principal.email if m.user_id == principal.user_id else None
         if email is None and ask:
             try:
-                with _VERIFY_SLOTS:
+                with _OUTSIDE_SLOTS:
                     email = service.email_of(m.user_id)
             except SignInServiceError:
                 logger.warning("team_emails_unavailable")
@@ -662,7 +673,7 @@ def _add_at_service(
         return refusal
     memberships = container.memberships()
     new = passphrase.generate_password(body.kind)
-    with _VERIFY_SLOTS:
+    with _OUTSIDE_SLOTS:
         user_id = service.create_account(body.email.strip().lower(), new)
         try:
             memberships.add(
@@ -869,8 +880,11 @@ def _reset_at_service(
         memberships.set_must_change(user_id, member.org_id, True)
         memberships.set_signed_in_after(user_id, member.org_id, int(time.time()))
         try:
-            with _VERIFY_SLOTS:
+            with _OUTSIDE_SLOTS:
                 service.set_password(user_id, new)
+        except SignInServiceError:
+            logger.error("password reset of %s got no clear answer", _who(container, user_id))
+            raise
         except PasswordRefusedError:
             memberships.set_must_change(user_id, member.org_id, member.must_change_password)
             raise

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from finhive_app.api.app import create_app, service_routers
+from finhive_app.api.routers import auth as auth_routes
 from finhive_app.api.routers.auth import MAX_REFUSED_REFRESHES, REFRESH_COOKIE
 from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
@@ -121,3 +123,11 @@ def test_sign_outs_cannot_use_up_the_services_limit_and_always_look_done(cookie)
         assert answer.status_code == 204
     assert provider.calls == MAX_REFUSED_REFRESHES
     assert _refresh(client, cookie).status_code == 200  # another count
+
+
+@pytest.mark.parametrize(("name", "status"), [("supabase", 200), ("local", 429)])
+def test_an_outside_check_does_not_wait_for_the_two_argon2_slots(name, status, monkeypatch):
+    monkeypatch.setattr(auth_routes, "_VERIFY_SLOTS", threading.BoundedSemaphore(1))
+    auth_routes._VERIFY_SLOTS.acquire()
+    client, _provider = _client(name)
+    assert client.post("/api/auth/token", json=BODY).status_code == status

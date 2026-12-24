@@ -20,6 +20,7 @@ from finhive_app.application.interfaces.identity import (
     EmailTakenError,
     InvalidCredentialsError,
     Membership,
+    PasswordChangeUnknownError,
     PasswordRefusedError,
     Role,
     SignInServiceError,
@@ -312,20 +313,27 @@ def test_an_outage_is_503_and_never_counted(stack, route):
 
 @pytest.mark.parametrize("route", CHECKED)
 def test_the_slot_limit_bounds_the_calls_to_supabase(stack, route, monkeypatch):
-    monkeypatch.setattr(account_routes, "_VERIFY_SLOTS", threading.BoundedSemaphore(1))
-    assert account_routes._VERIFY_SLOTS.acquire(blocking=False)
+    monkeypatch.setattr(account_routes, "_OUTSIDE_SLOTS", threading.BoundedSemaphore(1))
+    assert account_routes._OUTSIDE_SLOTS.acquire(blocking=False)
     assert CHECKED[route](stack).status_code == 429
     assert stack.service.calls == []
-    account_routes._VERIFY_SLOTS.release()
+    account_routes._OUTSIDE_SLOTS.release()
     held = []
 
     def during(_name):
-        held.append(not account_routes._VERIFY_SLOTS.acquire(blocking=False))
+        held.append(not account_routes._OUTSIDE_SLOTS.acquire(blocking=False))
 
     stack.service.during = during
     assert CHECKED[route](stack).status_code < 300
     assert held and all(held)
-    assert account_routes._VERIFY_SLOTS.acquire(blocking=False)  # and it was given back
+    assert account_routes._OUTSIDE_SLOTS.acquire(blocking=False)  # and it was given back
+
+
+def test_a_change_with_no_clear_answer_ends_the_old_sessions_and_is_503(stack, caplog):
+    stack.service.fail["change_own_password"] = PasswordChangeUnknownError("lost")
+    _is(CHECKED["saved"](stack), 503, "signin_unavailable")
+    assert stack.rows[OWNER].signed_in_after is not None
+    assert "no clear answer" in caplog.text
 
 
 # ---- the team ---------------------------------------------------------------------------------

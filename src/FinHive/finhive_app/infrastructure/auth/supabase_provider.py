@@ -28,19 +28,27 @@ LEEWAY_S = 30  # clock skew allowed on exp and iat
 # The answers that judge the password or the token, when Supabase itself gives them. Any other
 # (429, 5xx, a refused public key) says nothing about it, so it is an outage (Q230, rule 12).
 _REFUSALS = (400, 403, 422)
+# At sign-in only these are about the person. Others are about the project (email sign-in off, a
+# captcha, a hook that failed): counted as wrong tries they would lock everybody out.
+_SIGN_IN_REFUSALS = (
+    "invalid_credentials",
+    "invalid_grant",  # older versions
+    "email_not_confirmed",
+    "user_banned",
+    "validation_failed",  # an empty or malformed email
+)
 _ASYMMETRIC = ["RS256", "ES256"]  # never HS256 (a public key as an HMAC secret) or "none"
 
 
-def _from_supabase(response: httpx.Response) -> bool:
-    """Its errors name a code (`error` in older versions). A proxy or a firewall in between can
-    answer 403 too, with a page of its own: that is no verdict on a password."""
+def _error_code(response: httpx.Response) -> str | None:
+    """Supabase's own code for a refusal (`error` in older versions). None when there is none: a
+    proxy or a firewall in between can answer 403 too, and that is no verdict on a password."""
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and any(
-        isinstance(body.get(k), str) for k in ("error_code", "error")
-    )
+        return None
+    code = body.get("error_code", body.get("error")) if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
 
 
 class SupabaseIdentityProvider:
@@ -76,9 +84,10 @@ class SupabaseIdentityProvider:
             )
         except httpx.HTTPError:
             raise SignInServiceError("sign-in service unreachable") from None
-        if response.status_code in _REFUSALS and _from_supabase(response):
-            if grant == "password":
-                raise InvalidCredentialsError("invalid credentials")
+        code = _error_code(response) if response.status_code in _REFUSALS else None
+        if grant == "password" and code in _SIGN_IN_REFUSALS:
+            raise InvalidCredentialsError("invalid credentials")
+        if grant != "password" and code is not None:
             raise InvalidTokenError("refresh refused")
         if response.status_code != 200:
             raise SignInServiceError("unexpected answer")

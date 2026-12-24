@@ -61,9 +61,11 @@ def read_memberships(db_path: Path) -> Rows:
             table = MembershipModel.__table__
             if not inspect(connection).has_table(table.name):
                 return []
-            # An older ledger lacks the newer columns: they get their defaults when written.
+            # A ledger from before Alembic 0022 lacks its two columns: they get their defaults when
+            # written. Any other missing column is damage, and the read below fails.
             there = {c["name"] for c in inspect(connection).get_columns(table.name)}
-            wanted = select(*(c for c in table.columns if c.name in there))
+            newer = {"must_change_password", "signed_in_after"} - there
+            wanted = select(*(c for c in table.columns if c.name not in newer))
             return [dict(r._mapping) for r in connection.execute(wanted)]
     except SQLAlchemyError as exc:
         logger.warning("memberships not read (%s)", type(exc).__name__)

@@ -16,6 +16,7 @@ import httpx
 from finhive_app.application.interfaces.identity import (
     EmailTakenError,
     InvalidCredentialsError,
+    PasswordChangeUnknownError,
     PasswordRefusedError,
     SignInServiceError,
     TeamKeyMissingError,
@@ -133,6 +134,8 @@ class SupabasePasswordService:
                 )
             )
             scope = "global"  # the change ended the other sessions; this ends the one used too
+        except SignInServiceError:
+            raise PasswordChangeUnknownError("no clear answer to the change") from None
         finally:
             self._end(token, scope)
 

@@ -110,6 +110,15 @@ def test_refresh_uses_refresh_grant_and_refusal_is_invalid_token():
         )
 
 
+@pytest.mark.parametrize(
+    "code", ["email_provider_disabled", "captcha_failed", "hook_timeout", "validation_failed"]
+)
+def test_a_mistake_in_the_project_is_an_outage_not_a_wrong_password(code):
+    about_the_person = code == "validation_failed"
+    with pytest.raises(InvalidCredentialsError if about_the_person else SignInServiceError):
+        _provider(lambda r: httpx.Response(422, json={"error_code": code})).sign_in("a", "b")
+
+
 @pytest.mark.parametrize("status", [400, 403, 422])
 def test_a_refusal_that_is_not_supabases_own_is_an_outage(status):
     """A proxy or a firewall in between: its 403 page says nothing about the password."""

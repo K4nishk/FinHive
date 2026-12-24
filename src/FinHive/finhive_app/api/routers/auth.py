@@ -316,6 +316,9 @@ def throttle_client(request: Request) -> str:
 # unauthenticated caller must not be able to start dozens of them together (review S2).
 MAX_CONCURRENT_VERIFIES = 2
 _VERIFY_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_VERIFIES)
+# Checks at an OUTSIDE sign-in service hold no memory here, they only wait. They have their own,
+# larger limit: with two slots, two calls to a stalled service would stop every sign-in (Q230).
+_OUTSIDE_SLOTS = threading.BoundedSemaphore(8)
 BUSY_RETRY_AFTER_S = 1
 
 
@@ -489,7 +492,9 @@ def sign_in(
         # Hosted, past the account's ceiling: one attempt a second gets in, across all clients.
         # A 429 and no sleep: a sleeping route holds one of AnyIO's worker threads (C2 S6).
         return _too_many(wait)
-    if not _VERIFY_SLOTS.acquire(blocking=False):
+    provider = container.identity_provider()
+    slots = _VERIFY_SLOTS if provider.name == "local" else _OUTSIDE_SLOTS
+    if not slots.acquire(blocking=False):
         return _too_many(BUSY_RETRY_AFTER_S)  # before anything is counted or looked up
     try:
         client = throttle_client(request)
@@ -498,7 +503,7 @@ def sign_in(
             logger.warning("sign_in_locked_out")
             return _too_many(wait or BUSY_RETRY_AFTER_S)
         try:
-            tokens = container.identity_provider().sign_in(body.email, body.password)
+            tokens = provider.sign_in(body.email, body.password)
         except InvalidCredentialsError:
             logger.warning("sign_in_refused")  # wrong password or unknown email: one wording
             raise  # the failure was counted by `begin`
@@ -512,7 +517,7 @@ def sign_in(
             return answer
         return TokenResponse.from_tokens(tokens)
     finally:
-        _VERIFY_SLOTS.release()
+        slots.release()
 
 
 @router.post(
