@@ -8,12 +8,13 @@ import { useRef, useState, type DragEvent } from "react";
 import { toast } from "sonner";
 import { cancelImport, commitImport, createImport } from "@/api/imports";
 import { ApiError } from "@/api/client";
-import type { ImportCreated, ImportItem, ImportTarget } from "@/api/types";
+import type { ImportCommitResult, ImportCreated, ImportItem, ImportTarget } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { approvalsKey } from "@/features/approvals/useApprovals";
+import { ledgerOf } from "@/features/securities/ledger";
 import { depositsKey, securitiesKey, matchesKey, useSecurities } from "@/features/securities/useSecurities";
 import { cn } from "@/lib/utils";
 import { messageText } from "./importPreview";
@@ -37,6 +38,16 @@ export function importErrorText(error: unknown): string {
   if (error.status === 404) return "That preview is gone (it expires after 30 minutes). Choose the file again.";
   if (error.status === 422 && error.errors[0]) return messageText(error.errors[0].code);
   return "The file could not be previewed.";
+}
+
+/** What a commit says: the list it filled, and the replacements that now wait. */
+export function importDoneText(result: ImportCommitResult, target: ImportTarget): string {
+  const noun = ledgerOf(target);
+  const added = `${result.inserted} new ${result.inserted === 1 ? noun.noun : noun.nouns} added.`;
+  const waiting = result.report_id
+    ? ` ${result.queued} ${result.queued === 1 ? "replacement waits" : "replacements wait"} for approval as ${result.report_id}.`
+    : "";
+  return added + waiting + (result.skipped ? ` ${result.skipped} skipped.` : "");
 }
 
 export function ImportTab() {
@@ -112,12 +123,7 @@ export function ImportTab() {
     try {
       const target = created.target;
       const result = await commitImport(created.import_id, target);
-      const skipped = result.skipped ? ` ${result.skipped} skipped.` : "";
-      toast.success(
-        result.report_id
-          ? `${result.inserted} new securities added. ${result.queued} replacements wait for approval as ${result.report_id}.${skipped}`
-          : `${result.inserted} new ${target === "deposits" ? "deposits" : "securities"} added.${skipped}`,
-      );
+      toast.success(importDoneText(result, target));
       reset();
       await Promise.all([
         client.invalidateQueries({ queryKey: target === "deposits" ? depositsKey : securitiesKey }),

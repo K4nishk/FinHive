@@ -105,7 +105,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N20, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N21, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -142,6 +142,7 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N18 | A team member. On **Account settings**, under My team, click **Add a member**. Use a made-up email, the role bookkeeper and your own password. Write down the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else. After that, the member sees Securities and Deposits. When the owner clicks **Switch off**, the member cannot sign in |
 | N19 | A bookkeeper adds a person. Sign in as a bookkeeper. On **People**, click **Add person**, and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. The bookkeeper has no **Show**, **Change** or **Remove** button |
 | N20 | The offer of a new key, from Part C, step 5. It shows only once, after the first move of the key | After **Make a new key**, the sign-in page says "The encryption key was rotated. Sign in again." Account settings shows version 2 |
+| N21 | Ask on deposits. It needs an API key and makes paid model calls: with no key, write "skipped, no API key". Do the steps under the N15 steps | The two lists are answered apart, and the proposed extension waits: no date moves |
 
 Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
 
@@ -192,6 +193,14 @@ Nobody Here,ZXCPV4321M
 5. Click **Show** beside "test borrower". The full PAN shows, and hides again after 30 seconds. Open **PAN record** at the bottom: it lists the reveal.
 6. Beside "test depositor", click **Add**, type `LKJPH1111G` and click **Save**.
 7. Sign in as the bookkeeper. Open **People**. The PANs are masked, and there are no buttons.
+
+Steps for N21 (sign in as the owner). Do N6 first, so the demo ledger holds a deposit. Note its id (it starts with `D`) and its amount.
+
+1. Close the FinHive window. In `C:\FHtest\src\FinHive\.env`, put one line, `OPENROUTER_API_KEY=` followed by your key. Never send this file to anyone. Start `.\run_windows.bat demo` again.
+2. Open **Ask FinHive** and ask: `What is the total amount of my securities, and of my deposits?` The two totals are shown apart, and never added into one.
+3. Ask: `What is the interest on <the D id> at 12% for 3 months?` The answer is the amount x 3 / 100. Example: 1,25,000 gives 3,750.
+4. Ask: `Extend <the D id> by 3 months at 12% interest and 0 commission.` A card says **Deposit** and that nothing has changed yet. **Due on** on **Deposits** is the same as before.
+5. Do not click **Confirm**. Open **Approvals**: the extension waits there. Click **Reject**. Then delete the `.env` file.
 
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 

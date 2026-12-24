@@ -149,7 +149,7 @@ export function SpreadsheetTab({
   const { role } = useRole();
   const canWrite = can(role, "security.write");
   const securitiesQuery = useSecurities(ledger);
-  const awaitingQuery = useAwaitingRefs();
+  const awaitingQuery = useAwaitingRefs(ledger.list);
   const awaitingApproval = awaitingQuery.data ?? EMPTY;
   const matchesQuery = useMatches();
   const matched = ledger.list === "securities" ? matchesQuery.data?.securities : matchesQuery.data?.deposits;

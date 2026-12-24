@@ -18,6 +18,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { countOf, ledgerOf } from "@/features/securities/ledger";
 import { depositsKey, matchesKey, securitiesKey } from "@/features/securities/useSecurities";
 import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
+import { modeLabel } from "@/features/reports/ReportPrintPage";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
   blockingMessage,
@@ -353,7 +354,7 @@ export function ApprovalsTab() {
               <h2 className="text-base font-semibold">{report.report_id}</h2>
               <span className={cn("chip", STATUS_CLASS[report.status])}>{STATUS_LABEL[report.status]}</span>
               <span className="chip border border-border" aria-label="Report mode">
-                {report.mode}
+                {modeLabel(report.mode)}
               </span>
               <span className="text-sm text-muted-foreground">
                 {reportLabel(report.mode, report.list_name, report.moves_due_dates)} · proposed by{" "}

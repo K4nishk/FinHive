@@ -256,3 +256,12 @@ describe("the interest report on paper (Q190)", () => {
     expect(css).toMatch(/size:\s*A4 portrait/);
   });
 });
+
+describe("the report page on a phone", () => {
+  it("scrolls a wide table sideways on screen, and never on paper", () => {
+    const table = sheet(reportOf()).querySelector("table")!;
+    expect(table.className).toContain("min-w-[");
+    expect(table.className).toContain("print:min-w-0");
+    expect(table.parentElement!.className).toContain("overflow-x-auto");
+  });
+});

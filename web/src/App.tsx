@@ -22,7 +22,7 @@ import { recomputeStatuses } from "@/api/account";
 import type { Role } from "@/api/types";
 import { can, type Action } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
-import { signOut } from "@/auth/session";
+import { SessionMenu } from "@/features/account/SessionMenu";
 import { Button } from "@/components/ui/button";
 import type { DemoContext, ScreenId } from "@/demo/steps";
 import { AccountSettings } from "@/features/account/AccountSettings";
@@ -305,15 +305,7 @@ export function App() {
               </select>
             </label>
           ) : (
-            <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-              <Button variant="ghost" size="sm" onClick={() => open("account")}>
-                <UserCog /> Account settings
-              </Button>
-              <span data-testid="signed-in-role">Signed in as {role}</span>
-              <Button variant="outline" size="sm" onClick={() => void signOut()}>
-                Sign out
-              </Button>
-            </div>
+            <SessionMenu role={role} onAccount={() => open("account")} />
           )}
         </header>
         <Suspense fallback={null}>

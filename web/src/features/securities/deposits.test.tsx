@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { App } from "@/App";
-import { listAllSecurities } from "@/api/securities";
+import { extendSecurities, listAllSecurities, requestPaidOff } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 import { RoleProvider } from "@/auth/role";
 import { byReference } from "./SpreadsheetTab";
@@ -94,6 +94,44 @@ describe("the Deposits tab", () => {
     const rows = [...document.querySelectorAll(".ag-row")].filter((r) => r.querySelector('[col-id="reference_id"]'));
     const plain = rows.find((r) => !r.textContent!.includes("Also in"))!;
     expect(height(marks[0]!)).toBeGreaterThan(height(plain.querySelector("[col-id]")!));
+  });
+
+  it("marks a deposit waiting for approval, and counts each list's own", async () => {
+    renderApp();
+    await waitFor(() => expect(footer()).toMatch(/\d+ awaiting approval/));
+    const securitiesLine = /(\d+) awaiting approval/.exec(footer())![0];
+    await openDeposits();
+    expect(footer()).not.toContain("awaiting approval");
+    cleanup();
+    const [deposit] = await listAllSecurities(undefined, "/api/deposits");
+    await extendSecurities(
+      [deposit!],
+      {
+        extension_period: 3,
+        extension_period_unit: "months",
+        interest_rate: "12",
+        commission_rate: "0",
+        tds_flag: false,
+      },
+      "/api/deposits",
+    );
+    renderApp();
+    await waitFor(() => expect(footer()).toContain(securitiesLine));
+    await openDeposits();
+    await waitFor(() => expect(footer()).toContain("1 awaiting approval"));
+  });
+
+  it("calls a paid-off report Paid-off in Approvals, as the printed page does", async () => {
+    const [deposit] = await listAllSecurities(undefined, "/api/deposits");
+    const id = await requestPaidOff(
+      deposit!.reference_id,
+      { paidoff_date: "2026-12-01", interest_rate: "12", commission_rate: "0", tds_flag: false },
+      "/api/deposits",
+    );
+    renderApp();
+    fireEvent.click(screen.getByTitle("Approvals"));
+    fireEvent.click(await screen.findByText(id));
+    expect((await screen.findByLabelText("Report mode")).textContent).toBe("Paid-off");
   });
 
   it("orders deposit ids by their numbers", () => {
