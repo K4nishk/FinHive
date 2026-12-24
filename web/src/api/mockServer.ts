@@ -122,6 +122,7 @@ function initialState(): MockState {
   const rejected = queuePaidoff(at(16), { paidoff_date: todayIso(), interest_rate: "2" });
   mark(rejected, "rejected");
   seedDeposits();
+  if (__DEMO_FILE__) seedPans();
   return state;
 }
 
@@ -1422,6 +1423,13 @@ function seedDeposits(): void {
 }
 
 // ---- People and PANs (Q215 to Q217). Reading a sheet is the real server's: here it answers 422. ----
+
+/** Made-up PANs for the first people in the list, so the one-file demo has one to show. */
+function seedPans(): void {
+  ["anil iyer", "anil kumar", "anil menon", "anil nair"].forEach((name, i) =>
+    state.pans.set(panKey(name), { id: i + 1, pan: `ABCP${name[5]!.toUpperCase()}000${i + 1}Z`, version: 1 }),
+  );
+}
 
 const panKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 

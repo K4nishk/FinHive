@@ -110,6 +110,13 @@ describe("guided demo panel", () => {
     expect(role()).toBe("owner");
     expect(screen.getByRole("button", { name: /New security/ })).toBeTruthy();
 
+    // Deposits and People: each opens its own list.
+    for (const name of ["Deposits", "People"]) {
+      next();
+      await press(/Show me/);
+      expect(activeScreen()).toBe(name);
+    }
+
     // 3. Extend one security (a pending report, Q74) and mark another paid off (a pending report).
     next();
     await press(/Show me/);
@@ -191,11 +198,11 @@ describe("guided demo panel", () => {
   }, 120000);
 });
 
-describe("the report flow in the demo (steps 11 to 13)", () => {
+describe("the report flow in the demo (the last three steps)", () => {
   it("makes a 7-security report, modifies three rows, prints it, and approves it with the 0-day security left alone", async () => {
     await openDemo();
     const baseline = new Map((await listAllSecurities()).map((l) => [l.reference_id, l]));
-    for (let i = 0; i < 10; i += 1) next(); // the ten earlier steps are walked by the test above
+    for (let i = 0; i < 12; i += 1) next(); // the twelve earlier steps are walked by the test above
 
     // 11. Reports: seven securities, three months, sent.
     await press(/Show me/);

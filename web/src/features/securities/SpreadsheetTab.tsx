@@ -496,7 +496,7 @@ export function SpreadsheetTab({
                 <Trash2 /> {deletable.length > 1 ? `Delete ${deletable.length} securities` : "Delete security"}
               </Button>
             ) : null}
-            {__API_MOCK__ ? (
+            {__API_MOCK__ && !__DEMO_FILE__ ? (
               <Button
                 variant="ghost"
                 onClick={() => void simulateOtherUser()}

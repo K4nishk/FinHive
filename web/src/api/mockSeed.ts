@@ -13,12 +13,14 @@ export interface Stored extends Security {
 export const DEMO_DELETED_ID = "2025_01_900";
 
 /** Cells that start with a formula character, so the export guard has something to show (CWE-1236). */
-const FORMULA_NAMES: Record<number, string> = {
-  7: "=sum(1+1)",
-  8: "-anil rao",
-  9: "@home securities",
-  10: "+91 meera nair",
-};
+const FORMULA_NAMES: Record<number, string> = __DEMO_FILE__
+  ? { 10: "+91 meera nair" }
+  : {
+      7: "=sum(1+1)",
+      8: "-anil rao",
+      9: "@home securities",
+      10: "+91 meera nair",
+    };
 
 export function seedSecurities(count: number): Stored[] {
   const first = ["anil", "deepak", "kavita", "lakshmi", "meera", "pooja", "ravi", "sunita", "suresh", "vikram"];

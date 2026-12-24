@@ -20,7 +20,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { toast } from "sonner";
 import { recomputeStatuses } from "@/api/account";
 import type { Role } from "@/api/types";
-import { DemoNote } from "@/auth/DemoNote";
+import { DemoLine, DemoNote } from "@/auth/DemoNote";
 import { can, type Action } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { SessionMenu } from "@/features/account/SessionMenu";
@@ -41,12 +41,16 @@ import { cn } from "@/lib/utils";
 // them the demo panel, the presenter notes, the role switch, the stand-in server and the screens
 // of later lanes, are not in `web/dist` at all (checked by `npm run check:dist`).
 const MOCK = __API_MOCK__;
+/** The stand-in server with its developer tools. The one-file demo for a client has none of them. */
+const DEV_TOOLS = __API_MOCK__ && !__DEMO_FILE__;
 
 const DemoPanel = MOCK ? lazy(() => import("@/demo/DemoPanel").then((m) => ({ default: m.DemoPanel }))) : null;
-const PresenterNotes = MOCK
+const PresenterNotes = DEV_TOOLS
   ? lazy(() => import("@/demo/PresenterNotes").then((m) => ({ default: m.PresenterNotes })))
   : null;
-const AdminTab = MOCK ? lazy(() => import("@/features/admin/AdminTab").then((m) => ({ default: m.AdminTab }))) : null;
+const AdminTab = DEV_TOOLS
+  ? lazy(() => import("@/features/admin/AdminTab").then((m) => ({ default: m.AdminTab })))
+  : null;
 const ApprovalsTab = lazy(() => import("@/features/approvals/ApprovalsTab").then((m) => ({ default: m.ApprovalsTab })));
 // Ask FinHive: the stand-in server's canned panel in the mock build, the real one (the API's
 // `POST /api/agent/turns`) in every other build (lane ASK-WEB, Q197). The mock panel is not in `web/dist`.
@@ -55,7 +59,7 @@ const AskPanel = MOCK
   : lazy(() => import("@/features/ask/AskPanelLive").then((m) => ({ default: m.AskPanel })));
 const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
 const PeopleTab = lazy(() => import("@/features/people/PeopleTab").then((m) => ({ default: m.PeopleTab })));
-const PreferencesTab = MOCK
+const PreferencesTab = DEV_TOOLS
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
   : null;
 
@@ -86,8 +90,8 @@ const SCREENS: Screen[] = [
   { id: "approvals", label: "Approvals", icon: CheckSquare, ready: true },
   { id: "import", label: "Import", icon: Upload, ready: true, needs: "import" },
   { id: "export", label: "Export", icon: Download, ready: true, needs: "export" },
-  { id: "preferences", label: "Preferences", icon: Settings, ready: MOCK, needs: "preferences" },
-  { id: "admin", label: "Admin", icon: ShieldCheck, ready: MOCK, needs: "admin.recompute" },
+  { id: "preferences", label: "Preferences", icon: Settings, ready: DEV_TOOLS, needs: "preferences" },
+  { id: "admin", label: "Admin", icon: ShieldCheck, ready: DEV_TOOLS, needs: "admin.recompute" },
   { id: "reports", label: "Reports", icon: BarChart3, ready: true },
   // Lane W-ACCT (Q145): on the real API, from the "Account settings" link in the top bar.
   { id: "account", label: "Account settings", icon: UserCog, ready: !MOCK, sidebar: false },
@@ -102,7 +106,7 @@ export function App() {
   const [active, setActive] = useState("securities");
   const [picked, setPicked] = useState<PickedRows | null>(null); // rows ticked on a list, for Reports
   const [askOpen, setAskOpen] = useState(false);
-  const [demoOpen, setDemoOpen] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(__DEMO_FILE__);
   const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
   const [resetKey, setResetKey] = useState(0); // a new key remounts the screens, so the demo starts clean
   const { role, setRole } = useRole();
@@ -254,7 +258,7 @@ export function App() {
             ))}
           </div>
           <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">{MOCK ? "Made-up data" : null}</span>
-          {MOCK && role === "owner" ? (
+          {DEV_TOOLS && role === "owner" ? (
             <label
               className="hidden shrink-0 items-center gap-2 text-xs text-muted-foreground sm:flex"
               title="Notes for the person presenting, on each screen"
@@ -273,7 +277,7 @@ export function App() {
               <Presentation /> Demo
             </Button>
           ) : null}
-          {MOCK && !can(role, "admin.recompute") ? (
+          {DEV_TOOLS && !can(role, "admin.recompute") ? (
             <Button
               variant="ghost"
               size="sm"
@@ -291,7 +295,7 @@ export function App() {
                 tabs.length === 0 && "ml-auto",
               )}
             >
-              <span className="hidden sm:inline">Prototype role</span>
+              <span className="hidden sm:inline">{__DEMO_FILE__ ? "Signed in as" : "Prototype role"}</span>
               <select
                 aria-label="Prototype role"
                 className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground"
@@ -312,7 +316,7 @@ export function App() {
             <PresenterNotes screens={[active, ...(askOpen ? ["ask"] : [])]} />
           ) : null}
         </Suspense>
-        {MOCK ? null : <DemoNote />}
+        {__DEMO_FILE__ ? <DemoLine /> : MOCK ? null : <DemoNote />}
         {!MOCK && role === "owner" ? <KeyBanner onOpen={() => open("account")} /> : null}
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">

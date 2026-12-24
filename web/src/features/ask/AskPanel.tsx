@@ -87,7 +87,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="flex flex-col gap-2">
-          <p className="text-xs text-muted-foreground">Questions the mock ledger can answer</p>
+          <p className="text-xs text-muted-foreground">
+            {__DEMO_FILE__
+              ? "Questions to try. Here the answers are prepared."
+              : "Questions the mock ledger can answer"}
+          </p>
           <div className="flex flex-wrap gap-2">
             {CANNED_QUESTIONS.map((q) => (
               <Button key={q} size="sm" variant="outline" disabled={thinking !== null} onClick={() => void ask(q)}>

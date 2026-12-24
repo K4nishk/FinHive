@@ -4,7 +4,8 @@
 import type { Role } from "@/api/types";
 import { callDemo, hold } from "./bus";
 
-export type ScreenId = "securities" | "approvals" | "reports" | "import" | "export" | "preferences" | "admin";
+export type ScreenId =
+  "securities" | "deposits" | "people" | "approvals" | "reports" | "import" | "export" | "preferences" | "admin";
 
 export interface DemoContext {
   role(role: Role): void;
@@ -29,7 +30,7 @@ export interface DemoStep {
 
 const show = (run: DemoAction["run"], label = "Show me"): DemoAction => ({ label, run });
 
-export const DEMO_STEPS: DemoStep[] = [
+const ALL_STEPS: DemoStep[] = [
   {
     id: "ledger",
     title: "Your ledger",
@@ -60,6 +61,30 @@ export const DEMO_STEPS: DemoStep[] = [
           ctx.role(role);
           await hold(2000);
         }
+      }),
+    ],
+  },
+  {
+    id: "deposits",
+    title: "Deposits, in a list of their own",
+    text: "Deposits sit beside the securities and work the same way. The two lists are never added together. A deposit that also stands in the securities list carries a mark, so nobody counts it twice.",
+    screen: "deposits",
+    actions: [
+      show(async (ctx) => {
+        ctx.role("owner");
+        ctx.openScreen("deposits");
+      }),
+    ],
+  },
+  {
+    id: "people",
+    title: "People and their PAN",
+    text: "Every borrower and depositor in one place. A PAN stays hidden. Only the owner can show it in full, and FinHive records each time.",
+    screen: "people",
+    actions: [
+      show(async (ctx) => {
+        ctx.role("owner");
+        ctx.openScreen("people");
       }),
     ],
   },
@@ -192,6 +217,7 @@ export const DEMO_STEPS: DemoStep[] = [
     screen: "reports",
     actions: [
       show(async (ctx) => {
+        ctx.setAsk(false);
         ctx.role("owner");
         ctx.openScreen("reports");
         await callDemo("reports", "makeReport");
@@ -237,3 +263,6 @@ export const DEMO_STEPS: DemoStep[] = [
     ],
   },
 ];
+
+/** The one-file demo leaves out Preferences: the real app does not have that screen yet. */
+export const DEMO_STEPS = __DEMO_FILE__ ? ALL_STEPS.filter((s) => s.screen !== "preferences") : ALL_STEPS;

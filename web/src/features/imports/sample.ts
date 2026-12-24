@@ -2,6 +2,8 @@ import { DEMO_DELETED_ID } from "@/api/mockSeed";
 import { toCsv } from "@/lib/csv";
 import { IMPORT_COLUMNS } from "./importPreview";
 
+const DEMO_NAMES = ["arjun mehta", "farah khan", "gopal das", "isha bose", "jatin gill", "leela joshi", "mohan pillai"];
+
 /** One row for every verdict, refusal code and note, built from the securities on screen. */
 export function buildSampleCsv(refs: { active: string; archived: string; deleted?: string }): string {
   const row = (over: Record<string, string>): Record<string, string> => ({
@@ -32,5 +34,12 @@ export function buildSampleCsv(refs: { active: string; archived: string; deleted
     row({ giving_date: "", borrower_name: "no giving date" }), // new + giving_date_blank note
     row({ borrower_name: '=HYPERLINK("http://example.test","click")' }), // new; the export guard shows on it
   ];
+  if (__DEMO_FILE__) {
+    // The names above explain each row to a developer; the client sees them on a report.
+    rows.forEach((r, i) => {
+      if (r.borrower_name) r.borrower_name = DEMO_NAMES[i % DEMO_NAMES.length]!;
+      r.depositor_name = "meera shah";
+    });
+  }
   return toCsv(IMPORT_COLUMNS, rows);
 }

@@ -443,7 +443,7 @@ export function ApprovalsTab() {
                   <span className="text-muted-foreground">
                     {changes} {changes === 1 ? "row" : "rows"} changed
                   </span>
-                  {__API_MOCK__ ? (
+                  {__API_MOCK__ && !__DEMO_FILE__ ? (
                     <Button
                       variant="ghost"
                       size="sm"

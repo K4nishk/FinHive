@@ -105,6 +105,12 @@ describe("demo steps: what each Show me does", () => {
     expect(await run("import", 1)).toEqual(["screen:import", "import.commit"]);
   });
 
+  it("deposits and people each open their own list, as the owner", async () => {
+    expect(await run("deposits")).toEqual(["role:owner", "screen:deposits"]);
+    log.length = 0;
+    expect(await run("people")).toEqual(["role:owner", "screen:people"]);
+  });
+
   it("export, ask and preferences each land on their own screen", async () => {
     expect(await run("export")).toEqual(["role:owner", "screen:export"]);
     log.length = 0;
@@ -114,7 +120,7 @@ describe("demo steps: what each Show me does", () => {
   });
 
   it("the report flow: make and send, modify and print, then approve", async () => {
-    expect(await run("report-make")).toEqual(["role:owner", "screen:reports", "reports.makeReport"]);
+    expect(await run("report-make")).toEqual(["ask:false", "role:owner", "screen:reports", "reports.makeReport"]);
     log.length = 0;
     expect(await run("report-modify")).toEqual(["role:owner", "screen:approvals", "approvals.modifySeven"]);
     log.length = 0;
