@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+
 from tests.api.test_api_calculations_reports import stack  # noqa: F401 - the fixture
-from tests.api.test_api_deposits_reports import DEP1, _act, _report, s  # noqa: F401
+from tests.api.test_api_deposits_reports import (  # noqa: F401 - `s` is a fixture
+    DEP1,
+    _act,
+    _figures,
+    _report,
+    _save,
+    s,
+)
 
 
 def _deposit(s):
@@ -51,3 +63,37 @@ def test_paid_off_waits_then_approval_archives_and_undo_brings_it_back(s):
     _decide(s, report_id, "revert")
     assert _deposit(s).is_active
     assert _deposit(s).status.value != "Paidoff"
+
+
+@pytest.mark.parametrize(
+    ("days", "figures", "new_dates"),
+    [
+        # 125,000 x 12% x 90 / 365 = 3,699 (whole rupees); commission at 1.8% = 555
+        (90, [3699, 370, 3329, 555, 3144], (date(2026, 8, 1), date(2026, 10, 30))),
+        (0, [0, 0, 0, 0, 0], (date(2026, 1, 1), date(2026, 8, 1))),  # same day keeps the dates
+    ],
+)
+def test_modify_a_waiting_extension_recalculates_and_approval_writes_it(s, days, figures, new_dates):
+    before = _deposit(s)
+    body = {"reference_ids": [DEP1], "extension_period": 3, "interest_rate": "12"}
+    report_id = _post(s, "/api/deposits/extend", body).json()["report_id"]
+    saved = _save(
+        s,
+        _report(s, report_id),
+        extension_period=days,
+        extension_period_unit="days",
+        tds_flag=True,
+        interest_rate="12",
+        commission_rate="1.8",
+    )
+    assert saved.status_code == 200, saved.text
+    row = saved.json()["records"][0]
+    assert _figures(row) == [D(x) for x in figures]
+    dates = (row["post_extension_giving_date"], row["post_extension_due_date"])
+    assert dates == tuple(d.isoformat() for d in new_dates)
+    assert saved.json()["moves_due_dates"] is True
+    assert _deposit(s).due_date == before.due_date  # nothing is written before approval
+    _decide(s, report_id, "approve")
+    after = _deposit(s)
+    assert (after.giving_date, after.due_date) == new_dates
+    assert after.amount == before.amount

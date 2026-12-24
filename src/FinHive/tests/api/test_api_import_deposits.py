@@ -185,3 +185,31 @@ def test_a_viewer_cannot_import_deposits_and_an_unknown_target_is_refused(stack)
     assert upload(stack, sheet(row()), "deposits", role=Role.VIEWER).status_code == 403
     assert upload(stack, sheet(row()), "loans").status_code == 422
     assert refs(stack, "deposits") == []
+
+
+@pytest.mark.parametrize(
+    ("target", "reference"), [("securities", "2026_05_001"), ("deposits", "D2026_05_1")]
+)
+def test_an_approved_import_replacement_cannot_be_reverted(stack, target, reference):
+    """By design: REPLACE is never undone. The refusal changes nothing."""
+    commit(stack, upload(stack, sheet(row()), target).json()["import_id"], target)
+    previewed = upload(stack, sheet(row(reference, "someone else", 999)), target).json()
+    report_id = commit(stack, previewed["import_id"], target).json()["report_id"]
+    url = f"/api/approvals/{report_id}"
+
+    def act(action):
+        version = stack.client.get(url, headers=stack.auth()).json()["row_version"]
+        headers = {**stack.auth(), "If-Match": f'"v{version}"'}
+        return stack.client.post(f"{url}/{action}", json={}, headers=headers)
+
+    def state():
+        ledger = stack.client.get(f"/api/{target}", headers=stack.auth()).json()["items"]
+        return ledger, stack.client.get(url, headers=stack.auth()).json()
+
+    assert act("approve").status_code == 200
+    before = state()
+    refused = act("revert")
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "unrecognized_report_mode"
+    assert state() == before and before[1]["status"] == "approved"
+    assert [d["borrower_name"] for d in before[0]] == ["someone else"]
