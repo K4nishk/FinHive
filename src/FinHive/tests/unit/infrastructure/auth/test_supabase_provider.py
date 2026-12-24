@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
     InvalidTokenError,
+    SignInServiceError,
     TokenExpiredError,
 )
 from finhive_app.infrastructure.auth.settings import (
@@ -107,17 +108,28 @@ def test_refresh_uses_refresh_grant_and_refusal_is_invalid_token():
         _provider(lambda r: httpx.Response(400)).refresh("old")
 
 
-def test_unreachable_service_is_a_refusal_not_a_crash():
-    def boom(request):
-        raise httpx.ConnectError("down")
-
-    with pytest.raises(InvalidCredentialsError):
-        _provider(boom).sign_in("a", "b")
+def _down(request):
+    raise httpx.ConnectError("down")
 
 
-def test_malformed_sign_in_reply_is_refused():
-    with pytest.raises(InvalidTokenError):
-        _provider(lambda r: httpx.Response(200, json={"nope": 1})).sign_in("a", "b")
+@pytest.mark.parametrize(
+    "handler",
+    [
+        _down,
+        lambda r: httpx.Response(429, json={"error_code": "over_request_rate_limit"}),
+        lambda r: httpx.Response(500),
+        lambda r: httpx.Response(302, headers={"location": "https://x.test"}),
+        lambda r: httpx.Response(401, json={"message": "Invalid API key"}),
+        lambda r: httpx.Response(200, json={"nope": 1}),
+        lambda r: httpx.Response(200, text="<html>"),
+        lambda r: httpx.Response(200, json=["x"]),
+    ],
+)
+def test_an_outage_is_neither_a_wrong_password_nor_an_ended_session(handler):
+    with pytest.raises(SignInServiceError):
+        _provider(handler).sign_in("a", "b")
+    with pytest.raises(SignInServiceError):
+        _provider(handler).refresh("old")
 
 
 def test_verify_accepts_a_good_token_and_ignores_role_claim():
@@ -228,13 +240,6 @@ def test_a_small_clock_skew_is_allowed():
     assert _provider(_jwks_handler(_jwks())).verify(_token(iat=ahead)).user_id == "user-1"
 
 
-def test_non_json_ok_reply_is_an_auth_failure():
-    with pytest.raises(InvalidTokenError):
-        _provider(lambda r: httpx.Response(200, text="<html>")).sign_in("a", "b")
-    with pytest.raises(InvalidTokenError):
-        _provider(lambda r: httpx.Response(200, json=["x"])).sign_in("a", "b")
-
-
 def test_jwks_failure_is_a_refusal():
     with pytest.raises(InvalidTokenError):
         _provider(lambda r: httpx.Response(500)).verify(_token())
@@ -291,3 +296,25 @@ def test_factory_builds_each_provider_and_refuses_bad_config(tmp_path):
         build_identity_provider(AuthSettings(provider="supabase"), tmp_path, env={})
     with pytest.raises(AuthConfigError):
         build_identity_provider(AuthSettings(provider="ldap"), tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("iat", "expected"), [(1_700_000_000, 1_700_000_000), (1_700_000_000.9, 1_700_000_000)]
+)
+def test_verify_says_when_the_token_was_issued(iat, expected):
+    issued = _provider(_jwks_handler(_jwks())).verify(_token(iat=iat)).issued_at
+    assert issued == expected and type(issued) is int
+
+
+@pytest.mark.parametrize("iat", ["1700000000", True])
+def test_an_issue_time_that_is_no_number_is_not_believed(iat):
+    assert _provider(_jwks_handler(_jwks())).verify(_token(iat=iat)).issued_at is None
+
+
+def test_a_token_with_no_issue_time_says_none():
+    claims = {
+        "sub": "user-1", "email": "a@b.test", "aud": "authenticated", "iss": ISS,
+        "exp": int(time.time()) + 600,
+    }
+    token = jwt.encode(claims, KEY, algorithm="RS256", headers={"kid": "k1"})
+    assert _provider(_jwks_handler(_jwks())).verify(token).issued_at is None

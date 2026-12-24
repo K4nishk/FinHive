@@ -17,6 +17,7 @@ from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
     InvalidTokenError,
     SessionTokens,
+    SignInServiceError,
     TokenExpiredError,
     VerifiedIdentity,
 )
@@ -24,6 +25,9 @@ from finhive_app.application.interfaces.identity import (
 JWKS_TTL_S = 600  # trust a fetched key set this long
 JWKS_MIN_REFETCH_S = 60  # and refetch for an unknown key id at most this often
 LEEWAY_S = 30  # clock skew allowed on exp and iat
+# The answers that judge the password or the token. Any other (429, 5xx, a refused public key)
+# says nothing about it, so it is an outage (Q230, rule 12).
+_REFUSALS = (400, 403, 422)
 _ASYMMETRIC = ["RS256", "ES256"]  # never HS256 (a public key as an HMAC secret) or "none"
 
 
@@ -59,11 +63,13 @@ class SupabaseIdentityProvider:
                 headers={"apikey": self._anon_key},
             )
         except httpx.HTTPError:
-            raise InvalidCredentialsError("sign-in service unreachable") from None
-        if response.status_code != 200:
+            raise SignInServiceError("sign-in service unreachable") from None
+        if response.status_code in _REFUSALS:
             if grant == "password":
                 raise InvalidCredentialsError("invalid credentials")
             raise InvalidTokenError("refresh refused")
+        if response.status_code != 200:
+            raise SignInServiceError("unexpected answer")
         try:
             data = response.json()
             return SessionTokens(
@@ -72,7 +78,7 @@ class SupabaseIdentityProvider:
                 expires_at=int(data.get("expires_at") or self._now() + int(data["expires_in"])),
             )
         except (KeyError, TypeError, ValueError, AttributeError):
-            raise InvalidTokenError("malformed sign-in reply") from None
+            raise SignInServiceError("malformed sign-in reply") from None
 
     def sign_in(self, email: str, password: str) -> SessionTokens:
         return self._token_request("password", {"email": email, "password": password})
@@ -131,7 +137,13 @@ class SupabaseIdentityProvider:
             raise InvalidTokenError("invalid token") from None
         if not isinstance(claims["sub"], str) or not isinstance(claims.get("email"), str):
             raise InvalidTokenError("invalid token")
-        return VerifiedIdentity(user_id=claims["sub"], email=claims["email"], provider=self.name)
+        iat = claims.get("iat")
+        return VerifiedIdentity(
+            user_id=claims["sub"],
+            email=claims["email"],
+            provider=self.name,
+            issued_at=int(iat) if type(iat) in (int, float) else None,
+        )
 
     def sign_out(self, refresh_token: str) -> None:
         """Supabase ends a session by access token, and this interface holds a refresh
