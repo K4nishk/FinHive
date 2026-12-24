@@ -75,6 +75,15 @@ class Fact:
 
 
 @dataclass(frozen=True)
+class _Mark:
+    """Where an amount token or a count stands in the answer."""
+
+    start: int
+    end: int
+    fact: Fact
+
+
+@dataclass(frozen=True)
 class Ratio:
     hits: int
     total: int
@@ -93,8 +102,9 @@ class Ratio:
 
 # --- extraction -------------------------------------------------------------
 
-# "D?": a deposit's id starts with D (`DEPOSIT_REFERENCE_PREFIX`).
-_REF_ID_RE = re.compile(r"(?<![\w])D?\d{4}_\d{2}_\d+(?![\w])")
+# "[Dd]?": a deposit's id starts with D (`DEPOSIT_REFERENCE_PREFIX`). A lower-case d is read
+# too and stored in upper case, so an invented "d2026_12_99" never passes as no fact.
+_REF_ID_RE = re.compile(r"(?<![\w])[Dd]?\d{4}_\d{2}_\d+(?![\w])")
 _ISO_DATE_RE = re.compile(r"(?<![\w])(\d{4})-(\d{2})-(\d{2})(?![\w])")
 _DMY_DATE_RE = re.compile(r"(?<![\w.,/-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?![\w])")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -246,21 +256,28 @@ def _blank(rx: re.Pattern[str], text: str, on_match: Any) -> str:
     return rx.sub(repl, text)
 
 
-def _scan(text: str, spans: list[tuple[str, str]] | None = None) -> tuple[list[Fact], bool]:
+def _scan(
+    text: str,
+    spans: list[tuple[str, str]] | None = None,
+    marks: list[_Mark] | None = None,
+) -> tuple[list[Fact], bool]:
     """(facts in first-seen order, raw_money_leak). Each pass blanks the spans
     it consumed so a later pass cannot re-read them. A standard span is no fact; when
-    `spans` is given it collects each one as (number, unit) for the Q55 check."""
+    `spans` is given it collects each one as (number, unit) for the Q55 check.
+    `marks` collects where each amount token and count stands (a blanked span keeps its length)."""
     facts: list[Fact] = []
 
     def token(m: re.Match[str]) -> None:
         v = m.group()
         if v.startswith("AMOUNT_"):
             facts.append(Fact(FactKind.AMOUNT_TOKEN, v))
+            if marks is not None:
+                marks.append(_Mark(m.start(), m.end(), facts[-1]))
         elif v[0] in "BDG":  # Q/N are user-typed, not facts
             facts.append(Fact(FactKind.NAME_TOKEN, v))
 
     text = _blank(TOKEN_RE, text, token)
-    text = _blank(_REF_ID_RE, text, lambda m: facts.append(Fact(FactKind.REF_ID, m.group())))
+    text = _blank(_REF_ID_RE, text, lambda m: facts.append(Fact(FactKind.REF_ID, m[0].upper())))
     text = _blank(
         _ISO_DATE_RE, text,
         lambda m: facts.append(_date_fact(m[1], int(m[2]), m[3], m.group())),
@@ -312,6 +329,8 @@ def _scan(text: str, spans: list[tuple[str, str]] | None = None) -> tuple[list[F
         v = m.group()
         if not (v.isdigit() and len(v) == 4 and _YEAR_MIN <= int(v) <= _YEAR_MAX):
             facts.append(Fact(FactKind.COUNT, _num(v)))
+            if marks is not None:
+                marks.append(_Mark(m.start(), m.end(), facts[-1]))
 
     _blank(_COUNT_RE, text, count)
     return facts, leak
@@ -368,6 +387,262 @@ def context_facts(context: Iterable[Any]) -> frozenset[Fact]:
     return frozenset(out)
 
 
+# --- which list a figure belongs to -----------------------------------------
+
+# The keys the read tools use for each list (Q225), and the values of their `list` argument.
+_SECURITY, _DEPOSIT = "security_list", "deposit_list"
+_LISTS = (_SECURITY, _DEPOSIT)
+
+
+def _list_of(result: Mapping[str, Any]) -> str | None:
+    """The list a flat result belongs to: its own `list` value, else its reference ids (a
+    deposit's starts with D). None when it shows neither, or ids of both lists."""
+    named = result.get("list")
+    if named in _LISTS:
+        return str(named)
+    ids = [result.get("ref_id"), *(result.get("ref_ids") or ())]
+    ids += [i.get("ref_id") for i in result.get("items") or () if isinstance(i, Mapping)]
+    kinds = {
+        _DEPOSIT if i[0] in "Dd" else _SECURITY
+        for i in ids
+        if isinstance(i, str) and _REF_ID_RE.fullmatch(i)
+    }
+    return kinds.pop() if len(kinds) == 1 else None
+
+
+def _facts_by_list(context: Iterable[Any]) -> dict[str, frozenset[Fact]]:
+    """list -> the facts that may support a figure said of it: its own results, plus what no
+    result ties to a list (the question, today's date). Empty unless BOTH lists are there. An
+    amount that was only formatted has its source elsewhere, so that result supports none."""
+    own: dict[str, list[Any]] = {}
+    shared: list[Any] = []
+    for item in context:
+        if not isinstance(item, Mapping):
+            shared.append(item)
+        elif any(name in item for name in _LISTS):
+            for name in _LISTS:
+                if name in item:
+                    own.setdefault(name, []).append(item[name])
+            shared.append({k: v for k, v in item.items() if k not in _LISTS})
+        elif (name := _list_of(item)) is not None:
+            own.setdefault(name, []).append(item)
+        elif "formatted" not in item:
+            shared.append(item)
+    if len(own) < len(_LISTS):
+        return {}
+    return {name: context_facts([*results, *shared]) for name, results in own.items()}
+
+
+# A tie is read only from plain shapes; anything else stays untied and is checked against the
+# whole context as before, so a correct answer is not refused for its wording.
+_LIST_WORD_RE = re.compile(r"\b(?:(securit(?:y|ies))|deposits?)\b", re.IGNORECASE)
+_FIGURE = r"AMOUNT_\d+|[BDGQN]\d{3}|\d+(?:\.\d+)?%?"
+_PLAIN = (
+    r"overdue|active|pending|undated|outstanding|current|currently|open|due|the|your|a|an|all"
+    r"|is|are|was|were|has|have|had|of|for|in|on|across|from|under|held|total|totals|totall?ing"
+    r"|worth|list|ledger|book|side|entries|count|number|amount|value|exposure|sum|figure|principal"
+    r"|interest|it|that|which|there|to|at|only|just|now|still|also|come|comes|stand|stands"
+)
+_FORWARD_RE = re.compile(rf"(?:[\s*]|(?:{_PLAIN}|{_FIGURE})\b%?)*", re.IGNORECASE)
+_BACKWARD_RE = re.compile(
+    r"(?:[\s*:=(\u2013\u2014-]|,\s*(?=AMOUNT_|total|worth|with\b)"
+    rf"|(?:{_PLAIN}|with|show|shows|showing|{_FIGURE})\b%?)*",
+    re.IGNORECASE,
+)
+# "Deposits:", "Overdue deposits in total -": a label that governs the rest of its sentence.
+_LABEL_RE = re.compile(rf"(?:[\s*()]|(?:{_PLAIN})\b)*(?:[:\u2013\u2014]|\s-\s)", re.IGNORECASE)
+# "For your deposits, ...": the words before the list word, then a comma after it.
+_INTRO_RE = re.compile(
+    rf"\b(?:for|in|on|among|across|from|under|within)\s(?:[\s*]|(?:{_PLAIN}|{_FIGURE})\b)*$",
+    re.IGNORECASE,
+)
+_INTRO_END_RE = re.compile(r"[\s*]*(?:(?:list|ledger|book|side)\b[\s*]*)?,", re.IGNORECASE)
+# Words after which a label no longer governs, or that set the named list aside.
+_CONTRAST_RE = re.compile(
+    r"\b(?:other|both|combined|together|overall|compared|versus|vs|against|than|while|whereas"
+    r"|but|unlike|not|no|excluding|except|without|besides|apart|aside|outside|neither|nothing"
+    r"|none|beyond)\b",
+    re.IGNORECASE,
+)
+_REACH = 80  # characters: a list word further from the figure than this is no clear tie
+# "securities and overdue deposits": one subject, so no figure is tied to either word.
+_PAIR_RE = re.compile(
+    r"(?:[\s,/&+()*-]|(?:and|or|nor|then|plus|versus|vs|the|your|overdue|active|pending)\b)*",
+    re.IGNORECASE,
+)
+_WITHIN_RE = re.compile(r"\s+(?:in|on|from|under|of|within)\s+(?:(?:the|your)\s+)?", re.IGNORECASE)
+_DEPOSIT_ID_RE = re.compile(r"(?<![\w])[Dd]\d{4}_\d{2}_\d+(?![\w])")
+_SENTENCE_RE = re.compile(r"(?:[^.!?;]|[.!?;](?!\s|$))+")
+_BULLET_RE = re.compile(r"(\s*)(?:[-*+\u2022]|\d+[.)])\s+")
+_EMPHASIS_RE = re.compile(r"\*\*|__|`")
+
+
+@dataclass(frozen=True)
+class _Mention:
+    """A list word; `name` is None where it does not say which list a figure is from."""
+
+    start: int
+    end: int
+    kind: str
+    name: str | None
+
+
+def _mentions(text: str) -> list[_Mention]:
+    found = [
+        (m.start(), m.end(), _SECURITY if m[1] else _DEPOSIT) for m in _LIST_WORD_RE.finditer(text)
+    ]
+    unclear: set[int] = set()
+    for i, ((_, end, kind), (start, _, after)) in enumerate(zip(found, found[1:], strict=False)):
+        if kind == after:
+            continue
+        if _PAIR_RE.fullmatch(text, end, start):
+            unclear |= {i, i + 1}
+        elif kind == _SECURITY and _WITHIN_RE.fullmatch(text, end, start):
+            unclear.add(i)  # "2 securities in the deposits list": the word is used for any entry
+    if _DEPOSIT_ID_RE.search(text):  # "security D2026_03_4": the same loose use of the word
+        unclear |= {i for i, found_word in enumerate(found) if found_word[2] == _SECURITY}
+    return [
+        _Mention(start, end, kind, None if i in unclear else kind)
+        for i, (start, end, kind) in enumerate(found)
+    ]
+
+
+def _leads_to(text: str, end: int, word: _Mention) -> bool:
+    """A figure that ends at `end` is said of `word`: "7 overdue deposits", "7 (deposits)"."""
+    if word.start - end > _REACH:
+        return False
+    if text[end:word.start].strip() == "(":
+        return text.startswith(")", word.end)
+    return _FORWARD_RE.fullmatch(text, end, word.start) is not None
+
+
+def _sentence_ties(text: str, marks: Sequence[_Mark]) -> dict[_Mark, set[str]]:
+    """The list(s) the words of one sentence tie each mark to. `marks` count from `text`."""
+    out: dict[_Mark, set[str]] = {m: set() for m in marks}
+    if re.search(r"\brespectively\b", text, re.IGNORECASE):
+        return out
+    words = _mentions(text)
+
+    def lone(first: _Mention, second: _Mention, kind: FactKind) -> bool:
+        """The other list is named beside this one with no such figure between them, so the
+        figure may be for the two of them ("7 securities and 2 deposits, AMOUNT_1")."""
+        return first.kind == second.kind or any(
+            first.end <= m.start < second.start for m in marks if m.fact.kind is kind
+        )
+
+    for mark in marks:
+        kind = mark.fact.kind
+        after = [w for w in words if w.start >= mark.end]
+        if after and after[0].name and _leads_to(text, mark.end, after[0]):
+            alone = len(after) == 1 or lone(after[0], after[1], kind)
+            if kind is FactKind.COUNT or alone:
+                out[mark].add(after[0].name)
+        before = [w for w in words if w.end <= mark.start]
+        if not before or not before[-1].name:
+            continue
+        word = before[-1]
+        lead_in = text[max(0, word.start - _REACH):word.start]
+        if _CONTRAST_RE.search(" ".join(lead_in.split()[-4:])):
+            continue
+        if len(before) > 1 and not lone(before[-2], word, kind):
+            continue
+        label = _LABEL_RE.match(text, word.end, mark.start)
+        if label is None and _INTRO_RE.search(lead_in):
+            label = _INTRO_END_RE.match(text, word.end, mark.start)
+        near = mark.start - word.end <= _REACH
+        if (near and _BACKWARD_RE.fullmatch(text, word.end, mark.start)) or (
+            label and not _CONTRAST_RE.search(text, label.end(), mark.start)
+        ):
+            out[mark].add(str(word.name))
+    return out
+
+
+def _only_list(text: str) -> str | None:
+    """The one list `text` names, or None."""
+    names = {w.name for w in _mentions(text)}
+    return names.pop() if len(names) == 1 else None
+
+
+def _heading_list(text: str) -> str | None:
+    """The list of a line that is only a heading ("## Overdue deposits", "- Deposits:")."""
+    rest = _LIST_WORD_RE.sub(" ", text)
+    if re.fullmatch(rf"(?:[\s#*:+\u2022-]|(?:{_PLAIN})\b)*", rest, re.IGNORECASE):
+        return _only_list(text)
+    return None
+
+
+def _figure_ties(answer: str, marks: Sequence[_Mark]) -> Iterable[tuple[Fact, str]]:
+    """(fact, list) for each count or amount token the answer clearly ties to ONE list: by its
+    sentence, by a table's row or column, or by the heading above a bullet, a table or the
+    first line under it."""
+    text = _EMPHASIS_RE.sub(lambda m: " " * len(m[0]), answer)
+    heading: str | None = None
+    heading_indent = -1  # a bullet used as a heading governs only the bullets under it
+    fresh = False  # the heading is the line just above
+    columns: list[str | None] | None = None  # None outside a table
+    offset = 0
+    for line in text.split("\n"):
+        start, offset = offset, offset + len(line) + 1
+        bullet = _BULLET_RE.match(line)
+        number_end = bullet.end() if bullet else 0  # "1." numbers the line; it is no figure
+        here = [
+            _Mark(m.start - start, m.end - start, m.fact)
+            for m in marks
+            if start + number_end <= m.start < start + len(line)
+        ]
+        in_table = "|" in line
+        if not in_table:
+            columns = None
+            if not line.strip():
+                continue
+            first, fresh = fresh and heading_indent < 0, False
+            if len(bullet[1]) <= heading_indent if bullet else not first:
+                heading = None
+            if not here and (found := _heading_list(line)):
+                heading, heading_indent = found, len(bullet[1]) if bullet else -1
+                fresh = True
+                continue
+        words = _mentions(line)
+        cands: dict[_Mark, set[str]] = {m: set() for m in here}
+        if heading and not _CONTRAST_RE.search(line) and all(w.name == heading for w in words) and (
+            heading == _DEPOSIT or not _DEPOSIT_ID_RE.search(line)
+        ):
+            for names in cands.values():
+                names.add(heading)
+        if in_table:
+            cells = line.split("|")
+            if columns is None:
+                named = [_only_list(c) for c in cells]
+                columns = named if set(_LISTS) <= set(named) else []
+            labels = {
+                name
+                for cell in cells
+                if not re.search(r"\d", cell) and (name := _only_list(cell))
+            }
+            row = labels.pop() if len(labels) == 1 else None
+            if row == _SECURITY and _DEPOSIT_ID_RE.search(line):
+                row = None
+            for mark in here:
+                at = line.count("|", 0, mark.start)
+                if not "".join(cells[:at]).strip():
+                    cands[mark].clear()  # the first cell names or numbers the row
+                    continue
+                column = columns[at] if at < len(columns) else None
+                cands[mark] |= {name for name in (row, column) if name}
+        for part in re.finditer(r"[^|]+", line):
+            for piece in _SENTENCE_RE.finditer(line, part.start(), part.end()):
+                inside = {
+                    _Mark(m.start - piece.start(), m.end - piece.start(), m.fact): m
+                    for m in here
+                    if piece.start() <= m.start < piece.end()
+                }
+                for mark, names in _sentence_ties(piece[0], list(inside)).items():
+                    cands[inside[mark]] |= names
+        for mark, names in cands.items():
+            if len(names) == 1:
+                yield mark.fact, next(iter(names))
+
+
 # --- faithfulness -----------------------------------------------------------
 
 
@@ -384,14 +659,24 @@ def faithfulness_proxy(raw_answer: str, context: Iterable[Any]) -> Faithfulness:
     supported by a context date with that day and month in any year; a date
     with a year only by that exact date. A month span ("a 6-month extension") is no
     fact, unless a tool result carries `months`: then it must match one of those values,
-    or its number is an unsupported count (Q55)."""
+    or its number is an unsupported count (Q55). When both lists are in the context, a
+    count or amount token the answer ties to "deposits" or "securities" must come from
+    that list's own results: figures swapped between the lists are unsupported."""
     spans: list[tuple[str, str]] = []
-    facts, leak = _scan(raw_answer, spans)
+    marks: list[_Mark] = []
+    facts, leak = _scan(raw_answer, spans, marks)
     items = list(context)
     known = _context_durations(items)
-    clash = tuple(dict.fromkeys(
-        Fact(FactKind.COUNT, n) for n, unit in spans if unit in known and n not in known[unit]
-    ))
+    by_list = _facts_by_list(items)
+    swapped = (
+        [f for f, name in _figure_ties(raw_answer, marks) if f not in by_list[name]]
+        if by_list
+        else []
+    )
+    clash = tuple(dict.fromkeys([
+        *(Fact(FactKind.COUNT, n) for n, unit in spans if unit in known and n not in known[unit]),
+        *swapped,
+    ]))
     unique = tuple(dict.fromkeys([*facts, *clash]))
     ctx = context_facts(items)
     unsupported = tuple(
@@ -462,12 +747,21 @@ def raw_answer(completions: Sequence[Completion]) -> str | None:
 
 
 def turn_context(events: Iterable[TraceEvent]) -> tuple[Mapping[str, Any], ...]:
-    """This turn's OBSERVATION and PROPOSAL payloads (R3)."""
-    return tuple(
-        e.payload
-        for e in events
-        if e.kind in (TraceKind.OBSERVATION, TraceKind.PROPOSAL) and e.payload is not None
-    )
+    """This turn's OBSERVATION and PROPOSAL payloads (R3). A result whose call named one list
+    is put under that list's key, the shape a call that names no list already returns."""
+    out: list[Mapping[str, Any]] = []
+    named: str | None = None
+    for e in events:
+        if e.kind is TraceKind.ACTION:
+            calls = tool_calls([e])
+            asked = calls[0].args.get("list") if calls else None
+            named = asked if asked in _LISTS else None
+        elif e.kind in (TraceKind.OBSERVATION, TraceKind.PROPOSAL):
+            if e.payload is not None:
+                nest = named is not None and not any(name in e.payload for name in _LISTS)
+                out.append({str(named): e.payload} if nest else e.payload)
+            named = None
+    return tuple(out)
 
 
 @dataclass(frozen=True)
