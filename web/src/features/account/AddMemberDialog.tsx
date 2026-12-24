@@ -5,6 +5,12 @@ import type { NewMemberRole } from "@/api/accountSettings";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+
+const ROLES = [
+  ["viewer", "viewer"],
+  ["bookkeeper", "bookkeeper"],
+] as const;
 
 export function AddMemberDialog(props: {
   onCancel: () => void;
@@ -35,14 +41,7 @@ export function AddMemberDialog(props: {
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Their role
-          <select
-            className="h-9 rounded-md border border-border bg-background px-2"
-            value={role}
-            onChange={(e) => setRole(e.target.value as NewMemberRole)}
-          >
-            <option value="viewer">viewer</option>
-            <option value="bookkeeper">bookkeeper</option>
-          </select>
+          <Select label="Their role" value={role} onChange={setRole} options={ROLES} />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Your password

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { UNITS } from "@/features/reports/reportColumns";
 import { addToDate, todayIso } from "@/lib/dates";
 import { rateProblem, rateToSend, wholeNumber } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
@@ -159,10 +160,7 @@ export function ExtendDialog(props: {
           </label>
           <label className="grid gap-1 text-sm">
             <span className="text-muted-foreground">Unit</span>
-            <Select value={unit} onChange={(e) => setUnit(e.target.value as "months" | "days")}>
-              <option value="months">Months</option>
-              <option value="days">Days</option>
-            </Select>
+            <Select label="Unit" value={unit} onChange={setUnit} options={UNITS} />
           </label>
           <RateField
             className="col-span-2"

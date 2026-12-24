@@ -2,7 +2,7 @@
 // rows by filter, or takes the rows ticked on a list, works every row and the totals out with
 // POST /api/calculations (nothing is stored), and lets the person untick rows and choose a unit per row in
 // Both mode. Send for approval makes a pending report (POST /api/reports). The Reports tab shows it with
-// the filters; the Deposits tab shows it in a dialog for the deposits chosen there (`fixed`).
+// the filters; the Securities and Deposits tabs show it in a window (ReportDialog) for the rows chosen there.
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -20,9 +20,19 @@ import { countOf, ledgerOf, type PickedRows } from "@/features/securities/ledger
 import { rateProblem, rateToSend, wholeNumber, yearlyRate } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { ReportTable } from "./ReportTable";
+import { UNITS } from "./reportColumns";
 
 type Mode = CalculatorBody["mode"];
 const MAX_ROWS = 2000; // the API's cap on one report
+const MODES = [
+  ["Monthly", "Monthly"],
+  ["Daily", "Daily"],
+  ["Both", "Both"],
+] as const;
+const COMMISSION_PER = [
+  ["month", "a month"],
+  ["year", "a year"],
+] as const;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** The period a deposits report starts from, in each unit. */
 const DEPOSIT_PERIOD: Record<ReportUnit, string> = { days: "90", months: "3" };
@@ -32,17 +42,12 @@ const FIELD_NAME = "flex min-h-10 items-end text-muted-foreground";
 export function ReportCalculator({
   onOpenApprovals,
   picked = null,
-  onClearPicked,
-  fixed = false,
   onSent,
   onCancel,
 }: {
   onOpenApprovals?: () => void;
-  /** Rows ticked on a list. They stand in for the filters. */
+  /** Rows chosen on a list. They stand in for the filters: there is no list and nothing to filter. */
   picked?: PickedRows | null;
-  onClearPicked?: () => void;
-  /** The rows are settled: no list to choose and no filters. */
-  fixed?: boolean;
   onSent?: () => void;
   onCancel?: () => void;
 }) {
@@ -51,7 +56,8 @@ export function ReportCalculator({
   const [list, setList] = useState<ReportList>(picked?.list ?? "securities");
   const words = ledgerOf(list);
   const deposits = list === "deposits";
-  const tickedIds = picked?.list === list ? picked.ids : null;
+  const tickedIds = picked?.ids ?? null;
+  const fixed = picked !== null;
 
   // The calculator's inputs. Text stays text until it is checked.
   const [borrower, setBorrower] = useState("");
@@ -175,7 +181,6 @@ export function ReportCalculator({
     setLeft([]);
     setRowUnits({});
     setSent(null);
-    onClearPicked?.();
   }
 
   const toggleLeft = (ref: string) => setLeft((l) => (l.includes(ref) ? l.filter((r) => r !== ref) : [...l, ref]));
@@ -281,24 +286,12 @@ export function ReportCalculator({
         </p>
       </div>
       <div className={cn("grid gap-4", fixed ? "" : "lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]")}>
-        {tickedIds !== null ? (
-          <div className="flex min-w-0 flex-col items-start gap-2">
-            {fixed ? null : (
-              <p className="text-sm">
-                {countOf(tickedIds.length, list)} chosen on the {deposits ? "Deposits" : "Securities"} tab.
-              </p>
-            )}
-            {missing > 0 ? (
-              <p role="alert" className="text-sm text-destructive">
-                {countOf(missing, list)} of them can no longer be reported on (deleted or paid off).
-              </p>
-            ) : null}
-            {fixed ? null : (
-              <Button variant="outline" size="sm" onClick={onClearPicked}>
-                Choose by filter instead
-              </Button>
-            )}
-          </div>
+        {fixed ? (
+          missing > 0 ? (
+            <p role="alert" className="text-sm text-destructive">
+              {countOf(missing, list)} of them can no longer be reported on (deleted or paid off).
+            </p>
+          ) : null
         ) : (
           <div className="flex min-w-0 flex-col gap-2">
             <p className="text-sm text-muted-foreground">
@@ -352,11 +345,7 @@ export function ReportCalculator({
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="grid content-start gap-1 text-sm">
               <span className={FIELD_NAME}>Mode</span>
-              <Select aria-label="Mode" value={mode} onChange={(e) => chooseMode(e.target.value as Mode)}>
-                <option value="Monthly">Monthly</option>
-                <option value="Daily">Daily</option>
-                <option value="Both">Both</option>
-              </Select>
+              <Select label="Mode" value={mode} onChange={chooseMode} options={MODES} />
             </label>
             <label className="grid content-start gap-1 text-sm">
               <span className={FIELD_NAME}>Annual Interest Rate (%)</span>
@@ -384,17 +373,14 @@ export function ReportCalculator({
             <label className="grid content-start gap-1 text-sm">
               <span className={FIELD_NAME}>Unit</span>
               <Select
-                aria-label="Unit"
+                label="Unit"
                 value={effectiveUnit}
-                onChange={(e) => {
-                  const next = e.target.value as ReportUnit;
+                onChange={(next) => {
                   chooseUnit(next);
                   if (mode !== "Both") setMode(next === "days" ? "Daily" : "Monthly");
                 }}
-              >
-                <option value="months">Months</option>
-                <option value="days">Days</option>
-              </Select>
+                options={UNITS}
+              />
             </label>
             <label className="grid content-start gap-1 text-sm">
               <span className={FIELD_NAME}>{deposits ? "Commission Rate (%)" : "Annual Commission Rate (%)"}</span>
@@ -415,13 +401,11 @@ export function ReportCalculator({
               <label className="grid content-start gap-1 text-sm">
                 <span className={FIELD_NAME}>Commission is</span>
                 <Select
-                  aria-label="Commission is"
+                  label="Commission is"
                   value={commissionPer}
-                  onChange={(e) => setCommissionPer(e.target.value as "month" | "year")}
-                >
-                  <option value="month">a month</option>
-                  <option value="year">a year</option>
-                </Select>
+                  onChange={setCommissionPer}
+                  options={COMMISSION_PER}
+                />
               </label>
             ) : null}
             <label className="flex h-9 items-center gap-2 self-start text-sm sm:mt-11">
@@ -449,14 +433,12 @@ export function ReportCalculator({
                   </label>
                   {mode === "Both" ? (
                     <Select
-                      className="h-7 w-24"
-                      aria-label={`Unit for ${l.reference_id}`}
+                      className="h-7 w-28"
+                      label={`Unit for ${l.reference_id}`}
                       value={rowUnits[l.reference_id] ?? effectiveUnit}
-                      onChange={(e) => setRowUnits((u) => ({ ...u, [l.reference_id]: e.target.value as ReportUnit }))}
-                    >
-                      <option value="months">months</option>
-                      <option value="days">days</option>
-                    </Select>
+                      onChange={(next) => setRowUnits((u) => ({ ...u, [l.reference_id]: next }))}
+                      options={UNITS}
+                    />
                   ) : null}
                 </li>
               ))}

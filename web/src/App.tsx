@@ -25,6 +25,7 @@ import { can, type Action } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { SessionMenu } from "@/features/account/SessionMenu";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import type { DemoContext, ScreenId } from "@/demo/steps";
 import { AccountSettings } from "@/features/account/AccountSettings";
 import { KeyBanner } from "@/features/account/KeyBanner";
@@ -58,9 +59,7 @@ const AskPanel = MOCK
   ? lazy(() => import("@/features/ask/AskPanel").then((m) => ({ default: m.AskPanel })))
   : lazy(() => import("@/features/ask/AskPanelLive").then((m) => ({ default: m.AskPanel })));
 const ReportsTab = lazy(() => import("@/features/reports/ReportsTab").then((m) => ({ default: m.ReportsTab })));
-const DepositReportDialog = lazy(() =>
-  import("@/features/reports/DepositReportDialog").then((m) => ({ default: m.DepositReportDialog })),
-);
+const ReportDialog = lazy(() => import("@/features/reports/ReportDialog").then((m) => ({ default: m.ReportDialog })));
 const PeopleTab = lazy(() => import("@/features/people/PeopleTab").then((m) => ({ default: m.PeopleTab })));
 const PreferencesTab = DEV_TOOLS
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
@@ -100,6 +99,11 @@ const SCREENS: Screen[] = [
   { id: "account", label: "Account settings", icon: UserCog, ready: !MOCK, sidebar: false },
 ];
 
+const ROLE_OPTIONS = [
+  ["owner", "Owner"],
+  ["bookkeeper", "Bookkeeper"],
+  ["viewer", "Viewer"],
+] as const;
 const NARROW = 768; // Tailwind's md breakpoint, in px: below it the sidebar starts collapsed
 
 /** The shell: a sidebar that collapses, a header bar, a workspace of open tabs, and the Ask panel. */
@@ -107,8 +111,8 @@ export function App() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW);
   const [tabs, setTabs] = useState<string[]>(["securities"]);
   const [active, setActive] = useState("securities");
-  const [picked, setPicked] = useState<PickedRows | null>(null); // rows ticked on a list, for Reports
-  const [depositReport, setDepositReport] = useState<{ picked: PickedRows; sent: () => void } | null>(null);
+  // Rows chosen on a list, being made into a report over that list; `sent` clears the ticks.
+  const [reportOn, setReportOn] = useState<{ picked: PickedRows; sent: () => void } | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(__DEMO_FILE__);
   const [notesOn, setNotesOn] = useState(false); // presenter notes: off until the owner turns them on
@@ -120,12 +124,8 @@ export function App() {
     setTabs((t) => (t.includes(id) ? t : [...t, id]));
     setActive(id);
   };
-  const report = (rows: PickedRows) => {
-    setPicked(rows);
-    open("reports");
-  };
+  const report = (picked: PickedRows, sent: () => void) => setReportOn({ picked, sent });
   const close = (id: string) => {
-    if (id === "reports") setPicked(null);
     const rest = tabs.filter((t) => t !== id);
     setTabs(rest);
     if (active === id) setActive(rest[rest.length - 1] ?? "");
@@ -176,8 +176,7 @@ export function App() {
     setRole("owner");
     setTabs(["securities"]);
     setActive("securities");
-    setPicked(null);
-    setDepositReport(null);
+    setReportOn(null);
     setAskOpen(false);
     setNotesOn(false);
     setResetKey((k) => k + 1);
@@ -301,16 +300,13 @@ export function App() {
               )}
             >
               <span className="hidden sm:inline">{__DEMO_FILE__ ? "Signed in as" : "Prototype role"}</span>
-              <select
-                aria-label="Prototype role"
-                className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+              <Select
+                label="Prototype role"
+                className="h-8 w-36"
                 value={role}
-                onChange={(e) => changeRole(e.target.value as Role)}
-              >
-                <option value="owner">Owner</option>
-                <option value="bookkeeper">Bookkeeper</option>
-                <option value="viewer">Viewer</option>
-              </select>
+                onChange={changeRole}
+                options={ROLE_OPTIONS}
+              />
             </label>
           ) : (
             <SessionMenu role={role} onAccount={() => open("account")} />
@@ -327,33 +323,23 @@ export function App() {
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">
             {active === "securities" ? <SpreadsheetTab onOpenExport={() => open("export")} onReport={report} /> : null}
             {active === "deposits" ? (
-              <SpreadsheetTab
-                ledger={DEPOSITS}
-                onOpenExport={() => open("deposits-export")}
-                onReport={(picked, sent) => setDepositReport({ picked, sent })}
-              />
+              <SpreadsheetTab ledger={DEPOSITS} onOpenExport={() => open("deposits-export")} onReport={report} />
             ) : null}
             {active === "deposits-export" ? <ExportTab ledger={DEPOSITS} /> : null}
             <Suspense fallback={null}>
               {active === "people" ? <PeopleTab /> : null}
               {active === "approvals" ? <ApprovalsTab /> : null}
-              {active === "deposits" && depositReport ? (
-                <DepositReportDialog
-                  picked={depositReport.picked}
-                  onClose={() => setDepositReport(null)}
+              {reportOn && active === reportOn.picked.list ? (
+                <ReportDialog
+                  picked={reportOn.picked}
+                  onClose={() => setReportOn(null)}
                   onSent={() => {
-                    depositReport.sent();
-                    setDepositReport(null);
+                    reportOn.sent();
+                    setReportOn(null);
                   }}
                 />
               ) : null}
-              {active === "reports" ? (
-                <ReportsTab
-                  onOpenApprovals={() => open("approvals")}
-                  picked={picked}
-                  onClearPicked={() => setPicked(null)}
-                />
-              ) : null}
+              {active === "reports" ? <ReportsTab onOpenApprovals={() => open("approvals")} /> : null}
               {active === "preferences" && PreferencesTab ? <PreferencesTab /> : null}
               {active === "admin" && AdminTab ? <AdminTab /> : null}
             </Suspense>

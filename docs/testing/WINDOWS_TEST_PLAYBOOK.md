@@ -367,7 +367,7 @@ If N3 or N11 shows any securities or deposits before the key is back, stop and t
 | 8 | Right-click `run_windows.bat`, then **Send to > Desktop (create shortcut)**. Start FinHive from the shortcut, then close it | The browser opens FinHive |
 | 9 | Do check 2 again in Windows Terminal, if the PC has it | The same as check 2 |
 | 10 ★ | Open a report with many rows and click **Print**. Print to paper or to PDF | A4 portrait. The headers repeat on each page, and no row is cut in half. Each borrower has a Total, and the last page has a Grand Total |
-| 11 | On **Reports**, choose a security. Set the mode to **Daily**, the rate to `12` and the period to `30` | Interest = amount x 12 x 30 / 36000. Example: 1,00,000 gives 1,000.00 |
+| 11 | On **Securities**, tick a security and click **Report on 1 ticked**. A window opens on the same tab, and each dropdown opens under its box. Set the mode to **Daily**, the rate to `12` and the period to `30` | Interest = amount x 12 x 30 / 36000. Example: 1,00,000 gives 1,000.00 |
 | 12 | Close FinHive. Run `.\run_windows.bat demo-reset`. Sign in as the owner | The sign-in works, and the demo securities are new again |
 
 The block for check 7. The key is in `C:\FHkey2` after N11. If you skipped N11, use `C:\FHkey`:

@@ -3,6 +3,7 @@
 // sections each role sees, the show-once dialog (*** until Reveal, Copy, gone when closed), the own
 // change that waits for "I saved it", the owner's reset, "Rotate now" signing out, the key backup
 // download, and (OWASP A05) a hostile email staying text.
+import { pick } from "@/test/pick";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -496,7 +497,7 @@ describe("my team (Q226)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add a member" }));
     const form = screen.getByRole("dialog");
     fireEvent.change(within(form).getByLabelText("Their email"), { target: { value: "new@finhive.local" } });
-    fireEvent.change(within(form).getByLabelText("Their role"), { target: { value: "bookkeeper" } });
+    pick("Their role", "bookkeeper");
     fireEvent.change(within(form).getByLabelText("Your password"), { target: { value: "my-own-password" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add member" }));
     const once = await screen.findByRole("dialog", { name: "New password for new@finhive.local" });

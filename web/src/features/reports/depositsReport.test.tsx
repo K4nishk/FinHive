@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { App } from "@/App";
+import { pick } from "@/test/pick";
 import { actOnApproval, getApproval, listApprovals } from "@/api/approvals";
 import { setPrototypeRole } from "@/api/client";
 import { resetMock, setMockLatency } from "@/api/mockServer";
@@ -17,7 +18,7 @@ import { balanceOf, calcRow, depositRow, showRupees, yearlyRate } from "@/lib/mo
 import { mathLines } from "./DepositMath";
 import { blockingMessage, commissionText, editsOf, startDraft } from "./modifyDraft";
 import { ReportPrintPage, ReportSheet } from "./ReportPrintPage";
-import { ReportsTab } from "./ReportsTab";
+import { ReportDialog } from "./ReportDialog";
 import { DEPOSIT_COLUMNS, REPORT_COLUMNS } from "./reportColumns";
 
 beforeAll(() => {
@@ -149,18 +150,32 @@ describe("the calculator for deposits", () => {
 
   it("changes lists without carrying the commission or the rows over", async () => {
     renderApp();
-    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
-    fireEvent.click(button("Report on all 600 shown"));
-    const active = (await listAllSecurities()).filter((s) => s.status !== "Paidoff").length;
-    await screen.findByText(`${active} securities chosen on the Securities tab.`);
+    fireEvent.click(await screen.findByTitle("Reports"));
+    await screen.findByLabelText("Annual Commission Rate (%)");
     type("Annual Commission Rate (%)", "2");
     const lists = screen.getByRole("group", { name: "Report on" });
     fireEvent.click(within(lists).getByRole("button", { name: "Deposits" }));
     expect((screen.getByLabelText("Commission Rate (%)") as HTMLInputElement).value).toBe("");
-    expect((screen.getByLabelText("Mode") as HTMLSelectElement).value).toBe("Daily");
-    expect(screen.queryByText(/chosen on the/)).toBeNull();
-    expect(screen.getByLabelText("Borrower")).toBeTruthy(); // back to the filters
+    expect((screen.getByLabelText("Mode") as HTMLButtonElement).value).toBe("Daily");
+    expect(screen.getByLabelText("Borrower")).toBeTruthy(); // the filters
   });
+
+  it("reports on securities in the same window, over the Securities tab", async () => {
+    renderApp();
+    await screen.findByText("Showing 600 of 600 securities", {}, { timeout: 5000 });
+    fireEvent.click(button("Report on all 600 shown"));
+    const active = (await listAllSecurities()).filter((l) => l.status !== "Paidoff").length;
+    const dialog = await screen.findByRole("dialog", { name: `Report on ${active} securities` });
+    expect(dialog.textContent).toContain("Approval moves the due dates.");
+    expect(screen.queryByLabelText("Close Reports")).toBeNull();
+    type("Annual Interest Rate (%)", "2");
+    type("Annual Commission Rate (%)", "1");
+    await waitFor(() => expect(button(/Send for approval/).disabled).toBe(false));
+    fireEvent.click(button(/Send for approval/));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const made = (await listApprovals("pending")).find((r) => r.record_count === active);
+    expect(made).toMatchObject({ list_name: "securities", mode: "Monthly" });
+  }, 20000);
 
   it("answers for the ids asked and nothing else", async () => {
     const [a, b] = await deposits();
@@ -172,7 +187,7 @@ describe("the calculator for deposits", () => {
 });
 
 describe("Mode, Unit and Period stay in step", () => {
-  const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLButtonElement).value;
   const terms = () => [value("Mode"), value("Period"), value("Unit")];
 
   async function openWithOneDeposit() {
@@ -180,7 +195,11 @@ describe("Mode, Unit and Period stay in step", () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <RoleProvider>
-          <ReportsTab picked={{ list: "deposits", ids: [one!.reference_id] }} />
+          <ReportDialog
+            picked={{ list: "deposits", ids: [one!.reference_id] }}
+            onClose={() => undefined}
+            onSent={() => undefined}
+          />
         </RoleProvider>
       </QueryClientProvider>,
     );
@@ -197,31 +216,31 @@ describe("Mode, Unit and Period stay in step", () => {
     const { shows } = await openWithOneDeposit();
     expect(terms()).toEqual(["Daily", "90", "days"]);
     await shows("90D");
-    type("Mode", "Both");
+    pick("Mode", "Both");
     expect(terms()).toEqual(["Both", "90", "days"]);
     await shows("90D");
   });
 
   it("the Unit can be chosen in any mode, and the mode and the starting period follow it", async () => {
     const { shows } = await openWithOneDeposit();
-    type("Unit", "months");
+    pick("Unit", "months");
     expect(terms()).toEqual(["Monthly", "3", "months"]);
     await shows("3M");
     type("Period", "6"); // the person's own period is kept
-    type("Mode", "Daily");
+    pick("Mode", "Daily");
     expect(terms()).toEqual(["Daily", "6", "days"]);
     await shows("6D");
   });
 
   it("in Both, the Unit above sets every row, and a row can still differ after it", async () => {
     const { ref, shows } = await openWithOneDeposit();
-    type("Mode", "Both");
+    pick("Mode", "Both");
     const own = `Unit for ${ref}`;
     await screen.findByLabelText(own);
-    type(own, "months");
+    pick(own, "months");
     await shows("90M");
-    type("Unit", "months");
-    type("Unit", "days");
+    pick("Unit", "months");
+    pick("Unit", "days");
     expect(value(own)).toBe("days");
     await shows("90D");
   });

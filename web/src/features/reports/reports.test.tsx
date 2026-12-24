@@ -2,6 +2,7 @@
 // Modify, the Reports tab, the Extend dialog and the print view, against the stand-in server (which
 // answers as the real API's snapshot does: filters for the calculator, `records` for a report,
 // `modified_by_role`, `original_*`).
+import { pick } from "@/test/pick";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -98,7 +99,7 @@ describe("Modify, as a draft", () => {
     });
     fireEvent.click(button(/Modify/));
     type(`Period for ${a!.reference_id}`, "10");
-    fireEvent.change(screen.getByLabelText(`Unit for ${a!.reference_id}`), { target: { value: "days" } });
+    pick(`Unit for ${a!.reference_id}`, "days");
     const preview = calcRow({
       amount: a!.amount,
       interestRate: a!.interest_rate,
@@ -310,7 +311,7 @@ describe("Modify, as a draft", () => {
     await openScreen("Approvals");
     await openReport(report.report_id);
     fireEvent.click(button(/Modify/));
-    fireEvent.change(screen.getByLabelText(`Unit for ${ref}`), { target: { value: "days" } });
+    pick(`Unit for ${ref}`, "days");
     type(`Period for ${ref}`, "45");
     expect(screen.getByText("more than a month: check the unit?")).toBeTruthy();
     await waitFor(() => expect(button(/Save changes/).disabled).toBe(false));
@@ -360,9 +361,8 @@ describe("Modify and the decision buttons: who sees what, on which reports", () 
     await openScreen("Approvals");
     await openReport(report.report_id);
     expect(screen.queryByRole("button", { name: /Modify/ })).not.toBeNull(); // the owner has it
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Prototype role"), { target: { value: role } });
-    });
+    pick("Prototype role", role);
+    await act(async () => undefined);
   }
 
   it("a viewer sees no write control at all: no Modify, Approve, Reject or Revert", async () => {
@@ -384,9 +384,8 @@ describe("Modify and the decision buttons: who sees what, on which reports", () 
     await openReport(approved.report_id);
     expect(screen.queryByRole("button", { name: /Revert/ })).not.toBeNull();
     expect(screen.queryByRole("button", { name: /Modify/ })).toBeNull(); // a decided report is not modified
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Prototype role"), { target: { value: "bookkeeper" } });
-    });
+    pick("Prototype role", "bookkeeper");
+    await act(async () => undefined);
     expect(screen.queryByRole("button", { name: /Revert/ })).toBeNull();
   });
 
@@ -685,14 +684,14 @@ describe("the Reports tab", () => {
     expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("TDS"));
     expect(screen.getByLabelText("Annual Commission Rate (%)")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "Both" } });
+    pick("Mode", "Both");
     type("Annual Interest Rate (%)", "2");
     type("Annual Commission Rate (%)", "0");
     type("Borrower group", "bg3");
     const mine = await groupSecurities("bg3");
     const second = mine[1]!.reference_id;
     await screen.findByLabelText(`Unit for ${second}`);
-    fireEvent.change(screen.getByLabelText(`Unit for ${second}`), { target: { value: "days" } });
+    pick(`Unit for ${second}`, "days");
     await waitFor(() => expect(rowOf(second)?.textContent).toContain("3D"));
     fireEvent.click(button(/Send for approval/));
     await screen.findByRole("status");
@@ -724,9 +723,8 @@ describe("the Reports tab", () => {
 
   it("a viewer sees the history but no calculator", async () => {
     await openScreen("Reports");
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Prototype role"), { target: { value: "viewer" } });
-    });
+    pick("Prototype role", "viewer");
+    await act(async () => undefined);
     expect(screen.queryByRole("group", { name: "Calculator" })).toBeNull();
     expect(screen.getByRole("group", { name: "History" })).toBeTruthy();
   });

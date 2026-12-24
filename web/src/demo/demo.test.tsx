@@ -2,6 +2,7 @@
 // The demo in the real app (jsdom): the panel docks beside the app, each Show me lands on the right
 // screen with the right state, Reset restores the seed, and the presenter notes stay off until the
 // owner switches them on.
+import { pick } from "@/test/pick";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -42,7 +43,7 @@ function renderApp() {
 const LONG = { timeout: 20000 };
 const panel = () => screen.getByRole("complementary", { name: "Guided demo" });
 const activeScreen = () => document.querySelector("nav [aria-current='page']")?.textContent?.trim();
-const role = () => (screen.getByLabelText("Prototype role") as HTMLSelectElement).value;
+const role = () => (screen.getByLabelText("Prototype role") as HTMLButtonElement).value;
 const stepNumber = () => within(panel()).getByText(/^Step \d+ of \d+$/).textContent;
 
 async function openDemo() {
@@ -266,9 +267,8 @@ describe("presenter notes", () => {
     fireEvent.click(screen.getByLabelText("Presenter notes"));
     expect(await screen.findByRole("region", { name: "Presenter notes" })).toBeTruthy();
     for (const next of ["bookkeeper", "viewer"]) {
-      await act(async () => {
-        fireEvent.change(screen.getByLabelText("Prototype role"), { target: { value: next } });
-      });
+      pick("Prototype role", next);
+      await act(async () => undefined);
       expect(screen.queryByRole("region", { name: "Presenter notes" })).toBeNull();
       expect(screen.queryByLabelText("Presenter notes")).toBeNull();
     }

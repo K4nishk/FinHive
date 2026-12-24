@@ -42,7 +42,8 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   await openApproval(page, id);
   await page.getByRole("button", { name: /Modify/ }).click();
   await page.getByLabel(`Period for ${first}`).fill("10");
-  await page.getByLabel(`Unit for ${first}`).selectOption("days");
+  await page.getByLabel(`Unit for ${first}`).click();
+  await page.getByRole("menuitemradio", { name: "Days" }).click();
   await expect(page.locator(`tr[data-record="${first}"]`)).not.toContainText("…");
   const saved = page.waitForResponse(
     (r) => r.request().method() === "PUT" && r.url().includes(`/api/reports/${id}/records`),

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // A smoke test in a simulated DOM: the whole app renders, the grid loads every mock security through
 // the cursor pages, AG Grid logs no error, and a viewer loses the write controls (decision Q34).
+import { pick } from "@/test/pick";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { RoleProvider } from "./auth/role";
@@ -39,9 +40,8 @@ describe("app smoke test", () => {
     expect(screen.getByRole("button", { name: /New security/ })).toBeTruthy();
     expect(screen.getByText("All changes saved")).toBeTruthy();
 
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Prototype role"), { target: { value: "viewer" } });
-    });
+    pick("Prototype role", "viewer");
+    await act(async () => undefined);
     expect(screen.queryByRole("button", { name: /New security/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull();
     expect(screen.getByText("Read only")).toBeTruthy();

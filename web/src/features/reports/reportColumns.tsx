@@ -5,6 +5,12 @@ import type { ReactNode } from "react";
 import type { ReportList } from "@/api/types";
 import { balanceOf, showMoney, showRupees, type Totals } from "@/lib/money";
 
+/** The units a period is chosen in. */
+export const UNITS = [
+  ["months", "Months"],
+  ["days", "Days"],
+] as const;
+
 export type ReportColumnKey =
   | "amount"
   | "depositor"

@@ -10,7 +10,7 @@ import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { reportLabel } from "@/features/approvals/approvalFlow";
 import { approvalsKey, useApproval } from "@/features/approvals/useApprovals";
-import { countOf, type PickedRows } from "@/features/securities/ledger";
+import { countOf } from "@/features/securities/ledger";
 import { navigate, printPathOf } from "@/lib/route";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
 import { ReportCalculator } from "./ReportCalculator";
@@ -30,16 +30,7 @@ const STATUS_LABEL: Record<ApiReportStatus, string> = {
   reverted: "Reverted",
 };
 
-export function ReportsTab({
-  onOpenApprovals,
-  picked = null,
-  onClearPicked,
-}: {
-  onOpenApprovals?: () => void;
-  /** Rows ticked on the Securities tab. They stand in for the filters. */
-  picked?: PickedRows | null;
-  onClearPicked?: () => void;
-}) {
+export function ReportsTab({ onOpenApprovals }: { onOpenApprovals?: () => void }) {
   const { role } = useRole();
   const canMake = can(role, "report.write");
 
@@ -58,7 +49,7 @@ export function ReportsTab({
   return (
     <section className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto p-4">
       {canMake ? (
-        <ReportCalculator onOpenApprovals={onOpenApprovals} picked={picked} onClearPicked={onClearPicked} />
+        <ReportCalculator onOpenApprovals={onOpenApprovals} />
       ) : (
         <p className="text-sm text-muted-foreground">
           Only an owner or a bookkeeper can make a report. The history below is read-only.

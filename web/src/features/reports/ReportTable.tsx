@@ -31,6 +31,7 @@ import {
   TEXT_CELL as cell,
   TOTAL_LABEL,
   TotalRow,
+  UNITS,
 } from "./reportColumns";
 import { groupBorrowers, periodShort, reportRateLine, totalsOfRows, type Figures, type Section } from "./sections";
 import type { Preview } from "./useRowPreviews";
@@ -286,14 +287,12 @@ function SectionBody(props: {
                       onChange={(e) => onRow!(r.id!, { ...editing, period: e.target.value })}
                     />
                     <Select
-                      className="h-8 w-24"
-                      aria-label={`Unit for ${r.reference_id}`}
+                      className="h-8 w-28"
+                      label={`Unit for ${r.reference_id}`}
                       value={editing.unit}
-                      onChange={(e) => onRow!(r.id!, { ...editing, unit: e.target.value as ReportUnit })}
-                    >
-                      <option value="months">months</option>
-                      <option value="days">days</option>
-                    </Select>
+                      onChange={(unit) => onRow!(r.id!, { ...editing, unit })}
+                      options={UNITS}
+                    />
                   </div>
                   {days === 0 ? (
                     <p className="mt-1 text-xs text-muted-foreground">
