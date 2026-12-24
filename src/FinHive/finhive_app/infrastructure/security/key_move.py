@@ -57,6 +57,7 @@ class MoveRefused(Exception):
 @dataclass(frozen=True)
 class Moved:
     old_copy_left: bool  # the new place works; the old file could not be removed
+    left_finhive: bool = False  # it was in FinHive's own folder until now: a copy may remain (Q228)
 
 
 def _fingerprint(values: Mapping[str, str]) -> bytes:

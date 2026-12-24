@@ -7,6 +7,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { formatWhen } from "@/lib/utils";
 import { TEXT } from "./keyText";
 import { MoveKeyFlow } from "./MoveKeyFlow";
+import { NewKeyOffer } from "./NewKeyOffer";
 
 export const keyPlaceKey = ["key", "place"] as const;
 
@@ -45,6 +46,12 @@ export function KeyPlaceSection() {
         <p role="status" className="text-sm">
           {TEXT.moved}
         </p>
+      ) : null}
+      {done?.offer_new_key ? (
+        <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+          <h3 className="text-sm font-semibold">{TEXT.newKeyTitle}</h3>
+          <NewKeyOffer onClose={() => setDone({ ...done, offer_new_key: false })} />
+        </div>
       ) : null}
       {s.movable ? (
         <div>

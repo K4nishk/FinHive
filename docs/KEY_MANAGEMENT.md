@@ -69,6 +69,8 @@ change the copy held the ledger and its key. Now it holds a locked ledger and no
 3. Type your password, then select **Save the backup file**.
 4. Write down the 6 words. Keep them and the file apart from the drive.
 5. Type word 2 and word 5, then select **Save the key here and check it**.
+6. FinHive offers a new key once, because the old key was in its own folder. Select **Make a new
+   key** or **Not now**. After a new key, sign in again and save a new key backup.
 
 FinHive writes the new copy, reads it back and proves that it opens the ledger. It then saves
 the location, and only after that it deletes the old copy. It reads the new place once more
@@ -139,8 +141,8 @@ The bytes can stay until the disk uses that space again. Copies that other progr
 stay: Windows File History and restore points, OneDrive, Time Machine, disk images and
 antivirus quarantine.
 
-**CAUTION:** If another person could have had the old copy, select **Rotate now** after the move,
-then save a new key backup. If you do not, the old copy still opens the ledger. A rotation does
+**CAUTION:** If another person could have had the old copy, select **Make a new key** after the
+move (later: **Rotate now** in Account settings), then save a new key backup. If you do not, the old copy still opens the ledger. A rotation does
 not protect older ledger backups: the old key still opens them. Delete the old ones you do not
 need.
 

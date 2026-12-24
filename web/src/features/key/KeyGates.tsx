@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { TEXT } from "./keyText";
 import { KeyCard, LockedScreen } from "./LockedScreen";
 import { MoveKeyFlow } from "./MoveKeyFlow";
+import { NewKeyOffer } from "./NewKeyOffer";
 import { keyStateKey, useKeyState } from "./useKeyState";
 
 const loading = <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
@@ -28,6 +29,7 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
   const { role } = useRole();
   const [settingUp, setSettingUp] = useState(false);
   const [moved, setMoved] = useState<Moved | null>(null);
+  const [offerClosed, setOfferClosed] = useState(false);
   const needed = state.data?.state === "setup";
 
   // Once the owner has started, the "ready" screen stays until it is closed, whatever a refetch says.
@@ -50,6 +52,15 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
       </KeyCard>
     );
   }
+  if (moved?.offer_new_key && !offerClosed) {
+    return (
+      <KeyCard title={TEXT.newKeyTitle}>
+        <p className="text-sm">{TEXT.moved}</p>
+        {moved.old_copy_left ? <p className="text-sm text-destructive">{TEXT.oldCopyLeft}</p> : null}
+        <NewKeyOffer onClose={() => setOfferClosed(true)} />
+      </KeyCard>
+    );
+  }
   if (moved) {
     return (
       <KeyCard title={TEXT.readyTitle}>
@@ -59,7 +70,6 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
         <div className="flex justify-end">
           <Button
             onClick={() => {
-              client.setQueryData(keyStateKey, { state: "open" });
               setSettingUp(false);
               setMoved(null);
             }}
@@ -73,7 +83,14 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
   return (
     <KeyCard title={TEXT.chooseTitle}>
       <p className="text-sm text-muted-foreground">{TEXT.chooseLead}</p>
-      <MoveKeyFlow onMoved={setMoved} />
+      <MoveKeyFlow
+        onMoved={(answer) => {
+          // The server is open from here on. A new key signs the owner out, and this step must not
+          // be asked again after the sign-in.
+          client.setQueryData(keyStateKey, { state: "open" });
+          setMoved(answer);
+        }}
+      />
     </KeyCard>
   );
 }

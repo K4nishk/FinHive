@@ -142,6 +142,10 @@ class MoveResponse(BaseModel):
     saved_place: str
     keeps_access_rules: bool
     old_copy_left: bool
+    offer_new_key: bool = Field(
+        description="The key was in FinHive's own folder until now, so a copy may remain on this "
+        "PC: offer `POST /api/account/key/rotate` once (Q228)"
+    )
 
 
 _OWNER = {
@@ -262,4 +266,5 @@ def move_key(
         saved_place=saved,
         keeps_access_rules=FolderKeyStore(saved).describe().keeps_access_rules,
         old_copy_left=outcome.old_copy_left,
+        offer_new_key=outcome.left_finhive,
     )

@@ -82,6 +82,7 @@ def test_the_owner_moves_the_key_and_finhive_opens_for_use(setup, new_place, cap
         "saved_place": str(new_place),
         "keeps_access_rules": True,
         "old_copy_left": False,
+        "offer_new_key": True,
     }
     assert not config.KEY_FILE.exists() and (new_place / "master_key.key").exists()
     assert setup.client.get("/api/securities", headers=setup.owner).status_code == 200
@@ -101,11 +102,28 @@ def test_a_second_move_is_recorded_as_moved(setup, new_place, tmp_path):
     other = tmp_path / "second drive" / "key"
     _text, words = _backup(setup)
 
-    assert _move(setup, other, words).status_code == 200
+    got = _move(setup, other, words)
+
+    assert got.status_code == 200
+    assert got.json()["offer_new_key"] is False  # it was already outside FinHive (Q228)
 
     assert not (new_place / "master_key.key").exists()
     assert [m["action"] for m in _status(setup)["moves"]] == ["moved", "set"]
     assert key_location.load(config.key_location_file()).path == str(other)
+
+
+def test_a_new_key_made_right_after_the_move_is_kept_at_the_new_place(setup, new_place):
+    """Q228: the offer uses "Rotate now", and the old backup no longer covers the key."""
+    _text, words = _backup(setup)
+    assert _move(setup, new_place, words).status_code == 200
+    before = (new_place / "master_key.key").read_text()
+
+    got = setup.client.post("/api/account/key/rotate", headers=setup.owner)
+
+    assert got.status_code == 200, got.text
+    assert got.json()["version"] == 2
+    assert (new_place / "master_key.key").read_text() != before
+    assert not config.KEY_FILE.exists()
 
 
 def test_the_move_asks_for_the_owners_password_and_counts_the_wrong_ones(setup, new_place):

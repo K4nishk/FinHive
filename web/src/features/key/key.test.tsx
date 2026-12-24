@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { setTransportForTests } from "@/api/client";
 import { KeyGate, SetupGate } from "./KeyGates";
 import { KeyPlaceSection } from "./KeyPlaceSection";
+import { ROTATED_NOTICE } from "@/features/account/accountText";
 import { TEXT } from "./keyText";
 
 const who = vi.hoisted(() => ({ role: "owner", signOut: vi.fn(async () => undefined) }));
@@ -45,6 +46,8 @@ const STATUS = {
   ],
 };
 
+const MOVED = { saved_place: STICK, keeps_access_rules: false, old_copy_left: false, offer_new_key: false };
+
 type Call = { method: string; url: string; body: unknown; headers: Headers };
 let calls: Call[];
 let answers: Record<string, () => Response>;
@@ -70,7 +73,8 @@ beforeEach(() => {
     "POST /api/key/place-check": () => json({ folder: STICK, keeps_access_rules: false, taken: false }),
     "POST /api/account/key/backup": () =>
       json({ filename: "finhive-key-backup-2026-12-23.json", passphrase: WORDS, file_text: "{}" }),
-    "POST /api/key/move": () => json({ saved_place: STICK, keeps_access_rules: false, old_copy_left: false }),
+    "POST /api/key/move": () => json(MOVED),
+    "POST /api/account/key/rotate": () => json({ version: 2, rotated_on: "2026-12-24" }),
     "POST /api/key/look-again": () => json(LOCKED),
     "POST /api/key/restore": () => json({ state: "open", reason: null, saved_place: null }),
   };
@@ -200,6 +204,51 @@ describe("the set-up step", () => {
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("owner pass");
   });
 
+  describe("the offer of a new key (Q228)", () => {
+    async function moveOut() {
+      answers["POST /api/key/move"] = () => json({ ...MOVED, offer_new_key: true });
+      await toWords();
+      type(TEXT.checkWords, "bagel ember");
+      await click(TEXT.moveNow);
+      await screen.findByRole("heading", { name: TEXT.newKeyTitle });
+    }
+
+    it("goes on without a new key after Not now", async () => {
+      await moveOut();
+      expect(screen.queryByRole("button", { name: TEXT.open })).toBeNull();
+      await click(TEXT.notNow);
+      expect(screen.queryByRole("heading", { name: TEXT.newKeyTitle })).toBeNull();
+      await click(TEXT.open);
+      expect(await screen.findByText(APP)).toBeTruthy();
+      expect(sent("POST /api/account/key/rotate")).toHaveLength(0);
+    });
+
+    it("makes the new key, then signs out and says to sign in again", async () => {
+      await moveOut();
+      await click(TEXT.makeNewKey);
+      await waitFor(() => expect(who.signOut).toHaveBeenCalledWith(ROTATED_NOTICE));
+      expect(sent("POST /api/account/key/rotate")).toHaveLength(1);
+    });
+
+    it("says why when it fails, and still lets the owner go on", async () => {
+      answers["POST /api/account/key/rotate"] = () => refused(503, "ledger_busy", "busy");
+      await moveOut();
+      await click(TEXT.makeNewKey);
+      expect((await screen.findByRole("alert")).textContent).toContain("The ledger is busy");
+      expect(who.signOut).not.toHaveBeenCalled();
+      await click(TEXT.notNow);
+      expect(await screen.findByRole("button", { name: TEXT.open })).toBeTruthy();
+    });
+
+    it("does not offer a second new key when the first one is already in place", async () => {
+      answers["POST /api/account/key/rotate"] = () => refused(503, "reencrypt_pending", "restart");
+      await moveOut();
+      await click(TEXT.makeNewKey);
+      expect((await screen.findByRole("alert")).textContent).toContain("restart FinHive");
+      expect(screen.queryByRole("button", { name: TEXT.makeNewKey })).toBeNull();
+    });
+  });
+
   it("keeps the words on screen after two wrong ones", async () => {
     answers["POST /api/key/move"] = () =>
       refused(400, "words_wrong", "Those are not the words of the backup you saved");
@@ -291,6 +340,23 @@ describe("Account settings", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /A folder on this PC/ }));
     await click("Continue");
     expect(await screen.findByLabelText(TEXT.ownerPassword)).toBeTruthy();
+  });
+
+  it("offers a new key there too, once, when the key has just left FinHive's folder", async () => {
+    answers["POST /api/key/move"] = () => json({ ...MOVED, offer_new_key: true });
+    show(<KeyPlaceSection />);
+    await click(TEXT.change);
+    fireEvent.click(await screen.findByRole("radio", { name: /A folder on this PC/ }));
+    await click("Continue");
+    fireEvent.change(await screen.findByLabelText(TEXT.ownerPassword), { target: { value: "owner pass" } });
+    await click(TEXT.saveBackup);
+    await screen.findByTestId("backup-words");
+    type(TEXT.checkWords, "bagel ember");
+    await click(TEXT.moveNow);
+    expect(await screen.findByRole("heading", { name: TEXT.newKeyTitle })).toBeTruthy();
+    await click(TEXT.notNow);
+    expect(screen.queryByRole("heading", { name: TEXT.newKeyTitle })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(TEXT.moved);
   });
 
   it("offers no change where the key is not FinHive's to move", async () => {

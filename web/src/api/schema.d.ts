@@ -2271,6 +2271,11 @@ export interface components {
             keeps_access_rules: boolean;
             /** Old Copy Left */
             old_copy_left: boolean;
+            /**
+             * Offer New Key
+             * @description The key was in FinHive's own folder until now, so a copy may remain on this PC: offer `POST /api/account/key/rotate` once (Q228)
+             */
+            offer_new_key: boolean;
         };
         /** Page[ApprovalSummary] */
         Page_ApprovalSummary_: {

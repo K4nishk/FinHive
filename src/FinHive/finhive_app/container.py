@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from finhive_app.application.agent.llm_port import LLMPort
@@ -721,7 +722,7 @@ class Container:
             self.backup_proof.forget(owner_id)
         key_rotation.record_backup_saved(config.KEY_FILE)  # the two words prove it was saved
         key_log.record(config.KEY_FILE.parent, "set" if first else "moved", user_number)
-        return outcome
+        return replace(outcome, left_finhive=first)
 
     def confirm_key_backup_saved(self) -> None:
         """The owner wrote down the passphrase of the backup they downloaded: only this clears

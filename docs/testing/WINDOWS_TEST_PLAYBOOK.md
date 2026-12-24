@@ -85,7 +85,9 @@ If a step fails, stop and send the output to Claude.
    1. Plug in a pendrive and choose it. No pendrive? Choose **Another folder** and type `C:\FHkey`.
    2. Click **Continue**. Type the owner's password and click **Save the backup file**.
    3. Write down the 6 words. Type the two words that the screen asks for.
-   4. Click **Save the key here and check it**, then **Open FinHive**.
+   4. Click **Save the key here and check it**. FinHive asks **Make a new key?** This is check N20.
+   5. Click **Make a new key**, and sign in again.
+   6. On **Account settings**, click **Download key backup**. Write down its 6 words. The first backup no longer opens this key.
 
 6. Make the bookkeeper and viewer accounts. Keep the pendrive in. Close the FinHive window, and run this in the same PowerShell window:
 
@@ -103,7 +105,7 @@ FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close
 
 ### Part D: the checks
 
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N19, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
+Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N20, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
 
 #### New in this version
 
@@ -130,7 +132,7 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N8 | Click **Commit 2 rows** | Two new rows on **Deposits**. The number of rows on **Securities** is the same as before |
 | N9 | Change one side only. Change the amount of the deposit from N6 | The security from N6 does not change. The two marks go away |
 | N10 | The other roles. Sign in as the viewer, then as the bookkeeper. Open **Deposits**, then Account settings | The viewer sees deposits and cannot add one. Neither role sees where the key is kept |
-| N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
+| N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the newest backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
 | N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
 | N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
 | N14 | A Deposits report. Do the steps under the N13 steps | The figures match the ones in the steps. After you approve, the **Due on** date of the deposit is the same as before |
@@ -139,6 +141,7 @@ Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 | N17 | Paid off. On a deposit's row, open the menu at the end, click **Mark paid off**, type `12` and send it. Approve the report | The deposit leaves the Deposits list. **Revert** brings it back |
 | N18 | A team member. On **Account settings**, under My team, click **Add a member**. Use a made-up email, the role bookkeeper and your own password. Write down the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else. After that, the member sees Securities and Deposits. When the owner clicks **Switch off**, the member cannot sign in |
 | N19 | A bookkeeper adds a person. Sign in as a bookkeeper. On **People**, click **Add person**, and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. The bookkeeper has no **Show**, **Change** or **Remove** button |
+| N20 | The offer of a new key, from Part C, step 5. It shows only once, after the first move of the key | After **Make a new key**, the sign-in page says "The encryption key was rotated. Sign in again." Account settings shows version 2 |
 
 Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
 
