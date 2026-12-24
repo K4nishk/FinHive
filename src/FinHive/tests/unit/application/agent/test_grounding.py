@@ -823,3 +823,9 @@ def test_production_scores_none_without_a_raw_answer() -> None:
 def test_fact_free_answer_scores_one() -> None:
     scores = g.production_scores([], [_completion("nothing to report")])
     assert scores["faithfulness_proxy"] == "1.0000"
+
+
+def test_a_deposit_id_is_one_id_fact_like_a_security_id() -> None:
+    """Q220: a deposit's id starts with D. Its digits must never pass unread or as a count."""
+    facts = g.extract_facts("D2026_09_1 and 2026_09_001 are overdue.")
+    assert facts == (Fact(FactKind.REF_ID, "D2026_09_1"), Fact(FactKind.REF_ID, "2026_09_001"))

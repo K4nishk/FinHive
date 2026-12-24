@@ -4,16 +4,13 @@
     "parameters": {
       "additionalProperties": false,
       "properties": {
-        "ref_id": {
-          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
-          "pattern": "^\\d{4}_\\d{2}_\\d+$",
+        "list": {
+          "default": null,
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
           "type": "string"
-        },
-        "rate": {
-          "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
-          "maximum": 100,
-          "minimum": 0,
-          "type": "number"
         },
         "months": {
           "description": "Whole calendar months (integer)",
@@ -21,13 +18,16 @@
           "minimum": 1,
           "type": "integer"
         },
-        "list": {
-          "enum": [
-            "security_list",
-            "deposit_list"
-          ],
-          "type": "string",
-          "default": null
+        "rate": {
+          "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "ref_id": {
+          "description": "Reference id: a security's is like 2026_03_004, a deposit's like D2026_03_4",
+          "pattern": "^D?\\d{4}_\\d{2}_\\d+$",
+          "type": "string"
         }
       },
       "required": [
@@ -43,13 +43,26 @@
     "parameters": {
       "additionalProperties": false,
       "properties": {
+        "amount": {
+          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
+          "maximum": 10000000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "borrower_group": {
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
         "borrower_name": {
           "description": "Borrower's full name",
           "maxLength": 200,
           "minLength": 1,
           "type": "string"
         },
-        "borrower_group": {
+        "depositor_group": {
+          "default": null,
           "description": "Canonical value returned by resolve_entity, never free text",
           "maxLength": 120,
           "minLength": 1,
@@ -61,25 +74,12 @@
           "minLength": 1,
           "type": "string"
         },
-        "depositor_group": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "amount": {
-          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
-          "maximum": 10000000000,
-          "minimum": 1,
-          "type": "integer"
-        },
         "due_period": {
+          "default": null,
           "description": "Whole calendar months (integer)",
           "maximum": 120,
           "minimum": 1,
-          "type": "integer",
-          "default": null
+          "type": "integer"
         }
       },
       "required": [
@@ -103,12 +103,12 @@
           "type": "string"
         },
         "list": {
+          "default": null,
           "enum": [
             "security_list",
             "deposit_list"
           ],
-          "type": "string",
-          "default": null
+          "type": "string"
         },
         "months": {
           "description": "Whole calendar months (integer)",
@@ -136,18 +136,13 @@
     "parameters": {
       "additionalProperties": false,
       "properties": {
-        "ref_id": {
-          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
-          "pattern": "^\\d{4}_\\d{2}_\\d+$",
-          "type": "string"
-        },
         "list": {
+          "default": null,
           "enum": [
             "security_list",
             "deposit_list"
           ],
-          "type": "string",
-          "default": null
+          "type": "string"
         },
         "months": {
           "description": "Whole calendar months (integer)",
@@ -155,22 +150,27 @@
           "minimum": 1,
           "type": "integer"
         },
+        "new_due_date": {
+          "default": null,
+          "description": "ONLY for a security with no due date: agreed new due date, ISO YYYY-MM-DD; omit otherwise",
+          "format": "date",
+          "type": "string"
+        },
         "rate": {
           "description": "Annual interest rate as a PERCENTAGE: 12 means 12%. Never a fraction (not 0.12).",
           "maximum": 100,
           "minimum": 0,
           "type": "number"
         },
+        "ref_id": {
+          "description": "Reference id: a security's is like 2026_03_004, a deposit's like D2026_03_4",
+          "pattern": "^D?\\d{4}_\\d{2}_\\d+$",
+          "type": "string"
+        },
         "tds_flag": {
           "default": false,
           "description": "Whether TDS applies to this extension",
           "type": "boolean"
-        },
-        "new_due_date": {
-          "description": "ONLY for a security with no due date: agreed new due date, ISO YYYY-MM-DD; omit otherwise",
-          "format": "date",
-          "type": "string",
-          "default": null
         }
       },
       "required": [
@@ -221,12 +221,12 @@
           "type": "integer"
         },
         "list": {
+          "default": null,
           "enum": [
             "security_list",
             "deposit_list"
           ],
-          "type": "string",
-          "default": null
+          "type": "string"
         }
       },
       "type": "object"
@@ -237,6 +237,42 @@
     "parameters": {
       "additionalProperties": false,
       "properties": {
+        "borrower_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "borrower_name": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_name": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "list": {
+          "default": null,
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string"
+        },
         "status": {
           "enum": [
             "active",
@@ -245,42 +281,6 @@
             "pending"
           ],
           "type": "string"
-        },
-        "borrower_group": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "depositor_group": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "borrower_name": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "depositor_name": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "list": {
-          "enum": [
-            "security_list",
-            "deposit_list"
-          ],
-          "type": "string",
-          "default": null
         }
       },
       "required": [
@@ -294,19 +294,19 @@
     "parameters": {
       "additionalProperties": false,
       "properties": {
+        "list": {
+          "default": null,
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string"
+        },
         "text": {
           "description": "Free text naming a borrower or group, e.g. as the user typed it",
           "maxLength": 200,
           "minLength": 1,
           "type": "string"
-        },
-        "list": {
-          "enum": [
-            "security_list",
-            "deposit_list"
-          ],
-          "type": "string",
-          "default": null
         }
       },
       "required": [
@@ -321,45 +321,45 @@
       "additionalProperties": false,
       "description": "PROPOSE changing borrower_name, depositor_name and/or amount on an\nexisting security. borrower_group/depositor_group, if given, are MEMBERSHIP\nCHECKS ONLY -- verified against the security's own current group\n(GROUP_MISMATCH if it doesn't match) and never written; update_security has\nno way to move a security to a different group ([REVIEW REQUIRED], plan\nDEBT). A group alone, with no other field set, does not satisfy\n`_require_at_least_one_field` below -- checking a group is not\nproposing a change.",
       "properties": {
+        "amount": {
+          "default": null,
+          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
+          "maximum": 10000000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "borrower_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "borrower_name": {
+          "default": null,
+          "description": "New borrower name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_group": {
+          "default": null,
+          "description": "Canonical value returned by resolve_entity, never free text",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "depositor_name": {
+          "default": null,
+          "description": "New depositor name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
         "ref_id": {
           "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
           "pattern": "^\\d{4}_\\d{2}_\\d+$",
           "type": "string"
-        },
-        "borrower_name": {
-          "description": "New borrower name",
-          "maxLength": 200,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "borrower_group": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "depositor_name": {
-          "description": "New depositor name",
-          "maxLength": 200,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "depositor_group": {
-          "description": "Canonical value returned by resolve_entity, never free text",
-          "maxLength": 120,
-          "minLength": 1,
-          "type": "string",
-          "default": null
-        },
-        "amount": {
-          "description": "Whole INR rupees. Pass the AMOUNT_n token string of an amount from the conversation (e.g. \"AMOUNT_2\"); never a number you typed yourself",
-          "maximum": 10000000000,
-          "minimum": 1,
-          "type": "integer",
-          "default": null
         }
       },
       "required": [

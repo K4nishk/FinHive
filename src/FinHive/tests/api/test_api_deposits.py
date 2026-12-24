@@ -10,6 +10,7 @@ import json
 import secrets
 import time
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -287,31 +288,48 @@ def test_no_report_lookup_portfolio_or_export_of_the_securities_holds_a_deposit(
     assert made.status_code in (404, 422), made.text
 
 
-def test_ask_finhive_reads_the_securities_and_never_a_deposit(both):
+def test_ask_finhive_reads_both_lists_apart_and_sends_no_name(both):
+    """Q220 and Q225: Ask reads deposits too, each list on its own and never added together, and
+    a name from either list is a code before anything goes to the model."""
     stack, security, deposit = both
     registry = build_read_registry(stack.container.get_uow, stack.container.clock)
 
-    def ask(tool: str, **args) -> str:
-        return repr(registry.handler(tool)(parse_args(tool, args)))
+    def ask(tool: str, **args) -> dict:
+        return registry.handler(tool)(parse_args(tool, args))
 
-    everything = "\n".join(
-        [
-            ask("query_securities", status="active"),
-            ask("get_portfolio_summary"),
-            ask("resolve_entity", text=ONLY_DEPOSIT),
-            ask("calculate_interest", ref_id=security, rate=12, months=1),
-        ]
-    )
-    assert security in everything and "111111" in everything.replace(",", "")  # the control
-    for secret in (deposit, "222222", "333333"):
-        assert secret not in everything.replace(",", "")
-    # the resolver echoes what it was asked for; it must not have found the deposit's name
-    assert ONLY_DEPOSIT not in ask("query_securities", status="active") + ask(
-        "get_portfolio_summary"
-    )
-    # and an id of the other list is not even a valid argument
-    with pytest.raises(ValueError):
-        parse_args("calculate_interest", {"ref_id": deposit, "rate": 12, "months": 1})
+    found = ask("query_securities", status="active")
+    summary = ask("get_portfolio_summary")
+    for name, ref, amount in (
+        ("security_list", security, "111111"),
+        ("deposit_list", deposit, "222222"),
+    ):
+        assert found[name]["ref_ids"] == [ref]
+        assert Decimal(found[name]["total_amount"]) == Decimal(amount)
+        assert Decimal(summary[name]["total_exposure"]) == Decimal(amount)
+        # a named list is read alone
+        assert ask("query_securities", status="active", list=name)["ref_ids"] == [ref]
+
+    names = ask("resolve_entity", text=ONLY_DEPOSIT)
+    assert ONLY_DEPOSIT in [c["value"] for c in names["deposit_list"]["candidates"]]
+    assert ONLY_DEPOSIT not in [c["value"] for c in names["security_list"]["candidates"]]
+
+    # the real ids of both lists are valid arguments, and each uses its own math
+    interest = {
+        ref: ask("calculate_interest", ref_id=ref, rate=10, months=1)
+        for ref in (security, deposit)
+    }
+    assert Decimal(interest[security]["interest"]) == Decimal("925.93")
+    assert Decimal(interest[deposit]["deposit_list"]["interest"]) == Decimal("1852")  # 1851.85
+
+    said = [found, summary, names, *interest.values()]
+    assert "333333" not in repr(said).replace(",", "")  # the two lists added together
+
+    token_map = stack.container.get_start_agent_conversation().execute().token_map
+    prompt = token_map.tokenise_prompt(f"total for {ONLY_DEPOSIT} and {ONLY_SECURITY}")
+    sent = [prompt, *(token_map.tokenise_observation(result) for result in said)]
+    for secret in (ONLY_DEPOSIT, ONLY_SECURITY, "111111", "222222"):
+        assert secret not in repr(sent).replace(",", "").lower()
+    assert deposit in repr(sent) and security in repr(sent)  # the control: ids do go
 
 
 def test_the_deposits_export_holds_the_deposits_only_and_guards_formulas(both):

@@ -9,6 +9,8 @@ DEPOSIT_REFERENCE_PREFIX = "D"
 REFERENCE_ID_PATTERN = re.compile(r"^\d{4}_\d{2}_\d+$")
 # A Deposits id.
 DEPOSIT_REFERENCE_ID_PATTERN = re.compile(rf"^{DEPOSIT_REFERENCE_PREFIX}\d{{4}}_\d{{2}}_\d+$")
+# An id of either list.
+ANY_REFERENCE_ID_PATTERN = re.compile(rf"^{DEPOSIT_REFERENCE_PREFIX}?\d{{4}}_\d{{2}}_\d+$")
 
 
 @dataclass(frozen=True)

@@ -93,7 +93,8 @@ class Ratio:
 
 # --- extraction -------------------------------------------------------------
 
-_REF_ID_RE = re.compile(r"(?<![\w])\d{4}_\d{2}_\d+(?![\w])")
+# "D?": a deposit's id starts with D (`DEPOSIT_REFERENCE_PREFIX`).
+_REF_ID_RE = re.compile(r"(?<![\w])D?\d{4}_\d{2}_\d+(?![\w])")
 _ISO_DATE_RE = re.compile(r"(?<![\w])(\d{4})-(\d{2})-(\d{2})(?![\w])")
 _DMY_DATE_RE = re.compile(r"(?<![\w.,/-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?![\w])")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")

@@ -54,6 +54,7 @@ def make_security(
     due_period: int | None = None,
     status=None,
     is_active: bool = True,
+    reference_prefix: str = "",
 ) -> Security:
     """A minimally-specified active Security for fake-repo fixtures. `status` is
     accepted only to prove tools ignore it (StatusEngine derives the real
@@ -64,7 +65,7 @@ def make_security(
     now = datetime(2026, 1, 1)
     return Security(
         id=_ref_counter,
-        reference_id=ReferenceId(f"2026_01_{_ref_counter:03d}"),
+        reference_id=ReferenceId(f"{reference_prefix}2026_01_{_ref_counter:03d}"),
         borrower_name=borrower_name,
         borrower_group=borrower_group,
         depositor_name=depositor_name,

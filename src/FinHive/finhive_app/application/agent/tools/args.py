@@ -47,7 +47,10 @@ from pydantic import (
     model_validator,
 )
 
-from finhive_app.domain.value_objects.reference_id import REFERENCE_ID_PATTERN
+from finhive_app.domain.value_objects.reference_id import (
+    ANY_REFERENCE_ID_PATTERN,
+    REFERENCE_ID_PATTERN,
+)
 from finhive_app.domain.value_objects.status import SecurityStatus
 
 
@@ -83,6 +86,15 @@ RefId = Annotated[
     Field(
         pattern=REFERENCE_ID_PATTERN.pattern,
         description="Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
+    ),
+]
+
+# For a tool that covers both lists (Q220).
+AnyRefId = Annotated[
+    str,
+    Field(
+        pattern=ANY_REFERENCE_ID_PATTERN.pattern,
+        description="Reference id: a security's is like 2026_03_004, a deposit's like D2026_03_4",
     ),
 ]
 
@@ -183,7 +195,7 @@ class GetPortfolioSummary(ToolArgs):
 
 
 class CalculateInterestArgs(ToolArgs):
-    ref_id: RefId
+    ref_id: AnyRefId
     rate: PercentRate
     months: Months
     list: ListName = None
@@ -211,7 +223,7 @@ class FormatInr(ToolArgs):
 # ── PROPOSE tools ────────────────────────────────────────────────────────────
 
 class ExtendSecurity(ToolArgs):
-    ref_id: RefId
+    ref_id: AnyRefId
     list: ListName = None
     months: Months
     rate: PercentRate

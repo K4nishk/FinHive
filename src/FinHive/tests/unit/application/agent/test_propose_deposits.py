@@ -7,13 +7,15 @@ from finhive_app.application.agent.tool_registry import parse_args
 from finhive_app.application.agent.tools.propose_tools import build_propose_registry
 from finhive_app.application.event_bus import EventBus
 from finhive_app.application.interfaces.clock import FixedClock
+from finhive_app.domain.value_objects.reference_id import DEPOSIT_REFERENCE_PREFIX
 from finhive_app.domain.value_objects.status import ReportList, SecurityStatus
 
 from .conftest import make_security, uow_factory_for
 
 
-def _entry(amount: int):
+def _entry(amount: int, prefix: str = ""):
     return make_security(
+        reference_prefix=prefix,
         amount=amount,
         borrower_group="sharma group",
         status=SecurityStatus.ACTIVE,
@@ -39,7 +41,7 @@ def _rig(securities, deposits):
 
 
 def test_a_deposit_is_extended_as_a_deposits_report() -> None:
-    deposit = _entry(1001)
+    deposit = _entry(1001, DEPOSIT_REFERENCE_PREFIX)
     call, reports = _rig([], [deposit])
     result = call(
         "extend_security", {"ref_id": str(deposit.reference_id), "months": 1, "rate": 10}

@@ -6,6 +6,7 @@ from datetime import date
 from finhive_app.application.agent.tool_registry import parse_args
 from finhive_app.application.agent.tools.read_tools import build_read_registry
 from finhive_app.application.interfaces.clock import FixedClock
+from finhive_app.domain.value_objects.reference_id import DEPOSIT_REFERENCE_PREFIX
 from finhive_app.domain.value_objects.status import SecurityStatus
 
 from .conftest import make_security, uow_factory_for
@@ -23,8 +24,9 @@ def _registry(securities, deposits):
     return build_read_registry(factory, FixedClock(date(2026, 6, 1)))
 
 
-def _entry(amount: int):
+def _entry(amount: int, prefix: str = ""):
     return make_security(
+        reference_prefix=prefix,
         amount=amount,
         status=SecurityStatus.ACTIVE,
         giving_date=date(2026, 1, 1),
@@ -54,7 +56,7 @@ def test_a_named_list_is_read_alone() -> None:
 
 
 def test_interest_uses_the_maths_of_the_list_it_reads() -> None:
-    security, deposit = _entry(1000), _entry(1001)
+    security, deposit = _entry(1000), _entry(1001, DEPOSIT_REFERENCE_PREFIX)
     registry = _registry([security], [deposit])
     args = {"rate": 10, "months": 1}
     lent = _call(registry, "calculate_interest", {"ref_id": str(security.reference_id), **args})
