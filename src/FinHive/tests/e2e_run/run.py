@@ -806,6 +806,7 @@ class Supabase:
         self.refreshes: dict[str, str] = {}  # refresh token -> session id
         self.down = 0  # 503 or 429: every call answers that
         self.weak = False  # True: every new password is "too weak"
+        self.admin_down = False  # True: only the admin calls answer 503
         self.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.signer.public_key()))
         self.public |= {"kid": "k1", "alg": "RS256", "use": "sig"}
@@ -894,6 +895,8 @@ class Supabase:
         if path.startswith("/auth/v1/admin/"):
             if (headers.get("apikey"), bearer) != (self.secret, self.secret):
                 return self.refuse(403, "not_admin")
+            if self.admin_down:
+                return self.refuse(503, "unexpected_failure")
             return self.admin(method, path.removeprefix("/auth/v1/admin/users"), sent)
         if headers.get("apikey") != self.ANON:
             return self.refuse(401, "no_authorization")
@@ -917,7 +920,7 @@ class Supabase:
                 self.end_sessions(email, keep=sid if "scope=others" in query else "")
             return 200, {}
         if (method, path) == ("PUT", "/auth/v1/user"):
-            if sent.get("current_password") not in (None, self.people[email][1]):
+            if sent.get("current_password") != self.people[email][1]:  # the setting is on
                 return self.refuse(400, "invalid_credentials")
             refused = self.new_password(email, sent.get("password"))
             if refused:
@@ -1061,8 +1064,27 @@ def account_checks(run: Run, fake: Supabase, pw: str) -> str:
         (off, shut, again),
     )
     on = run.call("POST", f"/api/account/team/{person}/on", step, owner)[0]
-    back = run.call("GET", "/api/securities", token=run.token(email, member_pw))[0]
-    run.check("Switched on again, they work again", (on, back) == (204, 200), (on, back))
+    again = run.call("GET", "/api/securities", token=member)[0]
+    signed = run.sign_in(email, member_pw)
+    back = run.call("GET", "/api/securities", token=signed[1].get("access_token"))[0]
+    run.check(
+        "Switched on again, they work again, also after a new sign-in",
+        (on, again, signed[0], back) == (204, 200, 200, 200),
+        (on, again, signed[0], back),
+    )
+
+    signed = run.sign_in(email, member_pw)[1]
+    time.sleep(1.1)
+    fake.admin_down = True  # the owner's password is checked, the change itself gets no answer
+    said = refusal(run.call("POST", f"/api/account/team/{person}/password", step, owner))
+    fake.admin_down = False
+    held = run.call("GET", "/api/securities", token=signed["access_token"])[0]
+    me = run.call("GET", "/api/me", token=run.token(email, member_pw))[1]
+    run.check(
+        "A reset with no answer from Supabase is 503; the person is signed out and must change",
+        (said, held, me.get("must_change")) == ((503, "signin_unavailable"), 401, True),
+        (said, held, me),
+    )
 
     signed = run.sign_in(email, member_pw)[1]
     time.sleep(1.1)
@@ -1221,6 +1243,13 @@ def real(run: Run, throwaway) -> None:
             "A password changed in Supabase works in FinHive at once", codes == (401, 200), codes
         )
         owner_pw = account_checks(run, fake, pw + "-new")
+        stored = stored_text(url)
+        found = [n for n, s in enumerate(run.secrets) if s and s in stored]
+        run.check(
+            "The database holds no password, no generated one either, and no Supabase key",
+            len(stored) > 1000 and not found,
+            found,
+        )
 
         run.stop()
         shutil.rmtree(run.tmp / "data")
@@ -1228,9 +1257,12 @@ def real(run: Run, throwaway) -> None:
         rows = [] if said else run.items("/api/deposits", run.token(OWNER, owner_pw))
         run.check(
             "The web app is thrown away and started again empty: the data is still in the database",
-            len(rows) == count,
+            len(rows) == count > 0,
             (said, len(rows)),
         )
+        # The log check must cover every address and account id too.
+        run.secrets += [*roles, *fake.people, "new@example.test", "later@example.test"]
+        run.secrets += [person[0] for person in fake.people.values()]
         run.last_checks()
     fake.http.shutdown()
 
