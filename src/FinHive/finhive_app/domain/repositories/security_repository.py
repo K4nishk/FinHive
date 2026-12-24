@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import date
 from typing import Optional
 
 from finhive_app.domain.entities.security import Security
@@ -93,10 +94,18 @@ class ISecurityRepository(ABC):
     @abstractmethod
     def bulk_update_status(self, updates: list[tuple[str, SecurityStatus]]) -> None: ...
 
-    def match_keys(self) -> dict[str, tuple]:
-        """Every active row by reference id, as what can be compared without decrypting a
-        value: (borrower blind index, depositor blind index, giving date, due date). For the
-        "also in the other list" mark (Q209)."""
+    def match_keys(self, active_only: bool = True) -> dict[str, tuple]:
+        """Every active row (with `active_only` False, the paid-off ones too) by reference id, as
+        what can be compared without decrypting a value: (borrower blind index, depositor blind
+        index, giving date, due date). For the "also in the other list" mark (Q209) and the
+        import's duplicate warning."""
+        raise NotImplementedError
+
+    def candidate_match_keys(
+        self, borrower_name: str, depositor_name: str, giving_date: date, due_date: date | None
+    ) -> list[tuple]:
+        """What `match_keys` would hold for these values: one key for each loaded encryption
+        key, the current one first."""
         raise NotImplementedError
 
     def amounts_of(self, reference_ids: list[str]) -> dict[str, int]:

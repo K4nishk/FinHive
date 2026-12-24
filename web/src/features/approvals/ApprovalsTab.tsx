@@ -358,7 +358,7 @@ export function ApprovalsTab() {
               </span>
               <span className="text-sm text-muted-foreground">
                 {reportLabel(report.mode, report.list_name, report.moves_due_dates)} · proposed by{" "}
-                {report.actor === "AGENT" ? "the agent" : "a form"} on {formatDate(report.created_at.slice(0, 10))}
+                {report.actor === "AGENT" ? "Ask FinHive" : "a person"} on {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
                 {canDecide && report.status === "pending" ? (

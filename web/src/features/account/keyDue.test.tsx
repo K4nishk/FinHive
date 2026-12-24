@@ -32,6 +32,7 @@ function hosted(banner: KeyStatus["banner"], days_left: number): KeyStatus {
     banner,
     backup_exported_on: null,
     backup_due: false,
+    backup_outdated: false,
     hosted: true,
     days_left,
   };
@@ -44,6 +45,7 @@ const DESKTOP: KeyStatus = {
   banner: null,
   backup_exported_on: null,
   backup_due: false,
+  backup_outdated: false,
 };
 
 let calls: string[];

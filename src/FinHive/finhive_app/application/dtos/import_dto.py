@@ -30,6 +30,8 @@ class ImportPreviewDTO(BaseModel):
     problem_items: list[ImportMessage] = Field(default_factory=list)
     note_items: list[ImportMessage] = Field(default_factory=list)
     error_items: list[ImportMessage] = Field(default_factory=list)  # the file error
+    # Rows that will be imported but look like a mistake, one item per row.
+    warning_items: list[ImportMessage] = Field(default_factory=list)
 
 
 class ImportResultDTO(BaseModel):

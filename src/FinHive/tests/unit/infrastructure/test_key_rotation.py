@@ -555,6 +555,49 @@ def test_a_rotation_asks_for_a_fresh_key_backup_until_one_is_saved(ledger):
     assert again.backup_due is True
 
 
+def test_the_status_says_when_the_last_backup_is_for_an_older_key(ledger):
+    """By the key's version, not the day: a rotation and a backup can share one day."""
+
+    def old(version: int) -> bool:
+        status = key_rotation.status(
+            key_file=ledger.key_file, env={}, today=TODAY, version=version
+        )
+        return status.backup_outdated
+
+    assert old(1) is False  # no backup at all
+    key_rotation.record_backup_export(ledger.key_file, TODAY, version=1)
+    assert old(1) is False
+    ledger.rotate()
+    assert old(2) is True
+    key_rotation.record_backup_export(ledger.key_file, TODAY, version=2)
+    assert old(2) is False  # the words may not be saved yet, but the file is for this key
+
+
+@pytest.mark.parametrize(
+    ("exported", "due", "old"),
+    [
+        (TODAY - timedelta(days=1), True, True),
+        (TODAY - timedelta(days=1), False, True),
+        (TODAY, True, True),  # the same day: not confirmed since the rotation, so not trusted
+        (TODAY, False, False),
+        (TODAY + timedelta(days=1), True, False),
+    ],
+)
+def test_a_backup_recorded_before_versions_were_kept_is_judged_by_its_day(
+    ledger, exported, due, old
+):
+    state = {
+        "version": 2,
+        "reencrypted": True,
+        "rotated_on": TODAY.isoformat(),
+        "backup_exported_on": exported.isoformat(),
+        "backup_due": due,
+    }
+    key_rotation._save_state(key_rotation._state_path(ledger.key_file), state)
+    status = key_rotation.status(key_file=ledger.key_file, env={}, today=TODAY, version=2)
+    assert status.backup_outdated is old
+
+
 def test_a_rotation_finished_at_start_up_also_asks_for_a_fresh_key_backup(ledger, monkeypatch):
     def crash(path, state):
         raise KeyboardInterrupt  # cut off before rotation.json heard of version 2

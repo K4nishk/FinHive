@@ -163,8 +163,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {entries.length === 0 && !failure ? (
           <p className="text-xs text-muted-foreground">
-            Ask about the securities, or ask for a change. A change is only ever a proposal: nothing moves until it is
-            confirmed.
+            Ask about the securities and the deposits, or ask for a change. A change is only ever a proposal: nothing
+            moves until it is confirmed.
           </p>
         ) : null}
 

@@ -678,7 +678,9 @@ class Container:
         text = key_backup.export_backup(values, words)
         if owner_id is not None:  # the move asks for two of these words back
             self.backup_proof.made(owner_id, values, words)
-        key_rotation.record_backup_export(config.KEY_FILE, today)
+        key_rotation.record_backup_export(
+            config.KEY_FILE, today, version=ring.current_version
+        )
         return key_backup.backup_filename(today), words, text
 
     def move_key(

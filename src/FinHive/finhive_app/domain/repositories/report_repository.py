@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 
 from finhive_app.domain.entities.report import Report
-from finhive_app.domain.value_objects.status import ReportStatus
+from finhive_app.domain.value_objects.status import CalculationMode, ReportStatus
 
 
 class DuplicateReportIdError(Exception):
@@ -70,7 +70,9 @@ class IReportRepository(ABC):
     def delete_if_expired(self, report_id: str, now: datetime) -> bool: ...
 
     @abstractmethod
-    def get_pending_reference_ids(self) -> set[str]: ...
+    def get_pending_reference_ids(self, mode: CalculationMode | None = None) -> set[str]:
+        """The reference ids in the reports that wait (of one mode, or of any)."""
+        ...
 
     @abstractmethod
     def assign_reference_id(self, record_id: int, ref_id: str) -> None: ...

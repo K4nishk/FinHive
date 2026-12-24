@@ -374,7 +374,7 @@ class SqlAlchemyReportRepository(IReportRepository):
             tally.reports += 1
         self._session.flush()
 
-    def get_pending_reference_ids(self) -> set[str]:
+    def get_pending_reference_ids(self, mode: CalculationMode | None = None) -> set[str]:
         """Get all reference_ids from pending report records.
 
         Filters out NULL: a CREATE-mode record (KCH-242) has no reference_id
@@ -383,14 +383,15 @@ class SqlAlchemyReportRepository(IReportRepository):
         meaningless noise rather than a real "security is in a pending report"
         signal.
         """
-        models = (
+        query = (
             self._session.query(ReportRecordModel.reference_id)
             .join(ReportModel, ReportRecordModel.report_id == ReportModel.report_id)
             .filter(ReportModel.status == ReportStatus.PENDING.value)
             .filter(ReportRecordModel.reference_id.isnot(None))
-            .all()
         )
-        return {m[0] for m in models}
+        if mode is not None:
+            query = query.filter(ReportModel.report_mode == mode.value)
+        return {m[0] for m in query.all()}
 
     def assign_reference_id(self, record_id: int, ref_id: str) -> None:
         """Attach a freshly minted reference_id to a CREATE-mode record

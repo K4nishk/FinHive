@@ -154,6 +154,7 @@ class ImportSecurities:
         with self._uow_factory() as uow:
             existing = self._read_ledger(uow, plans)
             self._apply_rules(uow, plans, existing)
+            warnings = self._duplicates(uow, plans) + self._already_waiting(uow, plans, existing)
         for plan in plans:
             if plan.problems:
                 continue
@@ -180,6 +181,7 @@ class ImportSecurities:
             ignored_columns=parsed.ignored_columns,
             problem_items=[item for plan in invalid for item in plan.problem_items],
             note_items=list(parsed.warning_items) + _summarise_note_items(plans),
+            warning_items=sorted(warnings, key=lambda item: item.line),
         )
 
     def commit(
@@ -287,6 +289,80 @@ class ImportSecurities:
             errors=errors, error_items=error_items,
             queued=len(queued), report_id=report_id,
         )
+
+    # --- the preview's warnings -----------------------------------------------
+
+    def _duplicates(self, uow, plans: list[_Plan]) -> list[ImportMessage]:
+        """The rows that get a new id although the same borrower, depositor, amount, giving date
+        and due date are already in this list (paid-off entries too) or on another line.
+
+        As `GetMatches` does: names are compared by blind index, and only the amounts of rows
+        that agree on the other four are decrypted. No message holds a value of the row."""
+        ready = [plan for plan in plans if not plan.problems]
+        if all(plan.reference_id for plan in ready):
+            return []
+        today = self._clock.today()
+        keys: dict[int, list[tuple]] = {}
+        line_of: dict[tuple, int] = {}  # the line another row is a copy of
+        for plan in sorted(ready, key=lambda p: p.reference_id is None):  # rows with an id first
+            values = plan.row.values
+            keys[plan.row.line] = uow.securities.candidate_match_keys(
+                values["borrower_name"],
+                values["depositor_name"] or "",
+                values["giving_date"] or today,  # as `_security` stores it
+                values["due_date"],
+            )
+            line_of.setdefault((keys[plan.row.line][0], values["amount"]), plan.row.line)
+
+        wanted = {k for p in ready if p.reference_id is None for k in keys[p.row.line]}
+        stored = {
+            ref: key
+            for ref, key in uow.securities.match_keys(active_only=False).items()
+            if key in wanted
+        }
+        amounts = uow.securities.amounts_of(sorted(stored))
+        reference_of = {(stored[ref], amounts[ref]): ref for ref in sorted(amounts, reverse=True)}
+
+        found = []
+        for plan in ready:
+            if plan.reference_id:
+                continue
+            line, amount = plan.row.line, plan.row.values["amount"]
+            ref = next(
+                (reference_of[k, amount] for k in keys[line] if (k, amount) in reference_of), None
+            )
+            other = line_of[keys[line][0], amount]
+            if ref:
+                found.append(ImportMessage(
+                    ImportMessageCode.SAME_AS_EXISTING,
+                    f"Line {line}: the same as {ref}, which is already in the list",
+                    line, reference_id=ref,
+                ))
+            elif other != line:
+                found.append(ImportMessage(
+                    ImportMessageCode.SAME_AS_ROW, f"Line {line}: the same as line {other}",
+                    line, other_line=other,
+                ))
+        return found
+
+    @staticmethod
+    def _already_waiting(
+        uow, plans: list[_Plan], ledger: dict[str, Security | None]
+    ) -> list[ImportMessage]:
+        """The rows that replace an entry whose earlier replacement is not decided yet."""
+        replaces = [p for p in plans if not p.problems and ledger.get(p.reference_id)]
+        if not replaces:
+            return []
+        waiting = uow.reports.get_pending_reference_ids(CalculationMode.REPLACE)
+        return [
+            ImportMessage(
+                ImportMessageCode.REPLACEMENT_WAITING,
+                f"Line {p.row.line}: a replacement of {p.reference_id} already waits for approval",
+                p.row.line, "reference_id", reference_id=p.reference_id,
+            )
+            for p in replaces
+            if p.reference_id in waiting
+        ]
 
     # --- the API's rules ------------------------------------------------------
 

@@ -3,6 +3,7 @@
 // thumbs, a proposal the owner confirms or cancels (and the bookkeeper and viewer cannot), "not set
 // up", the daily and monthly limits, asking too fast, an outage, a stale or refused confirm, and
 // (OWASP A05) a hostile answer staying text. The API is a stand-in `fetch`; no model is called.
+import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -327,6 +328,18 @@ describe("a proposal that went out of date", () => {
 });
 
 describe("when asking does not work", () => {
+  it("says who can set it up and names a section of the Windows guide that exists", () => {
+    expect(NOT_SET_UP).not.toContain("the person who runs this service");
+    const [, section, guide] = NOT_SET_UP.match(/"(.+)" in (docs\/\S+\.md)/)!;
+    const headings = readFileSync(`../${guide}`, "utf8").replaceAll("`", "").split(/\r?\n/);
+    expect(headings).toContain(`### ${section}`);
+  });
+
+  it("the first words name both lists", () => {
+    show();
+    expect(screen.getByText(/^Ask about the securities and the deposits, or ask for a change/)).toBeTruthy();
+  });
+
   it.each([
     ["ask_not_set_up", 503, NOT_SET_UP],
     ["daily_limit_reached", 429, DAILY_LIMIT],

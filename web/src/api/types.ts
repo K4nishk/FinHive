@@ -60,6 +60,7 @@ export type PreferencesBody = Schemas["PreferencesBody"];
 export type ImportMessageCode = Schemas["ImportMessageCode"];
 /** One thing about one row (or the whole file): a code, a line (the header is 1) and our field name. */
 export type ImportItem = Schemas["ImportItem"];
+export type ImportWarning = Schemas["ImportWarning"];
 export type ImportPreview = Schemas["ImportPreview"];
 /** The 201 of `POST /api/imports` (multipart, one `file` part). Nothing is written yet. */
 export type ImportCreated = Schemas["ImportCreated"];

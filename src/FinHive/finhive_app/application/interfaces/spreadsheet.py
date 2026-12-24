@@ -111,6 +111,10 @@ class ImportMessageCode(str, Enum):
     LEGACY_REFERENCE_ID = "legacy_reference_id"
     DATES_READ_MONTH_FIRST = "dates_read_month_first"
     DATES_AMBIGUOUS_DAY_FIRST = "dates_ambiguous_day_first"
+    # preview warnings: the row is still imported
+    SAME_AS_EXISTING = "same_as_existing"  # a row with no id equals an entry already in the list
+    SAME_AS_ROW = "same_as_row"  # ... or another row of the file
+    REPLACEMENT_WAITING = "replacement_waiting"  # an earlier replacement still waits for approval
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,9 @@ class ImportMessage:
     message: str  # the same text the desktop shows today
     line: Optional[int] = None
     field: Optional[str] = None
+    # A warning names what the row repeats: an entry of the ledger, or another line of the file.
+    reference_id: Optional[str] = None
+    other_line: Optional[int] = None
 
 
 @dataclass

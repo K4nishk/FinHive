@@ -70,6 +70,7 @@ def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
         "banner": None,
         "backup_exported_on": None,
         "backup_due": False,
+        "backup_outdated": False,
     }
 
 
@@ -77,11 +78,14 @@ def test_the_owner_reads_where_the_key_lives_and_when_it_is_due(stack, owner):
 def test_after_rotate_now_only_the_saved_confirmation_clears_the_fresh_backup_ask(stack, owner):
     """Q149, Q183 (review N4): the banner flag is up after a rotation. The download alone leaves
     it up (the owner may never have seen the words); "I wrote down the 6 words" clears it."""
+    assert _export(stack, owner).status_code == 200
     assert stack.client().post("/api/account/key/rotate", headers=owner).status_code == 200
     again = _auth(_token(stack, OWNER))  # the rotation ended every web session
     assert _status(stack, again)["backup_due"] is True
+    assert _status(stack, again)["backup_outdated"] is True
     assert _export(stack, again).status_code == 200
     assert _status(stack, again)["backup_due"] is True
+    assert _status(stack, again)["backup_outdated"] is False
     saved = stack.client().post("/api/account/key/backup/saved", headers=again)
     assert saved.status_code == 204
     assert saved.content == b""

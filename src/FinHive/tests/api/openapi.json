@@ -10016,7 +10016,10 @@
           "giving_date_blank",
           "legacy_reference_id",
           "dates_read_month_first",
-          "dates_ambiguous_day_first"
+          "dates_ambiguous_day_first",
+          "same_as_existing",
+          "same_as_row",
+          "replacement_waiting"
         ],
         "title": "ImportMessageCode"
       },
@@ -10063,6 +10066,19 @@
             "type": "array",
             "title": "Notes"
           },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ImportWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Rows that look like a mistake; commit still imports them. The first 200"
+          },
+          "total_warnings": {
+            "type": "integer",
+            "title": "Total Warnings",
+            "description": "How many warnings there are in all"
+          },
           "columns_read": {
             "items": {
               "type": "string"
@@ -10086,11 +10102,74 @@
           "problems",
           "problems_truncated",
           "notes",
+          "warnings",
+          "total_warnings",
           "columns_read",
           "ignored_columns"
         ],
         "title": "ImportPreview",
         "description": "What the file would do. Nothing has been written."
+      },
+      "ImportWarning": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ImportMessageCode"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line",
+            "description": "The line in the file (the header is 1)"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "One of our field names, never a header"
+          },
+          "reference_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Id",
+            "description": "The entry of this list the warning is about, if it is one"
+          },
+          "other_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Line",
+            "description": "The other line of the file the row repeats, if it is one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "ImportWarning",
+        "description": "A row that WILL be imported, but looks like a mistake."
       },
       "KeyBackupRequest": {
         "properties": {
@@ -10432,6 +10511,11 @@
             "title": "Backup Due",
             "description": "True after a rotation until the next key backup download (Q149)"
           },
+          "backup_outdated": {
+            "type": "boolean",
+            "title": "Backup Outdated",
+            "description": "True when the last key backup was made for an earlier key, so it does not open the ledger as it is now"
+          },
           "hosted": {
             "anyOf": [
               {
@@ -10465,7 +10549,8 @@
           "due_on",
           "banner",
           "backup_exported_on",
-          "backup_due"
+          "backup_due",
+          "backup_outdated"
         ],
         "title": "KeyStatusResponse"
       },
