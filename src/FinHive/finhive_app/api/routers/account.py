@@ -49,14 +49,30 @@ audit line with the user number only ("key backup refused for user 1: wrong pass
 
 A generated password is in one response body only (no-store, like every API answer). It is never
 logged, put in a URL, an error body or a metric (rule 9). Audit lines name the user NUMBER only
-(Q150), written by the provider. Local sign-in only: another provider is 409 (Supabase-mode
-changes are out of scope).
+(Q150), written by the provider.
+
+With Supabase sign-in (Q230) the same routes ask Supabase, through `container.password_service()`:
+
+- `/password` only checks the current password and answers a generated one: nothing changes and
+  nothing is kept. `/password/saved` sends both back and makes the change; every session of the
+  user then ends. The new password must have the shape FinHive makes, else 409 `password_refused`.
+- Adding a member and a reset need the server's Supabase admin key, else 409 `team_key_missing`.
+  Off and on need no key: they switch the membership, which every request checks.
+- A step-up is checked at Supabase, with the same limit on tries. No answer from Supabase is 503
+  `signin_unavailable`: never `wrong_password`, and never counted as a wrong try.
+- A user number is the place in the organisation's member list; audit lines say `user u-<8 hex>`.
+
+The key backup and the key's place stay local sign-in only (409 `unsupported_provider`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from typing import Literal
 
@@ -78,7 +94,11 @@ from finhive_app.api.routers.auth import (
 from finhive_app.application.interfaces.identity import (
     InvalidCredentialsError,
     Membership,
+    PasswordRefusedError,
+    PasswordService,
     Role,
+    SignInServiceError,
+    TeamKeyMissingError,
 )
 from finhive_app.infrastructure.auth import passphrase
 from finhive_app.infrastructure.auth.local_provider import (
@@ -194,7 +214,15 @@ _AUTH = {
     401: {"model": Problem, "description": "Not signed in"},
     403: {"model": Problem, "description": "Your role cannot do this"},
 }
-_LOCAL_ONLY = {"model": Problem, "description": "Only the app's own sign-in can change passwords"}
+_NO_SERVICE = {
+    "model": Problem,
+    "description": "The sign-in provider keeps its own passwords (`unsupported_provider`)",
+}
+_UNAVAILABLE = {
+    "model": Problem,
+    "description": "Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a "
+    "wrong password",
+}
 
 
 def _local(container) -> LocalIdentityProvider | None:
@@ -202,16 +230,16 @@ def _local(container) -> LocalIdentityProvider | None:
     return provider if isinstance(provider, LocalIdentityProvider) else None
 
 
-def _who(container, principal) -> str:
+def _who(container, user_id: str) -> str:
     """Who, for an audit line: `user 3` for the local provider (its own number), else `user u-`
     and 8 hex characters of a hash of the sign-in id (Supabase: a UUID that is not a number). The
     same person always gets the same label; it is never an email or the id itself (rule 9). C3
     N3: the line used to say `user 0` for everyone signed in through Supabase."""
     provider = _local(container)
-    number = provider.user_number(principal.user_id) if provider is not None else None
+    number = provider.user_number(user_id) if provider is not None else None
     if number is not None:
         return f"user {number}"
-    digest = hashlib.sha256(principal.user_id.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
     return f"user u-{digest[:8]}"
 
 
@@ -228,16 +256,10 @@ _WRONG_PASSWORD = {
 _THROTTLED = {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"}
 
 
-def _step_up(
-    request: Request,
-    principal,
-    provider: LocalIdentityProvider,
-    password: str,
-    refused_line: str,
-) -> JSONResponse | None:
-    """Q182: check the signed-in owner's own password before a route that hands over a secret.
-    None when it is right; otherwise the answer to send: 400 `wrong_password` (counted against
-    the sign-in throttle, like `/password`) or 429. `refused_line` takes the user NUMBER only."""
+def _checked(request: Request, principal, check: Callable[[], bool]) -> JSONResponse | None:
+    """Run `check` (is this the signed-in person's own password?) under the sign-in throttle and
+    the slot limit. None when it is right; otherwise the answer to send: 400 `wrong_password`,
+    counted like a failed sign-in, or 429. An error in `check` is not a verdict, so not counted."""
     if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check
         return _too_many(BUSY_RETRY_AFTER_S)
     try:
@@ -248,12 +270,11 @@ def _step_up(
             logger.warning("step_up_locked_out")
             return _too_many(wait or BUSY_RETRY_AFTER_S)
         try:
-            right = provider.check_password(principal.user_id, password)
+            right = check()
         except BaseException:
             throttle.abandon(client, principal.email, stamp)
             raise
         if not right:  # counted by `begin`, like a failed sign-in
-            logger.warning(refused_line, provider.user_number(principal.user_id) or 0)
             return problem_response(400, "wrong_password", "Your current password is not right")
         throttle.succeed(client, principal.email, stamp)
     finally:
@@ -261,17 +282,88 @@ def _step_up(
     return None
 
 
+def _step_up(
+    request: Request,
+    principal,
+    provider: LocalIdentityProvider,
+    password: str,
+    refused_line: str,
+) -> JSONResponse | None:
+    """Q182: check the signed-in owner's own password before a route that hands over a secret.
+    See `_checked` for the answers. `refused_line` takes the user NUMBER only."""
+
+    def check() -> bool:
+        right = provider.check_password(principal.user_id, password)
+        if not right:
+            logger.warning(refused_line, provider.user_number(principal.user_id) or 0)
+        return right
+
+    return _checked(request, principal, check)
+
+
+def _service_step_up(
+    request: Request, principal, container, service: PasswordService, password: str, what: str
+) -> JSONResponse | None:
+    """`_step_up` with Supabase sign-in: Supabase checks the password."""
+
+    def check() -> bool:
+        right = service.password_is_right(principal.user_id, principal.email, password)
+        if not right:
+            who = _who(container, principal.user_id)
+            logger.warning("%s refused for %s: wrong password", what, who)
+        return right
+
+    return _checked(request, principal, check)
+
+
+_changing: set[str] = set()  # user ids whose password is being changed or reset at Supabase
+_changing_lock = threading.Lock()
+
+
+@contextmanager
+def _only_change(user_id: str) -> Iterator[bool]:
+    """One password change per person at a time (one process serves the ledger), or an own change
+    could clear the must-change flag of a reset. False: another is under way, so answer 429. It
+    never waits: a pile of waiting requests would hold the worker threads."""
+    with _changing_lock:
+        free = user_id not in _changing
+        if free:
+            _changing.add(user_id)
+    try:
+        yield free
+    finally:
+        if free:
+            with _changing_lock:
+                _changing.discard(user_id)
+
+
 def _when(stamp: int | None) -> datetime | None:
     return datetime.fromtimestamp(stamp, UTC) if stamp is not None else None
 
 
-@router.get("", response_model=AccountResponse, responses=_AUTH, summary="My account")
+@router.get(
+    "",
+    response_model=AccountResponse,
+    response_model_exclude_unset=True,  # `sign_in` is sent with Supabase sign-in only
+    responses={**_AUTH, 409: _NO_SERVICE},
+    summary="My account",
+)
 def read_account(
     principal: PrincipalDep, container: ContainerDep
 ) -> AccountResponse | JSONResponse:
     provider = _local(container)
     if provider is None:
-        return _unsupported()
+        service = container.password_service()
+        if service is None:
+            return _unsupported()
+        members = container.memberships().members_of(principal.org_id)
+        place = next((n for n, m in enumerate(members, 1) if m.user_id == principal.user_id), 1)
+        return AccountResponse(
+            user_number=place,
+            role=principal.role,
+            pending_expires_at=None,
+            sign_in="supabase",
+        )
     return AccountResponse(
         user_number=provider.user_number(principal.user_id) or 1,
         role=principal.role,
@@ -285,8 +377,9 @@ def read_account(
     responses={
         **_AUTH,
         400: {"model": Problem, "description": "The current password is wrong (`wrong_password`)"},
-        409: _LOCAL_ONLY,
-        429: {"model": Problem, "description": "Too many wrong passwords; wait `Retry-After`"},
+        409: _NO_SERVICE,
+        429: _THROTTLED,
+        503: _UNAVAILABLE,
     },
     summary="Change my password",
 )
@@ -298,7 +391,18 @@ def change_password(
 ) -> GeneratedPasswordResponse | JSONResponse:
     provider = _local(container)
     if provider is None:
-        return _unsupported()
+        service = container.password_service()
+        if service is None:
+            return _unsupported()
+        refusal = _service_step_up(
+            request, principal, container, service, body.current_password, "password change"
+        )
+        if refusal is not None:
+            return refusal
+        # Nothing changed and nothing is kept: `/password/saved` sends it back and makes the change.
+        return GeneratedPasswordResponse(
+            password=passphrase.generate_password(body.kind), expires_at=None
+        )
     if not _VERIFY_SLOTS.acquire(blocking=False):  # argon2 holds 64 MiB a check (W-S review S2)
         return _too_many(BUSY_RETRY_AFTER_S)
     try:
@@ -330,31 +434,104 @@ def change_password(
     status_code=204,
     responses={
         **_AUTH,
-        409: {"model": Problem, "description": "No new password is waiting (`nothing_pending`)"},
+        400: {
+            "model": Problem,
+            "description": "Supabase sign-in: the current password is wrong (`wrong_password`), or "
+            "the body is missing (`bad_request`)",
+        },
+        409: {
+            "model": Problem,
+            "description": "No new password is waiting (`nothing_pending`), or Supabase or "
+            "FinHive refused the new password (`password_refused`)",
+        },
+        429: _THROTTLED,
+        500: {
+            "model": Problem,
+            "description": "Supabase sign-in: the new password IS set, but FinHive could not "
+            "finish (`password_changed_unfinished`): sign in again with the new password",
+        },
+        503: _UNAVAILABLE,
     },
     summary="I saved my new password",
 )
 def confirm_saved(
-    principal: PrincipalDep, container: ContainerDep, body: PasswordSavedRequest | None = None
+    request: Request,
+    principal: PrincipalDep,
+    container: ContainerDep,
+    body: PasswordSavedRequest | None = None,
 ) -> Response:
     provider = _local(container)
     if provider is None:
-        return _unsupported()
+        service = container.password_service()
+        if service is None:
+            return _unsupported()
+        if body is None:
+            return problem_response(400, "bad_request", "Send the current and the new password")
+        with _only_change(principal.user_id) as free:
+            if not free:
+                return _too_many(BUSY_RETRY_AFTER_S)
+            return _change_at_service(body, request, principal, container, service)
     if not provider.confirm_pending_saved(principal.user_id):
         return problem_response(409, "nothing_pending", "No new password is waiting")
+    return Response(status_code=204)
+
+
+def _change_at_service(
+    body: PasswordSavedRequest, request: Request, principal, container, service: PasswordService
+) -> Response:
+    """Supabase sign-in: the user's own change, once they saved the password `/password` gave."""
+    if not passphrase.is_generated(body.new_password):
+        raise PasswordRefusedError("not a generated password")
+    who = _who(container, principal.user_id)
+
+    def change() -> bool:
+        try:
+            service.change_own_password(
+                principal.user_id, principal.email, body.current_password, body.new_password
+            )
+        except InvalidCredentialsError:
+            logger.warning("password change refused for %s: wrong password", who)
+            return False
+        return True
+
+    refusal = _checked(request, principal, change)
+    if refusal is not None:
+        return refusal
+    # The password HAS changed: try both writes, and never answer as if nothing had happened.
+    memberships = container.memberships()
+    finished = True
+    for write, value in (
+        (memberships.set_signed_in_after, int(time.time())),
+        (memberships.set_must_change, False),
+    ):
+        try:
+            write(principal.user_id, principal.org_id, value)
+        except Exception as exc:  # noqa: BLE001 - a fixed answer; the type only goes to the log
+            logger.error("password_change_unfinished (%s)", type(exc).__name__)
+            finished = False
+    logger.warning("password changed by %s", who)
+    if not finished:
+        return problem_response(
+            500,
+            "password_changed_unfinished",
+            "Your new password is set, but FinHive could not finish. Sign in again with it",
+        )
     return Response(status_code=204)
 
 
 @router.get(
     "/team",
     response_model=TeamResponse,
-    responses={**_AUTH, 409: _LOCAL_ONLY},
+    responses={**_AUTH, 409: _NO_SERVICE},
     summary="My team (owner)",
 )
 def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JSONResponse:
     provider = _local(container)
     if provider is None:
-        return _unsupported()
+        service = container.password_service()
+        if service is None:
+            return _unsupported()
+        return _service_team(principal, container, service)
     members = []
     for membership in container.memberships().members_of(principal.org_id):
         number, email = provider.user_number(membership.user_id), provider.email_of(
@@ -376,6 +553,36 @@ def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JS
     return TeamResponse(members=sorted(members, key=lambda m: m.user_number))
 
 
+def _service_team(principal, container, service: PasswordService) -> TeamResponse:
+    """The team with Supabase sign-in. The emails are Supabase's: one that cannot be read is null,
+    and after the first call with no answer the rest are not asked, so an outage costs one wait."""
+    ready = service.team_ready
+    ask = ready
+    members = []
+    for number, m in enumerate(container.memberships().members_of(principal.org_id), 1):
+        email = principal.email if m.user_id == principal.user_id else None
+        if email is None and ask:
+            try:
+                with _VERIFY_SLOTS:
+                    email = service.email_of(m.user_id)
+            except SignInServiceError:
+                logger.warning("team_emails_unavailable")
+                ask = False
+        managed = m.role in RESETTABLE
+        members.append(
+            TeamMember(
+                user_id=m.user_id,
+                user_number=number,
+                email=email,
+                role=m.role,
+                can_reset=managed and m.active and ready,
+                active=m.active,
+                can_switch=managed,
+            )
+        )
+    return TeamResponse(members=members, can_add=ready)
+
+
 @router.post(
     "/team",
     status_code=201,
@@ -385,10 +592,12 @@ def read_team(principal: OwnerDep, container: ContainerDep) -> TeamResponse | JS
         400: _WRONG_PASSWORD,
         409: {
             "model": Problem,
-            "description": "That email has an account (`email_exists`), or another sign-in "
-            "provider is used",
+            "description": "That email has an account (`email_exists`), the server has no "
+            "Supabase admin key (`team_key_missing`), Supabase refused the password "
+            "(`password_refused`), or another sign-in provider is used",
         },
         429: _THROTTLED,
+        503: _UNAVAILABLE,
     },
     summary="Add a team member (owner)",
 )
@@ -400,7 +609,10 @@ def add_member(
 ) -> GeneratedPasswordResponse | JSONResponse:
     provider = _local(container)
     if provider is None:
-        return _unsupported()
+        service = container.password_service()
+        if service is None:
+            return _unsupported()
+        return _add_at_service(body, request, principal, container, service)
     refusal = _step_up(
         request,
         principal,
@@ -432,7 +644,51 @@ def add_member(
         "team member %d added as %s by %s",
         provider.user_number(user_id) or 0,
         body.role,
-        _who(container, principal),
+        _who(container, principal.user_id),
+    )
+    return GeneratedPasswordResponse(password=new, expires_at=None)
+
+
+def _add_at_service(
+    body: MemberAddRequest, request: Request, principal, container, service: PasswordService
+) -> GeneratedPasswordResponse | JSONResponse:
+    """Supabase sign-in: the account first, then the membership; if that fails, neither stays."""
+    if not service.team_ready:
+        raise TeamKeyMissingError("no admin key")
+    refusal = _service_step_up(
+        request, principal, container, service, body.current_password, "member add"
+    )
+    if refusal is not None:
+        return refusal
+    memberships = container.memberships()
+    new = passphrase.generate_password(body.kind)
+    with _VERIFY_SLOTS:
+        user_id = service.create_account(body.email.strip().lower(), new)
+        try:
+            memberships.add(
+                Membership(
+                    user_id,
+                    principal.org_id,
+                    principal.org_name,
+                    Role(body.role),
+                    must_change_password=True,
+                )
+            )
+        except Exception:
+            for undo, args in (
+                (memberships.remove, (user_id, principal.org_id)),
+                (service.delete_account, (user_id,)),
+            ):
+                try:
+                    undo(*args)
+                except Exception as exc:  # noqa: BLE001 - the first error is the one to answer
+                    logger.error("member_add_not_undone (%s)", type(exc).__name__)
+            raise
+    logger.warning(
+        "team member %s added as %s by %s",
+        _who(container, user_id),
+        body.role,
+        _who(container, principal.user_id),
     )
     return GeneratedPasswordResponse(password=new, expires_at=None)
 
@@ -447,6 +703,7 @@ _SWITCH_RESPONSES: dict[int | str, dict] = {
         "another sign-in provider is used",
     },
     429: _THROTTLED,
+    503: _UNAVAILABLE,
 }
 
 
@@ -454,37 +711,45 @@ def _switch_member(
     user_id: str, active: bool, password: str, request: Request, principal, container
 ) -> Response:
     provider = _local(container)
-    if provider is None:
+    service = container.password_service() if provider is None else None
+    if provider is None and service is None:
         return _unsupported()
     memberships = container.memberships()
     members = memberships.members_of(principal.org_id)
     member = next((m for m in members if m.user_id == user_id), None)
-    if member is None or provider.user_number(user_id) is None:
+    if member is None or (provider is not None and provider.user_number(user_id) is None):
         return problem_response(404, "not_found", "No such member")  # another org's id (API1)
     if member.role not in RESETTABLE or user_id == principal.user_id:
         return problem_response(409, "not_switchable", "The owner cannot be switched off")
-    refusal = _step_up(
-        request,
-        principal,
-        provider,
-        password,
-        "member switch refused for user %d: wrong password",
-    )
+    if provider is None:
+        refusal = _service_step_up(
+            request, principal, container, service, password, "member switch"
+        )
+    else:
+        refusal = _step_up(
+            request,
+            principal,
+            provider,
+            password,
+            "member switch refused for user %d: wrong password",
+        )
     if refusal is not None:
         return refusal
     # Fails closed both ways: the membership stops every request first when switching off, and is
     # restored last when switching on.
-    if active:
+    if provider is None:  # Supabase sign-in: the membership is all there is to switch
+        memberships.set_active(user_id, principal.org_id, active)
+    elif active:
         provider.set_switched_off(user_id, False)
         memberships.set_active(user_id, principal.org_id, True)
     else:
         memberships.set_active(user_id, principal.org_id, False)
         provider.set_switched_off(user_id, True)
     logger.warning(
-        "team member %d switched %s by %s",
-        provider.user_number(user_id) or 0,
+        "team member %s switched %s by %s",
+        _who(container, user_id).removeprefix("user "),
         "on" if active else "off",
-        _who(container, principal),
+        _who(container, principal.user_id),
     )
     return Response(status_code=204)
 
@@ -530,10 +795,12 @@ def switch_member_on(
         404: {"model": Problem, "description": "No such member of your organisation"},
         409: {
             "model": Problem,
-            "description": "That member's password is not reset here (`not_resettable`), or "
-            "another sign-in provider is used",
+            "description": "That member's password is not reset here (`not_resettable`), the "
+            "server has no Supabase admin key (`team_key_missing`), Supabase refused the password "
+            "(`password_refused`), or another sign-in provider is used",
         },
         429: _THROTTLED,
+        503: _UNAVAILABLE,
     },
     summary="Reset a team member's password (owner)",
 )
@@ -545,18 +812,21 @@ def reset_password(
     container: ContainerDep,
 ) -> GeneratedPasswordResponse | JSONResponse:
     provider = _local(container)
-    if provider is None:
+    service = container.password_service() if provider is None else None
+    if provider is None and service is None:
         return _unsupported()
     member = next(
         (m for m in container.memberships().members_of(principal.org_id) if m.user_id == user_id),
         None,
     )
-    if member is None or provider.user_number(user_id) is None:
+    if member is None or (provider is not None and provider.user_number(user_id) is None):
         return problem_response(404, "not_found", "No such member")  # another org's id (API1)
     if member.role not in RESETTABLE:
         return problem_response(
             409, "not_resettable", "Change the owner's password under Your password"
         )
+    if provider is None:
+        return _reset_at_service(user_id, body, request, principal, container, service)
     refusal = _step_up(
         request,
         principal,
@@ -568,6 +838,47 @@ def reset_password(
         return refusal
     new = passphrase.generate_password(body.kind)
     provider.reset_password(user_id, new)
+    return GeneratedPasswordResponse(password=new, expires_at=None)
+
+
+def _reset_at_service(
+    user_id: str,
+    body: PasswordResetRequest,
+    request: Request,
+    principal,
+    container,
+    service: PasswordService,
+) -> GeneratedPasswordResponse | JSONResponse:
+    """Supabase sign-in: signed out and gated first, then the new password. The gate goes back to
+    what it was only when Supabase refused the password: with no answer it may have changed."""
+    if not service.team_ready:
+        raise TeamKeyMissingError("no admin key")
+    refusal = _service_step_up(
+        request, principal, container, service, body.current_password, "password reset"
+    )
+    if refusal is not None:
+        return refusal
+    memberships = container.memberships()
+    new = passphrase.generate_password(body.kind)
+    with _only_change(user_id) as free:
+        if not free:
+            return _too_many(BUSY_RETRY_AFTER_S)
+        member = memberships.for_user(user_id)  # read again: they may just have changed it
+        if member is None or member.org_id != principal.org_id:
+            return problem_response(404, "not_found", "No such member")
+        memberships.set_must_change(user_id, member.org_id, True)
+        memberships.set_signed_in_after(user_id, member.org_id, int(time.time()))
+        try:
+            with _VERIFY_SLOTS:
+                service.set_password(user_id, new)
+        except PasswordRefusedError:
+            memberships.set_must_change(user_id, member.org_id, member.must_change_password)
+            raise
+    logger.warning(
+        "password of team member %s reset by %s",
+        _who(container, user_id),
+        _who(container, principal.user_id),
+    )
     return GeneratedPasswordResponse(password=new, expires_at=None)
 
 
@@ -832,7 +1143,7 @@ def write_key_reminders(
     # The audit line: who changed the list and how long it is now, never an address.
     logger.warning(
         "key reminder addresses changed by %s (%d addresses)",
-        _who(container, principal),
+        _who(container, principal.user_id),
         len(stored),
     )
     return _reminders(container, mail)
@@ -865,7 +1176,7 @@ def confirm_key_reminder(
         return problem_response(
             400, "confirmation_failed", "That code is wrong or has expired. Send a new one"
         )
-    logger.warning("key reminder address confirmed by %s", _who(container, principal))
+    logger.warning("key reminder address confirmed by %s", _who(container, principal.user_id))
     return _reminders(container)
 
 
@@ -907,7 +1218,7 @@ def resend_key_reminder_confirmation(
         return problem_response(429, "too_soon", "Wait a minute before asking for another code")
     if outcome != "sent":
         return problem_response(502, "mail_failed", "The email could not be sent. Try again")
-    logger.warning("key reminder confirmation resent by %s", _who(container, principal))
+    logger.warning("key reminder confirmation resent by %s", _who(container, principal.user_id))
     return _reminders(container, "sent")
 
 
