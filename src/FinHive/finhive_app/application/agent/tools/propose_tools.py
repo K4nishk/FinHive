@@ -58,6 +58,8 @@ def build_propose_registry(
     calculate_interest = CalculateInterest(uow_factory)
     generate_report = GenerateReport(uow_factory, event_bus, clock)
 
+    build_deposit_resolver = BuildEntityResolver(deposit_autocomplete)
+
     extend_tool = ExtendSecurityTool(
         get_all_securities, get_pending_reports, generate_report, clock, ctx, get_all_deposits
     )
@@ -73,10 +75,17 @@ def build_propose_registry(
         deposits=(
             get_all_deposits,
             deposit_autocomplete,
-            BuildEntityResolver(deposit_autocomplete),
+            build_deposit_resolver,
         ),
     )
-    create_tool = CreateSecurityTool(get_autocomplete, build_resolver, generate_report, clock, ctx)
+    create_tool = CreateSecurityTool(
+        get_autocomplete,
+        build_resolver,
+        generate_report,
+        clock,
+        ctx,
+        deposits=(deposit_autocomplete, build_deposit_resolver),
+    )
     update_tool = UpdateSecurityTool(
         get_all_securities,
         get_autocomplete,
@@ -84,6 +93,7 @@ def build_propose_registry(
         get_pending_reports,
         generate_report,
         ctx,
+        deposits=(get_all_deposits, deposit_autocomplete, build_deposit_resolver),
     )
 
     return ToolRegistry(

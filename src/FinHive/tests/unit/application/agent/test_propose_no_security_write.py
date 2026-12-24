@@ -402,7 +402,7 @@ def _make_registry(securities, reports_store):
         uow_factory,
         FixedClock(date(2026, 6, 1)),
         EventBus(),
-        user_request="test request",
+        user_request="test request: a security",
     )
 
 

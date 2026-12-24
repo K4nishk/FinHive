@@ -47,10 +47,10 @@ export function KeyPlaceSection() {
           {TEXT.moved}
         </p>
       ) : null}
-      {done?.offer_new_key ? (
+      {done?.offer_rotation ? (
         <div className="flex flex-col gap-3 rounded-md border border-border p-3">
           <h3 className="text-sm font-semibold">{TEXT.newKeyTitle}</h3>
-          <NewKeyOffer onClose={() => setDone({ ...done, offer_new_key: false })} />
+          <NewKeyOffer onClose={() => setDone({ ...done, offer_rotation: false })} />
         </div>
       ) : null}
       {s.movable ? (

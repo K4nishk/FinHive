@@ -146,7 +146,7 @@ class UndoApprovedReport:
         pending_refs = uow.reports.get_pending_reference_ids()
         for rec in report.records:
             ref = rec.reference_id
-            security = uow.securities.get_by_reference_id(ref)
+            security = self._rows(uow, report).get_by_reference_id(ref)
             if security is None or not security.is_active:
                 conflicts.add(ref)
                 continue
@@ -245,7 +245,7 @@ class UndoApprovedReport:
 
     def _undo_create(self, uow, report: Report) -> None:
         for rec in report.records:
-            uow.securities.set_inactive(rec.reference_id)
+            self._rows(uow, report).set_inactive(rec.reference_id)
 
     def _undo_extend(self, uow, report: Report) -> None:
         today = self._clock.today()

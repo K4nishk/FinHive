@@ -82,7 +82,7 @@ def test_the_owner_moves_the_key_and_finhive_opens_for_use(setup, new_place, cap
         "saved_place": str(new_place),
         "keeps_access_rules": True,
         "old_copy_left": False,
-        "offer_new_key": True,
+        "offer_rotation": True,
     }
     assert not config.KEY_FILE.exists() and (new_place / "master_key.key").exists()
     assert setup.client.get("/api/securities", headers=setup.owner).status_code == 200
@@ -105,7 +105,7 @@ def test_a_second_move_is_recorded_as_moved(setup, new_place, tmp_path):
     got = _move(setup, other, words)
 
     assert got.status_code == 200
-    assert got.json()["offer_new_key"] is False  # it was already outside FinHive (Q228)
+    assert got.json()["offer_rotation"] is False  # it was already outside FinHive (Q228)
 
     assert not (new_place / "master_key.key").exists()
     assert [m["action"] for m in _status(setup)["moves"]] == ["moved", "set"]

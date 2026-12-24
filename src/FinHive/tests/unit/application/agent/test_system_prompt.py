@@ -37,18 +37,20 @@ def test_prompt_version_is_the_content_hash_and_pinned() -> None:
     assert SYSTEM_MESSAGE == {"role": "system", "content": SYSTEM_PROMPT}
     # Changing the prompt is a decision, not an accident: update this literal
     # (and say so in the PR) whenever the text changes.
-    assert PROMPT_VERSION == "6d02e0dd4244"
+    assert PROMPT_VERSION == "faf1bd17777f"
 
 
-def test_prompt_states_the_security_only_scope_and_change_on_request_rules() -> None:
+def test_prompt_states_the_two_list_scope_and_change_on_request_rules() -> None:
     """KCH-246 T8. Pins the wording; whether a model obeys it is measured by
     the E4 eval (KCH-249), not provable here."""
     assert (
-        "You only help with this ledger: securities, borrowers, groups, dues, "
-        "interest and drafting changes to securities. For anything else, call no tool and "
-        "reply in one sentence that you can only help with questions about the securities."
+        "You only help with this ledger: securities, deposits, borrowers, groups, dues, "
+        "interest and drafting changes to them. For anything else, call no tool and "
+        "reply in one sentence that you can only help with questions about the securities "
+        "and deposits."
     ) in SYSTEM_PROMPT
     assert '"Loan" is the old word for a security.' in SYSTEM_PROMPT  # Q207
+    assert "never add their figures together" in SYSTEM_PROMPT  # Q225
     assert "Draft a change only when the user asks for one" in SYSTEM_PROMPT
 
 

@@ -224,16 +224,16 @@ def _refs_of(proposal: ReportDTO) -> list[str]:
 
 
 def security_versions_snapshot(container: Any) -> dict[str, int]:
-    """`{reference_id: row_version}` of every security, as it is now. One query of two columns: no row
-    is loaded, so no name or amount is decrypted."""
-    from finhive_app.infrastructure.database.models import SecurityModel
+    """`{reference_id: row_version}` of every row of both lists, as it is now (a deposit's id starts
+    with D, so the two never clash). One query of two columns for each list: no row is loaded, so
+    no name or amount is decrypted."""
+    from finhive_app.infrastructure.database.models import DepositModel, SecurityModel
 
     with container.get_uow() as uow:
         return {
             ref: version
-            for ref, version in uow.session.query(
-                SecurityModel.reference_id, SecurityModel.row_version
-            )
+            for model in (SecurityModel, DepositModel)
+            for ref, version in uow.session.query(model.reference_id, model.row_version)
         }
 
 
@@ -271,6 +271,7 @@ def security_version_check(turn_id: str, report_id: str, report_version: int) ->
     def check(uow: Any) -> None:
         from finhive_app.infrastructure.database.models import (
             AgentTurnModel,
+            DepositModel,
             ReportRecordModel,
             SecurityModel,
         )
@@ -286,10 +287,11 @@ def security_version_check(turn_id: str, report_id: str, report_version: int) ->
                 ReportRecordModel.report_id == report_id, ReportRecordModel.reference_id.isnot(None)
             )
         ]
-        for ref, now in uow.session.query(
-            SecurityModel.reference_id, SecurityModel.row_version
-        ).filter(SecurityModel.reference_id.in_(refs)):
-            if seen.get(ref) != now:
-                raise SecurityMovedError(report_version, now)
+        for model in (SecurityModel, DepositModel):
+            for ref, now in uow.session.query(model.reference_id, model.row_version).filter(
+                model.reference_id.in_(refs)
+            ):
+                if seen.get(ref) != now:
+                    raise SecurityMovedError(report_version, now)
 
     return check

@@ -48,7 +48,7 @@ const STATUS = {
   ],
 };
 
-const MOVED = { saved_place: STICK, keeps_access_rules: false, old_copy_left: false, offer_new_key: false };
+const MOVED = { saved_place: STICK, keeps_access_rules: false, old_copy_left: false, offer_rotation: false };
 
 type Call = { method: string; url: string; body: unknown; headers: Headers };
 let calls: Call[];
@@ -209,7 +209,7 @@ describe("the set-up step", () => {
 
   describe("the offer of a new key (Q228)", () => {
     async function moveOut() {
-      answers["POST /api/key/move"] = () => json({ ...MOVED, offer_new_key: true });
+      answers["POST /api/key/move"] = () => json({ ...MOVED, offer_rotation: true });
       await toWords();
       type(TEXT.checkWords, "bagel ember");
       await click(TEXT.moveNow);
@@ -471,7 +471,7 @@ describe("Account settings", () => {
   });
 
   it("offers a new key there too, once, when the key has just left FinHive's folder", async () => {
-    answers["POST /api/key/move"] = () => json({ ...MOVED, offer_new_key: true });
+    answers["POST /api/key/move"] = () => json({ ...MOVED, offer_rotation: true });
     show(<KeyPlaceSection />);
     await click(TEXT.change);
     fireEvent.click(await screen.findByRole("radio", { name: /A folder on this PC/ }));

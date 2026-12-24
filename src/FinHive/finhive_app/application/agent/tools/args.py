@@ -47,10 +47,7 @@ from pydantic import (
     model_validator,
 )
 
-from finhive_app.domain.value_objects.reference_id import (
-    ANY_REFERENCE_ID_PATTERN,
-    REFERENCE_ID_PATTERN,
-)
+from finhive_app.domain.value_objects.reference_id import ANY_REFERENCE_ID_PATTERN
 from finhive_app.domain.value_objects.status import SecurityStatus
 
 
@@ -81,15 +78,7 @@ def _default_when_null(default: object):
 
 # ── shared field types ───────────────────────────────────────────────────────
 
-RefId = Annotated[
-    str,
-    Field(
-        pattern=REFERENCE_ID_PATTERN.pattern,
-        description="Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
-    ),
-]
-
-# For a tool that covers both lists (Q220).
+# An id of either list (Q220).
 AnyRefId = Annotated[
     str,
     Field(
@@ -266,6 +255,7 @@ class CreateSecurity(ToolArgs):
     depositor_group: Slug | None = None
     amount: RupeesWhole
     due_period: Months | None = None
+    list: ListName = None
 
 
 NewBorrowerName = Annotated[
@@ -286,7 +276,7 @@ class UpdateSecurity(ToolArgs):
     `_require_at_least_one_field` below -- checking a group is not
     proposing a change."""
 
-    ref_id: RefId
+    ref_id: AnyRefId
     borrower_name: NewBorrowerName | None = None
     borrower_group: Slug | None = None
     depositor_name: NewDepositorName | None = None
