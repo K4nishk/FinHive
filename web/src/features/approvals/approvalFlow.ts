@@ -16,8 +16,8 @@ const REFUSAL_TEXT: Record<string, string> = {
   not_approved: "Only an approved report can be reverted.",
   paidoff_not_undoable: "A paid-off report cannot be reverted.",
   unrecognized_report_mode: "This kind of report cannot be reverted.",
-  forbidden: "Only an owner can approve, reject or revert (403).",
-  if_match_required: "The request carried no version, so the server would not take it (428).",
+  forbidden: "Only an owner can approve, reject or revert.",
+  if_match_required: "The request carried no version, so the server would not take it.",
   not_found: "This report is no longer in the queue.",
 };
 

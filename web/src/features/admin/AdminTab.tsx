@@ -26,7 +26,7 @@ export function AdminTab() {
     } catch (error) {
       toast.error(
         error instanceof ApiError && error.status === 403
-          ? "Only an owner can recompute statuses (403)."
+          ? "Only an owner can recompute statuses."
           : "Statuses were not recomputed.",
       );
     } finally {

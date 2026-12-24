@@ -33,7 +33,7 @@ export function panErrorText(error: unknown): string {
   if (error.code === "pan_used_by_other") return "Another person has the same PAN.";
   if (code === "pan_invalid") return "A PAN is 5 letters, 4 digits and 1 letter.";
   if (code === "one_pan_per_person") return "Two ticked rows are for the same person. Tick one of them.";
-  if (error.status === 403) return "Only the owner can do this (403).";
+  if (error.status === 403) return "Only the owner can do this.";
   if (error.status === 404) return "That is no longer there. Nothing was saved.";
   if (error.status === 413) return "That file is over 5 MB, the most an import accepts.";
   if (error.status === 429) return "Too many tries at once. Wait a minute, then try again.";

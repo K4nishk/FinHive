@@ -76,7 +76,7 @@ export function describeError(
     case "if_match_required":
       return `${ref}the edit carried no version, so the server would not take it. ${outcome}`;
     case "forbidden":
-      return `${ref}your role cannot make this change (403). ${outcome}`;
+      return `${ref}your role cannot make this change. ${outcome}`;
     case "session_unavailable":
       return `${ref}FinHive could not renew your sign-in just now. Your session is kept. Try again. ${outcome}`;
     case "unauthenticated":
