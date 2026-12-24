@@ -40,6 +40,7 @@ import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
 import { ExactValueFilter } from "./ExactValueFilter";
 import { SECURITIES, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
+import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, usePhoneWidth } from "./phoneColumns";
 import { ReferenceCell } from "./ReferenceCell";
 import { RowActions, type SecurityGridContext } from "./RowActions";
 import { duplicateOf, useCellEdits, useSecurityWrites, useSecurities, useMatches } from "./useSecurities";
@@ -57,6 +58,7 @@ const gridTheme = themeQuartz.withParams({
   spacing: 6,
   fontSize: 13,
 });
+const phoneTheme = gridTheme.withParams({ cellHorizontalPadding: 4, headerFontSize: 11, iconSize: 14, rowHeight: 36 });
 
 const EDITABLE = new Set<keyof SecurityPatch>([
   "borrower_name",
@@ -157,6 +159,7 @@ export function SpreadsheetTab({
   const { editCell, saving } = useCellEdits(ledger);
   const { remove, create, bulkDelete, extend, paidOff } = useSecurityWrites(ledger);
   const gridRef = useRef<AgGridReact<Security>>(null);
+  const phone = usePhoneWidth();
 
   const [quickFilter, setQuickFilter] = useState(""); // in state only, never in the URL (Q36)
   const [selected, setSelected] = useState<Security[]>([]);
@@ -182,7 +185,7 @@ export function SpreadsheetTab({
     [canWrite, awaitingApproval, create, askDelete, ledger],
   );
 
-  const columnDefs = useMemo<ColDef<Security>[]>(
+  const desktopColumns = useMemo<ColDef<Security>[]>(
     () => [
       {
         field: "reference_id",
@@ -254,6 +257,12 @@ export function SpreadsheetTab({
     ],
     [canWrite, awaitingApproval, ledger, twins],
   );
+  const columnDefs = useMemo(() => (phone ? toPhoneColumns(desktopColumns) : desktopColumns), [phone, desktopColumns]);
+  const wasPhone = useRef(false);
+  useEffect(() => {
+    if (wasPhone.current && !phone) gridRef.current?.api?.setColumnWidths(DESKTOP_WIDTHS);
+    wasPhone.current = phone;
+  }, [phone]);
 
   const defaultColDef = useMemo<ColDef<Security>>(
     () => ({
@@ -462,7 +471,7 @@ export function SpreadsheetTab({
   const deletable = actionable;
 
   return (
-    <section className="flex h-full min-h-0 flex-col gap-3 p-4">
+    <section className="flex h-full min-h-0 flex-col gap-3 p-4 max-md:px-2">
       <div className="flex flex-wrap items-center gap-2">
         {canWrite ? (
           <>
@@ -532,11 +541,12 @@ export function SpreadsheetTab({
         ) : (
           <AgGridReact<Security>
             ref={gridRef}
-            theme={gridTheme}
+            theme={phone ? phoneTheme : gridTheme}
             rowData={securitiesQuery.data}
             getRowHeight={getRowHeight}
             loading={securitiesQuery.isPending}
             columnDefs={columnDefs}
+            selectionColumnDef={phone ? PHONE_SELECTION : undefined}
             defaultColDef={defaultColDef}
             context={context}
             getRowId={getRowId}
