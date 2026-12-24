@@ -62,6 +62,8 @@ Example:
 OPENROUTER_API_KEY=your-key-here
 ```
 
+- `OPENROUTER_API_KEY` switches on Ask FinHive. Make a key at https://openrouter.ai/keys, add this
+  line, then close FinHive and start it again. Each question costs a little money.
 - Git ignores `.env`. Never commit it.
 - A variable that is already set in your environment wins over the file.
 - The launcher never prints or logs the values. You do not need `setx`.

@@ -2,7 +2,8 @@
 // text, never a name or an amount.
 import { ApiError } from "@/api/client";
 
-export const NOT_SET_UP = "Ask FinHive is not set up yet. Ask the person who runs this service to switch it on.";
+export const NOT_SET_UP =
+  'Ask FinHive is not set up yet. It needs an API key for the AI service. The owner can add one: see "The .env file" in docs/LOCAL_SETUP_WINDOWS.md, then close FinHive and start it again.';
 export const DAILY_LIMIT = "The daily limit for the AI service is reached. It resets at midnight IST.";
 export const PERSONAL_LIMIT = "You have used your calls for today. They come back at midnight IST.";
 export const MONTHLY_LIMIT = "The monthly limit for the AI service is reached. It resets next month.";
