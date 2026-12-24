@@ -8,6 +8,7 @@ import { App } from "@/App";
 import { listAllSecurities } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 import { RoleProvider } from "@/auth/role";
+import { importDoneText } from "./ImportTab";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -90,5 +91,20 @@ describe("the deposits export", () => {
     const box = (await screen.findByLabelText("Exported CSV")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toMatch(/\n"?D\d{4}_\d{2}_\d+"?,/));
     expect(box.value).not.toMatch(/\n"?\d{4}_\d{2}_\d{3}"?,/);
+  });
+});
+
+describe("what a commit says", () => {
+  const done = { skipped: 0, skipped_items: [], skipped_truncated: false };
+
+  it("names the list it filled, after a commit that replaces a row too", () => {
+    const queued = { ...done, inserted: 1, queued: 1, skipped: 1, report_id: "RPT_20261224_001", status: "pending" };
+    expect(importDoneText(queued as never, "deposits")).toBe(
+      "1 new deposit added. 1 replacement waits for approval as RPT_20261224_001. 1 skipped.",
+    );
+    expect(importDoneText({ ...queued, inserted: 2, queued: 3, skipped: 0 } as never, "securities")).toBe(
+      "2 new securities added. 3 replacements wait for approval as RPT_20261224_001.",
+    );
+    expect(importDoneText({ ...done, inserted: 1, queued: 0 } as never, "securities")).toBe("1 new security added.");
   });
 });
