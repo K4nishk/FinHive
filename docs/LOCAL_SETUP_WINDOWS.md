@@ -25,8 +25,11 @@ The first time, the browser shows **Create the owner's account**. Type your emai
 password of at least 12 characters, two times, then click **Continue**. No command is needed.
 The screen appears only when no account exists, and only on this computer.
 
-To add a bookkeeper and a viewer, close FinHive, then run the account command from
-`src\FinHive`. It refuses while FinHive is open.
+To add a bookkeeper or a viewer, open **Account settings**, then click **Add a member**. FinHive
+shows a temporary password once. They change it when they first sign in.
+
+There is also an account command, for a PC where nobody can sign in as the owner. Close FinHive,
+then run it from `src\FinHive`. It refuses while FinHive is open.
 
 ```bat
 .venv\Scripts\python.exe -m finhive_app.infrastructure.auth.seed

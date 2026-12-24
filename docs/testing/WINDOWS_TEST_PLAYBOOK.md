@@ -2,11 +2,11 @@
 
 ## What it is
 
-You test a branch on a Windows PC from a git checkout, before Claude builds the zip for the client. The launcher, `run_windows.bat`, works the same in a checkout as in the zip. The only difference: the zip carries a built web app (`web\dist`), and a checkout does not. So you build it once, with Node.
+You test the branch `stack/next-7` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
 
-FinHive is now a web app only. It runs on the PC and you use it in the browser.
-
-You test on the demo ledger, in a new folder. The client's real ledger is not on this PC and is never used.
+- The launcher, `run_windows.bat`, works the same in a checkout as in the zip.
+- The zip holds a built web app and a checkout does not. So you build it once, with Node.
+- You test on a demo ledger, in a new folder. **Never use the client's real ledger here.**
 
 ## In everyday words
 
@@ -14,13 +14,35 @@ The zip is a packed suitcase. Before you pack it for the client, you try on the 
 
 ## A real example
 
-The single-instance lock uses a Windows-only file lock. On the Mac it runs only with a faked Windows answer. Only a real Windows PC shows that a second start prints "FinHive is already open."
+The lock that stops a second FinHive uses a Windows-only file lock. On the Mac it runs only with a faked Windows answer. Only a real Windows PC shows that a second start prints "FinHive is already open".
 
 ## The direct answer: the steps
 
-### Part A: one-time set-up (Windows PC)
+| Part | What you do |
+|---|---|
+| 1 | Install the tools, one time |
+| 2 | Get the branch and build it |
+| 3 | Set up the OpenRouter API key for Ask FinHive |
+| 4 | Start FinHive, make the owner, move the key |
+| 5 | Check each feature |
+| 6 | Check the launcher, the backup and an update |
+| 7 | Clean up |
 
-Install these if the PC does not have them (PowerShell):
+**Short of time?** Do Parts 1 to 4, then the checks with a star (★).
+
+Run every command in **PowerShell**, not in Command Prompt. When a block starts with `cd`, run all of it.
+
+To stop FinHive, close the minimised window titled **FinHive Web - close to stop**. This command tells you if it is running:
+
+```powershell
+(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue).LocalAddress
+```
+
+`127.0.0.1` means that it runs, and that only this PC can open it. No answer means that it is closed.
+
+---
+
+### Part 1: install the tools (one time)
 
 ```powershell
 winget install --id Git.Git -e --source winget
@@ -28,13 +50,13 @@ winget install --id Python.Python.3.13 -e --source winget
 winget install --id OpenJS.NodeJS.22 -e --source winget
 ```
 
-If the PC has no `winget`, use these installers with the default options:
+No `winget` on the PC? Use these installers with the default options:
 
-1. Git for Windows: https://git-scm.com/download/win
-2. Python 3.13 (3.11 and 3.12 also work): https://www.python.org/downloads/windows/ . Tick "Add python.exe to PATH".
-3. Node.js 22 LTS: https://nodejs.org/en/download
+- Git: https://git-scm.com/download/win
+- Python 3.13: https://www.python.org/downloads/windows/ (tick "Add python.exe to PATH")
+- Node.js 22: https://nodejs.org/en/download
 
-Close PowerShell and open it again. Then check that each line shows a version:
+Close PowerShell and open it again. Each line must show a version:
 
 ```powershell
 git --version
@@ -43,139 +65,219 @@ node --version
 npm.cmd --version
 ```
 
-### Part B: get the branch and build the web app (PowerShell)
+---
 
-This version tests the branch `stack/next-2`: the key on a pendrive, the web app only, Deposits, and the new names (securities, the folder `src\FinHive`, the ledger `finhive.db`). For another branch, change the first line.
+### Part 2: get the branch and build it
 
-If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, delete it first (Part E). Use a short path: the launcher warns above 150 characters.
+If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, do Part 7 first.
 
 ```powershell
-$branch = "stack/next-2"
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
-git checkout $branch
+git checkout stack/next-7
 git log -1 --oneline
-cd web
+cd C:\FHtest\web
 npm.cmd ci
 npm.cmd run build
-cd "..\src\FinHive"
+cd C:\FHtest\src\FinHive
 .\run_windows.bat --smoke
 ```
 
-- `git log` shows the newest commit of the branch. Send Claude its first 7 characters with your results.
-- If `npm.cmd ci` stops with `ECONNRESET`, the network failed. Run `npm.cmd ci` again before the build.
-- `npm.cmd run build` ends with no error.
-- `--smoke` shows `SELFCHECK OK`, then `Smoke run passed.` The first run installs the packages, which takes a few minutes.
+| You must see | If not |
+|---|---|
+| `git log` shows one commit. Write down its first 7 characters | Check the branch name |
+| `npm.cmd run build` ends with no error | `ECONNRESET` means that the network failed: run `npm.cmd ci` and the build again |
+| `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few minutes | Stop. Send the output to Claude |
 
-If a step fails, stop and send the output to Claude.
-
-### Part C: start and make the accounts
-
-1. Start FinHive on the demo ledger:
-
-   ```powershell
-   .\run_windows.bat demo
-   ```
-
-2. Wait for the browser to open `http://127.0.0.1:8765/`. It shows **Create the owner's account**.
-3. Type an email, for example `owner@example.test`. Type a password of at least 12 characters, two times. Click **Continue**. These are test passwords for this folder only.
-4. If FinHive asks you to sign in, use that email and password.
-5. FinHive shows **Where should the master key live?** Do these steps:
-
-   1. Plug in a pendrive and choose it. No pendrive? Choose **Another folder** and type `C:\FHkey`.
-   2. Click **Continue**. Type the owner's password and click **Save the backup file**.
-   3. Write down the 6 words. Type the two words that the screen asks for.
-   4. Click **Save the key here and check it**. FinHive asks **Make a new key?** This is check N20.
-   5. Click **Make a new key**, and sign in again.
-   6. FinHive shows **Save a backup of the new key** before the app opens. Type the owner's password and click **Save the backup file**. Click **Reveal** and write down the 6 words. Tick **I wrote down the 6 words** and click **Done**. The first backup no longer opens this key.
-
-6. Make the bookkeeper and viewer accounts. Keep the pendrive in. Close the FinHive window, and run this in the same PowerShell window:
-
-   ```powershell
-   $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
-   .\.venv\Scripts\python.exe -m finhive_app.infrastructure.auth.seed
-   Remove-Item Env:FINHIVE_DB_PATH
-   ```
-
-   It skips the owner, and asks for the bookkeeper and viewer passwords, two times each. The window shows nothing while you type.
-
-7. Start FinHive again: `.\run_windows.bat demo`.
-
-FinHive runs in a minimised window titled **FinHive Web - close to stop**. Close that window to stop FinHive.
-
-### Part D: the checks
-
-Write "pass", or "fail" with what you saw, after each check. **Short of time? Do N1 to N21, then 1, 2, 8 and 12.** Those four use the launchers, which changed. The first tab says **Securities**: loans have a new name everywhere.
-
-#### New in this version
-
-Make the test file for N7 and N8 first (PowerShell). Its last row has no amount, on purpose:
+Make a file for your results. Notepad opens it. Type `pass`, or `fail` and what you saw, after each number:
 
 ```powershell
+$r = "$env:USERPROFILE\Desktop\finhive-results.txt"
+"Commit: $(git -C C:\FHtest log -1 --format=%h)" | Set-Content $r
+1..25 | ForEach-Object { "N$($_): " } | Add-Content $r
+1..12 | ForEach-Object { "$($_): " } | Add-Content $r
+notepad $r
+```
+
+---
+
+### Part 3: set up the OpenRouter API key (for Ask FinHive)
+
+Ask FinHive sends your question to a paid AI model through OpenRouter. FinHive changes names and amounts into codes before it sends them. The rest of FinHive works with no key: you can skip this part, and then write "skipped, no key" for N21.
+
+**Step 1: make the key, in the browser.**
+
+1. Sign in, or make an account, at https://openrouter.ai .
+2. Add credit at https://openrouter.ai/settings/credits . Five dollars is much more than this test needs. OpenRouter adds a fee to a card payment.
+3. Open https://openrouter.ai/keys and make a new key. Name it `finhive-windows-test`, and give it a **credit limit of 2 dollars**.
+4. Copy the key now. OpenRouter shows it only once.
+
+**Step 2: check that no other key is set on this PC.**
+
+```powershell
+Test-Path Env:OPENROUTER_API_KEY
+```
+
+It must say `False`. If it says `True`, that key wins over the file in step 3. Run `Remove-Item Env:OPENROUTER_API_KEY` in this window first.
+
+**Step 3: save the key for FinHive.** Paste the key when PowerShell asks. It goes into the file `.env`, and not into your command history.
+
+```powershell
+cd C:\FHtest\src\FinHive
+$k = (Read-Host "Paste the OpenRouter key, then press Enter").Trim()
+Set-Content -Path .env -Value "OPENROUTER_API_KEY=$k" -Encoding ascii
+```
+
+**Step 4: check the key.** This asks OpenRouter about the key only. It sends no question to a model.
+
+```powershell
+(Invoke-RestMethod https://openrouter.ai/api/v1/key -Headers @{ Authorization = "Bearer $k" }).data | Select-Object limit, limit_remaining, usage
+git check-ignore .env
+Clear-Host; Remove-Variable k
+```
+
+| You must see | If not |
+|---|---|
+| `limit` is 2, and `limit_remaining` is more than 0 | `401`: the key is wrong. Do step 3 again |
+| `.env`: git ignores the file, so it can never be pushed | Stop and tell Claude |
+
+FinHive has its own limits too: 50 model calls each day and 5 dollars each month. One question can use several calls.
+
+**Caution:** the key spends your money. Do not send it, or the `.env` file, to anybody. Do not put it in a screenshot.
+
+---
+
+### Part 4: start FinHive, make the owner, move the key
+
+Use a pendrive for the key if you have one. If not, this folder takes its place:
+
+```powershell
+New-Item -ItemType Directory -Force C:\FHkey | Out-Null
+cd C:\FHtest\src\FinHive
+.\run_windows.bat demo
+```
+
+With a key from Part 3, the PowerShell window says `Loaded 1 setting(s) from .env`. The browser opens `http://127.0.0.1:8765/`.
+
+1. **Create the owner's account:** type `owner@example.test` and a made-up password of at least 12 characters, two times. Click **Continue**.
+2. **Where should the master key live?** Choose the pendrive. No pendrive? Choose **Another folder** and type `C:\FHkey`. Click **Continue**.
+3. Type the owner's password and click **Save the backup file**. Write down the 6 words. These are the **old words**.
+4. Type word 2 and word 5, and click **Save the key here and check it**.
+5. FinHive asks **Make a new key?** Before you click, give the first backup file a name that you will know later:
+
+   ```powershell
+   Get-ChildItem "$env:USERPROFILE\Downloads\finhive-key-backup-*.json" | Sort-Object LastWriteTime | Select-Object -Last 1 | Move-Item -Destination "$env:USERPROFILE\Downloads\FH-OLD-backup.json"
+   ```
+
+6. Click **Make a new key**. The sign-in page says "The encryption key was rotated. Sign in again." Sign in.
+7. **Save a backup of the new key** shows before the app opens. Type the password and click **Save the backup file**. Click the eye (**Reveal**) and write down the 6 words. These are the **new words**. Tick **I wrote down the 6 words** and click **Done**.
+
+| # | Check | Expected result |
+|---|---|---|
+| N1 ★ | Run the block below | `False`, then `True`. The key is not in the FinHive folder. (On a pendrive, look for `master_key.key` there) |
+| N20 ★ | Open **Account settings** | Under Encryption key, **Version** is 2. The steps 5 to 7 above worked |
+
+```powershell
+Test-Path "C:\FHtest\src\FinHive\data\encryption\master_key.key"
+Test-Path "C:\FHkey\master_key.key"
+```
+
+---
+
+### Part 5: check each feature
+
+Do the checks in this order, because the later ones use the earlier data. Sign in as the owner, unless a check says something else. All names are made up.
+
+#### Deposits beside Securities
+
+| # | Do this | Expected result |
+|---|---|---|
+| N6 ★ | On **Deposits**, click **New Deposit**: Borrower `Asha Test`, Borrower group `Test Group`, Depositor `Ravi Depositor`, Amount `125000`, Giving date 15/12/2026, Due period `6`. Click **Save deposit**. On **Securities**, click **New security** and save the same values | The deposit's reference starts with `D`, for example `D2026_12_1`. It shows **Also in Securities**, and the security shows **Also in Deposits** |
+
+Write down the deposit's reference. The next checks call it **your D id**.
+
+#### A Deposits report
+
+| # | Do this | Expected result |
+|---|---|---|
+| N14 ★ | Do the steps below | The figures match. After you approve, **Due on** is the same as before |
+
+1. On **Deposits**, tick Asha Test. Click **Report on 1 ticked**.
+2. Type `12` for the interest rate and `0.15` for the commission rate. Keep **a month** and `90` days. Tick **TDS**.
+3. Check the row: Interest 3,699, TDS 370, CHQ 3,329, Commission 555, Balance 3,144.
+4. Click **Send for approval**, then **Open Approvals**. Open the report and click **Modify**.
+5. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
+6. Click **Print**. The page shows the same figures. Click **Back**.
+7. Click **Approve**, and approve again in the box.
+
+#### Extend and pay off, through Approvals
+
+| # | Do this | Expected result |
+|---|---|---|
+| N16 ★ | On **Deposits**, tick Asha Test and click **Extend deposit**. Type `3` months, `12` interest and `0` commission. Click **Extend** | The box says "New due date: 15/9/2027". The deposit waits for approval, and **Due on** is still 15/6/2027 |
+| N23 ★ | On **Approvals**, open **Deposits: Extend** | You see everything before you approve: Due 15/6/2027, New due date 15/9/2027, Interest 3,750 |
+| N16 | Click **Approve**, and again in the box. Look at **Deposits**. Then open the report under **Approved** and click **Revert** | After the approval, **Due on** is 15/9/2027 and **Given on** is 15/6/2027. After the revert, the old dates are back |
+| N17 | Open the menu at the end of the deposit's row. Click **Mark paid off**, type `12` and send it. Approve the report. Then **Revert** it | The deposit leaves the list, and comes back after the revert |
+| N9 | Change the amount of Asha Test on **Deposits** to `126000` | The security does not change. The two marks go away |
+
+#### Import, with its warnings
+
+Make the two files. Put **your D id** in the first line:
+
+```powershell
+$id = "D2026_12_1"
 @"
 borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,due_date
 Test Borrower,Test Group,Test Depositor,,100000,15/12/2026,15/06/2027
 Second Borrower,Test Group,Second Depositor,,250000,16/12/2026,16/06/2027
 Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
 "@ | Set-Content "$env:USERPROFILE\Downloads\deposits-test.csv"
+@"
+reference_id,borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,due_date
+$id,Asha Test,Test Group,Ravi Depositor,,150000,15/12/2026,15/06/2027
+"@ | Set-Content "$env:USERPROFILE\Downloads\deposits-replace.csv"
 ```
 
-| # | Check | Expected result |
+| # | Do this | Expected result |
 |---|---|---|
-| N1 | The key left the FinHive folder. In PowerShell, run `Test-Path "data\encryption\master_key.key"` | `False`. The file `master_key.key` is on the pendrive, or in `C:\FHkey` |
-| N2 | A place inside FinHive is refused. On Account settings, click **Change location**, choose **Another folder** and type `C:\FHtest\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
-| N3 | The drive is missing. Close the FinHive window. Take the pendrive out, or rename `C:\FHkey` to `C:\FHkey-away`. Run `.\run_windows.bat demo` | **Plug in your key drive**. No securities or deposits show |
-| N4 | The drive is back. Plug it in, or rename the folder back. Click **Look again** | FinHive opens, with no restart |
-| N5 | The drive is needed only at the start. With FinHive open, take the pendrive out and open **Deposits** | FinHive still works. Plug the pendrive in again |
-| N6 | On **Securities**, click **New security** and save a made-up row. On **Deposits**, click **New Deposit** and save the same row | The deposit's reference starts with `D`. It shows **Also in Securities**, and the security shows **Also in Deposits** |
-| N7 | On **Import**, click **Import Deposits** and choose `deposits-test.csv` | "Preview of deposits-test.csv for Deposits", 2 new and 1 skipped. Nothing is saved yet |
-| N8 | Click **Commit 2 rows** | Two new rows on **Deposits**. The number of rows on **Securities** is the same as before |
-| N9 | Change one side only. Change the amount of the deposit from N6 | The security from N6 does not change. The two marks go away |
-| N10 | The other roles. Sign in as the viewer, then as the bookkeeper. Open **Deposits**, then Account settings | The viewer sees deposits and cannot add one. Neither role sees where the key is kept |
-| N11 | The drive is lost. Do N3 again, then click **The drive is lost or broken**. Choose the newest backup file from Part C. Type 6 wrong words first, then the right ones. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
-| N12 | Close the FinHive window. Start it again with the old pendrive still out | FinHive opens with the key in `C:\FHkey2` |
-| N13 | An update keeps the data. Do the steps under this table | The PowerShell window says "Your data from the older version was brought along." You sign in with the same account, and "Update Test" is there. The two `Test-Path` lines say `True`, then `False` |
-| N14 | A Deposits report. Do the steps under the N13 steps | The figures match the ones in the steps. After you approve, the **Due on** date of the deposit is the same as before |
-| N15 | PANs. Do the steps under the N14 steps | The PANs save, and only the owner can see a full one |
-| N16 | Extend a deposit through Approvals. On **Deposits**, tick one row and click **Extend deposit**. Type `3` months, `12` for the interest and `0` for the commission. Click **Extend**. Then open **Approvals**, open the report and click **Approve** | Before you approve, **Due on** is the same. After it, **Due on** is 3 months later. On **Approvals**, tab **Approved**, click **Revert**: the old date is back |
-| N17 | Paid off. On a deposit's row, open the menu at the end, click **Mark paid off**, type `12` and send it. Approve the report | The deposit leaves the Deposits list. **Revert** brings it back |
-| N18 | A team member. On **Account settings**, under My team, click **Add a member**. Use a made-up email, the role bookkeeper and your own password. Write down the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else. After that, the member sees Securities and Deposits. When the owner clicks **Switch off**, the member cannot sign in |
-| N19 | A bookkeeper adds a person. Sign in as a bookkeeper. On **People**, click **Add person**, and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. The bookkeeper has no **Show**, **Change** or **Remove** button |
-| N20 | The offer of a new key, from Part C, step 5. It shows only once, after the first move of the key | After **Make a new key**, the sign-in page says "The encryption key was rotated. Sign in again." Account settings shows version 2 |
-| N21 | Ask on deposits. It needs an API key and makes paid model calls: with no key, write "skipped, no API key". Do the steps under the N15 steps | The two lists are answered apart, and the proposed extension waits: no date moves |
+| N7 ★ | On **Import**, click **Import Deposits** and choose `deposits-test.csv` | "2 new · 0 replace · 1 skipped". Line 4 is skipped: "A required value is empty." Nothing is saved yet |
+| N8 ★ | Click **Commit 2 rows** | Two new rows on **Deposits**. **Securities** has the same number of rows as before |
+| N22 ★ | Import `deposits-test.csv` again | "Check before you commit", with 2 warnings: "The same as D… , which is already in the list." Click **Cancel** |
+| N24 | Import `deposits-replace.csv` and click **Commit 1 row**. Open it on **Approvals** | The page shows the change: "Amount: ₹ 1,26,000 → ₹ 1,50,000" |
+| N24 | Import `deposits-replace.csv` a second time | A warning: "Another replacement of D… already waits for approval." Click **Cancel**. On **Approvals**, **Reject** the first one |
 
-Steps for N13 (PowerShell, in `C:\FHtest\src\FinHive`). They put the data where the older version kept it:
+#### Ask FinHive
 
-1. Close the FinHive window. Run `.\run_windows.bat`, without `demo`. Make the owner account, and save one security for the borrower "Update Test". Close the FinHive window.
-2. Run these lines:
+It needs the key from Part 3. Click **Ask FinHive** in the sidebar on the left. With no key, ask any question: the panel must say "Ask FinHive is not set up yet", with the line and the file to add. Then write "skipped, no key".
+
+Claude tested these answers with a stand-in model only. Your test is the first with the real one. It writes its own sentences, so the words can differ. **The figures, the list and the card must match.** Ask each question in full: the panel does not remember the last one.
+
+| # | Type this | Expected result |
+|---|---|---|
+| N21a ★ | `What is the total amount of my securities, and of my deposits?` | Two totals, one for each list. They are never added together |
+| N21b | `What is the interest on D2026_12_1 at 12% for 3 months?` (use your D id) | 3,780, because the amount is now 1,26,000 |
+| N21c ★ | `Extend D2026_12_1 by 3 months at 12% interest.` (use your D id) | A card, "Proposed change", names the **Deposit** and says "Nothing has changed yet". **Due on** has not moved. Click **Cancel** |
+| N21d ★ | `Add a deposit of 50000 for Meera Test, depositor Ravi Depositor, in Test Group, for 6 months.` | A card says **New deposit**, with the depositor and the group. Click **Confirm**: the deposit is on **Deposits** |
+| N21e | `Change the amount of deposit D2026_12_1 to 130000.` (use your D id) | A card shows the new amount. Click **Cancel** |
+| N21f ★ | `Add a new entry of 50000 for Kiran Test, depositor Ravi Depositor, in Test Group, for 6 months.` | No card. It tells you to say if this is a security or a deposit |
+| N21g ★ | `Extend the overdue deposits of Sharma Group by 3 months at 12%.` | No card. Sharma Group is only in Securities, and Ask must not change that list |
+
+Did a question fail? Read the last lines of the log. They hold no names, amounts or keys:
 
 ```powershell
-New-Item -ItemType Directory -Force "..\Loan Manager" | Out-Null
-Move-Item "data" "..\Loan Manager\data"
-Rename-Item "..\Loan Manager\data\finhive.db" "loans.db"
-git checkout -- data/settings.json
-.\run_windows.bat
-Test-Path "data\finhive.db"
-Test-Path "..\Loan Manager\data\loans.db"
+Get-Content "C:\FHtest\src\FinHive\data\logs\web-service.log" -Tail 15
 ```
 
-If "Update Test" is missing, stop and tell Claude. Do not delete anything.
+| The panel says | What to do |
+|---|---|
+| "Ask FinHive is not set up yet…" | FinHive did not read the key. Check that `.env` is in `C:\FHtest\src\FinHive`. Close FinHive and start it again |
+| "The assistant is unavailable right now. Please try again." | Try once more. Then do the key check (Part 3, steps 3 and 4). `limit_remaining` must be more than 0 |
+| "The daily limit for the AI service is reached…" | You used the 50 calls. Go on tomorrow |
+| "You are asking too quickly…" | Wait one minute |
 
-Steps for N14 (sign in as the owner):
+If an answer has a wrong figure, write down the question, the answer and the correct figure. **This is the most important result of this test.**
 
-1. Open **Deposits**. Click **New Deposit**. Use any made-up names, with the amount `125000`. Save it.
-2. Tick that deposit. Click **Report on 1 ticked**.
-3. Type `12` for the interest rate and `0.15` for the commission rate. Keep **a month** and `90` days. Tick **TDS**.
-4. Check the row: Interest 3,699, TDS 370, CHQ 3,329, Commission 555, Balance 3,144.
-5. Click **The math**. Each sum is written out.
-6. Click **Send for approval**, then **Open Approvals**. Open the report and click **Modify**.
-7. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
-8. Click **Print**. The page shows the same figures. Click **Back**.
-9. Click **Approve**, and approve again in the box. Then look at the deposit's **Due on** date.
-
-Steps for N15 (sign in as the owner). Do N7 and N8 first, because they add the names. All the PANs are made up.
-
-1. Make the test file (PowerShell):
+#### People and PANs
 
 ```powershell
 @"
@@ -187,78 +289,135 @@ Nobody Here,ZXCPV4321M
 "@ | Set-Content "$env:USERPROFILE\Downloads\pan-test.csv"
 ```
 
-2. Open **People**. Click **Import PANs** and choose `pan-test.csv`. It says 1 ready, 2 need you, 1 not found.
-3. Tick line 3 ("Second Borower"), because it is the same person with a spelling slip. Line 4 has no usable PAN, so you cannot tick it.
-4. Click **Save 2 PANs**. "test borrower" shows `ABCxxxxx4E` and "second borrower" shows `QWExxxxx8T`.
-5. Click **Show** beside "test borrower". The full PAN shows, and hides again after 30 seconds. Open **PAN record** at the bottom: it lists the reveal.
-6. Beside "test depositor", click **Add**, type `LKJPH1111G` and click **Save**.
-7. Sign in as the bookkeeper. Open **People**. The PANs are masked. There is no **Show**, **Change**, **Remove** or **Import PANs** button. **Add person**, and **Add** beside a person with no PAN, are there.
+| # | Do this | Expected result |
+|---|---|---|
+| N15 ★ | On **People**, click **Import PANs** and choose `pan-test.csv` | 1 ready, 2 need you, 1 not found |
+| N15 | Tick line 3 ("Second Borower"), which is a spelling slip. Click **Save 2 PANs** | "test borrower" shows `ABCxxxxx4E` and "second borrower" shows `QWExxxxx8T` |
+| N15 ★ | Click **Show** beside "test borrower" | The full PAN shows, and hides after 30 seconds. **PAN record** at the bottom lists it |
 
-Steps for N21 (sign in as the owner). Do N6 first, so the demo ledger holds a deposit. Note its id (it starts with `D`) and its amount.
+**N25 ★: the ledger file is not readable.** Close FinHive, then run:
 
-1. Close the FinHive window. In `C:\FHtest\src\FinHive\.env`, put one line, `OPENROUTER_API_KEY=` followed by your key. Never send this file to anyone. Start `.\run_windows.bat demo` again.
-2. Open **Ask FinHive** and ask: `What is the total amount of my securities, and of my deposits?` The two totals are shown apart, and never added into one.
-3. Ask: `What is the interest on <the D id> at 12% for 3 months?` The answer is the amount x 3 / 100. Example: 1,25,000 gives 3,750.
-4. Ask: `Extend <the D id> by 3 months at 12% interest and 0 commission.` A card says **Deposit** and that nothing has changed yet. **Due on** on **Deposits** is the same as before.
-5. Do not click **Confirm**. Open **Approvals**: the extension waits there. Click **Reject**. Then delete the `.env` file.
+```powershell
+$db = "$env:USERPROFILE\finhive-demo\demo.db"
+Select-String -Path $db -Pattern "SQLite format 3" -SimpleMatch -Quiet
+Select-String -Path $db -Pattern "ABCPD1234E" -SimpleMatch -Quiet
+Select-String -Path $db -Pattern "vikram sharma" -SimpleMatch -Quiet
+```
+
+The first line says `True`, which proves that the search works. The next two must **not** say `True`. Start FinHive again: `.\run_windows.bat demo`.
+
+#### The team
+
+| # | Do this | Expected result |
+|---|---|---|
+| N18 ★ | On **Account settings**, under My team, click **Add a member**. Type `books@example.test`, choose **bookkeeper**, and type your own password. Click **Reveal** and copy the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else |
+| N10 | As the bookkeeper, open **Account settings** | It does not show where the key is kept |
+| N19 | As the bookkeeper, open **People**. Click **Add person** and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. There is no **Show**, **Change**, **Remove** or **Import PANs** button |
+| N10 | As the owner, add `viewer@example.test` with the role **viewer**. Sign in as the viewer and open **Deposits** | The viewer sees the deposits, and cannot add one |
+| N18 ★ | As the owner, click **Switch off** beside `books@example.test` and type your password | That member cannot sign in |
+
+#### The key drive
+
+| # | Do this | Expected result |
+|---|---|---|
+| N2 | On **Account settings**, click **Change location**, choose **Another folder** and type `C:\FHtest\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
+| N5 | Pendrive only: with FinHive open, take the pendrive out and open **Deposits** | FinHive still works. Plug the pendrive in again |
+| N3 ★ | Close FinHive. Run block A below, or take the pendrive out and run only its last two lines | **Plug in your key drive**. No securities or deposits show |
+| N4 ★ | Run block B, or plug the pendrive in. Click **Look again** | FinHive opens, with no restart |
+| N11 ★ | Close FinHive and run block A again. Click **The drive is lost or broken**. Choose the newest `finhive-key-backup-….json` in Downloads. Type 6 wrong words first, then the **new words**. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
+| N12 | Close FinHive. Run `.\run_windows.bat demo` | FinHive opens with the key in `C:\FHkey2` |
+
+```powershell
+# Block A: the drive is missing
+Rename-Item C:\FHkey C:\FHkey-away
+cd C:\FHtest\src\FinHive
+.\run_windows.bat demo
+```
+
+```powershell
+# Block B: the drive is back
+Rename-Item C:\FHkey-away C:\FHkey
+```
 
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
 
-#### All versions
+---
 
-| # | Check | Expected result |
+### Part 6: the launcher, the backup and an update
+
+| # | Do this | Expected result |
 |---|---|---|
-| 1 | Second start. With FinHive running, run `.\run_windows.bat` in the same folder | The browser opens a new tab on the running FinHive. No second window stays open |
-| 2 | Second start on the demo. With FinHive running, run `.\run_windows.bat demo` | A window says "FinHive is already open on port 8765, and it may be showing another ledger than the one you asked for." and waits for Enter. The running FinHive is not changed |
-| 3 | Keep FinHive running. Sign in as the owner in 3 browser tabs. On Account settings, change your password in one tab, and reset the viewer's password in another. Reload the other tabs | No "500" or "Something went wrong". If one appears, click again: it must work the second time. Write down how often you saw it |
-| 4 | On Account settings, click **Download key backup** and type a wrong owner password 5 times | The 6th try says "Too many attempts" |
-| 5 | Key backup. Type the right password, download the file, write down the 6 words, tick "I wrote down the 6 words", then click **Done** | The file `finhive-key-backup-<date>.json` downloads. The backup reminder goes away |
-| 6 | Close the FinHive window. Run `.\run_windows.bat demo`. On Account settings, click **Rotate now**. Do not make a new key backup after it | The rotation completes. You sign in again, and the securities still open |
-| 7 | Close the FinHive window. Move the key file away, then run the restore with the backup from check 5 (commands below) | **A refusal is the pass.** See the message table below. Then move the key file back |
-| 8 | Shortcut. Right-click `run_windows.bat`, click "Send to > Desktop (create shortcut)". Start FinHive from the shortcut | The browser opens FinHive |
-| 9 | Windows Terminal. If the PC uses Windows Terminal as its console, repeat check 2 there | Same result as check 2 |
-| 10 | Paper print. Open a report with many rows, click Print, and print to paper or to PDF | A4 portrait. The column headers repeat on each page. Each borrower has a centred heading, a Total row, and the report ends with a Grand Total. The Commission column fits on the page. Period reads like `3M` or `10D`. No row is cut in half at a page break |
-| 11 | Day formula. On the **Reports** tab, in **Calculator**, choose a security, set Mode to **Daily**, a rate of **12** and a period of **30** | Interest = amount x rate x 30 / 36000. Example: 1,00,000 at 12% for 30 days gives **1,000.00** (the old formula gave 986.30) |
-| 12 | Demo reset keeps the accounts. Close the FinHive window. Run `.\run_windows.bat demo-reset`. Sign in with the owner's email and password from Part C | The sign-in works, and the demo securities are new again |
+| 1 ★ | With FinHive running, run `.\run_windows.bat` in the same folder | The browser opens the running FinHive in a new tab. No second FinHive window stays open |
+| 2 ★ | With FinHive running, run `.\run_windows.bat demo` | A window says "FinHive is already open on port 8765, and it may be showing another ledger than the one you asked for." and waits for Enter |
+| 3 | Sign in as the owner in 3 browser tabs. Change your password in one tab, and reset the viewer's password in another. Reload the other tabs | No "500" and no "Something went wrong". If one shows, click again: it must work the second time. Write down how often you saw it. From now on, use the owner's new password |
+| 4 | On **Account settings**, click **Download key backup** and type a wrong password 5 times | The 6th try says "Too many attempts". Wait before you go on |
+| 5 | Click **Download key backup**, with the right password. Write down the 6 words, tick the box and click **Done** | The file downloads. **Last key backup** shows today |
+| 6 ★ | Click **Rotate now**. Sign in again and open **Account settings** | The securities still open. **Last key backup** says "This backup is for the old key: it does not open the ledger as it is now." |
+| 7 | An old backup must not open the ledger. Close FinHive and run the block below. Type the **old words** from Part 4 | **A refusal is the pass:** "Nothing was restored: the key in this backup does not read this ledger." |
+| 8 | Right-click `run_windows.bat`, then **Send to > Desktop (create shortcut)**. Start FinHive from the shortcut, then close it | The browser opens FinHive |
+| 9 | Do check 2 again in Windows Terminal, if the PC has it | The same as check 2 |
+| 10 ★ | Open a report with many rows and click **Print**. Print to paper or to PDF | A4 portrait. The headers repeat on each page, and no row is cut in half. Each borrower has a Total, and the last page has a Grand Total |
+| 11 | On **Reports**, choose a security. Set the mode to **Daily**, the rate to `12` and the period to `30` | Interest = amount x 12 x 30 / 36000. Example: 1,00,000 gives 1,000.00 |
+| 12 | Close FinHive. Run `.\run_windows.bat demo-reset`. Sign in as the owner | The sign-in works, and the demo securities are new again |
 
-FinHive asks the owner to give the key a place at the first sign-in. After that the key is not in
-`data\encryption`: for check 7, **leave out the two `Move-Item` lines** and unplug the key drive,
-or rename the key folder, instead. Plug it in, or rename it back, when the check is done.
-
-Commands for check 7 (PowerShell, in `C:\FHtest\src\FinHive`):
+The block for check 7. The key is in `C:\FHkey2` after N11. If you skipped N11, use `C:\FHkey`:
 
 ```powershell
-Move-Item "data\encryption\master_key.key" "$env:USERPROFILE\master_key.key"
-$backup = (Get-ChildItem "$env:USERPROFILE\Downloads\finhive-key-backup-*.json" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+cd C:\FHtest\src\FinHive
+Rename-Item C:\FHkey2 C:\FHkey2-away
 $env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
-.\.venv\Scripts\python.exe -m finhive_app.infrastructure.security.key_backup restore "$backup"
-```
-
-The command picks the newest backup file in Downloads. Type the 6 words **of that file** when it asks.
-
-| The window says | What it means | What to do |
-|---|---|---|
-| "Nothing was restored: the key in this backup does not read this ledger." Then it names the newest `before-key-rotation-<date>.db` file | **Pass.** The backup is older than the rotation in check 6 | Write "pass" |
-| "Nothing was restored: that passphrase does not open this key backup." | The words do not belong to this file. This is not a result | Run it again with the words of the newest backup |
-| "The key was restored. Start FinHive as usual." | This backup reads the ledger. It was made after the rotation, or check 6 did not rotate | Write "fail", and tell Claude which of the two. Run `Remove-Item "data\encryption\master_key.key"` before you move the old key back |
-| "A key file is already in place, so nothing was written." | The key is still in `data\encryption` or at its saved place | Do the `Move-Item` line, or unplug the key drive, first |
-| "FinHive is already open." | A FinHive window is open | Close it and run the command again |
-| "The backup file could not be read." or "that file is not a FinHive key backup" | `$backup` does not point at a backup file | Run `$backup` to see the path |
-
-Then move the key file back:
-
-```powershell
+.\.venv\Scripts\python.exe -m finhive_app.infrastructure.security.key_backup restore "$env:USERPROFILE\Downloads\FH-OLD-backup.json"
 Remove-Item Env:FINHIVE_DB_PATH
-Move-Item "$env:USERPROFILE\master_key.key" "data\encryption\master_key.key"
+Rename-Item C:\FHkey2-away C:\FHkey2
 ```
 
-### Part E: clean up
+| It says | What it means |
+|---|---|
+| "…the key in this backup does not read this ledger." | **Pass** |
+| "…that passphrase does not open this key backup." | Not a result. You typed other words: use the **old words** |
+| "A key file is already in place, so nothing was written." | Not a result. The key folder did not move away: check its name |
+| "The key was restored…" | **Fail.** Stop and tell Claude |
 
-1. Close all FinHive windows.
-2. Delete `C:\FHtest`, `%USERPROFILE%\finhive-demo`, `C:\FHkey` and `C:\FHkey2`.
-3. Delete `master_key.key` from the pendrive.
-4. Delete `deposits-test.csv` and the key backup file from Downloads. It holds the test key only, but it is still a key.
+#### N13 ★: an update keeps the client's data
+
+This makes the folders look like the client's older version, then updates them. Do it last.
+
+1. Close FinHive. Run `.\run_windows.bat`, **without** `demo`. Make the owner's account. Save one security for the borrower `Update Test`. Close FinHive.
+2. Run this block:
+
+   ```powershell
+   cd C:\FHtest\src\FinHive
+   New-Item -ItemType Directory -Force "..\Loan Manager" | Out-Null
+   Move-Item "data" "..\Loan Manager\data"
+   Rename-Item "..\Loan Manager\data\finhive.db" "loans.db"
+   git checkout -- data/settings.json
+   .\run_windows.bat
+   Test-Path "data\finhive.db"
+   Test-Path "..\Loan Manager\data\loans.db"
+   ```
+
+3. **Expected result:** "Your data from the older version was brought along." The two last lines say `True`, then `False`. You sign in with the same account, and "Update Test" is there.
+
+If "Update Test" is missing, stop and tell Claude. Do not delete anything.
+
+---
+
+### Part 7: clean up
+
+1. Close FinHive.
+2. On https://openrouter.ai/keys , delete the key `finhive-windows-test`.
+3. Read the list below, then run it. It deletes the test folders, the test keys and the test files only. It also deletes `.env`, which is in `C:\FHtest`.
+
+   ```powershell
+   cd C:\
+   Remove-Item -Recurse -Force C:\FHtest, C:\FHkey, C:\FHkey-away, C:\FHkey2, "$env:USERPROFILE\finhive-demo" -ErrorAction SilentlyContinue
+   Remove-Item "$env:USERPROFILE\Downloads\deposits-test.csv", "$env:USERPROFILE\Downloads\deposits-replace.csv", "$env:USERPROFILE\Downloads\pan-test.csv", "$env:USERPROFILE\Downloads\FH-OLD-backup.json" -ErrorAction SilentlyContinue
+   Get-ChildItem "$env:USERPROFILE\Downloads\finhive-key-backup-*.json"
+   ```
+
+4. The last line only lists the other key backups. Delete the ones from today by hand. **Keep a backup of a real ledger, if one is there.**
+5. Delete `master_key.key` from the pendrive, if you used one for this test.
 
 ## Takeaway
 
-Send Claude the commit from Part B and the results. If all pass, give your OK, and Claude builds the zip. A fail goes back to a fix first.
+Send Claude the file `finhive-results.txt` from the Desktop. If all pass, give your OK, and Claude builds the zip. A fail goes back to a fix first.
