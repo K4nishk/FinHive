@@ -26,6 +26,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,16 +48,13 @@ START_PC = (
 SUPABASE = "https://made-up-project.supabase.test"
 START_REAL = f"""
 import os, sys, httpx
-from finhive_app.infrastructure.auth import supabase_provider as s
-class ToStandIn(httpx.HTTPTransport):
-    def handle_request(self, request):
-        assert str(request.url).startswith("{SUPABASE}")
-        here = httpx.URL(os.environ["E2E_STAND_IN"])
+here = httpx.URL(os.environ["E2E_STAND_IN"])
+send = httpx.HTTPTransport.handle_request
+def to_stand_in(self, request):
+    if str(request.url).startswith("{SUPABASE}/"):
         request.url = request.url.copy_with(scheme="http", host=here.host, port=here.port)
-        return super().handle_request(request)
-class Client(httpx.Client):
-    def __init__(self, **kw): super().__init__(transport=ToStandIn(), **kw)
-s.httpx = type("H", (), dict(Client=Client, HTTPError=httpx.HTTPError))
+    return send(self, request)
+httpx.HTTPTransport.handle_request = to_stand_in
 from finhive_app.hosted_service import main
 sys.exit(main([]))
 """
@@ -792,22 +790,37 @@ def server(run: Run, throwaway) -> None:
 
 
 class Supabase:
-    """A stand-in for Supabase sign-in on this computer: passwords, tokens and public keys."""
+    """A stand-in for Supabase sign-in on this computer: accounts, sessions, tokens, public keys
+    and the admin calls. Errors have the real shape, {"error_code": ..., "msg": ...}."""
+
+    ANON = "made-up-anon-key"
 
     def __init__(self) -> None:
         import jwt
         from cryptography.hazmat.primitives.asymmetric import rsa
 
-        self.people: dict[str, tuple[str, str]] = {}
-        signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signer.public_key()))
-        public |= {"kid": "k1", "alg": "RS256", "use": "sig"}
+        self.secret = "sb_secret_" + secrets.token_hex(16)  # made up, new on every run
+        self.people: dict[str, list[str]] = {}  # email -> [user id, password]
+        self.sessions: dict[str, str] = {}  # session id -> email
+        self.refreshes: dict[str, str] = {}  # refresh token -> session id
+        self.down = False  # True: every call answers 503
+        self.weak = False  # True: every new password is "too weak"
+        self.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.signer.public_key()))
+        self.public |= {"kid": "k1", "alg": "RS256", "use": "sig"}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args) -> None: ...
 
-            def answer(self, code: int, body: dict) -> None:
+            def handle_any(self) -> None:
+                length = int(self.headers["Content-Length"] or 0)
+                sent = json.loads(self.rfile.read(length) or b"{}")
+                path, _, query = self.path.partition("?")
+                if outer.down:
+                    code, body = outer.refuse(503, "unexpected_failure")
+                else:
+                    code, body = outer.answer(self.command, path, query, self.headers, sent)
                 data = json.dumps(body).encode()
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
@@ -815,39 +828,314 @@ class Supabase:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def do_GET(self) -> None:
-                self.answer(200, {"keys": [public]})
-
-            def do_POST(self) -> None:
-                sent = json.loads(
-                    self.rfile.read(int(self.headers["Content-Length"] or 0)) or b"{}"
-                )
-                person = outer.people.get(sent.get("email", ""))
-                if person is None or person[1] != sent.get("password"):
-                    return self.answer(400, {"error": "invalid_grant"})
-                now = int(time.time())
-                claims = {
-                    "sub": person[0],
-                    "email": sent["email"],
-                    "aud": "authenticated",
-                    "iat": now,
-                    "exp": now + 600,
-                    "iss": f"{SUPABASE}/auth/v1",
-                }
-                token = jwt.encode(claims, signer, algorithm="RS256", headers={"kid": "k1"})
-                self.answer(
-                    200,
-                    {"access_token": token, "refresh_token": "made-up", "expires_at": now + 600},
-                )
+            do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.http.server_port}"
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
+    def add(self, email: str, password: str) -> str:
+        self.people[email] = [str(uuid.uuid4()), password]
+        return self.people[email][0]
+
+    @staticmethod
+    def refuse(code: int, error: str) -> tuple[int, dict]:
+        return code, {"code": code, "error_code": error, "msg": f"stand-in: {error}"}
+
+    def end_sessions(self, email: str, keep: str = "") -> None:
+        for sid, who in list(self.sessions.items()):
+            if who == email and sid != keep:
+                del self.sessions[sid]
+
+    def new_password(self, email: str, password: str | None) -> tuple[int, dict] | None:
+        """Change it, or the refusal to answer."""
+        if not password or self.weak or len(password) < 8:
+            return self.refuse(422, "weak_password")
+        if password == self.people[email][1]:
+            return self.refuse(422, "same_password")
+        self.people[email][1] = password
+        return None
+
+    def user(self, email: str) -> dict:
+        return {"id": self.people[email][0], "email": email}
+
+    def tokens(self, email: str, sid: str) -> tuple[int, dict]:
+        import jwt
+
+        now = int(time.time())
+        claims = {"sub": self.people[email][0], "email": email, "aud": "authenticated"}
+        claims |= {"iat": now, "exp": now + 600, "iss": f"{SUPABASE}/auth/v1", "session_id": sid}
+        access = jwt.encode(claims, self.signer, algorithm="RS256", headers={"kid": "k1"})
+        refresh = secrets.token_hex(16)
+        self.sessions[sid], self.refreshes[refresh] = email, sid
+        answer = {"access_token": access, "refresh_token": refresh, "expires_at": now + 600}
+        return 200, answer | {"user": self.user(email)}
+
+    def session_of(self, bearer: str) -> tuple[str, str]:
+        """(email, session id) of a live access token, else ("", "")."""
+        import jwt
+
+        try:
+            claims = jwt.decode(
+                bearer, self.signer.public_key(), ["RS256"], audience="authenticated"
+            )
+        except jwt.PyJWTError:
+            return "", ""
+        sid = claims["session_id"]
+        return self.sessions.get(sid, ""), sid
+
+    def answer(self, method, path, query, headers, sent) -> tuple[int, dict]:
+        if path.endswith("/jwks.json"):
+            return 200, {"keys": [self.public]}
+        bearer = (headers.get("Authorization") or "").removeprefix("Bearer ")
+        if path.startswith("/auth/v1/admin/"):
+            if (headers.get("apikey"), bearer) != (self.secret, self.secret):
+                return self.refuse(403, "not_admin")
+            return self.admin(method, path.removeprefix("/auth/v1/admin/users"), sent)
+        if headers.get("apikey") != self.ANON:
+            return self.refuse(401, "no_authorization")
+        if (method, path) == ("POST", "/auth/v1/token"):
+            if "grant_type=refresh_token" in query:
+                sid = self.refreshes.pop(sent.get("refresh_token"), "")
+                if sid not in self.sessions:
+                    return self.refuse(400, "refresh_token_not_found")
+                return self.tokens(self.sessions[sid], sid)
+            email = str(sent.get("email", "")).lower()
+            if email not in self.people or self.people[email][1] != sent.get("password"):
+                return self.refuse(400, "invalid_credentials")
+            return self.tokens(email, str(uuid.uuid4()))
+        email, sid = self.session_of(bearer)
+        if not email:
+            return self.refuse(403, "session_not_found")
+        if (method, path) == ("POST", "/auth/v1/logout"):
+            if "scope=local" in query:
+                del self.sessions[sid]
+            else:
+                self.end_sessions(email, keep=sid if "scope=others" in query else "")
+            return 200, {}
+        if (method, path) == ("PUT", "/auth/v1/user"):
+            if sent.get("current_password") not in (None, self.people[email][1]):
+                return self.refuse(400, "invalid_credentials")
+            refused = self.new_password(email, sent.get("password"))
+            if refused:
+                return refused
+            self.end_sessions(email, keep=sid)
+            return 200, self.user(email)
+        return self.refuse(404, "not_found")
+
+    def admin(self, method: str, rest: str, sent: dict) -> tuple[int, dict]:
+        if (method, rest) == ("POST", ""):
+            email = str(sent.get("email", "")).lower()
+            if email in self.people:
+                return self.refuse(422, "email_exists")
+            if self.weak or sent.get("email_confirm") is not True:
+                return self.refuse(422, "weak_password" if self.weak else "validation_failed")
+            self.add(email, sent.get("password", ""))
+            return 200, self.user(email)
+        user_id = rest.strip("/")
+        email = next((e for e, p in self.people.items() if p[0] == user_id), None)
+        if email is None:
+            return self.refuse(404, "user_not_found")
+        if method == "PUT":
+            if "password" in sent:
+                refused = self.new_password(email, sent["password"])
+                if refused:
+                    return refused
+                self.end_sessions(email)
+        elif method == "DELETE":
+            self.end_sessions(email)
+            del self.people[email]
+            return 200, {}
+        elif method != "GET":
+            return self.refuse(405, "validation_failed")
+        return 200, self.user(email)
+
+
+def another_address(run: Run) -> None:
+    """Count the next wrong tries for a new internet address: 5 from one address lock it."""
+    last = int(run.headers["X-FinHive-Client-IP"].rsplit(".", 1)[1])
+    run.headers["X-FinHive-Client-IP"] = f"203.0.113.{last + 1}"
+
+
+def own_change(run: Run, email: str, password: str) -> tuple[str, tuple[int, int]]:
+    """The two calls of 'change my password'. Returns the new password and the two answers."""
+    token = run.token(email, password)
+    body = {"current_password": password}
+    code, got = run.call("POST", "/api/account/password", body, token)
+    new = got.get("password", "")
+    run.secrets.append(new)
+    saved = run.call("POST", "/api/account/password/saved", body | {"new_password": new}, token)
+    return new, (code, saved[0])
+
+
+def refusal(answer: tuple[int, dict]) -> tuple[int, str | None]:
+    return answer[0], answer[1].get("code")
+
+
+def account_checks(run: Run, fake: Supabase, pw: str) -> str:
+    """Passwords and the team with Supabase sign-in. Returns the owner's new password."""
+    another_address(run)
+    signed = run.sign_in(OWNER, pw)[1]
+    old, old_refresh = signed["access_token"], signed["refresh_token"]
+    mine = run.call("GET", "/api/account", token=old)
+    code, got = run.call("POST", "/api/account/password", {"current_password": pw}, old)
+    new = got.get("password", "")
+    run.secrets.append(new)
+    before = run.sign_in(OWNER, pw)[0], run.call("GET", "/api/securities", token=old)[0]
+    run.check(
+        "Own password: FinHive makes it, and nothing changes before 'I saved it'",
+        (mine[1].get("sign_in"), code, before) == ("supabase", 200, (200, 200))
+        and len(new) > 12
+        and fake.people[OWNER][1] == pw,
+        (mine, code, before),
+    )
+    time.sleep(1.1)  # a token of an earlier second than the change is what must be refused
+    body = {"current_password": pw, "new_password": new}
+    saved = run.call("POST", "/api/account/password/saved", body, old)
+    after = (
+        run.sign_in(OWNER, new)[0],
+        run.sign_in(OWNER, pw)[0],
+        run.call("GET", "/api/securities", token=old)[0],
+        run.call("POST", "/api/auth/refresh", {"refresh_token": old_refresh})[0],
+    )
+    run.check(
+        "After 'I saved it' the new password works; the old one and the old session do not",
+        saved[0] == 204 and after == (200, 401, 401, 401),
+        (saved, after),
+    )
+    pw = new
+
+    owner = run.token(OWNER, pw)
+    hand = {"current_password": pw, "new_password": "Made-Up-By-Hand-2026"}
+    by_hand = refusal(run.call("POST", "/api/account/password/saved", hand, owner))
+    offered = run.call("POST", "/api/account/password", {"current_password": pw}, owner)[1]
+    run.secrets.append(offered.get("password", ""))
+    fake.weak = True
+    body = {"current_password": pw, "new_password": offered.get("password", "")}
+    weak = refusal(run.call("POST", "/api/account/password/saved", body, owner))
+    fake.weak = False
+    run.check(
+        "A password made by hand, or one that Supabase calls weak, is refused",
+        by_hand == weak == (409, "password_refused") and fake.people[OWNER][1] == pw,
+        (by_hand, weak),
+    )
+
+    email = "new@example.test"
+    add = {"email": email, "role": "bookkeeper", "current_password": pw}
+    code, got = run.call("POST", "/api/account/team", add, owner)
+    temporary = got.get("password", "")
+    run.secrets.append(temporary)
+    start = run.token(email, temporary)
+    me = run.call("GET", "/api/me", token=start)[1]
+    held = refusal(run.call("GET", "/api/securities", token=start))
+    run.check(
+        "A new bookkeeper is held at 'choose a new password'",
+        (code, me.get("must_change"), held) == (201, True, (403, "password_change_required")),
+        (code, me, held),
+    )
+    member_pw, codes = own_change(run, email, temporary)
+    member = run.token(email, member_pw)
+    opened = run.call("GET", "/api/securities", token=member)[0]
+    run.check(
+        "Their own change opens the app",
+        codes == (200, 204) and opened == 200,
+        (codes, opened),
+    )
+
+    team = run.call("GET", "/api/account/team", token=owner)[1]
+    person = next(m["user_id"] for m in team["members"] if m["email"] == email)
+    step = {"current_password": pw}
+    off = run.call("POST", f"/api/account/team/{person}/off", step, owner)[0]
+    shut = run.call("GET", "/api/securities", token=member)[0]
+    fresh = run.sign_in(email, member_pw)
+    if fresh[0] == 200:  # Supabase still knows the password; FinHive must refuse the person
+        again = run.call("GET", "/api/securities", token=fresh[1]["access_token"])[0]
+    else:
+        again = fresh[0]
+    run.check(
+        "A member who is switched off is refused at once, also after a new sign-in",
+        off == 204 and shut in (401, 403) and again in (401, 403),
+        (off, shut, again),
+    )
+    on = run.call("POST", f"/api/account/team/{person}/on", step, owner)[0]
+    back = run.call("GET", "/api/securities", token=run.token(email, member_pw))[0]
+    run.check("Switched on again, they work again", (on, back) == (204, 200), (on, back))
+
+    signed = run.sign_in(email, member_pw)[1]
+    time.sleep(1.1)
+    code, got = run.call("POST", f"/api/account/team/{person}/password", step, owner)
+    reset_pw = got.get("password", "")
+    run.secrets.append(reset_pw)
+    after = (
+        run.call("GET", "/api/securities", token=signed["access_token"])[0],
+        run.call("POST", "/api/auth/refresh", {"refresh_token": signed["refresh_token"]})[0],
+        run.sign_in(email, member_pw)[0],
+    )
+    me = run.call("GET", "/api/me", token=run.token(email, reset_pw))[1]
+    run.check(
+        "A reset signs the person out at once, and the given password must be changed",
+        (code, after, me.get("must_change")) == (200, (401, 401, 401), True),
+        (code, after, me),
+    )
+
+    another_address(run)
+    wrong = {"current_password": "not-my-password"}
+    said = refusal(run.call("POST", f"/api/account/team/{person}/off", wrong, owner))
+    run.check(
+        "A wrong owner password is 400, and nothing changes",
+        said == (400, "wrong_password"),
+        said,
+    )
+    taken = add | {"email": BOOK}
+    said = refusal(run.call("POST", "/api/account/team", taken, owner))
+    run.check("An email that has an account is 409", said == (409, "email_exists"), said)
+
+    another_address(run)
+    fake.down = True
+    other = add | {"email": "later@example.test"}
+    answers = [
+        refusal(run.call("POST", "/api/account/password", step, owner)) for _ in range(6)
+    ] + [refusal(run.call("POST", "/api/account/team", other, owner))]
+    fake.down = False
+    works = run.call("POST", "/api/account/password", step, owner)
+    run.secrets.append(works[1].get("password", ""))
+    run.check(
+        "Supabase down is 503, never 'wrong password', and counts as no wrong try",
+        set(answers) == {(503, "signin_unavailable")} and works[0] == 200,
+        (answers, works[0]),
+    )
+
+    # ---- the same server without the secret key -----------------------------------------------
+    said = run.start({"SUPABASE_SECRET_KEY": None})
+    another_address(run)
+    new, codes = own_change(run, OWNER, pw)
+    pw = new if codes == (200, 204) else pw
+    owner = run.token(OWNER, pw)
+    step = {"current_password": pw}
+    off = run.call("POST", f"/api/account/team/{person}/off", step, owner)[0]
+    on = run.call("POST", f"/api/account/team/{person}/on", step, owner)[0]
+    run.check(
+        "Without the secret key, the own password change and switch off and on still work",
+        not said and codes == (200, 204) and (off, on) == (204, 204),
+        (said, codes, off, on),
+    )
+    add = {"email": "later@example.test", "role": "viewer", "current_password": pw}
+    answers = [
+        refusal(run.call("POST", "/api/account/team", add, owner)),
+        refusal(run.call("POST", f"/api/account/team/{person}/password", step, owner)),
+    ]
+    team = run.call("GET", "/api/account/team", token=owner)[1]
+    run.check(
+        "Without the secret key, add and reset are 409, and the screen is told",
+        set(answers) == {(409, "team_key_missing")}
+        and team.get("can_add") is False
+        and not any(m["can_reset"] for m in team.get("members", [{"can_reset": True}])),
+        (answers, team),
+    )
+    return pw
+
 
 def real(run: Run, throwaway) -> None:
-    import uuid
-
     fake = Supabase()
     with throwaway() as url:
         hosted(run, url)
@@ -856,22 +1144,24 @@ def real(run: Run, throwaway) -> None:
             "FINHIVE_AUTH_PROVIDER": "supabase",
             "SUPABASE_URL": SUPABASE,
             "E2E_STAND_IN": fake.url,
-            "SUPABASE_ANON_KEY": "made-up-anon-key",
+            "SUPABASE_ANON_KEY": fake.ANON,
+            "SUPABASE_SECRET_KEY": fake.secret,
         }
+        run.secrets.append(fake.secret)
         roles = {OWNER: "owner", BOOK: "bookkeeper", VIEW: "viewer", "stranger@example.test": None}
         pw = "Made-Up-Supabase-2026"
         run.secrets.append(pw)
         code, out = run.tool("-m", "finhive_app.tools.upgrade_ledger", "--backup-confirmed")
         results = [code]
         for email, role in roles.items():
-            fake.people[email] = (str(uuid.uuid4()), pw)
+            user_id = fake.add(email, pw)
             if role:
                 results.append(
                     run.tool(
                         "-m",
                         "finhive_app.tools.add_member",
                         "--user-id",
-                        fake.people[email][0],
+                        user_id,
                         "--role",
                         role,
                     )[0]
@@ -901,25 +1191,17 @@ def real(run: Run, throwaway) -> None:
         ledger_checks(run, owner, book, view)
         count = len(run.items("/api/deposits", owner))
 
-        fake.people[OWNER] = (fake.people[OWNER][0], pw + "-new")
+        fake.people[OWNER][1] = pw + "-new"
         codes = run.sign_in(OWNER, pw)[0], run.sign_in(OWNER, pw + "-new")[0]
         run.check(
             "A password changed in Supabase works in FinHive at once", codes == (401, 200), codes
         )
-        answers = [
-            run.call("POST", "/api/account/password", {"current_password": pw}, owner),
-            run.call("GET", "/api/account/team", token=owner),
-        ]
-        run.check(
-            "LIMIT: in this mode FinHive cannot change a password or the team; it says so",
-            all(a[0] == 409 and a[1].get("code") == "unsupported_provider" for a in answers),
-            answers,
-        )
+        owner_pw = account_checks(run, fake, pw + "-new")
 
         run.stop()
         shutil.rmtree(run.tmp / "data")
         said = run.start()
-        rows = [] if said else run.items("/api/deposits", run.token(OWNER, pw + "-new"))
+        rows = [] if said else run.items("/api/deposits", run.token(OWNER, owner_pw))
         run.check(
             "The web app is thrown away and started again empty: the data is still in the database",
             len(rows) == count,
