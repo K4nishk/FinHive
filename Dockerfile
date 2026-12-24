@@ -29,12 +29,16 @@ COPY pyproject.toml ./
 COPY finhive ./finhive
 RUN pip install --no-deps .
 COPY ["src/FinHive/finhive_app", "./finhive_app"]
+# The running user cannot write to /app, so the bytecode is made here: a cold start would otherwise
+# compile the whole app every time.
+RUN python -m compileall -q --invalidation-mode unchecked-hash finhive_app
 
 # A non-root user. The ledger is ephemeral: it lives under /tmp/finhive-data on the container's own
 # disk and goes when Cloud Run starts a new instance (the demo ledger only; never real data).
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin finhive \
     && mkdir -p /tmp/finhive-data \
-    && chown finhive /tmp/finhive-data
+    && chown finhive /tmp/finhive-data \
+    && chmod 700 /tmp/finhive-data
 USER 10001
 
 ENV FINHIVE_HOSTED=1 \

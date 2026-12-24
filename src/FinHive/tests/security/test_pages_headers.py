@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from finhive_app.api.middleware import HARDENING_HEADERS
 from finhive_app.api.static_web import CONTENT_SECURITY_POLICY
 
 from tests.security.coverage_table import REPO_ROOT
@@ -63,3 +64,12 @@ def test_the_page_has_no_inline_script_the_csp_would_block():
     assert scripts, "the page has a script tag"
     assert all("src=" in attrs for attrs in scripts)  # every script is a file, none is inline
     assert not re.search(r"\son[a-z]+\s*=", html)  # no inline event handler
+
+
+def test_the_site_sends_hsts_and_the_same_hardening_headers_as_the_api():
+    headers = _site_headers()
+    age = re.match(r"max-age=(\d+)", headers["strict-transport-security"])
+    assert age and int(age[1]) >= 31536000
+    for name, value in HARDENING_HEADERS.items():
+        assert headers[name.lower()] == value
+    assert headers["x-robots-tag"] == "noindex"  # a private tool: no search engine lists it

@@ -273,3 +273,6 @@ dbt/logs/
 !web/src/lib/
 web/test-results/
 web/playwright-report/
+
+# wrangler writes its cache here on a Pages deploy (ops/demo_online.sh)
+.wrangler/

@@ -833,6 +833,19 @@ def test_the_token_permission_check_fails_when_a_workflow_can_write(change, expe
 # script. That script is how a poisoned npm package runs code on the machine that installs it
 # (the Shai-Hulud worm, 2025), here the owner's Mac and CI. A package that newly wants one fails
 # this check, so a person reviews it before the list below grows.
+def test_an_action_that_is_not_githubs_own_is_pinned_to_a_commit():
+    """A tag can be moved to other code. `actions/*` is GitHub's, which runs the job anyway."""
+    used = [
+        step["uses"]
+        for workflow in _workflows().values()
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if "uses" in step and not step["uses"].startswith("actions/")
+    ]
+    assert used
+    assert [u for u in used if not re.search(r"@[0-9a-f]{40}$", u)] == []
+
+
 WEB = REPO_ROOT / "web"
 # Reviewed packages whose install step is skipped: fsevents (macOS, a dev dependency of the
 # watcher) ships its built `fsevents.node`, so it works without its node-gyp build.

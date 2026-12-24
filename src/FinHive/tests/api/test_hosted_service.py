@@ -85,14 +85,17 @@ def test_the_port_is_dollar_port_or_8080():
 def test_it_serves_the_demo_app_behind_the_host_guard(env):
     _cloud_env(env, PORT="8123")
     seen: dict = {}
+    site = {"X-FinHive-Proxy-Key": "k" * 20}  # what the Pages Function sends
 
     def run(app, port):
         seen["port"] = port
-        listed = TestClient(app, base_url=f"http://{HOST}").get("/api/admin/health")
-        other = TestClient(app, base_url="http://attacker.example").get("/api/admin/health")
-        docs = TestClient(app, base_url=f"http://{HOST}").get("/api/docs")
+        listed = TestClient(app, base_url=f"http://{HOST}", headers=site).get("/api/admin/health")
+        other = TestClient(app, base_url="http://attacker.example", headers=site).get(
+            "/api/admin/health"
+        )
+        docs = TestClient(app, base_url=f"http://{HOST}", headers=site).get("/api/docs")
         seen.update(listed=listed.status_code, other=other.status_code, docs=docs.status_code)
-        signed = TestClient(app, base_url=f"http://{HOST}").post(
+        signed = TestClient(app, base_url=f"http://{HOST}", headers=site).post(
             "/api/auth/token", json={"email": "owner@finhive.local", "password": PASSWORD}
         )
         seen["sign_in"] = signed.status_code
@@ -152,3 +155,112 @@ def test_a_slot_that_a_live_process_holds_still_refuses_a_second_start(env, caps
         assert "single-instance slot" in capsys.readouterr().err
     finally:
         holder.release()
+
+
+# ---- calls that go around Cloudflare, straight to the run.app address ---------------------------
+
+SIGN_IN = {"email": "owner@finhive.local", "password": PASSWORD}
+
+
+def _serve_and(env, use) -> None:
+    """Start the real entry point on the demo and hand `use(client)` a client of what it serves."""
+    _cloud_env(env)
+    failed: list[BaseException] = []
+
+    def run(app, _port):
+        try:
+            use(TestClient(app, base_url=f"http://{HOST}"))
+        except BaseException as exc:  # noqa: BLE001 - `main` would turn it into an exit code
+            failed.append(exc)
+
+    assert hosted_service.main([], run=run) == 0
+    if failed:
+        raise failed[0]
+
+
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [],
+        [("X-FinHive-Proxy-Key", "wrong" * 4)],
+        [("X-FinHive-Proxy-Key", "")],
+        [("X-FinHive-Proxy-Key", "k" * 20), ("X-FinHive-Proxy-Key", "k" * 20)],
+        [("CF-Connecting-IP", "203.0.113.7"), ("X-FinHive-Client-IP", "203.0.113.7")],
+    ],
+)
+def test_a_direct_call_without_the_proxy_key_is_refused(env, headers):
+    def use(client):
+        for method, path in (
+            ("POST", "/api/auth/token"),
+            ("GET", "/api/auth/setup"),
+            ("GET", "/api/me"),
+            ("GET", "/api/admin/health/"),
+            ("POST", "/api/admin/health"),
+            ("GET", "/api/internal/purge"),
+            ("GET", "/"),
+        ):
+            got = client.request(method, path, json=SIGN_IN, headers=headers)
+            assert (got.status_code, got.json()["code"]) == (403, "direct_call_refused"), path
+            assert got.headers["cache-control"] == "no-store"
+            assert got.headers["x-content-type-options"] == "nosniff"
+
+    _serve_and(env, use)
+
+
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
+def test_the_health_check_and_the_scheduler_still_call_directly(env):
+    def use(client):
+        assert client.get("/api/admin/health").json()["status"] == "ok"
+        # Cloud Scheduler has a Google token and no proxy key: the route itself decides (closed
+        # here, because no audience is set).
+        assert client.post("/api/internal/purge").json()["code"] == "forbidden"
+
+    _serve_and(env, use)
+
+
+# ---- the three shared demo accounts stay as they are --------------------------------------------
+
+
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
+def test_a_demo_visitor_cannot_change_or_switch_off_a_shared_account(env):
+    def use(client):
+        client.headers["X-FinHive-Proxy-Key"] = "k" * 20
+        token = client.post("/api/auth/token", json=SIGN_IN).json()["access_token"]
+        owner = {"Authorization": f"Bearer {token}"}
+        own = {"current_password": PASSWORD}
+        team = client.get("/api/account/team", headers=owner).json()["members"]
+        others = [m["user_id"] for m in team if m["role"] != "owner"]
+        assert len(others) == 2
+        paths = ["/api/account/password", "/api/account/password/saved"]
+        paths += [f"/api/account/team/{i}/{what}" for i in others for what in ("password", "off")]
+        for path in paths:
+            got = client.post(path, json=own, headers=owner)
+            assert (got.status_code, got.json()["code"]) == (403, "demo_account_fixed"), path
+        for name in ("owner", "bookkeeper", "viewer"):  # the client's password still opens all
+            body = {"email": f"{name}@finhive.local", "password": PASSWORD}
+            assert client.post("/api/auth/token", json=body).status_code == 200, name
+        # Without a sign-in the answer is the usual one.
+        assert client.post("/api/account/password", json=own).status_code == 401
+
+        # The team screen still works on a member the visitor adds.
+        added = client.post(
+            "/api/account/team",
+            json={**own, "email": "new@finhive.local", "role": "viewer"},
+            headers=owner,
+        )
+        assert added.status_code == 201
+        team = client.get("/api/account/team", headers=owner).json()["members"]
+        (new,) = [m["user_id"] for m in team if m["email"] == "new@finhive.local"]
+        body = {"email": "new@finhive.local", "password": added.json()["password"]}
+        theirs = client.post("/api/auth/token", json=body).json()["access_token"]
+        changed = client.post(
+            "/api/account/password",
+            json={"current_password": body["password"]},
+            headers={"Authorization": f"Bearer {theirs}"},
+        )
+        assert changed.status_code == 200
+        off = client.post(f"/api/account/team/{new}/off", json=own, headers=owner)
+        assert off.status_code == 204
+
+    _serve_and(env, use)

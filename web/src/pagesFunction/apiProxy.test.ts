@@ -146,3 +146,77 @@ describe("what it does not do", () => {
     expect(body).not.toContain("pages-secret");
   });
 });
+
+describe("hardening of the answer and the call", () => {
+  it("adds the security headers when the answer is not the API's own (a Google error page)", async () => {
+    answer = () =>
+      new Response("<html>Service Unavailable</html>", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/html",
+          Server: "Google Frontend",
+          "Alt-Svc": 'h3=":443"',
+          "X-Cloud-Trace-Context": "abc",
+        },
+      });
+    const got = await call("/api/me");
+    expect(got.status).toBe(503);
+    expect(got.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(got.headers.get("Cache-Control")).toBe("no-store");
+    expect(got.headers.get("Strict-Transport-Security")).toMatch(/^max-age=31536000/);
+    expect(got.headers.get("Content-Security-Policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+    for (const name of ["Server", "Alt-Svc", "X-Cloud-Trace-Context"]) expect(got.headers.get(name)).toBeNull();
+  });
+
+  it("puts the same headers on its own refusals", async () => {
+    const got = await call("/api/me", {}, {});
+    expect(got.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(got.headers.get("Strict-Transport-Security")).toMatch(/^max-age=31536000/);
+  });
+
+  it("refuses a body larger than any route takes, and sends nothing", async () => {
+    const big = { method: "POST", headers: { "Content-Length": String(6 * 1024 * 1024 + 1) }, body: "x" };
+    const got = await call("/api/imports", { ...big, duplex: "half" });
+    expect(got.status).toBe(413);
+    expect(((await got.json()) as { code: string }).code).toBe("payload_too_large");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("does not pass the browser's forwarding headers on", async () => {
+    await call("/api/me", {
+      headers: { "X-Forwarded-For": "1.2.3.4", "X-Forwarded-Host": "evil.example", Forwarded: "for=1.2.3.4" },
+    });
+    for (const name of ["X-Forwarded-For", "X-Forwarded-Host", "Forwarded"])
+      expect(seen[0]!.headers.get(name)).toBeNull();
+  });
+
+  it("stops waiting for a server that never answers, with 504", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        "fetch",
+        (request: Request) =>
+          new Promise((_, reject) => request.signal.addEventListener("abort", () => reject(new Error("aborted")))),
+      );
+      const pending = call("/api/me");
+      await vi.advanceTimersByTimeAsync(130_000);
+      const got = await pending;
+      expect(got.status).toBe(504);
+      expect(((await got.json()) as { code: string }).code).toBe("upstream_timeout");
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 3_000);
+
+  it("cannot be pointed at another host through the path", async () => {
+    for (const path of [
+      "/api//evil.example/x",
+      "/api/..%2f..%2fevil",
+      "/api/@evil.example",
+      "/api/%5c%5cevil.example",
+    ]) {
+      await call(path);
+      expect(new URL(seen.at(-1)!.url).host).toBe("finhive-api-abc-el.a.run.app");
+    }
+  });
+});
