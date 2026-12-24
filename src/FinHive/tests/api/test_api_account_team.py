@@ -216,6 +216,7 @@ def test_the_owner_is_never_switched_and_another_organisation_is_404(stack):  # 
 def test_another_sign_in_provider_refuses_add_and_switch(stack, monkeypatch):  # noqa: F811
     token = _token(stack, OWNER)
     monkeypatch.setattr(account_routes, "_local", lambda container: None)
+    monkeypatch.setattr(stack.container, "password_service", lambda: None, raising=False)
     for got in (_add(stack, token=token), _switch(stack, stack.ids[VIEWER], False, token=token)):
         assert got.status_code == 409 and got.json()["code"] == "unsupported_provider"
 

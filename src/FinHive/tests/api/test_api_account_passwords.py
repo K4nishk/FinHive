@@ -176,6 +176,7 @@ def test_another_sign_in_provider_is_refused_plainly(stack, monkeypatch):
             return local.verify(access_token)
 
     monkeypatch.setattr(stack.container, "identity_provider", lambda: Other())
+    monkeypatch.setattr(stack.container, "password_service", lambda: None, raising=False)
     got = _change(stack, VIEWER, token)
     assert got.status_code == 409
     assert got.json()["code"] == "unsupported_provider"

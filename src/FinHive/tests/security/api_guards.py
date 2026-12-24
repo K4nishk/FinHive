@@ -127,6 +127,10 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     ("MemberAddRequest", "email"),
     ("MemberAddRequest", "role"),
     ("MemberSwitchRequest", "current_password"),
+    # Q230 (Supabase sign-in): `/password` kept nothing, so "I saved it" sends the current password
+    # and the generated one back. Passed on to Supabase, never stored or logged.
+    ("PasswordSavedRequest", "current_password"),
+    ("PasswordSavedRequest", "new_password"),
 }
 # Verbs that finish, undo or accept a change: owner-only, whatever the method.
 APPROVAL_PATH = re.compile(
