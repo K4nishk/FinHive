@@ -486,9 +486,14 @@ interface ExtendTerms {
   mode?: ReportMode;
 }
 
-/** Each list has its own sums: a deposits row counts days over 365 and moves no date. */
+/** Each list has its own sums: a deposits row counts days over 365, and its sums move no date. */
 const sumsOf = (list: ReportList) => (list === "deposits" ? depositRow : calcRow);
 const findIn = (list: ReportList) => (list === "deposits" ? findDeposit : findSecurity);
+/** The new dates of a deposits EXTENSION (Q222): the same rule as a security's. */
+const newDates = (row: Parameters<typeof calcRow>[0]) => {
+  const { newGiving, newDue } = calcRow(row);
+  return { post_extension_giving_date: newGiving, post_extension_due_date: newDue };
+};
 
 /** One report row for a security, with every figure worked out by the shared sums (lib/money.ts). */
 function extendRecord(
@@ -531,7 +536,17 @@ function queueExtend(securities: Stored[], p: ExtendTerms, list: ReportList = "s
   const unit = p.unit ?? "months";
   return newReport(
     p.mode ?? (unit === "days" ? "Daily" : "Monthly"),
-    (id) => securities.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit, list)),
+    (id) =>
+      securities.map((l, i) => {
+        const own = p.units?.[l.reference_id] ?? unit;
+        const row = extendRecord(id, l, i + 1, p, own, list);
+        if (list !== "deposits") return row;
+        const terms = { amount: l.amount, interestRate: p.interest, commissionRate: "0", tds: false };
+        return {
+          ...row,
+          ...newDates({ ...terms, period: p.months, unit: own, giving: l.giving_date, due: l.due_date }),
+        };
+      }),
     list,
   );
 }
@@ -581,6 +596,7 @@ function summaryOf(report: MockReport): ApprovalSummary {
     status: report.status,
     actor: report.actor,
     record_count: report.records.length,
+    moves_due_dates: report.records.some((r) => r.post_extension_due_date),
     created_at: report.created_at,
     updated_at: report.updated_at,
     row_version: report.row_version,
@@ -986,7 +1002,7 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       record.interest_rate = twoPlaces(interest);
       record.commission_rate = twoPlaces(total - interest);
     }
-    const out = sumsOf(report.list_name)({
+    const terms = {
       amount: record.amount,
       interestRate: record.interest_rate,
       commissionRate: record.commission_rate,
@@ -995,7 +1011,13 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       unit: edit.extension_period_unit,
       giving: record.giving_date,
       due: record.due_date,
-    });
+    };
+    const out = sumsOf(report.list_name)(terms);
+    // A deposits sum has no dates. An extension keeps moving them; an interest report still has none.
+    const dates =
+      report.list_name === "deposits" && record.post_extension_due_date
+        ? newDates(terms)
+        : { post_extension_giving_date: out.newGiving, post_extension_due_date: out.newDue };
     Object.assign(record, {
       extension_period: edit.extension_period,
       extension_period_unit: edit.extension_period_unit,
@@ -1005,8 +1027,7 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       tds_amount: out.tds,
       chq_amount: out.cheque,
       balance_amount: out.balance ?? null,
-      post_extension_giving_date: out.newGiving,
-      post_extension_due_date: out.newDue,
+      ...dates,
       row_version: record.row_version + 1,
     });
   }
@@ -1037,6 +1058,7 @@ function ledgerView(target: ReportList) {
     active: new Set(rows.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
     archived: new Set(rows.filter(isArchived).map((l) => l.reference_id)),
     deleted: state.deleted,
+    idShape: target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : undefined,
   };
 }
 
@@ -1088,9 +1110,7 @@ function commitImport({ params, query }: Ctx): Response {
   rows.forEach((row, i) => {
     if (refused.has(i + 2)) return;
     const given = cell(row, "reference_id");
-    const reference = (entry.target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : /^\d{4}_\d{2}_\d{3,}$/).test(given)
-      ? given
-      : null; // a legacy id is replaced by a new one
+    const reference = (ledgerView(entry.target).idShape ?? /^\d{4}_\d{2}_\d{3,}$/).test(given) ? given : null; // a legacy id is replaced by a new one
     const fields: SecurityCreate = {
       borrower_name: cell(row, "borrower_name"),
       borrower_group: cell(row, "borrower_group"),

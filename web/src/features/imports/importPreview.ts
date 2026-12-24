@@ -42,6 +42,8 @@ export interface LedgerView {
   archived: ReadonlySet<string>;
   /** Ids that once belonged to a security that was deleted: never reused (Q51). */
   deleted: ReadonlySet<string>;
+  /** The shape of the list's own ids (a deposit's starts with D). Default: a security's. */
+  idShape?: RegExp;
 }
 
 /** A whole-file refusal is a 422 whose `errors[0].code` is one of these. */
@@ -82,7 +84,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
     const due = cell(row, "due_date");
     if (due !== "" && !isIsoDate(due)) bad = refuse("date_unreadable", "due_date") || bad;
 
-    if (reference !== null && !REFERENCE_ID.test(reference)) {
+    if (reference !== null && !(ledger.idShape ?? REFERENCE_ID).test(reference)) {
       // A legacy or free-text id is replaced, not refused: a new one is assigned.
       notes.push({ code: "legacy_reference_id", line, field: "reference_id" });
       reference = null;

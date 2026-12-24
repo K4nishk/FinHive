@@ -611,8 +611,8 @@ export function ReportsTab({
                   >
                     <span className="font-medium">{item.report_id}</span>
                     <span className="text-xs text-muted-foreground">
-                      {reportLabel(item.mode, item.list_name)} · {countOf(item.record_count, item.list_name)} ·{" "}
-                      {formatDate(item.created_at.slice(0, 10))}
+                      {reportLabel(item.mode, item.list_name, item.moves_due_dates)} ·{" "}
+                      {countOf(item.record_count, item.list_name)} · {formatDate(item.created_at.slice(0, 10))}
                     </span>
                     <span className={cn("chip", STATUS_CLASS[item.status])}>{STATUS_LABEL[item.status]}</span>
                   </button>

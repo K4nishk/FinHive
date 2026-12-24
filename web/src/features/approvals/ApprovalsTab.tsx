@@ -162,7 +162,7 @@ export function ApprovalsTab() {
           : `${summary.report_id} ${action === "reject" ? "rejected" : "reverted"}.`,
       );
     } catch (error) {
-      const outcome = interpretApprovalError(error);
+      const outcome = interpretApprovalError(error, summary.list_name);
       if (outcome.kind === "conflicts") setConflict(outcome);
       else if (outcome.kind === "stale")
         toast.error("Someone else decided this report first. The latest version is shown.");
@@ -315,7 +315,8 @@ export function ApprovalsTab() {
                 </span>
                 <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
-                    {reportLabel(item.mode, item.list_name)} · {countOf(item.record_count, item.list_name)}
+                    {reportLabel(item.mode, item.list_name, item.moves_due_dates)} ·{" "}
+                    {countOf(item.record_count, item.list_name)}
                   </span>
                   {item.conflict_ref_ids?.length ? (
                     <span className="flex items-center gap-1 text-destructive">
@@ -354,7 +355,7 @@ export function ApprovalsTab() {
                 {report.mode}
               </span>
               <span className="text-sm text-muted-foreground">
-                {reportLabel(report.mode, report.list_name, report.records)} · proposed by{" "}
+                {reportLabel(report.mode, report.list_name, report.moves_due_dates)} · proposed by{" "}
                 {report.actor === "AGENT" ? "the agent" : "a form"} on {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
@@ -517,7 +518,7 @@ export function ApprovalsTab() {
                         <td className="p-2">{record.borrower_name}</td>
                         <td className="whitespace-nowrap p-2 text-right">{formatInr(record.amount)}</td>
                         <td className="whitespace-nowrap p-2">{formatDate(record.due_date)}</td>
-                        <td className="p-2">{describeChange(report.mode, record)}</td>
+                        <td className="p-2">{describeChange(report.mode, record, report.list_name)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -534,7 +535,7 @@ export function ApprovalsTab() {
         title={asking?.force ? "Approve anyway?" : COPY[asking?.action ?? "approve"].title}
         description={confirmText(
           asking ?? { action: "approve", force: false },
-          isInterestOnly(report?.mode ?? "Monthly", list_name, report?.records),
+          isInterestOnly(report?.mode ?? "Monthly", list_name, report?.moves_due_dates),
           ledgerOf(list_name).nouns,
         )}
         confirmLabel={asking?.force ? "Approve anyway" : COPY[asking?.action ?? "approve"].label}
