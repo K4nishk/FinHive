@@ -91,8 +91,8 @@ The Windows end-user and macOS tester share data via git. Export securities to C
 
 ## User Guides
 
-- [macOS Guide](user_guides/mac_guide.md)
-- [Windows Guide](user_guides/windows_guide.md)
+- [macOS set-up](../../docs/LOCAL_SETUP_MACOS.md)
+- [Windows set-up](../../docs/LOCAL_SETUP_WINDOWS.md)
 
 ---
 

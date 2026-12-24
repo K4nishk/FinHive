@@ -56,8 +56,6 @@ KEPT = {
     ".github/workflows/ci.yml": ("loan-manager-postgres:", "name: Loan Manager on Postgres"),
     "tests/unit/test_ci_workflow.py": ('_job("loan-manager-postgres")',),
     # Guides to the removed desktop window, marked out of date.
-    "src/FinHive/user_guides/mac_guide.md": ("/path/to/LoanManager",),
-    "src/FinHive/user_guides/windows_guide.md": ("\\path\\to\\LoanManager",),
 }
 
 
