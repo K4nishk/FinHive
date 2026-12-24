@@ -328,11 +328,12 @@ describe("a proposal that went out of date", () => {
 });
 
 describe("when asking does not work", () => {
-  it("says who can set it up and names a section of the Windows guide that exists", () => {
-    expect(NOT_SET_UP).not.toContain("the person who runs this service");
-    const [, section, guide] = NOT_SET_UP.match(/"(.+)" in (docs\/\S+\.md)/)!;
-    const headings = readFileSync(`../${guide}`, "utf8").replaceAll("`", "").split(/\r?\n/);
-    expect(headings).toContain(`### ${section}`);
+  // The client's zip holds no docs folder, so the message must say all of it.
+  it("says who can set it up, and names the setting and the file that the launcher reads", () => {
+    expect(NOT_SET_UP).not.toMatch(/the person who runs this service|docs\//);
+    expect(NOT_SET_UP).toContain("OPENROUTER_API_KEY=your-key in the file .env in the src/FinHive folder");
+    const launcher = readFileSync("../src/FinHive/run_windows.bat", "utf8");
+    expect(launcher).toContain("%APP_DIR%\\.env");
   });
 
   it("the first words name both lists", () => {
