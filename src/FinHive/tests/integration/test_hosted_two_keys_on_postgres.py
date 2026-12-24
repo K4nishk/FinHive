@@ -133,6 +133,23 @@ def test_the_job_then_moves_only_what_is_left_and_the_old_key_can_go(
         assert set(_versions()) == {2}
 
 
+def test_the_old_key_can_go_when_the_service_ran_before_the_rotation(
+    old_key_ledger: URL, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """The real order: the service has run under key 1, so `hosted_key_state` has its row. That row
+    holds no encrypted value until the owner saves a reminder address, and its `key_version` used
+    to stay on 1: the deploy without the old key then refused to start (found by the e2e run)."""
+    _start()
+    _map_both_keys(monkeypatch)
+    assert rotate_server_key.main(["--backup-confirmed"]) == 0
+    first = capsys.readouterr().out
+    assert rotate_server_key.main(["--backup-confirmed"]) == 0
+    assert not first.startswith("0 rows") and capsys.readouterr().out.startswith("0 rows")
+    _new_key_only(monkeypatch)
+    with TestClient(create_app()):
+        assert set(_versions()) == {2}
+
+
 def test_a_start_with_only_the_new_key_beside_rows_under_the_old_one_refuses(
     old_key_ledger: URL, monkeypatch: pytest.MonkeyPatch
 ) -> None:

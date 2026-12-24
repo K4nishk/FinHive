@@ -292,7 +292,8 @@ def reencrypt(engine: Engine, ring: KeyRing) -> int:
                 )
                 # FOR UPDATE (Postgres; SQLite writes under its own write lock): a writer that
                 # still holds the old key cannot change a row between this read and its update.
-                rows_of_table = select(*(t.c[c] for c in (*pk, *cts))).with_for_update()
+                stamp = ["key_version"] if versioned else []
+                rows_of_table = select(*(t.c[c] for c in (*pk, *cts, *stamp))).with_for_update()
                 for row in conn.execute(rows_of_table).all():
                     cells = row._mapping
                     values: dict[str, Any] = {}
@@ -308,11 +309,16 @@ def reencrypt(engine: Engine, ring: KeyRing) -> int:
                             values[f"{base}_bidx"] = compute_blind_index(
                                 plain, new_index, column=base
                             )
+                    where = [t.c[k] == cells[k] for k in pk]
                     if not stale:
+                        # No value is under an old key, or the row holds none at all (a
+                        # `hosted_key_state` row with no reminder address). Its stamp must still
+                        # move, or a start without the old key refuses. Not counted: no value moved.
+                        if versioned and cells["key_version"] != current:
+                            conn.execute(update(t).where(*where).values(key_version=current))
                         continue
                     if versioned:
                         values["key_version"] = current
-                    where = [t.c[k] == cells[k] for k in pk]
                     conn.execute(update(t).where(*where).values(**values))
                     changed += 1
     return changed
