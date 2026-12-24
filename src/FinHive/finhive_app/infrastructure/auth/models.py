@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from finhive_app.infrastructure.database.models import Base
@@ -27,6 +27,11 @@ class MembershipModel(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # Sign-in at an outside service (Alembic 0022, Q230); the local accounts file has its own.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    signed_in_after: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # Unix seconds
 
 
 class RefreshTokenModel(Base):

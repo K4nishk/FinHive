@@ -238,3 +238,18 @@ def test_the_reminder_audit_line_names_the_supabase_user_and_never_an_address(
         caplog.clear()
         client.put("/api/account/key/reminders", headers=owner, json={"addresses": []})
     assert again[0].split(" by ")[1].split(" (")[0] in caplog.text  # the same label next time
+
+
+def test_the_password_service_is_built_once_and_a_sign_out_time_refuses_a_real_token(
+    hosted_supabase,
+) -> None:
+    client = hosted_supabase
+    container = client.app.state.container
+    service = container.password_service()
+    assert service is container.password_service() and service.team_ready is False
+    headers = _auth(client, "view@pilot.test")
+    user_id = PEOPLE["view@pilot.test"][0]
+    org_id = container.memberships().for_user(user_id).org_id
+    container.memberships().set_signed_in_after(user_id, org_id, int(time.time()) + 60)
+    answer = client.get("/api/me", headers=headers)
+    assert answer.status_code == 401 and answer.json()["code"] == "token_expired"

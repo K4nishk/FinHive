@@ -21,6 +21,8 @@ def _to_membership(row: MembershipModel) -> Membership:
         org_name=row.org_name,
         role=Role(row.role),
         active=bool(row.active),
+        must_change_password=bool(row.must_change_password),
+        signed_in_after=row.signed_in_after,
     )
 
 
@@ -55,29 +57,30 @@ class SqlAlchemyMembershipRepository:
         finally:
             session.close()
 
-    def set_role(self, user_id: str, org_id: str, role: Role) -> None:
+    def _set(self, user_id: str, org_id: str, column: str, value: object) -> None:
         session = self._session_factory()
         try:
             row = session.get(MembershipModel, (user_id, org_id))
             if row is None:
                 raise LookupError("no such membership")
-            row.role = Role(role).value
+            setattr(row, column, value)
             row.updated_at = _now()
             session.commit()
         finally:
             session.close()
 
+    def set_role(self, user_id: str, org_id: str, role: Role) -> None:
+        self._set(user_id, org_id, "role", Role(role).value)
+
     def set_active(self, user_id: str, org_id: str, active: bool) -> None:
-        session = self._session_factory()
-        try:
-            row = session.get(MembershipModel, (user_id, org_id))
-            if row is None:
-                raise LookupError("no such membership")
-            row.active = active
-            row.updated_at = _now()
-            session.commit()
-        finally:
-            session.close()
+        self._set(user_id, org_id, "active", active)
+
+    def set_must_change(self, user_id: str, org_id: str, value: bool) -> None:
+        self._set(user_id, org_id, "must_change_password", value)
+
+    def set_signed_in_after(self, user_id: str, org_id: str, when: int | None) -> None:
+        """Unix seconds: access tokens issued before `when` are refused. None: no limit."""
+        self._set(user_id, org_id, "signed_in_after", when)
 
     def add(self, membership: Membership) -> None:
         """Insert a membership. Refuses a duplicate (user_id, org_id)."""
@@ -95,6 +98,8 @@ class SqlAlchemyMembershipRepository:
                     org_name=membership.org_name,
                     role=Role(membership.role).value,
                     active=membership.active,
+                    must_change_password=membership.must_change_password,
+                    signed_in_after=membership.signed_in_after,
                     created_at=now,
                     updated_at=now,
                 )

@@ -15,6 +15,8 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+OLD_COLUMNS = "user_id, org_id, org_name, role, active, created_at, updated_at"
+
 
 @pytest.fixture
 def engine(tmp_path):
@@ -32,7 +34,10 @@ def repo(engine):
 def test_migration_creates_the_columns_and_is_reversible(engine):
     upgrade_to_head(engine)
     cols = {c["name"] for c in inspect(engine).get_columns("memberships")}
-    assert cols == {"user_id", "org_id", "org_name", "role", "active", "created_at", "updated_at"}
+    assert cols == {
+        "user_id", "org_id", "org_name", "role", "active", "created_at", "updated_at",
+        "must_change_password", "signed_in_after",
+    }
     downgrade_to(engine, "base")
     assert "memberships" not in inspect(engine).get_table_names()
 
@@ -48,7 +53,8 @@ def test_migration_is_safe_after_create_all_and_when_rerun(engine):
 
 def test_database_refuses_an_unknown_role(repo, engine):
     sql = text(
-        "INSERT INTO memberships VALUES ('u', 'o', 'n', 'superuser', 1, '2026-01-01', '2026-01-01')"
+        f"INSERT INTO memberships ({OLD_COLUMNS}) "  # noqa: S608 - a constant
+        "VALUES ('u', 'o', 'n', 'superuser', 1, '2026-01-01', '2026-01-01')"
     )
     with pytest.raises(IntegrityError), engine.begin() as c:
         c.execute(sql)
@@ -58,6 +64,40 @@ def test_add_then_for_user_round_trips(repo):
     repo.add(Membership("u1", "o1", "Org", Role.BOOKKEEPER, True))
     assert repo.for_user("u1") == Membership("u1", "o1", "Org", Role.BOOKKEEPER, True)
     assert repo.for_user("nobody") is None
+
+
+def test_the_temporary_password_flag_and_the_sign_out_time_are_kept_and_set(repo):
+    given = Membership("u1", "o1", "Org", Role.VIEWER, must_change_password=True)
+    repo.add(given)
+    assert repo.for_user("u1") == given
+    repo.set_must_change("u1", "o1", False)
+    repo.set_signed_in_after("u1", "o1", 4_102_444_800)
+    changed = repo.members_of("o1")[0]
+    assert changed.must_change_password is False and changed.signed_in_after == 4_102_444_800
+    repo.set_signed_in_after("u1", "o1", None)
+    assert repo.for_user("u1").signed_in_after is None
+    with pytest.raises(LookupError):
+        repo.set_must_change("u1", "other", True)
+    with pytest.raises(LookupError):
+        repo.set_signed_in_after("u1", "other", 1)
+
+
+def test_the_members_of_a_ledger_from_before_0022_can_be_carried_over(tmp_path, repo, engine):
+    from finhive_app.infrastructure.auth.accounts_home import read_memberships, write_memberships
+
+    repo.add(Membership("u1", "o1", "Org", Role.OWNER))
+    downgrade_to(engine, "0021_pan_event_names")
+    kept = read_memberships(tmp_path / "ledger.db")
+    assert [row["user_id"] for row in kept] == ["u1"]
+    repo2 = create_sqlite_engine(tmp_path / "second.db")
+    try:
+        upgrade_to_head(repo2)
+        sessions = sessionmaker(bind=repo2, expire_on_commit=False)
+        write_memberships(sessions, kept)
+        carried = SqlAlchemyMembershipRepository(sessions).for_user("u1")
+        assert carried == Membership("u1", "o1", "Org", Role.OWNER)
+    finally:
+        repo2.dispose()
 
 
 def test_a_second_membership_for_one_user_is_refused(repo):
@@ -73,7 +113,7 @@ def test_a_user_with_two_rows_gets_no_membership_not_a_pick(repo, engine):
     with engine.begin() as c:
         c.execute(
             text(
-                "INSERT INTO memberships VALUES "
+                f"INSERT INTO memberships ({OLD_COLUMNS}) VALUES "  # noqa: S608
                 "('u1', 'o2', 'Two', 'owner', 1, '2026-01-01', '2026-01-01')"
             )
         )
