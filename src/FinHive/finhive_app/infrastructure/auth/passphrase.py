@@ -55,5 +55,13 @@ def generate_password(kind: str = "words") -> str:
     raise ValueError("unknown password kind")
 
 
+def is_generated(text: str) -> bool:
+    """True when `text` has the shape `generate_password` makes, of either kind."""
+    parts = text.split(SEPARATOR)
+    if len(parts) == PASSWORD_WORDS and set(parts) <= set(_words()):
+        return True
+    return len(text) == RANDOM_LENGTH and set(text) <= set(RANDOM_ALPHABET)
+
+
 def generate_backup_passphrase() -> str:
     return _pick_words(BACKUP_WORDS)

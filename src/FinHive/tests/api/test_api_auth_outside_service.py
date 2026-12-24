@@ -1,0 +1,108 @@
+"""Sign-in and refresh when an OUTSIDE service checks the password (Q230, rule 12)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from finhive_app.api.app import create_app, service_routers
+from finhive_app.api.routers.auth import MAX_REFUSED_REFRESHES, REFRESH_COOKIE
+from finhive_app.application.interfaces.identity import (
+    InvalidCredentialsError,
+    InvalidTokenError,
+    SessionTokens,
+    SignInServiceError,
+)
+from finhive_app.infrastructure.auth.throttle import MAX_FAILURES
+
+COOKIE = {"X-FinHive-Session": "cookie"}
+BODY = {"email": "a@b.test", "password": "made-up"}
+
+
+class _Provider:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.answer: object = SessionTokens("A", "R2", 4_102_444_800)
+        self.calls = 0
+
+    def _give(self, *_args):
+        self.calls += 1
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    sign_in = refresh = _give
+
+
+def _client(name: str = "supabase") -> tuple[TestClient, _Provider]:
+    provider = _Provider(name)
+    container = SimpleNamespace(
+        identity_provider=lambda: provider, memberships=lambda: None, password_service=lambda: None
+    )
+    client = TestClient(
+        create_app(container, extra_routers=service_routers()), raise_server_exceptions=False
+    )
+    return client, provider
+
+
+def _refresh(client: TestClient, cookie: bool = True):
+    if cookie:
+        headers = {**COOKIE, "Cookie": f"{REFRESH_COOKIE}=R1"}
+        return client.post("/api/auth/refresh", headers=headers)
+    return client.post("/api/auth/refresh", json={"refresh_token": "R1"})
+
+
+def test_an_outage_at_sign_in_is_503_and_no_wrong_try():
+    client, provider = _client()
+    provider.answer = SignInServiceError("down")
+    for _ in range(MAX_FAILURES + 2):
+        answer = client.post("/api/auth/token", json=BODY)
+        assert answer.status_code == 503 and answer.json()["code"] == "signin_unavailable"
+    provider.answer = InvalidCredentialsError("no")
+    assert client.post("/api/auth/token", json=BODY).status_code == 401
+
+
+@pytest.mark.parametrize("cookie", [True, False])
+def test_an_outage_at_refresh_is_503_keeps_the_cookie_and_is_not_counted(cookie):
+    client, provider = _client()
+    provider.answer = SignInServiceError("down")
+    for _ in range(MAX_REFUSED_REFRESHES + 2):
+        answer = _refresh(client, cookie)
+        assert answer.status_code == 503 and answer.json()["code"] == "signin_unavailable"
+        assert "set-cookie" not in answer.headers
+
+
+@pytest.mark.parametrize("cookie", [True, False])
+def test_refused_refreshes_stop_before_they_reach_the_service(cookie):
+    client, provider = _client()
+    assert _refresh(client, cookie).status_code == 200
+    provider.answer = InvalidTokenError("no")
+    for _ in range(MAX_REFUSED_REFRESHES):
+        assert _refresh(client, cookie).status_code == 401
+    reached = provider.calls
+    stopped = _refresh(client, cookie)
+    assert stopped.status_code == 429 and int(stopped.headers["retry-after"]) > 0
+    assert "set-cookie" not in stopped.headers  # the session may be good: try again later
+    assert provider.calls == reached
+    # The sign-in limit is another count.
+    provider.answer = SessionTokens("A", "R2", 4_102_444_800)
+    assert client.post("/api/auth/token", json=BODY).status_code == 200
+
+
+def test_a_refresh_that_works_neither_counts_nor_clears_the_count():
+    client, provider = _client()
+    refused, works = InvalidTokenError("no"), provider.answer
+    for _ in range(MAX_REFUSED_REFRESHES):
+        provider.answer = works
+        assert _refresh(client).status_code == 200
+        provider.answer = refused
+        assert _refresh(client).status_code == 401
+    assert _refresh(client).status_code == 429
+
+
+def test_the_apps_own_sign_in_is_not_limited_here():
+    client, provider = _client("local")
+    provider.answer = InvalidTokenError("no")
+    for _ in range(MAX_REFUSED_REFRESHES + 2):
+        assert _refresh(client).status_code == 401

@@ -58,9 +58,13 @@ def read_memberships(db_path: Path) -> Rows:
     engine = create_sqlite_engine(db_path)
     try:
         with engine.connect() as connection:
-            if not inspect(connection).has_table(MembershipModel.__tablename__):
+            table = MembershipModel.__table__
+            if not inspect(connection).has_table(table.name):
                 return []
-            return [dict(r._mapping) for r in connection.execute(select(MembershipModel.__table__))]
+            # An older ledger lacks the newer columns: they get their defaults when written.
+            there = {c["name"] for c in inspect(connection).get_columns(table.name)}
+            wanted = select(*(c for c in table.columns if c.name in there))
+            return [dict(r._mapping) for r in connection.execute(wanted)]
     except SQLAlchemyError as exc:
         logger.warning("memberships not read (%s)", type(exc).__name__)
         raise MembershipsUnreadable("its members could not be read") from None

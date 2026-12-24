@@ -27,7 +27,7 @@ R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
-HEAD = "0021_pan_event_names"
+HEAD = "0022_membership_sign_in"
 RENAMED_BACK = {new: old for old, new in RENAMED_TABLES.items()}
 
 

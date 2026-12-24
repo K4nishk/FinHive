@@ -12,7 +12,8 @@ The owner makes each person in the Supabase dashboard (sign-ups are off), copies
 `--user-id` and never looks it up. The look-up would need Supabase's admin API, hence a
 service-role key in the command's environment: that key opens every user and every project
 setting, and the dashboard shows the same id for nothing. So the simpler choice is also the safe
-one: no service-role key is ever read here, or by the service. `--email` is only a label that the
+one: this command never reads that key. (The service may hold it, `SUPABASE_SECRET_KEY`, for "Add a
+member" and "Reset password" on the Team screen; it is optional.) `--email` is only a label that the
 command prints back for the owner to check; the ledger does not store it (the table has no such
 column), so it prints no address that it was not given.
 

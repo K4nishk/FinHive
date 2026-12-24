@@ -99,3 +99,30 @@ def test_the_module_never_imports_random():
 
 def test_two_passwords_differ():
     assert len({passphrase.generate_password() for _ in range(20)}) == 20
+
+
+@pytest.mark.parametrize("kind", passphrase.KINDS)
+def test_a_generated_password_is_recognised(kind):
+    for _ in range(50):
+        assert passphrase.is_generated(passphrase.generate_password(kind))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "abacus.abacus.abacus.abacus",
+        ".".join(["abacus"] * 6),
+        "abacus.abacus.abacus.abacus.notlistedword",
+        "Abacus.abacus.abacus.abacus.abacus",
+        " abacus.abacus.abacus.abacus.abacus",
+        "abacus abacus abacus abacus abacus",
+        "a" * 23,
+        "a" * 25,
+        "a" * 23 + "\n",
+        "a" * 23 + "\u00e9",
+        "a" * 23 + "-",
+    ],
+)
+def test_anything_else_is_not(text):
+    assert passphrase.is_generated(text) is False

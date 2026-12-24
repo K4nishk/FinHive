@@ -11,6 +11,10 @@ What each route promises (OWASP API2):
   per account (`SignInThrottle`); a full counter is 429 with `Retry-After`, the same for an
   account that exists and one that does not, and it is answered before the account is looked up.
 - `refresh`: a refresh token works once. A used, unknown, expired or signed-out one is 401.
+  With an outside sign-in service, one address's refused refreshes are limited (429) before they
+  reach it.
+- Both: when the outside service does not answer (503 `signin_unavailable`) nothing is counted
+  and the cookie stays.
 - `sign-out`: always 204. It ends the session if the token names one, and says nothing about
   whether it did.
 
@@ -316,6 +320,46 @@ def _too_many(wait: int) -> JSONResponse:
     )
 
 
+# Refused refreshes at an OUTSIDE sign-in service, per client address (Q230, rule 12): all of them
+# reach it from this server's one address, so one caller could use up its limit for everybody.
+MAX_REFUSED_REFRESHES = 20
+REFUSED_REFRESH_WINDOW_S = 5 * 60
+
+
+def _refresh_throttle(request: Request) -> SignInThrottle:
+    with _throttle_lock:
+        throttle = getattr(request.app.state, "refresh_throttle", None)
+        if throttle is None:
+            throttle = request.app.state.refresh_throttle = SignInThrottle(
+                max_failures=MAX_REFUSED_REFRESHES,
+                window_seconds=REFUSED_REFRESH_WINDOW_S,
+                per_client_accounts=True,  # no account is known here: only the address counts
+            )
+    return throttle
+
+
+def _refresh(request: Request, container, token: str) -> SessionTokens | JSONResponse:
+    """New tokens, or the 429. A refused refresh is counted; one that worked, or that got no
+    verdict, is given back. The app's own sign-in is not counted: no outside limit to protect."""
+    provider = container.identity_provider()
+    if provider.name == "local":
+        return provider.refresh(token)
+    throttle, client = _refresh_throttle(request), throttle_client(request)
+    wait, stamp = throttle.begin(client, "")
+    if stamp is None:
+        logger.warning("refresh_locked_out")
+        return _too_many(wait or BUSY_RETRY_AFTER_S)
+    try:
+        tokens = provider.refresh(token)
+    except InvalidTokenError:
+        raise  # the refusal was counted by `begin`
+    except BaseException:
+        throttle.abandon(client, "", stamp)
+        raise
+    throttle.abandon(client, "", stamp)  # not `succeed`: the address's refusals stay counted
+    return tokens
+
+
 # A request that carries one of these came through something that stands in front of the service.
 # (and any `X-Forwarded-*`). A plain port forward adds no header and cannot be seen here.
 _FORWARDING_HEADERS = ("forwarded", "via", "x-real-ip", "cf-connecting-ip", "true-client-ip")
@@ -463,16 +507,19 @@ def refresh(
     if not wants_cookie(session_mode):
         if body is None:
             raise _body_missing()
-        return TokenResponse.from_tokens(container.identity_provider().refresh(body.refresh_token))
+        tokens = _refresh(request, container, body.refresh_token)
+        return tokens if isinstance(tokens, JSONResponse) else TokenResponse.from_tokens(tokens)
     if (refusal := _cross_site(request)) is not None:
         return refusal
     token = request.cookies.get(REFRESH_COOKIE)
     if not token or len(token) > MAX_TOKEN_CHARS:
         return _not_signed_in(request)
     try:
-        tokens = container.identity_provider().refresh(token)
+        tokens = _refresh(request, container, token)
     except InvalidTokenError:
         return _not_signed_in(request)  # an unusable cookie is dropped, so it is not sent again
+    if isinstance(tokens, JSONResponse):
+        return tokens
     answer = JSONResponse(CookieTokenResponse.from_tokens(tokens).model_dump())
     _set_refresh_cookie(answer, request, tokens.refresh_token)
     return answer

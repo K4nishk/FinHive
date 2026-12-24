@@ -248,6 +248,21 @@ class Container:
             self._identity_provider_instance = provider
         return provider
 
+    def password_service(self):
+        """Passwords and accounts at the outside sign-in service (Q230), or None for local
+        sign-in. Built once per Container."""
+        if not hasattr(self, "_password_service_instance"):
+            from finhive_app import config
+            from finhive_app.infrastructure.auth.settings import (
+                build_password_service,
+                resolve_auth_settings,
+            )
+
+            self._password_service_instance = build_password_service(
+                resolve_auth_settings(config.SETTINGS_FILE)
+            )
+        return self._password_service_instance
+
     def memberships(self):
         """The `memberships` repository. Makes sure the Alembic migration has run."""
         repo = getattr(self, "_memberships_instance", None)
@@ -318,6 +333,7 @@ class Container:
         their own copy and each run the upgrade check. Call before the API's server starts.
         Add a line here for every new shared lazy getter."""
         self.identity_provider()
+        self.password_service()
         self.memberships()
         self.get_spend_meter()
 

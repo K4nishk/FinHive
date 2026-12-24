@@ -280,9 +280,14 @@ def database_ca_file_setting(env: Mapping[str, str] | None = None) -> str | None
 #                       Unset or blank: `auth.provider` of settings.json, as on the desktop.
 # SUPABASE_URL          the project URL, https://<project>.supabase.co (not a secret).
 # SUPABASE_ANON_KEY     the project's anon (public) key. From the environment only.
+# SUPABASE_SECRET_KEY   optional: the project's secret key (`sb_secret_...`, or the old
+#                       `service_role` key), for "Add a member" and "Reset password" (Q230). It
+#                       opens every account: from Secret Manager only; never logged. Unset: those
+#                       two answer 409 `team_key_missing` and all else works.
 AUTH_PROVIDER_ENV = "FINHIVE_AUTH_PROVIDER"
 SUPABASE_URL_ENV = "SUPABASE_URL"
 SUPABASE_ANON_KEY_ENV = "SUPABASE_ANON_KEY"  # noqa: S105 - the NAME of a setting, not a secret
+SUPABASE_SECRET_KEY_ENV = "SUPABASE_SECRET_KEY"  # noqa: S105 - the NAME of a setting
 DEMO_EPHEMERAL_ENV = "FINHIVE_DEMO_EPHEMERAL"  # also named in api/demo_ephemeral.py (test pins)
 
 

@@ -17,6 +17,7 @@ from finhive_app.application.interfaces.identity import (
     PasswordChangeRequiredError,
     Principal,
     Role,
+    TokenExpiredError,
     require,
 )
 
@@ -58,9 +59,14 @@ def get_principal(
     membership = container.memberships().for_user(identity.user_id)
     if membership is None or not membership.active:
         raise NoMembershipError(identity.user_id)
-    # Only the app's own sign-in makes temporary passwords.
+    after = membership.signed_in_after
+    if after is not None and (identity.issued_at is None or identity.issued_at < after):
+        raise TokenExpiredError("signed out since")
+    # A temporary password: the app's own sign-in knows, or the membership says so (Q230).
     check = getattr(provider, "must_change_password", None)
-    must_change = check is not None and check(identity.user_id)
+    must_change = membership.must_change_password or (
+        check is not None and check(identity.user_id)
+    )
     if must_change:
         template = getattr(request.scope.get("route"), "path_format", None)
         if (request.method, template) not in ALLOWED_BEFORE_PASSWORD_CHANGE:

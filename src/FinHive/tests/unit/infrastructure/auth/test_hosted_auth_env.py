@@ -162,3 +162,45 @@ def test_the_module_reads_its_default_environment_from_the_process(monkeypatch, 
     for name, value in _supabase_env().items():
         monkeypatch.setenv(name, value)
     assert auth_settings.resolve_auth_settings(tmp_path / "x.json").provider == "supabase"
+
+
+ADMIN = "sb_secret_leaky-key-value"
+
+
+def _service(settings, env):
+    from finhive_app.infrastructure.auth.settings import build_password_service
+
+    return build_password_service(settings, env)
+
+
+def test_the_admin_key_is_optional_and_only_its_name_is_in_the_settings(tmp_path):
+    env = _supabase_env()
+    chosen = resolve_auth_settings(tmp_path / "x.json", env)
+    assert _service(chosen, env).team_ready is False
+    env[config.SUPABASE_SECRET_KEY_ENV] = f" {ADMIN}\n"
+    chosen = resolve_auth_settings(tmp_path / "x.json", env)
+    assert _service(chosen, env).team_ready is True
+    assert ADMIN not in repr(chosen) and ADMIN not in repr(_service(chosen, env))
+
+
+@pytest.mark.parametrize("wrong", [ANON, f" {ANON} ", "sb_publishable_leaky"])
+def test_a_public_key_in_the_admin_keys_place_is_refused_with_one_sentence(tmp_path, wrong):
+    env = _supabase_env(**{config.SUPABASE_SECRET_KEY_ENV: wrong})
+    problem = hosted_auth_problem(env)
+    assert problem is not None and config.SUPABASE_SECRET_KEY_ENV in problem
+    assert not any(leak in problem for leak in (*LEAKS, "leaky"))
+    with pytest.raises(AuthConfigError):
+        resolve_auth_settings(tmp_path / "x.json", env)
+
+
+def test_the_admin_key_is_not_read_outside_hosted_supabase_mode(tmp_path):
+    path = tmp_path / "settings.json"
+    block = {"provider": "supabase", "supabase": {"url": URL}}
+    path.write_text(json.dumps({"auth": block}), encoding="utf-8")
+    keys = {config.SUPABASE_ANON_KEY_ENV: ANON, config.SUPABASE_SECRET_KEY_ENV: ADMIN}
+    for env in (keys, {**keys, config.HOSTED_ENV: "1"}):
+        assert _service(resolve_auth_settings(path, env), env).team_ready is False
+
+
+def test_local_sign_in_has_no_password_service(tmp_path):
+    assert _service(resolve_auth_settings(tmp_path / "x.json", _env()), _env()) is None

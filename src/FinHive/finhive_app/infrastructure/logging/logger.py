@@ -10,6 +10,9 @@ def setup_logging(level: int = logging.INFO) -> None:
     root_logger = logging.getLogger()
     root_logger.setLevel(level)
 
+    # It logs every URL at INFO, and a sign-in service's URLs hold user ids (Q230).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
     if root_logger.handlers:
         return  # Already configured
 

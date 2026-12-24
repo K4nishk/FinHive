@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from finhive_app import config
-from finhive_app.application.interfaces.identity import IdentityProvider
+from finhive_app.application.interfaces.identity import IdentityProvider, PasswordService
 
 
 class AuthConfigError(Exception):
@@ -23,6 +23,7 @@ class SupabaseSettings(BaseModel):
 
     url: str
     anon_key_env: str = "SUPABASE_ANON_KEY"
+    secret_key_env: str | None = None  # the admin key's setting; hosted Supabase mode only (Q230)
     audience: str = "authenticated"
 
 
@@ -57,6 +58,12 @@ def hosted_auth_problem(env: Mapping[str, str] | None = None) -> str | None:
         return f"{config.AUTH_PROVIDER_ENV}=supabase needs {config.SUPABASE_ANON_KEY_ENV}"
     if not url.lower().startswith("https://") or not url[len("https://") :].strip("/"):
         return f"{config.SUPABASE_URL_ENV} must be an https:// address"
+    secret = env.get(config.SUPABASE_SECRET_KEY_ENV, "").strip()
+    if secret and (
+        secret == env[config.SUPABASE_ANON_KEY_ENV].strip()
+        or secret.startswith("sb_publishable_")
+    ):
+        return f"{config.SUPABASE_SECRET_KEY_ENV} must be the secret key, not the public one"
     return None
 
 
@@ -75,7 +82,11 @@ def resolve_auth_settings(path: Path, env: Mapping[str, str] | None = None) -> A
     url = env[config.SUPABASE_URL_ENV].strip().rstrip("/")
     return AuthSettings(
         provider="supabase",
-        supabase=SupabaseSettings(url=url, anon_key_env=config.SUPABASE_ANON_KEY_ENV),
+        supabase=SupabaseSettings(
+            url=url,
+            anon_key_env=config.SUPABASE_ANON_KEY_ENV,
+            secret_key_env=config.SUPABASE_SECRET_KEY_ENV,
+        ),
     )
 
 
@@ -106,3 +117,22 @@ def build_identity_provider(
             settings.supabase.url, anon_key, audience=settings.supabase.audience
         )
     raise AuthConfigError(f"unknown auth.provider {settings.provider!r}")
+
+
+def build_password_service(
+    settings: AuthSettings, env: Mapping[str, str] | None = None
+) -> PasswordService | None:
+    """Passwords and accounts at Supabase, or None for local sign-in (Q230). Call it after
+    `build_identity_provider`, which refuses settings that cannot be used."""
+    env = os.environ if env is None else env
+    if settings.provider != "supabase" or settings.supabase is None:
+        return None
+    from finhive_app.infrastructure.auth.supabase_accounts import SupabasePasswordService
+
+    admin_key = None
+    # Not from settings.json either: only the hosted environment names the admin key.
+    if settings.supabase.secret_key_env and config.hosted_auth_provider(env) == "supabase":
+        admin_key = env.get(settings.supabase.secret_key_env, "").strip() or None
+    return SupabasePasswordService(
+        settings.supabase.url, env.get(settings.supabase.anon_key_env, ""), admin_key
+    )
