@@ -341,6 +341,28 @@ describe("when asking does not work", () => {
     expect(screen.getByText(/^Ask about the securities and the deposits, or ask for a change/)).toBeTruthy();
   });
 
+  it("says that there is no key as soon as the panel opens, before any question", async () => {
+    answers["GET /api/agent/status"] = () => json({ set_up: false });
+    show();
+
+    expect((await screen.findByRole("alert")).textContent).toBe(NOT_SET_UP);
+    expect((screen.getByLabelText("Ask a question or give a task") as HTMLTextAreaElement).disabled).toBe(true);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+
+  it.each([
+    ["set up", () => json({ set_up: true })],
+    ["not known", () => problem(500, "internal_error")],
+  ])("the box is open when the status is %s", async (_name, status) => {
+    answers["GET /api/agent/status"] = status;
+    show();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/agent/status")).toBe(true));
+    await ask("How many securities?");
+
+    expect(await screen.findByText("There is one security in the book.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each([
     ["ask_not_set_up", 503, NOT_SET_UP],
     ["daily_limit_reached", 429, DAILY_LIMIT],

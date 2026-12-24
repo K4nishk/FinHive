@@ -3,12 +3,12 @@
 // card: the change waits as a pending approval and nothing in the ledger has moved. Only the owner
 // sees Confirm and Cancel; a bookkeeper is told it waits for the owner; a viewer is only ever
 // answered. The words of every failure are fixed (askText.ts): the server's text is never shown.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { rateTurn } from "@/api/account";
-import { askQuestion, decideProposal } from "@/api/ask";
+import { askQuestion, decideProposal, getAskStatus } from "@/api/ask";
 import { ApiError } from "@/api/client";
 import { ASK_QUESTION_MAX, FEEDBACK_NOTE_MAX, type AskProposal, type AskResponse, type Rating } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { cn, formatDate, formatInr } from "@/lib/utils";
 import {
   decisionFailure,
   failureOf,
+  NOT_SET_UP,
   PROPOSAL_CANCELLED,
   PROPOSAL_CONFIRMED,
   PROPOSAL_NOTHING_CHANGED,
@@ -46,8 +47,13 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState("");
   const [thinking, setThinking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState(false); // no key, or a daily or monthly limit: asking cannot work now
+  const [askFailure, setFailure] = useState<string | null>(null);
+  const [limited, setBlocked] = useState(false); // no key, or a daily or monthly limit: asking cannot work now
+  // Read when the panel opens, so nobody types a question that cannot run. Unknown means "try".
+  const status = useQuery({ queryKey: ["ask-status"], queryFn: getAskStatus, retry: false, staleTime: 0 });
+  const notSetUp = status.data?.set_up === false;
+  const failure = askFailure ?? (notSetUp ? NOT_SET_UP : null);
+  const blocked = limited || notSetUp;
 
   const patch = (key: number, change: Partial<Entry>) =>
     setEntries((all) => all.map((e) => (e.key === key ? { ...e, ...change } : e)));

@@ -163,6 +163,17 @@ class AskService:
                 )
             return self._run_turn
 
+    def is_set_up(self) -> bool:
+        """True when a question could run: switched on, with a model key. Makes no model call and
+        does not check that the key is still good."""
+        if not config.ask_enabled():
+            return False
+        try:
+            self._turn_runner()
+        except AskNotSetUp:
+            return False
+        return True
+
     def ask(self, question: str, principal: Principal) -> AskResult:
         if not config.ask_enabled():
             raise AskNotSetUp

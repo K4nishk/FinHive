@@ -25,6 +25,12 @@ class AskRequest(BaseModel):
     )
 
 
+class AskStatusResponse(BaseModel):
+    """Whether Ask FinHive can take a question here. It says nothing about the key itself."""
+
+    set_up: bool
+
+
 class AskResponse(BaseModel):
     """One answered question. `answer` is the model's answer when `outcome` is `answered`, and a
     fixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive

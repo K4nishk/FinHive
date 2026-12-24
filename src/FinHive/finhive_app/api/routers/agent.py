@@ -40,7 +40,12 @@ from finhive_app.api.concurrency import WRITE_ERRORS, IfMatchDep
 from finhive_app.api.confirm_policy import ConfirmPolicy
 from finhive_app.api.deps import ContainerDep, PrincipalDep
 from finhive_app.api.errors import problem_response
-from finhive_app.api.models.agent import AskRequest, AskResponse, FeedbackRequest
+from finhive_app.api.models.agent import (
+    AskRequest,
+    AskResponse,
+    AskStatusResponse,
+    FeedbackRequest,
+)
 from finhive_app.api.models.approvals import (
     APPROVAL_ACTION_ERRORS,
     ApprovalActionResult,
@@ -140,6 +145,19 @@ def _ask_throttle(request: Request) -> AskThrottle:
             if throttle is None:
                 throttle = request.app.state.ask_throttle = AskThrottle()
     return throttle
+
+
+@router.get(
+    "/status",
+    response_model=AskStatusResponse,
+    responses={401: {"model": Problem, "description": "Not signed in"}},
+)
+def ask_status(
+    request: Request, container: ContainerDep, _principal: PrincipalDep
+) -> AskStatusResponse:
+    """Whether Ask FinHive is set up here, so the panel can say so before a question is typed.
+    Every signed-in role may read it. No model call is made."""
+    return AskStatusResponse(set_up=ask_service(request, container).is_set_up())
 
 
 @router.post("/turns", response_model=AskResponse, responses=_ASK_ERRORS)

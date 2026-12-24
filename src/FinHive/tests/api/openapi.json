@@ -8094,6 +8094,66 @@
         }
       }
     },
+    "/api/agent/status": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Ask Status",
+        "description": "Whether Ask FinHive is set up here, so the panel can say so before a question is typed.\nEvery signed-in role may read it. No model call is made.",
+        "operationId": "ask_status_api_agent_status_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agent/turns": {
       "post": {
         "tags": [
@@ -8942,6 +9002,20 @@
         ],
         "title": "AskResponse",
         "description": "One answered question. `answer` is the model's answer when `outcome` is `answered`, and a\nfixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive\ndrafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the\napproval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it\n(as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm."
+      },
+      "AskStatusResponse": {
+        "properties": {
+          "set_up": {
+            "type": "boolean",
+            "title": "Set Up"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_up"
+        ],
+        "title": "AskStatusResponse",
+        "description": "Whether Ask FinHive can take a question here. It says nothing about the key itself."
       },
       "BulkDeleteRequest": {
         "properties": {

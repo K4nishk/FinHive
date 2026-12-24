@@ -1317,6 +1317,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ask Status
+         * @description Whether Ask FinHive is set up here, so the panel can say so before a question is typed.
+         *     Every signed-in role may read it. No model call is made.
+         */
+        get: operations["ask_status_api_agent_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/turns": {
         parameters: {
             query?: never;
@@ -1590,6 +1611,14 @@ export interface components {
              * @default false
              */
             can_confirm: boolean;
+        };
+        /**
+         * AskStatusResponse
+         * @description Whether Ask FinHive can take a question here. It says nothing about the key itself.
+         */
+        AskStatusResponse: {
+            /** Set Up */
+            set_up: boolean;
         };
         /** BulkDeleteRequest */
         BulkDeleteRequest: {
@@ -8344,6 +8373,46 @@ export interface operations {
             };
             /** @description None of your answers has that id */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_status_api_agent_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskStatusResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

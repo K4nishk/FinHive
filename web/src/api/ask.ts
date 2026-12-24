@@ -2,9 +2,13 @@
 // a change, a PROPOSAL: the change waits as a pending approval and nothing in the ledger has moved.
 // A role that could make the same change by hand can confirm it (Q197a); cancelling rejects it.
 import { etagOf, request, requestJson } from "./client";
-import type { AskProposal, AskResponse } from "./types";
+import type { AskProposal, AskResponse, AskStatus } from "./types";
 
 const BASE = "/api/agent/turns";
+
+export function getAskStatus(): Promise<AskStatus> {
+  return requestJson<AskStatus>("/api/agent/status");
+}
 
 export function askQuestion(question: string): Promise<AskResponse> {
   return requestJson<AskResponse>(BASE, { method: "POST", body: { question } });

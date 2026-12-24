@@ -248,7 +248,7 @@ $id,Asha Test,Test Group,Ravi Depositor,,150000,15/12/2026,15/06/2027
 
 #### Ask FinHive
 
-It needs the key from Part 3. Click **Ask FinHive** in the sidebar on the left. With no key, ask any question: the panel must say "Ask FinHive is not set up yet", with the line and the file to add. Then write "skipped, no key".
+It needs the key from Part 3. Click **Ask FinHive** in the sidebar on the left. With no key, the panel must say "Ask FinHive is not set up yet" as soon as it opens, with the line and the file to add. Then write "skipped, no key".
 
 Claude tested these answers with a stand-in model only. Your test is the first with the real one. It writes its own sentences, so the words can differ. **The figures, the list and the card must match.** Ask each question in full: the panel does not remember the last one.
 

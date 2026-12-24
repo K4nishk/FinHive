@@ -50,6 +50,7 @@ AMOUNT = 7654321
 REF = "2026_05_001"
 TODAY = date(2026, 6, 1)
 URL = "/api/agent/turns"
+STATUS_URL = "/api/agent/status"
 EMAILS = {
     Role.OWNER: "owner@finhive.local",
     Role.BOOKKEEPER: "bookkeeper@finhive.local",
@@ -235,6 +236,43 @@ def test_no_key_is_a_plain_503_and_nothing_crashes(stack, monkeypatch):
     assert got.json()["code"] == "ask_not_set_up"
     assert got.headers["content-type"].startswith("application/problem+json")
     assert "OPENROUTER" not in got.text
+
+
+def test_the_status_says_there_is_no_key_before_any_question(stack, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    for role in Role:
+        got = stack.client.get(STATUS_URL, headers=stack.auth(role))
+        assert (got.status_code, got.json()) == (200, {"set_up": False})
+
+
+def test_the_status_is_set_up_with_a_key_and_makes_no_model_call(stack):
+    port = fake(rec("Never sent."))
+    stack.use(port)
+
+    got = stack.client.get(STATUS_URL, headers=stack.auth(Role.VIEWER))
+
+    assert (got.status_code, got.json()) == (200, {"set_up": True})
+    assert port.requests == []
+
+
+def test_the_status_never_shows_the_key(stack, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "made-up-value-for-this-test")
+
+    got = stack.client.get(STATUS_URL, headers=stack.auth())
+
+    assert got.json() == {"set_up": True}
+
+
+def test_the_status_needs_a_sign_in(stack):
+    assert stack.client.get(STATUS_URL).status_code == 401
+
+
+def test_the_status_is_not_set_up_when_the_hosted_switch_is_off(stack, monkeypatch):
+    stack.use(fake(rec("Never sent.")))
+    monkeypatch.setenv(config.HOSTED_ENV, "1")
+
+    assert stack.client.get(STATUS_URL, headers=stack.auth()).json() == {"set_up": False}
 
 
 def test_hosted_without_the_switch_is_503_and_makes_no_model_call(stack, monkeypatch):

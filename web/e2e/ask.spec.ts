@@ -51,6 +51,7 @@ async function fakeAgent(
       contentType: fake.status >= 400 ? "application/problem+json" : "application/json",
       body: JSON.stringify(fake.body),
     });
+  await page.route("**/api/agent/status", (route) => reply(route, { status: 200, body: { set_up: true } }));
   await page.route("**/api/agent/turns", (route) => {
     asked += 1;
     return reply(route, answers.ask);

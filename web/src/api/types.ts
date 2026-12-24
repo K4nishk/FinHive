@@ -72,6 +72,8 @@ export type ImportCommitResult = (ImportCommitApplied & { report_id: null }) | I
 
 // ---- Ask FinHive on the web (lane ASK-WEB, Q197). All from the snapshot. ----
 
+/** `GET /api/agent/status`: whether Ask FinHive has a key here. */
+export type AskStatus = Schemas["AskStatusResponse"];
 /** `POST /api/agent/turns`: the answer, and a change Ask FinHive drafted (still PENDING) in `proposal`. */
 export type AskResponse = Schemas["AskResponse"];
 /** The longest question the route takes (`MAX_PROMPT_CHARS`); a longer one is a 422. */
