@@ -154,7 +154,7 @@ class ImportSecurities:
         with self._uow_factory() as uow:
             existing = self._read_ledger(uow, plans)
             self._apply_rules(uow, plans, existing)
-            warnings = self._duplicates(uow, plans)
+            warnings = self._duplicates(uow, plans) + self._already_waiting(uow, plans, existing)
         for plan in plans:
             if plan.problems:
                 continue
@@ -181,7 +181,7 @@ class ImportSecurities:
             ignored_columns=parsed.ignored_columns,
             problem_items=[item for plan in invalid for item in plan.problem_items],
             note_items=list(parsed.warning_items) + _summarise_note_items(plans),
-            warning_items=warnings,
+            warning_items=sorted(warnings, key=lambda item: item.line),
         )
 
     def commit(
@@ -344,6 +344,25 @@ class ImportSecurities:
                     line, other_line=other,
                 ))
         return found
+
+    @staticmethod
+    def _already_waiting(
+        uow, plans: list[_Plan], ledger: dict[str, Security | None]
+    ) -> list[ImportMessage]:
+        """The rows that replace an entry whose earlier replacement is not decided yet."""
+        replaces = [p for p in plans if not p.problems and ledger.get(p.reference_id)]
+        if not replaces:
+            return []
+        waiting = uow.reports.get_pending_reference_ids(CalculationMode.REPLACE)
+        return [
+            ImportMessage(
+                ImportMessageCode.REPLACEMENT_WAITING,
+                f"Line {p.row.line}: a replacement of {p.reference_id} already waits for approval",
+                p.row.line, "reference_id", reference_id=p.reference_id,
+            )
+            for p in replaces
+            if p.reference_id in waiting
+        ]
 
     # --- the API's rules ------------------------------------------------------
 

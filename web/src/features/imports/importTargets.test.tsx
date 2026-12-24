@@ -85,6 +85,22 @@ describe("the two imports", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Commit 3 rows" }).disabled).toBe(false);
   });
 
+  it("warns about a second replacement while the first still waits", async () => {
+    const [deposit] = await listAllSecurities(undefined, "/api/deposits");
+    const replacement = `${deposit!.reference_id},made up borrower,grp,made up depositor,4321,2026-05-01,2026-09-01`;
+    await openImport();
+    fireEvent.click(screen.getByRole("button", { name: "Import Deposits" }));
+    pick(file(replacement));
+    await screen.findByRole("heading", { name: /^Preview of/ });
+    expect(screen.queryByRole("region", { name: "Warnings" })).toBeNull();
+    commit();
+    fireEvent.click(await screen.findByRole("button", { name: "Import Deposits" }));
+    pick(file(replacement));
+    expect((await screen.findByRole("region", { name: "Warnings" })).textContent).toContain(
+      `Line 2: Another replacement of ${deposit!.reference_id} already waits for approval.`,
+    );
+  });
+
   it("waits for a list before it reads a dropped file", async () => {
     await openImport();
     fireEvent.drop(screen.getByText(/Drop a CSV file here/).parentElement!, {

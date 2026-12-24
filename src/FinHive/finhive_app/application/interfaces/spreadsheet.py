@@ -114,6 +114,7 @@ class ImportMessageCode(str, Enum):
     # preview warnings: the row is still imported
     SAME_AS_EXISTING = "same_as_existing"  # a row with no id equals an entry already in the list
     SAME_AS_ROW = "same_as_row"  # ... or another row of the file
+    REPLACEMENT_WAITING = "replacement_waiting"  # an earlier replacement still waits for approval
 
 
 @dataclass(frozen=True)

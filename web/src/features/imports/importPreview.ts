@@ -46,6 +46,8 @@ export interface LedgerView {
   idShape?: RegExp;
   /** `copyKey` of every entry in the list, to its reference id. */
   copies?: ReadonlyMap<string, string>;
+  /** Ids whose earlier replacement still waits for approval. */
+  waiting?: ReadonlySet<string>;
 }
 
 /** Two entries with the same key are copies of each other (names: case and outer spaces do not count). */
@@ -81,7 +83,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
   let total_new = 0;
   let total_invalid = 0;
   const seen = new Set<string>();
-  const ready: { line: number; key: string; named: boolean }[] = [];
+  const ready: { line: number; key: string; reference: string | null }[] = [];
 
   body.forEach((row, i) => {
     const line = i + 2; // the header is line 1
@@ -129,7 +131,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
         giving_date: giving || todayIso(),
         due_date: due,
       });
-      ready.push({ line, key, named: reference !== null });
+      ready.push({ line, key, reference });
     }
     if (bad) total_invalid += 1;
     else if (reference !== null && ledger.active.has(reference)) replaceIds.push(reference);
@@ -137,10 +139,20 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
   });
 
   const warnings: ImportWarning[] = [];
-  for (const { line, key, named } of ready) {
-    if (named) continue;
+  for (const { line, key, reference } of ready) {
+    if (reference !== null) {
+      if (ledger.active.has(reference) && ledger.waiting?.has(reference))
+        warnings.push({
+          code: "replacement_waiting",
+          line,
+          field: "reference_id",
+          reference_id: reference,
+          other_line: null,
+        });
+      continue;
+    }
     const reference_id = ledger.copies?.get(key) ?? null;
-    const other = (ready.find((r) => r.named && r.key === key) ?? ready.find((r) => r.key === key))!.line;
+    const other = (ready.find((r) => r.reference !== null && r.key === key) ?? ready.find((r) => r.key === key))!.line;
     if (reference_id) warnings.push({ code: "same_as_existing", line, field: null, reference_id, other_line: null });
     else if (other !== line)
       warnings.push({ code: "same_as_row", line, field: null, reference_id: null, other_line: other });
@@ -190,6 +202,8 @@ export const MESSAGE_TEXT: Record<string, string> = {
 export function warningText(item: ImportWarning): string {
   if (item.code === "same_as_existing") return `The same as ${item.reference_id}, which is already in the list.`;
   if (item.code === "same_as_row") return `The same as line ${item.other_line} of this file.`;
+  if (item.code === "replacement_waiting")
+    return `Another replacement of ${item.reference_id} already waits for approval.`;
   return messageText(item.code);
 }
 

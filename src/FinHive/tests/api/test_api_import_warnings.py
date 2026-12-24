@@ -117,3 +117,44 @@ def test_a_long_list_is_cut_but_counted_and_no_cell_text_is_sent_or_logged(
     assert (len(got["warnings"]), got["total_warnings"]) == (200, 202)
     for text in (answer.text, caplog.text):
         assert "zorbaxquill" not in text and "7654321" not in text
+
+
+@pytest.mark.parametrize("target, reference", LISTS)
+def test_a_second_replacement_while_one_waits_is_a_warning_and_can_still_be_queued(
+    stack, target, reference  # noqa: F811
+):
+    _, import_id = preview(stack, target, row())
+    commit(stack, import_id)
+    first, import_id = preview(stack, target, row(reference, amount=200))
+    assert first["warnings"] == []
+    assert commit(stack, import_id).status_code == 202
+    second, import_id = preview(stack, target, row(reference, amount=300), row(amount=8))
+    assert second["warnings"] == [
+        {
+            "code": "replacement_waiting",
+            "line": 2,
+            "field": "reference_id",
+            "reference_id": reference,
+            "other_line": None,
+        }
+    ]
+    assert second["total_replace"] == 1
+    assert commit(stack, import_id).status_code == 202
+
+
+def test_only_a_replacement_that_still_waits_gives_the_warning(stack):  # noqa: F811
+    _, import_id = preview(stack, "securities", row())
+    commit(stack, import_id)
+    paid = stack.client.post(
+        "/api/securities/2026_05_001/paid-off",
+        json={"paidoff_date": "2026-05-20", "interest_rate": "12"},
+        headers=stack.auth(),
+    )
+    assert paid.status_code == 201, paid.text  # another kind of change waits
+    got, import_id = preview(stack, "securities", row("2026_05_001", amount=200))
+    assert got["warnings"] == []
+    report_id = commit(stack, import_id).json()["report_id"]
+    with stack.container.get_uow() as uow:
+        uow.reports.mark_declined(report_id)
+        uow.commit()
+    assert preview(stack, "securities", row("2026_05_001", amount=200))[0]["warnings"] == []

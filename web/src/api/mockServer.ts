@@ -1059,6 +1059,11 @@ function ledgerView(target: ReportList) {
     archived: new Set(rows.filter(isArchived).map((l) => l.reference_id)),
     deleted: state.deleted,
     idShape: target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : undefined,
+    waiting: new Set(
+      state.reports
+        .filter((r) => r.mode === "Replace" && r.status === "pending")
+        .flatMap((r) => Object.keys(r.replacements)),
+    ),
     copies: new Map(rows.map((l) => [copyKey(l), l.reference_id])),
   };
 }

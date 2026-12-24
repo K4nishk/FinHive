@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from finhive_app.application.interfaces.unit_of_work import IUnitOfWork
 from finhive_app.application.write_lock import lock_for_write
-from finhive_app.domain.value_objects.status import ReportList
+from finhive_app.domain.value_objects.status import CalculationMode, ReportList
 
 
 class _WaitingReports:
@@ -34,8 +34,8 @@ class _WaitingReports:
     def get_all_pending(self) -> list:
         return self._reports.get_all_pending()
 
-    def get_pending_reference_ids(self) -> set[str]:
-        return self._reports.get_pending_reference_ids()
+    def get_pending_reference_ids(self, mode: CalculationMode | None = None) -> set[str]:
+        return self._reports.get_pending_reference_ids(mode)
 
 
 class DepositListUnitOfWork(IUnitOfWork):
