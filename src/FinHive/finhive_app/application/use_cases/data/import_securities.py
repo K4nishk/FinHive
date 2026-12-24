@@ -295,15 +295,19 @@ class ImportSecurities:
     def _duplicates(self, uow, plans: list[_Plan]) -> list[ImportMessage]:
         """The rows that get a new id although the same borrower, depositor, amount, giving date
         and due date are already in this list (paid-off entries too) or on another line.
+        A row whose giving date is blank is compared on the other four only: it is stored with the
+        day of its import, so the same file on a later day would match nothing.
 
         As `GetMatches` does: names are compared by blind index, and only the amounts of rows
-        that agree on the other four are decrypted. No message holds a value of the row."""
+        that agree on all but the amount are decrypted. No message holds a value of the row."""
         ready = [plan for plan in plans if not plan.problems]
         if all(plan.reference_id for plan in ready):
             return []
         today = self._clock.today()
         keys: dict[int, list[tuple]] = {}
-        line_of: dict[tuple, int] = {}  # the line another row is a copy of
+        line_of: dict[tuple, int] = {}  # the first line that holds these values
+        first_line: dict[int, int] = {}  # each line, to the line it is a copy of (or itself)
+        dated_line: dict[tuple, int] = {}  # the same without the date, for a row with none
         for plan in sorted(ready, key=lambda p: p.reference_id is None):  # rows with an id first
             values = plan.row.values
             keys[plan.row.line] = uow.securities.candidate_match_keys(
@@ -312,16 +316,25 @@ class ImportSecurities:
                 values["giving_date"] or today,  # as `_security` stores it
                 values["due_date"],
             )
-            line_of.setdefault((keys[plan.row.line][0], values["amount"]), plan.row.line)
+            key = keys[plan.row.line][0]
+            first_line[plan.row.line] = line_of.setdefault((key, values["amount"]), plan.row.line)
+            if values["giving_date"] is None:
+                keys[plan.row.line] = [_any_date(k) for k in keys[plan.row.line]]
+            elif values["giving_date"] != today:  # `line_of` pairs today's date with a blank one
+                dated_line.setdefault((_any_date(key), values["amount"]), plan.row.line)
 
         wanted = {k for p in ready if p.reference_id is None for k in keys[p.row.line]}
         stored = {
             ref: key
             for ref, key in uow.securities.match_keys(active_only=False).items()
-            if key in wanted
+            if key in wanted or _any_date(key) in wanted
         }
         amounts = uow.securities.amounts_of(sorted(stored))
-        reference_of = {(stored[ref], amounts[ref]): ref for ref in sorted(amounts, reverse=True)}
+        reference_of = {
+            (key, amounts[ref]): ref
+            for ref in sorted(amounts, reverse=True)
+            for key in (stored[ref], _any_date(stored[ref]))
+        }
 
         found = []
         for plan in ready:
@@ -331,7 +344,9 @@ class ImportSecurities:
             ref = next(
                 (reference_of[k, amount] for k in keys[line] if (k, amount) in reference_of), None
             )
-            other = line_of[keys[line][0], amount]
+            other = first_line[line]
+            if other == line:
+                other = dated_line.get((keys[line][0], amount), line)
             if ref:
                 found.append(ImportMessage(
                     ImportMessageCode.SAME_AS_EXISTING,
@@ -665,6 +680,12 @@ class ImportSecurities:
             created_at=existing.created_at if existing else now,
             updated_at=now,
         )
+
+
+def _any_date(key: tuple) -> tuple:
+    """A `match_keys` key without its giving date."""
+    borrower, depositor, _, due_date = key
+    return borrower, depositor, None, due_date
 
 
 def _file_error_items(parsed: ParsedFile) -> list[ImportMessage]:

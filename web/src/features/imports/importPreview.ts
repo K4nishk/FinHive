@@ -44,7 +44,7 @@ export interface LedgerView {
   deleted: ReadonlySet<string>;
   /** The shape of the list's own ids (a deposit's starts with D). Default: a security's. */
   idShape?: RegExp;
-  /** `copyKey` of every entry in the list, to its reference id. */
+  /** `copiesOf` the entries in the list. */
   copies?: ReadonlyMap<string, string>;
   /** Ids whose earlier replacement still waits for approval. */
   waiting?: ReadonlySet<string>;
@@ -66,6 +66,16 @@ export const copyKey = (e: {
     e.due_date || null,
   ]);
 
+/** `LedgerView.copies` for these entries: each key to its reference id, with the giving date and without
+ *  it (a row whose giving date is blank is compared on the rest). */
+export const copiesOf = (entries: (Parameters<typeof copyKey>[0] & { reference_id: string })[]) =>
+  new Map(
+    entries.flatMap((e) => [
+      [copyKey(e), e.reference_id],
+      [copyKey({ ...e, giving_date: "" }), e.reference_id],
+    ]),
+  );
+
 /** A whole-file refusal is a 422 whose `errors[0].code` is one of these. */
 export type FileCode = Extract<ImportMessageCode, "file_empty" | "header_missing_required" | "file_unreadable">;
 export type PreviewResult = { ok: true; preview: ImportPreview; replaceIds: string[] } | { ok: false; code: FileCode };
@@ -83,7 +93,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
   let total_new = 0;
   let total_invalid = 0;
   const seen = new Set<string>();
-  const ready: { line: number; key: string; reference: string | null }[] = [];
+  const ready: { line: number; key: string; anyDate: string; giving: string; reference: string | null }[] = [];
 
   body.forEach((row, i) => {
     const line = i + 2; // the header is line 1
@@ -124,14 +134,15 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
       }
     }
     if (!bad) {
-      const key = copyKey({
+      const entry = {
         borrower_name: cell(row, "borrower_name"),
         depositor_name: cell(row, "depositor_name"),
         amount: Number(amount),
         giving_date: giving || todayIso(),
         due_date: due,
-      });
-      ready.push({ line, key, reference });
+      };
+      const anyDate = copyKey({ ...entry, giving_date: "" });
+      ready.push({ line, key: copyKey(entry), anyDate, giving, reference });
     }
     if (bad) total_invalid += 1;
     else if (reference !== null && ledger.active.has(reference)) replaceIds.push(reference);
@@ -139,7 +150,7 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
   });
 
   const warnings: ImportWarning[] = [];
-  for (const { line, key, reference } of ready) {
+  for (const { line, key, anyDate, giving, reference } of ready) {
     if (reference !== null) {
       if (ledger.active.has(reference) && ledger.waiting?.has(reference))
         warnings.push({
@@ -151,10 +162,14 @@ export function previewImport(table: string[][], ledger: LedgerView): PreviewRes
         });
       continue;
     }
-    const reference_id = ledger.copies?.get(key) ?? null;
-    const other = (ready.find((r) => r.reference !== null && r.key === key) ?? ready.find((r) => r.key === key))!.line;
+    const reference_id = ledger.copies?.get(giving ? key : anyDate) ?? null;
+    const first = (same: (r: (typeof ready)[number]) => boolean) =>
+      (ready.find((r) => r.reference !== null && same(r)) ?? ready.find(same))?.line;
+    let other = first((r) => r.key === key);
+    if (other === line && !giving)
+      other = first((r) => r.giving !== "" && r.key !== key && r.anyDate === anyDate) ?? line;
     if (reference_id) warnings.push({ code: "same_as_existing", line, field: null, reference_id, other_line: null });
-    else if (other !== line)
+    else if (other !== undefined && other !== line)
       warnings.push({ code: "same_as_row", line, field: null, reference_id: null, other_line: other });
   }
 
