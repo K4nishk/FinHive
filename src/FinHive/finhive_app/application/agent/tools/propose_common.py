@@ -21,6 +21,7 @@ next_action always points the caller back to.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,12 +43,34 @@ from finhive_app.domain.value_objects.status import CalculationMode, ReportActor
 _MAX_CONFIRM_CANDIDATES = 5
 
 
+LIST_ARGUMENT = {ReportList.SECURITIES: "security_list", ReportList.DEPOSITS: "deposit_list"}
+_SAYS = {
+    ReportList.SECURITIES: re.compile(r"\b(?:securit(?:y|ies)|loans?)\b", re.IGNORECASE),
+    ReportList.DEPOSITS: re.compile(r"\bdeposits?\b", re.IGNORECASE),  # never "depositor"
+}
+
+
+def named_list(list_name: ReportList) -> dict[str, str]:
+    """Which list a proposal is for, said only for a deposit: the card shows Deposit."""
+    return {"list": LIST_ARGUMENT[list_name]} if list_name is ReportList.DEPOSITS else {}
+
+
+def list_asked_for(chosen: str | None, user_request: str) -> ReportList | None:
+    """The list the user's own words name (Q225). The model's argument only decides when they
+    name both; when they name neither, None: the model may not pick a list by itself, so the
+    caller asks."""
+    said = [list_name for list_name, words in _SAYS.items() if words.search(user_request)]
+    if len(said) == 1:
+        return said[0]
+    return next((name for name in said if LIST_ARGUMENT[name] == chosen), None)
+
+
 def which_list_error() -> dict[str, Any]:
     return error(
         ErrorCode.CONFIRM_REQUIRED,
-        "this is in both lists",
-        "ask the user whether they mean the Security or the Deposit, then call this tool "
-        "again with list set",
+        "it is not clear which list this is about: Securities or Deposits",
+        "do not pick one; tell the user to send the whole request again with the word "
+        "security or deposit in it (a short reply alone does not carry this request over)",
     )
 
 _DEFAULT_UNRESOLVED_NEXT_ACTION = (

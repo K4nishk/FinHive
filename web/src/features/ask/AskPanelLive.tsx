@@ -256,8 +256,14 @@ function ProposalCard({
         {proposal.records.map((record, index) => (
           <li key={record.id ?? index} className="flex flex-wrap justify-between gap-x-2">
             <span>
-              {proposal.list_name === "deposits" ? "Deposit " : ""}
-              {record.reference_id ?? "New security"} · {record.borrower_name}
+              {proposal.list_name === "deposits"
+                ? record.reference_id
+                  ? `Deposit ${record.reference_id}`
+                  : "New deposit"
+                : record.reference_id
+                  ? `Security ${record.reference_id}`
+                  : "New security"}{" "}
+              · {record.borrower_name}
             </span>
             <span className="text-muted-foreground">
               {formatInr(record.amount)}

@@ -29,8 +29,11 @@ from dateutil.relativedelta import relativedelta
 from finhive_app.application.agent.tools.observations import ok
 from finhive_app.application.agent.tools.propose_common import (
     ProposalContext,
+    list_asked_for,
+    named_list,
     resolve_group,
     submit,
+    which_list_error,
 )
 from finhive_app.application.dtos.report_dto import ReportRecordDTO
 from finhive_app.application.interfaces.clock import Clock
@@ -41,11 +44,11 @@ from finhive_app.application.use_cases.securities.build_entity_resolver import (
 from finhive_app.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
-from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit, ReportList
 
 _UNRESOLVED_GROUP_NEXT_ACTION = (
-    "this group does not exist; new groups are created via the New Security "
-    "form, not through chat -- tell the user to use that form, or give an "
+    "this group does not exist in this list; new groups are created via the New Security "
+    "or New Deposit form, not through chat -- tell the user to use that form, or give an "
     "existing group instead"
 )
 
@@ -58,7 +61,9 @@ class CreateSecurityTool:
         generate_report: GenerateReport,
         clock: Clock,
         ctx: ProposalContext,
+        deposits: tuple[GetAutocompleteValues, BuildEntityResolver] | None = None,
     ) -> None:
+        self._deposits = deposits
         self._get_autocomplete = get_autocomplete
         self._build_resolver = build_resolver
         self._generate_report = generate_report
@@ -66,12 +71,21 @@ class CreateSecurityTool:
         self._ctx = ctx
 
     def execute(self, args: Any) -> dict[str, Any]:
-        resolver = self._build_resolver.execute()
+        list_name = ReportList.SECURITIES
+        get_autocomplete, build_resolver = self._get_autocomplete, self._build_resolver
+        if self._deposits is not None:
+            asked = list_asked_for(args.list, self._ctx.user_request)
+            if asked is None:
+                return which_list_error()
+            list_name = asked
+            if list_name is ReportList.DEPOSITS:
+                get_autocomplete, build_resolver = self._deposits
+        resolver = build_resolver.execute()
 
         borrower_group, err = resolve_group(
             args.borrower_group,
             "borrower_group",
-            self._get_autocomplete,
+            get_autocomplete,
             resolver,
             unresolved_next_action=_UNRESOLVED_GROUP_NEXT_ACTION,
         )
@@ -83,7 +97,7 @@ class CreateSecurityTool:
             depositor_group, err = resolve_group(
                 args.depositor_group,
                 "depositor_group",
-                self._get_autocomplete,
+                get_autocomplete,
                 resolver,
                 unresolved_next_action=_UNRESOLVED_GROUP_NEXT_ACTION,
             )
@@ -119,9 +133,10 @@ class CreateSecurityTool:
             due_period=args.due_period,
         )
 
-        report = submit(self._generate_report, CalculationMode.CREATE, [record], self._ctx)
+        report = submit(self._generate_report, CalculationMode.CREATE, [record], self._ctx, list_name)
 
         return ok(
+            **named_list(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=1,
@@ -129,7 +144,7 @@ class CreateSecurityTool:
             amount=args.amount,
             next_action=(
                 "a report is now awaiting approval in Pending Approval; do "
-                "NOT say the security exists yet -- tell the user it is "
-                "proposed and needs their approval before the security is created"
+                "NOT say it exists yet -- tell the user it is proposed and "
+                "needs their approval before it is created"
             ),
         )

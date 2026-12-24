@@ -15,6 +15,9 @@ so a change to a route's role changes Ask FinHive's with it.
   listed here is treated the same way, so a new proposal kind is owner-only until someone says
   otherwise (fail closed).
 
+A deposit follows the same rule. Its by-hand routes (`/api/deposits`) ask for the same roles as the
+securities ones, which are read here for both; `test_api_agent_deposits.py` holds the two equal.
+
 The change itself is applied by the approval engine in every case (`approvals.approve`): one
 tested apply path, the report's `If-Match` version, the conflict checks and the decision record
 (`decided_by` is the person who confirmed). This module only answers "may this role?".

@@ -129,9 +129,9 @@ TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType(
         "create_security": ToolSpec(
             name="create_security",
             description=(
-                "PROPOSE a new security. Creates a proposal for human approval; never writes. "
-                "Securities only: for a new Deposit, tell the user to add it on the Deposits "
-                "screen."
+                "PROPOSE a new security or a new deposit. Set list to the one the user named; if "
+                "they named neither, ask which one first. Creates a proposal for human approval; "
+                "never writes."
             ),
             mode=ToolMode.PROPOSE,
             args_model=CreateSecurity,
@@ -139,11 +139,10 @@ TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType(
         "update_security": ToolSpec(
             name="update_security",
             description=(
-                "Securities only: to edit a Deposit, tell the user to use the Deposits screen. "
-                "PROPOSE changing an existing security's borrower_name, "
+                "PROPOSE changing an existing security's or deposit's borrower_name, "
                 "depositor_name and/or amount. borrower_group/depositor_group, "
                 "if given, are membership checks only -- they must match the "
-                "security's existing group and are never changed by this tool. "
+                "record's existing group and are never changed by this tool. "
                 "Creates a proposal for human approval; never writes."
             ),
             mode=ToolMode.PROPOSE,

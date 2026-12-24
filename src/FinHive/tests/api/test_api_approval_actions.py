@@ -237,7 +237,7 @@ def agent(stack, tool: str, args) -> str:
         stack.container.get_uow,
         stack.container.clock,
         stack.container.event_bus,
-        user_request="please do it",
+        user_request="please do it to the securities",
         turn_id="turn-1",
     )
     result = registry.handler(tool)(args)

@@ -108,8 +108,10 @@ class Report:
             CalculationMode.BOTH,
             CalculationMode.PAIDOFF,
             CalculationMode.REPLACE,
+            CalculationMode.CREATE,
+            CalculationMode.UPDATE,
         ):
-            # Approval of any other mode writes to the securities only.
+            # Approval of any other mode (a bulk delete) writes to the securities only.
             raise ValueError(f"a deposits report cannot be {self.report_mode.value}")
         if self.report_mode != CalculationMode.CREATE:
             for record in self.records:

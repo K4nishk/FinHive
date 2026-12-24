@@ -33,8 +33,11 @@ from dateutil.relativedelta import relativedelta
 
 from finhive_app.application.agent.tools.observations import ErrorCode, error, ok
 from finhive_app.application.agent.tools.propose_common import (
+    LIST_ARGUMENT,
     ProposalContext,
     line_to_record,
+    list_asked_for,
+    named_list,
     pending_ref_ids,
     resolve_group,
     submit,
@@ -72,14 +75,6 @@ _NEXT_ACTION_PENDING = (
 )
 
 
-_LIST_ARGUMENT = {ReportList.SECURITIES: "security_list", ReportList.DEPOSITS: "deposit_list"}
-
-
-def _named(list_name: ReportList) -> dict[str, str]:
-    """Which list a proposal is for, said only for a deposit: the card shows Deposit."""
-    return {"list": "deposit_list"} if list_name is ReportList.DEPOSITS else {}
-
-
 class ExtendSecurityTool:
     def __init__(
         self,
@@ -104,12 +99,14 @@ class ExtendSecurityTool:
         chosen = args.list
         found = {}
         for name, reader in readers.items():
-            if chosen in (None, _LIST_ARGUMENT[name]):
-                row = next((r for r in reader.execute() if r.reference_id == args.ref_id), None)
-                if row is not None:
-                    found[name] = row
-        if len(found) > 1:
-            return which_list_error()
+            row = next((r for r in reader.execute() if r.reference_id == args.ref_id), None)
+            if row is not None:
+                found[name] = row
+        if len(found) > 1:  # found in both lists: only the user's own word decides
+            asked = list_asked_for(chosen, self._ctx.user_request)
+            if asked is None:
+                return which_list_error()
+            found = {asked: found[asked]}
         list_name, security = next(iter(found.items()), (ReportList.SECURITIES, None))
         if security is None:
             return error(
@@ -204,7 +201,7 @@ class ExtendSecurityTool:
         )
 
         return ok(
-            **_named(list_name),
+            **named_list(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=1,
@@ -260,8 +257,6 @@ class ExtendOverdueBatchTool:
         chosen = args.list
         resolved, errors = {}, []
         for name, (_, autocomplete, build_resolver) in lists.items():
-            if chosen not in (None, _LIST_ARGUMENT[name]):
-                continue
             value, err = resolve_group(
                 args.borrower_group, "borrower_group", autocomplete, build_resolver.execute()
             )
@@ -271,8 +266,11 @@ class ExtendOverdueBatchTool:
                 errors.append(err)
         if not resolved:
             return errors[0]
-        if len(resolved) > 1:
-            return which_list_error()
+        if len(resolved) > 1:  # the group is in both lists: only the user's own word decides
+            asked = list_asked_for(chosen, self._ctx.user_request)
+            if asked is None:
+                return which_list_error()
+            resolved = {asked: resolved[asked]}
         list_name, group = next(iter(resolved.items()))
         get_all = lists[list_name][0]
 
@@ -367,7 +365,7 @@ class ExtendOverdueBatchTool:
         total_interest = sum((line.interest_amount for line in eligible), Decimal("0"))
 
         return ok(
-            **_named(list_name),
+            **named_list(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=len(records),

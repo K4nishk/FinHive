@@ -22,6 +22,7 @@ from typing import Any
 from finhive_app.application.agent.tools.observations import ErrorCode, error, ok
 from finhive_app.application.agent.tools.propose_common import (
     ProposalContext,
+    named_list,
     pending_ref_ids,
     resolve_group,
     submit,
@@ -36,7 +37,12 @@ from finhive_app.application.use_cases.securities.get_autocomplete import (
     GetAutocompleteValues,
 )
 from finhive_app.application.use_cases.securities.get_securities import GetAllSecurities
-from finhive_app.domain.value_objects.status import CalculationMode, ExtensionPeriodUnit
+from finhive_app.domain.value_objects.reference_id import DEPOSIT_REFERENCE_ID_PATTERN
+from finhive_app.domain.value_objects.status import (
+    CalculationMode,
+    ExtensionPeriodUnit,
+    ReportList,
+)
 
 _GROUP_FIELDS = ("borrower_group", "depositor_group")
 
@@ -60,7 +66,10 @@ class UpdateSecurityTool:
         get_pending_reports: GetPendingReports,
         generate_report: GenerateReport,
         ctx: ProposalContext,
+        deposits: tuple[GetAllSecurities, GetAutocompleteValues, BuildEntityResolver]
+        | None = None,
     ) -> None:
+        self._deposits = deposits
         self._get_all_securities = get_all_securities
         self._get_autocomplete = get_autocomplete
         self._build_resolver = build_resolver
@@ -69,8 +78,14 @@ class UpdateSecurityTool:
         self._ctx = ctx
 
     def execute(self, args: Any) -> dict[str, Any]:
-        securities = self._get_all_securities.execute()
-        security = next((row for row in securities if row.reference_id == args.ref_id), None)
+        list_name = ReportList.SECURITIES
+        get_autocomplete, build_resolver = self._get_autocomplete, self._build_resolver
+        get_all = self._get_all_securities
+        # A deposit's id starts with its own letter, so the id alone names the list.
+        if self._deposits is not None and DEPOSIT_REFERENCE_ID_PATTERN.match(args.ref_id):
+            list_name = ReportList.DEPOSITS
+            get_all, get_autocomplete, build_resolver = self._deposits
+        security = next((row for row in get_all.execute() if row.reference_id == args.ref_id), None)
         if security is None:
             return error(
                 ErrorCode.REF_ID_NOT_FOUND,
@@ -80,7 +95,7 @@ class UpdateSecurityTool:
                 ref_id=args.ref_id,
             )
 
-        if args.ref_id in pending_ref_ids(self._get_pending_reports):
+        if args.ref_id in pending_ref_ids(self._get_pending_reports, list_name):
             return error(
                 ErrorCode.ALREADY_PENDING,
                 "a pending report already proposes a change to this security",
@@ -89,13 +104,13 @@ class UpdateSecurityTool:
                 ref_id=args.ref_id,
             )
 
-        resolver = self._build_resolver.execute()
+        resolver = build_resolver.execute()
         for field_name in _GROUP_FIELDS:
             given = getattr(args, field_name)
             if given is None:
                 continue
             resolved, err = resolve_group(
-                given, field_name, self._get_autocomplete, resolver
+                given, field_name, get_autocomplete, resolver
             )
             if err is not None:
                 return err
@@ -166,9 +181,10 @@ class UpdateSecurityTool:
             due_period=security.due_period,
         )
 
-        report = submit(self._generate_report, CalculationMode.UPDATE, [record], self._ctx)
+        report = submit(self._generate_report, CalculationMode.UPDATE, [record], self._ctx, list_name)
 
         return ok(
+            **named_list(list_name),
             report_id=str(report.report_id),
             mode=report.report_mode.value,
             item_count=1,

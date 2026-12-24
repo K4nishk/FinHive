@@ -80,6 +80,14 @@
           "maximum": 120,
           "minimum": 1,
           "type": "integer"
+        },
+        "list": {
+          "default": null,
+          "enum": [
+            "security_list",
+            "deposit_list"
+          ],
+          "type": "string"
         }
       },
       "required": [
@@ -357,8 +365,8 @@
           "type": "string"
         },
         "ref_id": {
-          "description": "Security reference id, format YYYY_MM_NNN, e.g. 2026_03_004",
-          "pattern": "^\\d{4}_\\d{2}_\\d+$",
+          "description": "Reference id: a security's is like 2026_03_004, a deposit's like D2026_03_4",
+          "pattern": "^D?\\d{4}_\\d{2}_\\d+$",
           "type": "string"
         }
       },

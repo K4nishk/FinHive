@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
+from finhive_app.application.deposit_list import DepositListUnitOfWork
 from finhive_app.application.dtos.report_dto import ApprovalResultDTO
 from finhive_app.application.dtos.security_dto import SecurityCreateDTO
 from finhive_app.application.event_bus import EventBus
@@ -14,7 +15,10 @@ from finhive_app.domain.entities.report import ReportRecord
 from finhive_app.domain.events.report_events import ReportApproved
 from finhive_app.domain.events.security_events import SecurityCreated
 from finhive_app.domain.repositories.report_repository import ReportGoneError
-from finhive_app.domain.services.reference_id_service import ReferenceIdService
+from finhive_app.domain.services.reference_id_service import (
+    DepositReferenceIdService,
+    ReferenceIdService,
+)
 from finhive_app.domain.services.status_engine import StatusEngine
 from finhive_app.domain.value_objects.money import Money
 from finhive_app.domain.value_objects.status import CalculationMode, ReportList, ReportStatus
@@ -82,6 +86,10 @@ class ApproveReport:
         # durably approved.
         self._create_security = CreateSecurity(
             uow_factory, ref_id_service or ReferenceIdService(), event_bus, clock=self._clock
+        )
+        # The same for a deposit that Ask FinHive proposed (Q220): its own ids, and its own list.
+        self._create_deposit = CreateSecurity(
+            uow_factory, DepositReferenceIdService(), event_bus, clock=self._clock
         )
 
     def execute(self, report_id: str, force: bool = False) -> ApprovalResultDTO:
@@ -207,9 +215,11 @@ class ApproveReport:
                 # itself. CREATE row convention: pre-state is NULL, the
                 # proposed values live in post_extension_giving_date/
                 # post_extension_due_date.
+                create = self._create_deposit if of_deposits else self._create_security
+                target = DepositListUnitOfWork(uow) if of_deposits else uow
                 for rec in report.records:
                     security_dto = record_to_security_create_dto(rec)
-                    security = self._create_security.stage(uow, security_dto)
+                    security = create.stage(target, security_dto)
                     uow.reports.assign_reference_id(rec.id, str(security.reference_id))
                     created_security_ref_ids.append(str(security.reference_id))
             elif report.report_mode == CalculationMode.PAIDOFF:
@@ -258,7 +268,7 @@ class ApproveReport:
                     security.depositor_name = rec.depositor_name.strip().lower()
                     security.amount = Money(rec.amount)
                     security.updated_at = datetime.now()
-                    uow.securities.update(security)
+                    records.update(security)
             elif report.report_mode == CalculationMode.DELETE:
                 # Bulk delete (Q33, wave 3 lane W-L): remove every security the report names.
                 # A security already gone is in `deleted`: the owner was warned above (or forced),
