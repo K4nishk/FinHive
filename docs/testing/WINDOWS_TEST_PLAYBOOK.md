@@ -465,75 +465,39 @@ Show the screens in this order:
 
 Run them in **Terminal on your Mac**, where `gcloud` is set up. A Windows PC needs only a browser to open the result.
 
-**Step 1: find out why the server fails.**
+**Step 1: get the code into a new folder, and check that all is ready.** The check changes nothing.
 
 ```bash
-export PROJECT=finhive-staging REGION=asia-south1 PAGES_NAME=finhive-demo
-gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)'
-gcloud run services logs read finhive-api --project "$PROJECT" --region "$REGION" --limit 30
+git clone --branch stack/next-10 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
+cd ~/finhive-online-demo
+ops/demo_online.sh check
 ```
+
+You must see `OK` on each line and `Ready` at the end. A line with `FAULT` says what to do.
 
 | You see | What to do |
 |---|---|
-| `True` | Go on. A redeploy replaces the server |
-| `False` | Turn billing on for the project first, at https://console.cloud.google.com/billing |
-| `gcloud` asks you to sign in | Run `gcloud auth login`, then start step 1 again |
+| `billing is off` | Turn billing on for the project first, at https://console.cloud.google.com/billing |
+| `gcloud is not signed in` | Run `gcloud auth login`, then the check again |
+| `wrangler (Cloudflare) is not signed in` | Run `npx wrangler@4 login`, then the check again |
+| `the upload holds files that must stay on this Mac` | **Stop.** Send the file names to Claude |
 
-Keep the log lines. If step 4 fails too, send them to Claude.
-
-**Step 2: get the code into a new folder.**
-
-```bash
-git clone --branch stack/next-9 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
-cd ~/finhive-online-demo
-export TAG="$(git rev-parse --short HEAD)"
-export PAGES_ORIGIN="https://${PAGES_NAME}.pages.dev"
-export PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-export API_HOST="finhive-api-${PROJECT_NUMBER}.${REGION}.run.app"
-export IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/finhive/finhive-api:demo-${TAG}"
-echo "$PAGES_ORIGIN  $API_HOST  $IMAGE"
-```
-
-You must see three values with no empty part. Do all the next steps in the same Terminal window.
-
-**Step 3: build the server image.** The first two lines check what leaves your Mac.
+**Step 2: put it online.**
 
 ```bash
-gcloud meta list-files-for-upload . | grep -c "finhive_app/api/"
-gcloud meta list-files-for-upload . | grep -iE '\.env|\.db$|\.key$' || echo "no secrets in the upload"
-gcloud builds submit --project "$PROJECT" --region "$REGION" --tag "$IMAGE" .
+ops/demo_online.sh deploy
 ```
 
-You must see a number above 10, then `no secrets in the upload`, then `STATUS: SUCCESS`. **If the second line lists a file, stop.**
+It asks one question. Type `yes`. It builds the page and the server, starts the server, puts the page online and checks the result. It stops at the first failure and says what changed. You must see `All is right` at the end.
 
-**Step 4: start the new server.** It uses the demo's own secrets, which are in Secret Manager from the first deploy.
+| You see | What to do |
+|---|---|
+| `the new server did not start` | The log is above that line. A refusal is one plain sentence that names the setting. Send it to Claude |
+| `FINHIVE_PROXY_KEY is too short`, in that log | Send this line to Claude. The secret needs a longer value in two places |
+| `the page does not reach the server`, or `the server refuses the page` | The line below it names the setting in the Cloudflare Pages project |
+| `Cloudflare serves another version` | Wait a minute, then run `ops/demo_online.sh verify` |
 
-```bash
-gcloud run deploy finhive-api \
-  --project "$PROJECT" --region "$REGION" \
-  --image "$IMAGE" \
-  --service-account "finhive-demo@${PROJECT}.iam.gserviceaccount.com" \
-  --max-instances 1 --min-instances 0 \
-  --timeout 60 --memory 1Gi --cpu 1 --cpu-boost \
-  --allow-unauthenticated \
-  --set-env-vars "FINHIVE_HOSTED=1,FINHIVE_DEMO_EPHEMERAL=1,FINHIVE_KEY_VERSION=1,FINHIVE_ALLOWED_HOSTS=${API_HOST},FINHIVE_PUBLIC_ORIGIN=${PAGES_ORIGIN}" \
-  --set-secrets "FINHIVE_MASTER_KEY_V1=FINHIVE_DEMO_MASTER_KEY:latest,FINHIVE_PROXY_KEY=FINHIVE_PROXY_KEY:latest,FINHIVE_DEMO_PASSWORD=FINHIVE_DEMO_PASSWORD:latest"
-curl -s "https://${API_HOST}/api/admin/health"
-```
-
-The last line must show `"status":"ok"`. If not, read the log again with the last command of step 1. A refusal is one plain sentence that names the setting.
-
-**Step 5: put the new web page online.**
-
-```bash
-( cd web && npm ci && npm run build )
-( cd web && npx wrangler pages deploy dist --project-name "$PAGES_NAME" --branch main )
-curl -s "${PAGES_ORIGIN}/api/admin/health"
-```
-
-The last line must show `"status":"ok"` again. If `wrangler` asks you to sign in, run `npx wrangler login` in the `web` folder first.
-
-**Step 6: check it in a browser**, on the Windows PC too. Open https://finhive-demo.pages.dev and sign in as `owner@finhive.local`, with the demo password that you chose at the first deploy.
+**Step 3: check it in a browser**, on the Windows PC too. Open https://finhive-demo.pages.dev and sign in as `owner@finhive.local`, with the demo password that you chose at the first deploy.
 
 | # | Check | Expected result |
 |---|---|---|
@@ -541,24 +505,35 @@ The last line must show `"status":"ok"` again. If `wrangler` asks you to sign in
 | D2 | Reload the page | You are still signed in |
 | D3 | Extend one deposit and approve it | The due date moves |
 
-Forgot the password? Set a new one, then do step 4 again:
+Forgot the password? Set a new one, then do step 2 again:
 
 ```bash
 read -rs "PW?New demo password (12 or more characters): "; echo
-printf '%s' "$PW" | gcloud secrets versions add FINHIVE_DEMO_PASSWORD --project "$PROJECT" --data-file=-
+printf '%s' "$PW" | gcloud secrets versions add FINHIVE_DEMO_PASSWORD --project finhive-staging --data-file=-
 unset PW
 ```
 
-**On the day of the client demo:** a quiet server stops, and then the data and the sign-ins start again from zero. Keep it on for that day. It costs a little, so set it back to 0 after the demo:
+**On the day of the client demo:** a quiet server stops, and then the data and the sign-ins start again from zero. Keep it on for that day. It costs a little, so turn it off after the demo:
 
 ```bash
-gcloud run services update finhive-api --project "$PROJECT" --region "$REGION" --min-instances 1
-gcloud run services update finhive-api --project "$PROJECT" --region "$REGION" --min-instances 0
+ops/demo_online.sh warm on
+ops/demo_online.sh verify
+ops/demo_online.sh warm off
 ```
 
-Run the first line in the morning, and the second line after the demo. Each line starts a new server, so your earlier changes go away.
+Run the first two lines in the morning, and the last line after the demo. `warm on` and `warm off` each start a new server, so your earlier changes go away.
 
-**Caution:** type no real name, PAN or amount into the online demo. One password opens all three demo accounts, so give the link and the password to the client only.
+**To go back to the earlier version:**
+
+```bash
+ops/demo_online.sh rollback
+```
+
+It moves the server back to the last other version that started, then shows the three clicks that put the page back. After the first deploy of this playbook there is no good earlier version: the one before it is the one that fails now.
+
+**Caution:** type no real name, PAN or amount into the online demo. One password opens all three demo accounts, so give the link and the password to the client only. Nobody can change that password in the demo, but a visitor can change or delete the made-up data. `warm on` or a new deploy brings it back.
+
+The commands were tested with stand-ins for Google and Cloudflare. The first real run is yours.
 
 Real client data online is a separate step, the cloud pilot. It has not started.
 
