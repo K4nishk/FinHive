@@ -256,6 +256,33 @@ DEMO_REPORT_REFS: tuple[str, ...] = tuple(
 )
 
 
+# Sample deposits, so the Deposits screen is not empty in a demo. All made up. None is given in
+# December 2026: the Windows playbook's first new deposit is D2026_12_1. None is in "sharma group":
+# the playbook checks that Ask FinHive finds that group in Securities only.
+DEMO_DEPOSITS: tuple[dict, ...] = (
+    dict(  # the same five values as a demo security: both rows show the "Also in" mark
+        borrower_name="naveen rao", borrower_group="rao holdings",
+        depositor_name="asha bhat", depositor_group="bangalore desk", amount=10000000,
+        giving_date=date(2026, 7, 20), due_date=date(2027, 1, 20),
+    ),
+    dict(
+        borrower_name="demo builders", borrower_group="demo building group",
+        depositor_name="demo depositor one", depositor_group=None, amount=125000,
+        giving_date=date(2026, 6, 10), due_date=date(2026, 12, 10),
+    ),
+    dict(
+        borrower_name="demo builders", borrower_group="demo building group",
+        depositor_name="demo depositor two", depositor_group=None, amount=300000,
+        giving_date=date(2026, 9, 15), due_date=date(2027, 3, 15),
+    ),
+    dict(
+        borrower_name="demo textiles", borrower_group="demo cloth group",
+        depositor_name="demo depositor three", depositor_group="demo savings circle",
+        amount=80000, giving_date=date(2026, 11, 5), due_date=date(2027, 5, 5),
+    ),
+)
+
+
 # Active-security counts (post-seed, via `ISecurityRepository.get_all_active`) that
 # `test_demo_seed.py::checkpoints_reproduce` verifies against the seeded
 # database -- (field, filter_value, expected_count). Values were counted

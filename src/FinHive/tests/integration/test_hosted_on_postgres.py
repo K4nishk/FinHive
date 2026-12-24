@@ -191,11 +191,23 @@ def _engine():
     return DatabaseSession_engine
 
 
+def _remove_sample_deposits() -> None:
+    """A ledger at `BEFORE_HEAD` is older than Deposits, and the downgrade refuses to delete any."""
+    from finhive_app.infrastructure.database.models import DepositMetaModel, DepositModel
+    from sqlalchemy import delete
+
+    with DatabaseSession.get_session() as session:
+        session.execute(delete(DepositModel))
+        session.execute(delete(DepositMetaModel))
+        session.commit()
+
+
 def test_a_pending_migration_on_a_hosted_server_database_refuses_to_start(pg_ledger: URL) -> None:
     from finhive_app.infrastructure.alembic_migrations import downgrade_to, pending_upgrade
 
     assert _seed() == 0
     DatabaseSession.initialize()
+    _remove_sample_deposits()
     downgrade_to(_engine(), BEFORE_HEAD)  # a deploy that carries 0014 to 0016, with no upgrade yet
     assert pending_upgrade(_engine()) is not None
     with pytest.raises(StartupError) as refused:
@@ -213,6 +225,7 @@ def test_the_upgrade_command_clears_the_pending_refusal(pg_ledger: URL, capsys) 
 
     assert _seed() == 0
     DatabaseSession.initialize()
+    _remove_sample_deposits()
     downgrade_to(_engine(), BEFORE_HEAD)
     DatabaseSession.get_engine().dispose()
     assert upgrade_ledger.main(["--backup-confirmed"]) == 0

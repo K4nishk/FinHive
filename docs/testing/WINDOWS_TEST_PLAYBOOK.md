@@ -2,7 +2,7 @@
 
 ## What it is
 
-You test the branch `stack/next-8` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
+You test the branch `stack/next-9` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
 
 - The launcher, `run_windows.bat`, works the same in a checkout as in the zip.
 - The zip holds a built web app and a checkout does not. So you build it once, with Node.
@@ -27,6 +27,7 @@ The lock that stops a second FinHive uses a Windows-only file lock. On the Mac i
 | 5 | Check each feature |
 | 6 | Check the launcher, the backup and an update |
 | 7 | Clean up |
+| 8 | Show the demo, on this PC or online. Do 8A before Part 7 |
 
 **Short of time?** Do Parts 1 to 4, then the checks with a star (★).
 
@@ -74,7 +75,7 @@ If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, do P
 ```powershell
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
-git checkout stack/next-8
+git checkout stack/next-9
 git log -1 --oneline
 cd C:\FHtest\web
 npm.cmd ci
@@ -192,7 +193,7 @@ Do the checks in this order, because the later ones use the earlier data. Sign i
 
 | # | Do this | Expected result |
 |---|---|---|
-| N6 ★ | On **Deposits**, click **New Deposit**: Borrower `Asha Test`, Borrower group `Test Group`, Depositor `Ravi Depositor`, Amount `125000`, Giving date 15/12/2026, Due period `6`. Click **Save deposit**. On **Securities**, click **New security** and save the same values | The deposit's reference starts with `D`, for example `D2026_12_1`. It shows **Also in Securities**, and the security shows **Also in Deposits** |
+| N6 ★ | **Deposits** opens with 4 sample rows. Click **New Deposit**: Borrower `Asha Test`, Borrower group `Test Group`, Depositor `Ravi Depositor`, Amount `125000`, Giving date 15/12/2026, Due period `6`. Click **Save deposit**. On **Securities**, click **New security** and save the same values | The deposit's reference starts with `D`, for example `D2026_12_1`. It shows **Also in Securities**, and the security shows **Also in Deposits** |
 
 Write down the deposit's reference. The next checks call it **your D id**.
 
@@ -418,6 +419,140 @@ If "Update Test" is missing, stop and tell Claude. Do not delete anything.
 
 4. The last line only lists the other key backups. Delete the ones from today by hand. **Keep a backup of a real ledger, if one is there.**
 5. Delete `master_key.key` from the pendrive, if you used one for this test.
+
+---
+
+### Part 8: show the demo
+
+There are two ways to show FinHive. Both use made-up data only: 30 securities, 4 deposits and one report that waits for approval.
+
+| | A: on this Windows PC | B: online |
+|---|---|---|
+| What the client needs | To see your screen | A browser and the link |
+| What you do first | Parts 1, 2 and 4. Part 3 for Ask FinHive | One redeploy from your Mac |
+| Ask FinHive | Works with your key | Off, so that a visitor cannot spend your money |
+| Your changes | Stay on this PC | Go away when the server restarts |
+| Tested | On a Mac. This playbook is the first Windows test | On a Mac, with a copy of the page and the server. The redeploy itself is not tested |
+
+#### 8A: show it on this Windows PC
+
+Before the client joins, make the demo new again and sign in. Close FinHive first:
+
+```powershell
+cd C:\FHtest\src\FinHive
+.\run_windows.bat demo-reset
+```
+
+Show the screens in this order:
+
+1. **Securities**, then **Deposits**: two lists, never added together. Naveen Rao is in both, with the mark **Also in Securities**.
+2. **Deposits**: tick one row of Demo Builders and click **Extend deposit**. The date does not move yet.
+3. **Approvals**: open the report and approve it. Now the date moves.
+4. **People**: a PAN is hidden until you click **Show**.
+5. **Ask FinHive**: ask N21a from Part 5.
+
+#### 8B: put the demo online
+
+**The online demo does not work now.** On 24 December 2026 the page opened, but its server answered with an error. It also has the old version, with no Deposits. Do these steps before you share the link.
+
+Run them in **Terminal on your Mac**, where `gcloud` is set up. A Windows PC needs only a browser to open the result.
+
+**Step 1: find out why the server fails.**
+
+```bash
+export PROJECT=finhive-staging REGION=asia-south1 PAGES_NAME=finhive-demo
+gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)'
+gcloud run services logs read finhive-api --project "$PROJECT" --region "$REGION" --limit 30
+```
+
+| You see | What to do |
+|---|---|
+| `True` | Go on. A redeploy replaces the server |
+| `False` | Turn billing on for the project first, at https://console.cloud.google.com/billing |
+| `gcloud` asks you to sign in | Run `gcloud auth login`, then start step 1 again |
+
+Keep the log lines. If step 4 fails too, send them to Claude.
+
+**Step 2: get the code into a new folder.**
+
+```bash
+git clone --branch stack/next-9 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
+cd ~/finhive-online-demo
+export TAG="$(git rev-parse --short HEAD)"
+export PAGES_ORIGIN="https://${PAGES_NAME}.pages.dev"
+export PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+export API_HOST="finhive-api-${PROJECT_NUMBER}.${REGION}.run.app"
+export IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/finhive/finhive-api:demo-${TAG}"
+echo "$PAGES_ORIGIN  $API_HOST  $IMAGE"
+```
+
+You must see three values with no empty part. Do all the next steps in the same Terminal window.
+
+**Step 3: build the server image.** The first two lines check what leaves your Mac.
+
+```bash
+gcloud meta list-files-for-upload . | grep -c "finhive_app/api/"
+gcloud meta list-files-for-upload . | grep -iE '\.env|\.db$|\.key$' || echo "no secrets in the upload"
+gcloud builds submit --project "$PROJECT" --region "$REGION" --tag "$IMAGE" .
+```
+
+You must see a number above 10, then `no secrets in the upload`, then `STATUS: SUCCESS`. **If the second line lists a file, stop.**
+
+**Step 4: start the new server.** It uses the demo's own secrets, which are in Secret Manager from the first deploy.
+
+```bash
+gcloud run deploy finhive-api \
+  --project "$PROJECT" --region "$REGION" \
+  --image "$IMAGE" \
+  --service-account "finhive-demo@${PROJECT}.iam.gserviceaccount.com" \
+  --max-instances 1 --min-instances 0 \
+  --timeout 60 --memory 1Gi --cpu 1 --cpu-boost \
+  --allow-unauthenticated \
+  --set-env-vars "FINHIVE_HOSTED=1,FINHIVE_DEMO_EPHEMERAL=1,FINHIVE_KEY_VERSION=1,FINHIVE_ALLOWED_HOSTS=${API_HOST},FINHIVE_PUBLIC_ORIGIN=${PAGES_ORIGIN}" \
+  --set-secrets "FINHIVE_MASTER_KEY_V1=FINHIVE_DEMO_MASTER_KEY:latest,FINHIVE_PROXY_KEY=FINHIVE_PROXY_KEY:latest,FINHIVE_DEMO_PASSWORD=FINHIVE_DEMO_PASSWORD:latest"
+curl -s "https://${API_HOST}/api/admin/health"
+```
+
+The last line must show `"status":"ok"`. If not, read the log again with the last command of step 1. A refusal is one plain sentence that names the setting.
+
+**Step 5: put the new web page online.**
+
+```bash
+( cd web && npm ci && npm run build )
+( cd web && npx wrangler pages deploy dist --project-name "$PAGES_NAME" --branch main )
+curl -s "${PAGES_ORIGIN}/api/admin/health"
+```
+
+The last line must show `"status":"ok"` again. If `wrangler` asks you to sign in, run `npx wrangler login` in the `web` folder first.
+
+**Step 6: check it in a browser**, on the Windows PC too. Open https://finhive-demo.pages.dev and sign in as `owner@finhive.local`, with the demo password that you chose at the first deploy.
+
+| # | Check | Expected result |
+|---|---|---|
+| D1 | Open **Securities** and **Deposits** | 30 securities and 4 deposits |
+| D2 | Reload the page | You are still signed in |
+| D3 | Extend one deposit and approve it | The due date moves |
+
+Forgot the password? Set a new one, then do step 4 again:
+
+```bash
+read -rs "PW?New demo password (12 or more characters): "; echo
+printf '%s' "$PW" | gcloud secrets versions add FINHIVE_DEMO_PASSWORD --project "$PROJECT" --data-file=-
+unset PW
+```
+
+**On the day of the client demo:** a quiet server stops, and then the data and the sign-ins start again from zero. Keep it on for that day. It costs a little, so set it back to 0 after the demo:
+
+```bash
+gcloud run services update finhive-api --project "$PROJECT" --region "$REGION" --min-instances 1
+gcloud run services update finhive-api --project "$PROJECT" --region "$REGION" --min-instances 0
+```
+
+Run the first line in the morning, and the second line after the demo. Each line starts a new server, so your earlier changes go away.
+
+**Caution:** type no real name, PAN or amount into the online demo. One password opens all three demo accounts, so give the link and the password to the client only.
+
+Real client data online is a separate step, the cloud pilot. It has not started.
 
 ## Takeaway
 

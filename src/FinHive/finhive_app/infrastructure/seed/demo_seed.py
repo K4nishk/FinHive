@@ -42,6 +42,7 @@ from finhive_app.infrastructure.logging.logger import get_logger
 from finhive_app.infrastructure.security.key_provider import KeyConfigurationError
 from finhive_app.infrastructure.seed.demo_fixture import (
     DEMO_BOOK,
+    DEMO_DEPOSITS,
     DEMO_REPORT_REFS,
     DEMO_SECURITIES,
     FIXTURE_TODAY,
@@ -261,8 +262,9 @@ def seed(
 
 def make_demo_report(session_factory: Callable[[], Session]) -> str:
     """Write the demo's one Pending report, through the same use case the Reports screen uses
-    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` securities, 3 months at 12% interest and 3%
-    commission, so one borrower shows a Total over several rows (Q196). Returns its report id."""
+    (`GenerateCalculatedReport`): the four `DEMO_REPORT_REFS` securities, 3 months at 12%
+    interest and 3% commission, so one borrower shows a Total over several rows (Q196). Returns
+    its report id."""
     from finhive_app.application.dtos.calculation_dto import CalculationRequestDTO
     from finhive_app.application.dtos.security_dto import SecurityFilterDTO
     from finhive_app.application.event_bus import EventBus
@@ -286,11 +288,32 @@ def make_demo_report(session_factory: Callable[[], Session]) -> str:
     return use_case.execute(request).report_id
 
 
+def make_demo_deposits(session_factory: Callable[[], Session], *, today: date) -> None:
+    """Write `DEMO_DEPOSITS` through the use case the Deposits screen uses, ids included."""
+    from finhive_app.application.deposit_list import deposit_uow
+    from finhive_app.application.dtos.security_dto import SecurityCreateDTO
+    from finhive_app.application.event_bus import EventBus
+    from finhive_app.application.interfaces.clock import FixedClock
+    from finhive_app.application.use_cases.securities.create_security import CreateSecurity
+    from finhive_app.domain.services.reference_id_service import DepositReferenceIdService
+
+    create = CreateSecurity(
+        deposit_uow(lambda: SqlAlchemyUnitOfWork(session_factory())),
+        DepositReferenceIdService(),
+        EventBus(),
+        FixedClock(today),
+    )
+    for row in DEMO_DEPOSITS:
+        create.execute(SecurityCreateDTO(**row))
+
+
 def seed_demo_book(session_factory: Callable[[], Session], *, today: date) -> int:
-    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo securities and the demo report's four)
-    and the Pending report made of those four. Returns the number of securities."""
+    """What every demo seeder writes: `DEMO_BOOK` (the 27 demo securities and the demo
+    report's four), the Pending report made of those four, and `DEMO_DEPOSITS`. Returns the number
+    of securities."""
     count = seed(session_factory, today=today, securities=DEMO_BOOK)
     make_demo_report(session_factory)
+    make_demo_deposits(session_factory, today=today)
     return count
 
 

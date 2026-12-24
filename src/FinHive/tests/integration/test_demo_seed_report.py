@@ -13,6 +13,7 @@ from finhive_app.domain.value_objects.status import ReportStatus
 from finhive_app.infrastructure.database.session import create_sqlite_engine
 from finhive_app.infrastructure.database.unit_of_work import SqlAlchemyUnitOfWork
 from finhive_app.infrastructure.seed import demo_seed
+from finhive_app.infrastructure.seed.demo_fixture import DEMO_DEPOSITS
 from sqlalchemy.orm import sessionmaker
 
 
@@ -60,4 +61,34 @@ def test_the_demo_report_borrower_is_plainly_demo_data(tmp_path: Path, monkeypat
         busiest, _ = Counter(rec.borrower_name for rec in report.records).most_common(1)[0]
         assert busiest.startswith("demo ")
     finally:
+        engine.dispose()
+
+
+def test_the_demo_ledger_holds_sample_deposits(tmp_path: Path, monkeypatch) -> None:
+    """Deposits is a main screen, so a demo must not open it empty."""
+    _key_env(monkeypatch)
+    db_path = tmp_path / "demo.db"
+    assert demo_seed.main(["--db", str(db_path)]) == 0
+
+    engine = create_sqlite_engine(db_path)
+    session = sessionmaker(bind=engine, expire_on_commit=False)()
+    try:
+        uow = SqlAlchemyUnitOfWork(session)
+        deposits = uow.deposits.get_all_active()
+        securities = uow.securities.get_all_active()
+        assert len(deposits) == len(DEMO_DEPOSITS) >= 4
+        assert all(str(d.reference_id).startswith("D") for d in deposits)
+        assert not [d for d in deposits if str(d.reference_id).startswith("D2026_12")]
+
+        def five(row):
+            names = (row.borrower_name, row.depositor_name)
+            return (*names, int(row.amount), row.giving_date, row.due_date)
+
+        twins = {five(d) for d in deposits} & {five(s) for s in securities}
+        assert len(twins) == 1  # so the "Also in Securities" mark shows
+        # The Windows playbook asks about this group: it must stay in Securities only.
+        assert "sharma group" not in {d.borrower_group for d in deposits}
+        assert len(securities) == 30
+    finally:
+        session.close()
         engine.dispose()
