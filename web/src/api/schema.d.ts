@@ -3215,7 +3215,7 @@ export interface components {
             no_sign_in: boolean;
             /**
              * Demo
-             * @description With `no_sign_in`: the open ledger is a demo kept outside the data folder
+             * @description The online demo with made-up data. With `no_sign_in`: the open ledger is a demo kept outside the data folder
              * @default false
              */
             demo: boolean;

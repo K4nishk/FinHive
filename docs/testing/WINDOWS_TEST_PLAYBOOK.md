@@ -2,7 +2,7 @@
 
 ## What it is
 
-You test the branch `stack/next-9` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
+You test the branch `stack/next-10` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
 
 - The launcher, `run_windows.bat`, works the same in a checkout as in the zip.
 - The zip holds a built web app and a checkout does not. So you build it once, with Node.
@@ -75,7 +75,7 @@ If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, do P
 ```powershell
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
-git checkout stack/next-9
+git checkout stack/next-10
 git log -1 --oneline
 cd C:\FHtest\web
 npm.cmd ci
@@ -504,6 +504,8 @@ It asks one question. Type `yes`. It builds the page and the server, starts the 
 | D1 | Open **Securities** and **Deposits** | 30 securities and 4 deposits |
 | D2 | Reload the page | You are still signed in |
 | D3 | Extend one deposit and approve it | The due date moves |
+| D4 | Look at the top of each screen | It says "Demo with made-up data" |
+| D5 | Open **Account settings** and try to change your password | FinHive says that everyone uses this account. Nothing changes |
 
 Forgot the password? Set a new one, then do step 2 again:
 

@@ -124,7 +124,8 @@ class SetupStatusResponse(BaseModel):
     )
     demo: bool = Field(
         default=False,
-        description="With `no_sign_in`: the open ledger is a demo kept outside the data folder",
+        description="The online demo with made-up data. With `no_sign_in`: the open ledger is a "
+        "demo kept outside the data folder",
     )
 
 
@@ -416,6 +417,10 @@ def _from_this_pc(request: Request) -> bool:
     summary="Is the first owner needed",
 )
 def read_setup(request: Request, container: ContainerDep) -> SetupStatusResponse:
+    from finhive_app.api.demo_ephemeral import demo_ephemeral
+
+    if demo_ephemeral():  # the page says on every screen that the data is made up
+        return SetupStatusResponse(needed=False, demo=True)
     if not _from_this_pc(request):
         return SetupStatusResponse(needed=False)
     provider = container.identity_provider()

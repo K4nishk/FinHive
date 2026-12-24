@@ -20,6 +20,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { toast } from "sonner";
 import { recomputeStatuses } from "@/api/account";
 import type { Role } from "@/api/types";
+import { DemoNote } from "@/auth/DemoNote";
 import { can, type Action } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { SessionMenu } from "@/features/account/SessionMenu";
@@ -311,6 +312,7 @@ export function App() {
             <PresenterNotes screens={[active, ...(askOpen ? ["ask"] : [])]} />
           ) : null}
         </Suspense>
+        {MOCK ? null : <DemoNote />}
         {!MOCK && role === "owner" ? <KeyBanner onOpen={() => open("account")} /> : null}
         <div className="flex min-h-0 flex-1">
           <main key={resetKey} className="min-h-0 min-w-0 flex-1">

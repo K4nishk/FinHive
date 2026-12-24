@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DemoLine } from "./DemoNote";
 import { FirstOwner } from "./FirstOwner";
 import { NoSignIn } from "./NoSignIn";
 import { SignIn } from "./SignIn";
@@ -27,5 +28,12 @@ export function SignedOut({ notice }: { notice: string | null }) {
     );
   }
   if (setup.noSignIn) return <NoSignIn demo={setup.demo} onCheck={() => void readSetup().then(setSetup)} />;
-  return <SignIn notice={after ?? notice} />;
+  return (
+    <div className="flex h-full flex-col">
+      {setup.demo ? <DemoLine /> : null}
+      <div className="min-h-0 flex-1">
+        <SignIn notice={after ?? notice} />
+      </div>
+    </div>
+  );
 }

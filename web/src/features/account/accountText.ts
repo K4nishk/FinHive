@@ -99,6 +99,7 @@ const MESSAGES: Record<string, string> = {
   rate_limited: "Too many attempts. Wait a few minutes, then try again.",
   password_change_busy: "Another change of this password is running. Wait a minute, then try the new password first.",
   account_missing: "That person's sign-in account was deleted in Supabase. Switch them off here, then add them again.",
+  demo_account_fixed: "Everyone uses this demo account, so it cannot be changed. You can try it on a member you add.",
   nothing_pending: "There is no new password waiting. Make a new one.",
   not_found: "That person is not in your organisation.",
   not_resettable: "Change the owner's password under Your password.",

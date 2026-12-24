@@ -223,6 +223,15 @@ def test_the_health_check_and_the_scheduler_still_call_directly(env):
 
 
 @pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
+def test_the_demo_says_that_it_is_one(env):
+    def use(client):
+        got = client.get("/api/auth/setup", headers={"X-FinHive-Proxy-Key": "k" * 20})
+        assert got.json() == {"needed": False, "demo": True}
+
+    _serve_and(env, use)
+
+
+@pytest.mark.sqlite_only("the ephemeral demo seeds a ledger file: SQLite only")
 def test_a_demo_visitor_cannot_change_or_switch_off_a_shared_account(env):
     def use(client):
         client.headers["X-FinHive-Proxy-Key"] = "k" * 20
