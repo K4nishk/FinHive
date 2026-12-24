@@ -27,6 +27,30 @@ class ImportItem(BaseModel):
     field: str | None = Field(default=None, description="One of our field names, never a header")
 
 
+class ImportWarning(ImportItem):
+    """A row that WILL be imported, but looks like a mistake."""
+
+    reference_id: str | None = Field(
+        default=None, description="The entry of this list the warning is about, if it is one"
+    )
+    other_line: int | None = Field(
+        default=None, description="The other line of the file the row repeats, if it is one"
+    )
+
+
+def to_warnings(messages: list[ImportMessage]) -> list[ImportWarning]:
+    return [
+        ImportWarning(
+            code=m.code,
+            line=m.line,
+            field=m.field,
+            reference_id=m.reference_id,
+            other_line=m.other_line,
+        )
+        for m in messages[:MAX_ITEMS]
+    ]
+
+
 def to_items(messages: list[ImportMessage]) -> list[ImportItem]:
     return [ImportItem(code=m.code, line=m.line, field=m.field) for m in messages[:MAX_ITEMS]]
 
@@ -45,6 +69,10 @@ class ImportPreview(BaseModel):
     problems: list[ImportItem]
     problems_truncated: bool
     notes: list[ImportItem]
+    warnings: list[ImportWarning] = Field(
+        description="Rows that look like a mistake; commit still imports them. The first 200"
+    )
+    total_warnings: int = Field(description="How many warnings there are in all")
     columns_read: list[str] = Field(description="Our field names the file's columns were read as")
     ignored_columns: int = Field(description="How many columns were not recognised")
 

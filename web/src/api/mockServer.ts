@@ -16,7 +16,7 @@
 // on purpose.
 import { outcomeFor, type Action } from "@/auth/permissions";
 import { addMonthsIst } from "@/features/reports/ReportLifecycle";
-import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
+import { copyKey, IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
 import { calcRow, depositRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
@@ -1059,6 +1059,7 @@ function ledgerView(target: ReportList) {
     archived: new Set(rows.filter(isArchived).map((l) => l.reference_id)),
     deleted: state.deleted,
     idShape: target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : undefined,
+    copies: new Map(rows.map((l) => [copyKey(l), l.reference_id])),
   };
 }
 

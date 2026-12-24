@@ -1972,7 +1972,7 @@ export interface components {
          * ImportMessageCode
          * @enum {string}
          */
-        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
+        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first" | "same_as_existing" | "same_as_row";
         /**
          * ImportPreview
          * @description What the file would do. Nothing has been written.
@@ -2005,6 +2005,16 @@ export interface components {
             /** Notes */
             notes: components["schemas"]["ImportItem"][];
             /**
+             * Warnings
+             * @description Rows that look like a mistake; commit still imports them. The first 200
+             */
+            warnings: components["schemas"]["ImportWarning"][];
+            /**
+             * Total Warnings
+             * @description How many warnings there are in all
+             */
+            total_warnings: number;
+            /**
              * Columns Read
              * @description Our field names the file's columns were read as
              */
@@ -2014,6 +2024,33 @@ export interface components {
              * @description How many columns were not recognised
              */
             ignored_columns: number;
+        };
+        /**
+         * ImportWarning
+         * @description A row that WILL be imported, but looks like a mistake.
+         */
+        ImportWarning: {
+            code: components["schemas"]["ImportMessageCode"];
+            /**
+             * Line
+             * @description The line in the file (the header is 1)
+             */
+            line?: number | null;
+            /**
+             * Field
+             * @description One of our field names, never a header
+             */
+            field?: string | null;
+            /**
+             * Reference Id
+             * @description The entry of this list the warning is about, if it is one
+             */
+            reference_id?: string | null;
+            /**
+             * Other Line
+             * @description The other line of the file the row repeats, if it is one
+             */
+            other_line?: number | null;
         };
         /** KeyBackupRequest */
         KeyBackupRequest: {

@@ -43,6 +43,7 @@ from finhive_app.api.models.imports import (
     ImportPreview,
     ImportTarget,
     to_items,
+    to_warnings,
 )
 from finhive_app.application.deposit_list import deposit_uow
 from finhive_app.application.dtos.import_dto import ImportPreviewDTO, ImportResultDTO
@@ -185,6 +186,8 @@ def _preview_model(dto: ImportPreviewDTO) -> ImportPreview:
         problems=to_items(dto.problem_items),
         problems_truncated=len(dto.problem_items) > MAX_ITEMS,
         notes=to_items(dto.note_items),
+        warnings=to_warnings(dto.warning_items),
+        total_warnings=len(dto.warning_items),
         # Our own field names: a header is the file's text, so it is never sent back.
         columns_read=[name for name in FIELDS if name in set(dto.column_map.values())],
         ignored_columns=len(dto.ignored_columns),

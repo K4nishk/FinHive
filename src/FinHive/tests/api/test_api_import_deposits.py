@@ -48,6 +48,7 @@ def stack():
         pass
 
     s = Stack()
+    s.container = container
     s.client = TestClient(
         create_app(container, extra_routers=service_routers()), raise_server_exceptions=False
     )

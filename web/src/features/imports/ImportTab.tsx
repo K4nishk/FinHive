@@ -8,7 +8,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { toast } from "sonner";
 import { cancelImport, commitImport, createImport } from "@/api/imports";
 import { ApiError } from "@/api/client";
-import type { ImportCommitResult, ImportCreated, ImportItem, ImportTarget } from "@/api/types";
+import type { ImportCommitResult, ImportCreated, ImportItem, ImportPreview, ImportTarget } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { approvalsKey } from "@/features/approvals/useApprovals";
 import { ledgerOf } from "@/features/securities/ledger";
 import { depositsKey, securitiesKey, matchesKey, useSecurities } from "@/features/securities/useSecurities";
 import { cn } from "@/lib/utils";
-import { messageText } from "./importPreview";
+import { messageText, warningText } from "./importPreview";
 
 const MAX_BYTES = 5 * 1024 * 1024; // the route's 5 MiB cap
 
@@ -266,6 +266,7 @@ export function ImportTab() {
                   : ""}
               </p>
             ) : null}
+            <Warnings preview={preview} />
             <ItemTable
               title={`Skipped rows (${preview.total_invalid})`}
               chip="status-overdue"
@@ -286,6 +287,31 @@ export function ImportTab() {
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+/** Rows the commit still imports, but that look like a mistake. Nothing shows when there are none. */
+function Warnings({ preview }: { preview: ImportPreview }) {
+  if (preview.total_warnings === 0) return null;
+  const more = preview.total_warnings - preview.warnings.length;
+  return (
+    <section aria-label="Warnings" className="rounded-md border border-border p-3 text-sm">
+      <h3 className="font-medium">
+        <span className="chip status-pending">Check before you commit</span> {preview.total_warnings}{" "}
+        {preview.total_warnings === 1 ? "warning" : "warnings"}
+      </h3>
+      <p className="mt-1 text-muted-foreground">
+        Commit still imports these rows. If you did not mean to, press Cancel and correct the file.
+      </p>
+      <ul className="mt-2 max-h-48 overflow-auto">
+        {preview.warnings.map((item, i) => (
+          <li key={i}>
+            Line {item.line}: {warningText(item)}
+          </li>
+        ))}
+      </ul>
+      {more > 0 ? <p className="mt-1 text-xs text-muted-foreground">And {more} more.</p> : null}
     </section>
   );
 }

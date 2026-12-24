@@ -69,6 +69,22 @@ describe("the two imports", () => {
     expect((await counts())[other]).toBe(before[other]);
   });
 
+  it("warns when the same file is chosen again, and still lets the person commit it", async () => {
+    await openImport();
+    fireEvent.click(screen.getByRole("button", { name: "Import Deposits" }));
+    pick(file(NEW_ROW));
+    await screen.findByRole("heading", { name: /^Preview of/ });
+    expect(screen.queryByRole("region", { name: "Warnings" })).toBeNull();
+    commit();
+    fireEvent.click(await screen.findByRole("button", { name: "Import Deposits" }));
+    pick(file(`${NEW_ROW}\n,twice,g,d,5,2026-05-01,\n,Twice,g,d,5,2026-05-01,`));
+    const warnings = await screen.findByRole("region", { name: "Warnings" });
+    expect(warnings.textContent).toMatch(/2 warnings/);
+    expect(warnings.textContent).toMatch(/Line 2: The same as D\d{4}_\d{2}_\d+, which is already in the list\./);
+    expect(warnings.textContent).toContain("Line 4: The same as line 3 of this file.");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Commit 3 rows" }).disabled).toBe(false);
+  });
+
   it("waits for a list before it reads a dropped file", async () => {
     await openImport();
     fireEvent.drop(screen.getByText(/Drop a CSV file here/).parentElement!, {

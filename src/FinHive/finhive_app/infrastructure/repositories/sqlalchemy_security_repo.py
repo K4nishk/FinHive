@@ -383,20 +383,31 @@ class SqlAlchemySecurityRepository(ISecurityRepository):
         )
         self._session.flush()
 
-    def match_keys(self) -> dict[str, tuple]:
+    def match_keys(self, active_only: bool = True) -> dict[str, tuple]:
         m = self._model
-        rows = (
-            self._session.query(
-                m.reference_id,
-                m.borrower_name_bidx,
-                m.depositor_name_bidx,
-                m.giving_date,
-                m.due_date,
-            )
-            .filter(m.is_active == True)  # noqa: E712
-            .all()
+        query = self._session.query(
+            m.reference_id,
+            m.borrower_name_bidx,
+            m.depositor_name_bidx,
+            m.giving_date,
+            m.due_date,
         )
-        return {r[0]: (bytes(r[1]), bytes(r[2]), r[3], r[4]) for r in rows}
+        if active_only:
+            query = query.filter(m.is_active == True)  # noqa: E712
+        return {r[0]: (bytes(r[1]), bytes(r[2]), r[3], r[4]) for r in query.all()}
+
+    def candidate_match_keys(
+        self, borrower_name: str, depositor_name: str, giving_date: date, due_date: date | None
+    ) -> list[tuple]:
+        return [
+            (
+                compute_blind_index(borrower_name, k, column="borrower_name"),
+                compute_blind_index(depositor_name, k, column="depositor_name"),
+                giving_date,
+                due_date,
+            )
+            for k in candidate_key_index()
+        ]
 
     def amounts_of(self, reference_ids: list[str]) -> dict[str, int]:
         m = self._model
@@ -409,7 +420,7 @@ class SqlAlchemySecurityRepository(ISecurityRepository):
                 )
                 found.update({ref: int(amount) for ref, amount in query.all()})
         except DecryptionError as exc:
-            raise DataUnreadableError("while comparing the two lists") from exc
+            raise DataUnreadableError("while comparing amounts") from exc
         return found
 
     def get_unique_values(self, field: str, active_only: bool = True) -> list[str]:
