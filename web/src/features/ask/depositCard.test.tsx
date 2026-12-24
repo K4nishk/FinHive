@@ -47,7 +47,7 @@ describe("the proposal card", () => {
 
   it("does not for a security", async () => {
     const region = await card("securities", "2026_05_001");
-    expect(region.getByText("2026_05_001 · zorbaxquill")).toBeTruthy();
+    expect(region.getByText("Security 2026_05_001 · zorbaxquill")).toBeTruthy();
     expect(region.queryByText(/Deposit/)).toBeNull();
   });
 });

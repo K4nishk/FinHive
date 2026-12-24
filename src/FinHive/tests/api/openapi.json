@@ -10690,7 +10690,7 @@
           },
           "offer_rotation": {
             "type": "boolean",
-            "title": "Offer New Key",
+            "title": "Offer Rotation",
             "description": "The key was in FinHive's own folder until now, so a copy may remain on this PC: offer `POST /api/account/key/rotate` once (Q228)"
           }
         },
