@@ -55,14 +55,38 @@ def named_list(list_name: ReportList) -> dict[str, str]:
     return {"list": LIST_ARGUMENT[list_name]} if list_name is ReportList.DEPOSITS else {}
 
 
-def list_asked_for(chosen: str | None, user_request: str) -> ReportList | None:
+def list_asked_for(
+    chosen: str | None, user_request: str, tokenised: str | None = None, *names: str | None
+) -> ReportList | None:
     """The list the user's own words name (Q225). The model's argument only decides when they
     name both; when they name neither, None: the model may not pick a list by itself, so the
-    caller asks."""
-    said = [list_name for list_name, words in _SAYS.items() if words.search(user_request)]
+    caller asks.
+
+    A list word inside a name ("Shree Securities") is no choice: `names` are taken out of the
+    text first, and the word must also stand in the `tokenised` question, which holds no known
+    name however it was typed."""
+    text = user_request
+    for name in sorted(filter(None, names), key=len, reverse=True):
+        text = re.sub(r"\s+".join(map(re.escape, name.split())), " ", text, flags=re.IGNORECASE)
+    said = [
+        list_name
+        for list_name, words in _SAYS.items()
+        if words.search(text) and (tokenised is None or words.search(tokenised))
+    ]
     if len(said) == 1:
         return said[0]
     return next((name for name in said if LIST_ARGUMENT[name] == chosen), None)
+
+
+def other_list_error(asked: ReportList) -> dict[str, Any]:
+    said, other = ("Deposits", "Securities") if asked is ReportList.DEPOSITS else (
+        "Securities", "Deposits")
+    return error(
+        ErrorCode.CONFIRM_REQUIRED,
+        f"the user named {said}, but this group is only in {other}; nothing was proposed",
+        f"tell the user that; if they mean {other}, ask them to send the whole request again "
+        "with that word in it",
+    )
 
 
 def which_list_error() -> dict[str, Any]:
@@ -96,6 +120,10 @@ class ProposalContext:
 
     user_request: str
     turn_id: str | None = None
+    question_tokenised: str | None = None
+
+    def list_asked_for(self, chosen: str | None, *names: str | None) -> ReportList | None:
+        return list_asked_for(chosen, self.user_request, self.question_tokenised, *names)
 
 
 def submit(

@@ -192,7 +192,7 @@ Nobody Here,ZXCPV4321M
 4. Click **Save 2 PANs**. "test borrower" shows `ABCxxxxx4E` and "second borrower" shows `QWExxxxx8T`.
 5. Click **Show** beside "test borrower". The full PAN shows, and hides again after 30 seconds. Open **PAN record** at the bottom: it lists the reveal.
 6. Beside "test depositor", click **Add**, type `LKJPH1111G` and click **Save**.
-7. Sign in as the bookkeeper. Open **People**. The PANs are masked, and there are no buttons.
+7. Sign in as the bookkeeper. Open **People**. The PANs are masked. There is no **Show**, **Change**, **Remove** or **Import PANs** button. **Add person**, and **Add** beside a person with no PAN, are there.
 
 Steps for N21 (sign in as the owner). Do N6 first, so the demo ledger holds a deposit. Note its id (it starts with `D`) and its amount.
 

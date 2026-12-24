@@ -31,6 +31,8 @@ export function fieldLines(mode: ReportMode, record: ReportRecord, now?: Securit
     line("Depositor group", text, record.depositor_group, now?.depositor_group),
   ];
   const amount = line("Amount", formatInr, record.amount, now?.amount);
+  // Approving an Update writes these three and leaves the groups and dates as they are.
+  if (mode === "Update") return [names[0]!, names[2]!, amount];
   const giving = create ? record.post_extension_giving_date : record.giving_date;
   const due = create ? createdDue(record) : record.due_date;
   const dates = [line("Giving date", date, giving, now?.giving_date), line("Due date", date, due, now?.due_date)];

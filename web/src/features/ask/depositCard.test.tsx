@@ -11,7 +11,12 @@ afterEach(() => {
   setTransportForTests(null);
 });
 
-async function card(list_name: "deposits" | "securities", reference_id: string) {
+async function card(
+  list_name: "deposits" | "securities",
+  reference_id: string | null,
+  more: object = {},
+  mode = "Monthly",
+) {
   const answer = {
     turn_id: "turn-1",
     outcome: "answered",
@@ -20,10 +25,10 @@ async function card(list_name: "deposits" | "securities", reference_id: string) 
     proposal: {
       report_id: "RPT_20261224_1",
       list_name,
-      mode: "Monthly",
+      mode,
       status: "pending",
       row_version: 1,
-      records: [{ id: 1, reference_id, borrower_name: "zorbaxquill", amount: 125000, due_date: "2026-08-01" }],
+      records: [{ id: 1, reference_id, borrower_name: "zorbaxquill", amount: 125000, due_date: "2026-08-01", ...more }],
     },
   };
   setTransportForTests(
@@ -49,5 +54,25 @@ describe("the proposal card", () => {
     const region = await card("securities", "2026_05_001");
     expect(region.getByText("Security 2026_05_001 · zorbaxquill")).toBeTruthy();
     expect(region.queryByText(/Deposit/)).toBeNull();
+  });
+
+  it("shows all that a new entry holds before it is confirmed", async () => {
+    const more = {
+      due_date: null,
+      depositor_name: "quillon",
+      borrower_group: "north",
+      depositor_group: "south",
+      post_extension_giving_date: "2026-05-01",
+      post_extension_due_date: "2026-08-01",
+    };
+    const region = await card("deposits", null, more, "Create");
+    for (const text of ["Depositor: quillon", "Borrower group: north", "Depositor group: south"])
+      expect(region.getByText(text)).toBeTruthy();
+    expect(region.getByText(/^Giving date: /)).toBeTruthy();
+  });
+
+  it("shows a changed depositor", async () => {
+    const region = await card("securities", "2026_05_001", { depositor_name: "quillon" }, "Update");
+    expect(region.getByText("Depositor: quillon")).toBeTruthy();
   });
 });

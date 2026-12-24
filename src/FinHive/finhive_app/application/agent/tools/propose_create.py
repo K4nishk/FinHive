@@ -29,7 +29,6 @@ from dateutil.relativedelta import relativedelta
 from finhive_app.application.agent.tools.observations import ok
 from finhive_app.application.agent.tools.propose_common import (
     ProposalContext,
-    list_asked_for,
     named_list,
     resolve_group,
     submit,
@@ -74,7 +73,13 @@ class CreateSecurityTool:
         list_name = ReportList.SECURITIES
         get_autocomplete, build_resolver = self._get_autocomplete, self._build_resolver
         if self._deposits is not None:
-            asked = list_asked_for(args.list, self._ctx.user_request)
+            asked = self._ctx.list_asked_for(
+                args.list,
+                args.borrower_name,
+                args.depositor_name,
+                args.borrower_group,
+                args.depositor_group,
+            )
             if asked is None:
                 return which_list_error()
             list_name = asked
@@ -133,7 +138,9 @@ class CreateSecurityTool:
             due_period=args.due_period,
         )
 
-        report = submit(self._generate_report, CalculationMode.CREATE, [record], self._ctx, list_name)
+        report = submit(
+            self._generate_report, CalculationMode.CREATE, [record], self._ctx, list_name
+        )
 
         return ok(
             **named_list(list_name),

@@ -12,6 +12,7 @@ import { askQuestion, decideProposal } from "@/api/ask";
 import { ApiError } from "@/api/client";
 import { ASK_QUESTION_MAX, FEEDBACK_NOTE_MAX, type AskProposal, type AskResponse, type Rating } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { fieldLines } from "@/features/approvals/ChangeTable";
 import { approvalsKey } from "@/features/approvals/useApprovals";
 import { depositsKey, securitiesKey } from "@/features/securities/useSecurities";
 import { cn, formatDate, formatInr } from "@/lib/utils";
@@ -271,6 +272,15 @@ function ProposalCard({
                 ? ` · due ${formatDate(record.post_extension_due_date ?? record.due_date)}`
                 : ""}
             </span>
+            {proposal.mode === "Create" || proposal.mode === "Update" ? (
+              <ul className="w-full text-muted-foreground">
+                {fieldLines(proposal.mode, record)
+                  .filter((text) => !/^(Borrower|Amount|Due date):/.test(text))
+                  .map((text) => (
+                    <li key={text}>{text}</li>
+                  ))}
+              </ul>
+            ) : null}
           </li>
         ))}
       </ul>

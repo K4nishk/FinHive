@@ -169,6 +169,13 @@ describe.each<[ReportList, "/api/securities" | "/api/deposits"]>([
     expect(screen.getByText(`Borrower: ${now.borrower_name}`)).toBeTruthy();
   });
 
+  it("shows only what an Update writes: not a date or a group that was changed by hand since", async () => {
+    const now = await current();
+    table("Update", list, row({ ...now, id: 1, due_date: "2020-01-01", borrower_group: "old group" } as never));
+    expect(await screen.findByText(`Borrower: ${now.borrower_name}`)).toBeTruthy();
+    expect(shown()).not.toMatch(/→|Due date:|Giving date:|group:/);
+  });
+
   it("shows old and new dates for an import replacement, a removed due date too", async () => {
     const now = await current();
     table("Replace", list, row({ ...now, id: 1, giving_date: "2026-05-02", due_date: null } as never));

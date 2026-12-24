@@ -36,8 +36,8 @@ from finhive_app.application.agent.tools.propose_common import (
     LIST_ARGUMENT,
     ProposalContext,
     line_to_record,
-    list_asked_for,
     named_list,
+    other_list_error,
     pending_ref_ids,
     resolve_group,
     submit,
@@ -103,7 +103,7 @@ class ExtendSecurityTool:
             if row is not None:
                 found[name] = row
         if len(found) > 1:  # found in both lists: only the user's own word decides
-            asked = list_asked_for(chosen, self._ctx.user_request)
+            asked = self._ctx.list_asked_for(chosen)
             if asked is None:
                 return which_list_error()
             found = {asked: found[asked]}
@@ -255,7 +255,7 @@ class ExtendOverdueBatchTool:
         if self._deposits is not None:
             lists[ReportList.DEPOSITS] = self._deposits
         chosen = args.list
-        resolved, errors = {}, []
+        resolved, errors = {}, {}
         for name, (_, autocomplete, build_resolver) in lists.items():
             value, err = resolve_group(
                 args.borrower_group, "borrower_group", autocomplete, build_resolver.execute()
@@ -263,15 +263,19 @@ class ExtendOverdueBatchTool:
             if err is None:
                 resolved[name] = value
             else:
-                errors.append(err)
+                errors[name] = err
         if not resolved:
-            return errors[0]
-        if len(resolved) > 1:  # the group is in both lists: only the user's own word decides
-            asked = list_asked_for(chosen, self._ctx.user_request)
-            if asked is None:
+            return next(iter(errors.values()))
+        # The user's own word decides, also when only the other list has the group (Q225).
+        asked = self._ctx.list_asked_for(chosen, args.borrower_group, *resolved.values())
+        if asked is None:
+            only = next(iter(resolved))
+            if len(resolved) > 1 or chosen not in (None, LIST_ARGUMENT[only]):
                 return which_list_error()
-            resolved = {asked: resolved[asked]}
-        list_name, group = next(iter(resolved.items()))
+            asked = only
+        elif asked not in resolved:
+            return other_list_error(asked)
+        list_name, group = asked, resolved[asked]
         get_all = lists[list_name][0]
 
         today = self._clock.today()

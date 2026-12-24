@@ -332,6 +332,7 @@ class TurnContext:
     user_text: str
     router: LLMRouter
     turn_id: str = ""
+    question_tokenised: str | None = None  # set at ingress
     emit: Callable[[TraceEvent], None] = _noop_emit
     mode: ToolMode = ToolMode.READ
     tools: list[dict[str, Any]] = field(default_factory=list)
@@ -477,6 +478,7 @@ class AgentTurnGraph:
         # Ingress: a typed token-shaped literal raises UnknownTokenError here,
         # before any model call.
         question = conversation.token_map.tokenise_prompt(ctx.user_text)
+        ctx.question_tokenised = question
         # The router's spend reservations are filed under the id this turn is
         # recorded under, so the ledger and the recorded turn are one entry.
         bind = getattr(ctx.router, "bind_turn", None)
@@ -858,7 +860,9 @@ class AgentTurnGraph:
             ), False
         if ctx.propose_registry is None:
             ctx.propose_registry = self._propose_registry_for(
-                user_request=ctx.user_text, turn_id=ctx.turn_id
+                user_request=ctx.user_text,
+                turn_id=ctx.turn_id,
+                question_tokenised=ctx.question_tokenised,
             )
         observation = self._timed(
             ctx, name, ctx.propose_registry.handler(name), args, retry=False

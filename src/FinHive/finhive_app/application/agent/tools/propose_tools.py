@@ -46,8 +46,9 @@ def build_propose_registry(
     *,
     user_request: str,
     turn_id: str | None = None,
+    question_tokenised: str | None = None,
 ) -> ToolRegistry:
-    ctx = ProposalContext(user_request=user_request, turn_id=turn_id)
+    ctx = ProposalContext(user_request, turn_id, question_tokenised)
 
     get_all_securities = GetAllSecurities(uow_factory, clock=clock)
     get_autocomplete = GetAutocompleteValues(uow_factory)

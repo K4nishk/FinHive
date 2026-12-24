@@ -178,13 +178,16 @@ class Container:
             )
         uow_factory = self.get_uow
 
-        def propose_registry_for(*, user_request: str, turn_id: str):
+        def propose_registry_for(
+            *, user_request: str, turn_id: str, question_tokenised: str | None = None
+        ):
             return build_propose_registry(
                 uow_factory,
                 self.clock,
                 self.event_bus,
                 user_request=user_request,
                 turn_id=turn_id,
+                question_tokenised=question_tokenised,
             )
 
         return RunAgentTurn(

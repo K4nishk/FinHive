@@ -26,7 +26,7 @@ def _entry(amount: int, prefix: str = ""):
     )
 
 
-def _rig(securities, deposits, user_request="extend"):
+def _rig(securities, deposits, user_request="extend", question_tokenised=None):
     reports: list = []
     base = uow_factory_for(securities, reports)
     other = uow_factory_for(deposits)
@@ -37,7 +37,11 @@ def _rig(securities, deposits, user_request="extend"):
         return uow
 
     registry = build_propose_registry(
-        factory, FixedClock(date(2026, 6, 1)), EventBus(), user_request=user_request
+        factory,
+        FixedClock(date(2026, 6, 1)),
+        EventBus(),
+        user_request=user_request,
+        question_tokenised=question_tokenised,
     )
     return lambda name, args: registry.handler(name)(parse_args(name, args)), reports
 
@@ -85,3 +89,53 @@ def test_a_reference_in_both_lists_asks_which_before_proposing() -> None:
 )
 def test_the_users_own_words_name_the_list(words, chosen, expected) -> None:
     assert list_asked_for(chosen, words) is expected
+
+
+BATCH = {"borrower_group": "sharma group", "months": 1, "rate": 10}
+
+
+@pytest.mark.parametrize(
+    ("words", "in_deposits", "chosen"),
+    [
+        ("extend the overdue loans of sharma group", True, "security_list"),
+        ("extend the overdue loans of sharma group", True, None),
+        ("extend the overdue deposits of sharma group", False, "deposit_list"),
+        ("extend the overdue ones of sharma group", True, "security_list"),
+    ],
+)
+def test_a_batch_never_moves_to_the_list_the_user_did_not_mean(words, in_deposits, chosen) -> None:
+    entry = _entry(1000, DEPOSIT_REFERENCE_PREFIX if in_deposits else "")
+    lists = ([], [entry]) if in_deposits else ([entry], [])
+    call, reports = _rig(*lists, user_request=words)
+    result = call("extend_overdue_batch", {**BATCH, **({"list": chosen} if chosen else {})})
+    assert result["error"]["code"] == "CONFIRM_REQUIRED", result
+    assert reports == []
+    assert "sharma" not in str(result)
+
+
+def test_a_batch_with_no_list_named_uses_the_only_list_that_has_the_group() -> None:
+    call, reports = _rig([], [_entry(1000, DEPOSIT_REFERENCE_PREFIX)])
+    assert call("extend_overdue_batch", BATCH)["list"] == "deposit_list"
+    assert reports[0].list_name is ReportList.DEPOSITS
+
+
+NEW = {
+    "borrower_name": "ravi", "depositor_name": "asha", "borrower_group": "shree securities group",
+    "amount": 150000,
+}
+
+
+def test_a_list_word_inside_a_name_is_not_the_users_choice() -> None:
+    known = make_security(borrower_group="shree securities group", status=SecurityStatus.ACTIVE)
+    asked = "add ravi in Shree Securities group, 150000"
+    call, reports = _rig([known], [known], asked)
+    assert call("create_security", {**NEW, "list": "security_list"})["error"]["code"] == (
+        "CONFIRM_REQUIRED"
+    )
+    # typed another way than it is stored: the tokenised question has no name left in it
+    call, reports = _rig([known], [known], "add ravi in Shree Securities", "add N001 in G001")
+    assert call("create_security", NEW)["error"]["code"] == "CONFIRM_REQUIRED"
+    assert reports == []
+    call, reports = _rig([known], [known], "add a deposit for ravi in Shree Securities group")
+    assert call("create_security", NEW)["ok"]
+    assert reports[0].list_name is ReportList.DEPOSITS

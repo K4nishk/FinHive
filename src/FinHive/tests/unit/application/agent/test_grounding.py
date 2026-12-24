@@ -917,6 +917,11 @@ def test_every_swapped_figure_is_named() -> None:
     "AMOUNT_1 and AMOUNT_2 are the totals of securities and deposits.",
     "Your 2 deposits are due in 7 days.",
     "**Deposits**\n2 overdue\nAMOUNT_1 is the larger total.",
+    "**Deposits**\n- D2026_03_4: AMOUNT_2, the same borrower as 2026_03_1 (AMOUNT_1)",
+    "Deposits: D2026_03_4 for AMOUNT_2, and the same person has 2026_03_1 for AMOUNT_1.",
+    "In deposits, D2026_03_4 is AMOUNT_2, and in the main list 2026_03_1 is AMOUNT_1.",
+    "Deposits: 2 overdue, AMOUNT_2 (separate from the AMOUNT_1 above).",
+    "Deposits\n- 2 overdue, AMOUNT_2\n- The 7 above are separate",
 ])
 def test_a_correct_answer_about_both_lists_is_not_refused(text) -> None:
     assert _unsupported(text, _BOTH) == []
@@ -974,3 +979,12 @@ def test_a_flat_result_shows_its_list_by_its_ids_or_its_own_list_value() -> None
     for ctx in (by_ids, [_SECURITY_RESULT, proposal]):
         assert _unsupported(_RIGHT_TEXT, ctx) == []
         assert _unsupported(_SWAPPED_TEXT, ctx) == [("count", "7"), ("count", "2")]
+
+
+def test_a_result_that_names_its_own_list_is_not_filed_under_the_list_asked_for() -> None:
+    """The user's word can overrule the model's `list` argument (Q225)."""
+    draft = {"ok": True, "list": "deposit_list", "amount": "AMOUNT_9"}
+    events = [_act("create_security", {"list": "security_list"}), _obs(draft)]
+    ctx = [*_BOTH, *g.turn_context(events)]
+    assert ("amount_token", "AMOUNT_9") not in _unsupported("A new deposit of AMOUNT_9.", ctx)
+    assert _unsupported("A new security of AMOUNT_9.", ctx) != []

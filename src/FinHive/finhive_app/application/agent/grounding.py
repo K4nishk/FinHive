@@ -462,7 +462,7 @@ _INTRO_END_RE = re.compile(r"[\s*]*(?:(?:list|ledger|book|side)\b[\s*]*)?,", re.
 _CONTRAST_RE = re.compile(
     r"\b(?:other|both|combined|together|overall|compared|versus|vs|against|than|while|whereas"
     r"|but|unlike|not|no|excluding|except|without|besides|apart|aside|outside|neither|nothing"
-    r"|none|beyond)\b",
+    r"|none|beyond|separate|separately|above)\b",
     re.IGNORECASE,
 )
 _REACH = 80  # characters: a list word further from the figure than this is no clear tie
@@ -473,6 +473,11 @@ _PAIR_RE = re.compile(
 )
 _WITHIN_RE = re.compile(r"\s+(?:in|on|from|under|of|within)\s+(?:(?:the|your)\s+)?", re.IGNORECASE)
 _DEPOSIT_ID_RE = re.compile(r"(?<![\w])[Dd]\d{4}_\d{2}_\d+(?![\w])")
+# An entry of the list that is not the named one: what follows it is no longer about that list.
+_OTHER_ID_RE = {
+    _SECURITY: _DEPOSIT_ID_RE,
+    _DEPOSIT: re.compile(r"(?<![\w])\d{4}_\d{2}_\d+(?![\w])"),
+}
 _SENTENCE_RE = re.compile(r"(?:[^.!?;]|[.!?;](?!\s|$))+")
 _BULLET_RE = re.compile(r"(\s*)(?:[-*+\u2022]|\d+[.)])\s+")
 _EMPHASIS_RE = re.compile(r"\*\*|__|`")
@@ -547,6 +552,8 @@ def _sentence_ties(text: str, marks: Sequence[_Mark]) -> dict[_Mark, set[str]]:
             continue
         if len(before) > 1 and not lone(before[-2], word, kind):
             continue
+        if _OTHER_ID_RE[str(word.name)].search(text, word.end, mark.start):
+            continue
         label = _LABEL_RE.match(text, word.end, mark.start)
         if label is None and _INTRO_RE.search(lead_in):
             label = _INTRO_END_RE.match(text, word.end, mark.start)
@@ -606,7 +613,7 @@ def _figure_ties(answer: str, marks: Sequence[_Mark]) -> Iterable[tuple[Fact, st
         words = _mentions(line)
         cands: dict[_Mark, set[str]] = {m: set() for m in here}
         if heading and not _CONTRAST_RE.search(line) and all(w.name == heading for w in words) and (
-            heading == _DEPOSIT or not _DEPOSIT_ID_RE.search(line)
+            not _OTHER_ID_RE[heading].search(line)
         ):
             for names in cands.values():
                 names.add(heading)
@@ -759,7 +766,11 @@ def turn_context(events: Iterable[TraceEvent]) -> tuple[Mapping[str, Any], ...]:
             named = asked if asked in _LISTS else None
         elif e.kind in (TraceKind.OBSERVATION, TraceKind.PROPOSAL):
             if e.payload is not None:
-                nest = named is not None and not any(name in e.payload for name in _LISTS)
+                nest = (
+                    named is not None
+                    and e.payload.get("list") not in _LISTS  # it says so itself
+                    and not any(name in e.payload for name in _LISTS)
+                )
                 out.append({str(named): e.payload} if nest else e.payload)
             named = None
     return tuple(out)
