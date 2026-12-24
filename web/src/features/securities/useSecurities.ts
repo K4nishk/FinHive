@@ -71,6 +71,8 @@ export function describeError(
       return `${ref}the server did not accept that value. ${outcome}`;
     case "security_not_active":
       return `${ref}the ${ledger.noun} is paid off and archived, so it refuses changes. ${outcome}`;
+    case "deposit_in_pending_report":
+      return `${ref}a report with ${referenceId ? "it" : "one of these deposits"} waits for approval. Approve or reject that report first. ${outcome}`;
     case "security_not_found":
       return `${ref}the ${ledger.noun} is no longer in the ledger. ${outcome}`;
     case "if_match_required":

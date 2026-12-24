@@ -290,7 +290,8 @@ def delete_deposit(
 )
 def extend_deposits(principal: BookkeeperDep, body: DepositExtendRequest, container: ContainerDep):
     """Extend one deposit or several: a report waits for approval (202), as for securities.
-    Nothing is extended until it is approved."""
+    Nothing is extended until it is approved. A deposit in a report that already waits is a 409
+    `deposit_in_pending_report`, and then no report is made."""
     try:
         report = ProposeBulkExtend(container.get_uow, container.event_bus, container.clock).execute(
             body.reference_ids,

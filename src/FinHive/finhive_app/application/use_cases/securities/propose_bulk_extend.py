@@ -12,6 +12,7 @@ from finhive_app.application.event_bus import EventBus
 from finhive_app.application.interfaces.clock import Clock
 from finhive_app.application.security_dates import add_to_date, check_within_range
 from finhive_app.application.security_errors import (
+    DepositInPendingReport,
     NoDueDateToExtend,
     SecurityNotActive,
     SecurityNotFound,
@@ -33,7 +34,9 @@ class ProposeBulkExtend:
 
     The request fails whole, and no report is made, when any id names no security, an archived
     security, or a security with no due date (a bulk extend has no way to ask for N new dates).
-    A security another pending report names is NOT dropped: the approval warns (R5.10).
+    A security another pending report names is NOT dropped: the approval warns (R5.10). A deposit
+    in any pending report is refused: the check and the write share one lock, so two requests at
+    once make one report.
     """
 
     def __init__(
@@ -79,6 +82,9 @@ class ProposeBulkExtend:
         list_name: ReportList,
     ) -> GenerateReportDTO:
         records = []
+        waiting = (
+            uow.reports.get_pending_reference_ids() if list_name is ReportList.DEPOSITS else set()
+        )
         for reference_id in dict.fromkeys(reference_ids):
             rows = uow.deposits if list_name is ReportList.DEPOSITS else uow.securities
             security = rows.get_by_reference_id(reference_id)
@@ -86,6 +92,8 @@ class ProposeBulkExtend:
                 raise SecurityNotFound(reference_id)
             if not security.is_active:
                 raise SecurityNotActive(reference_id)
+            if reference_id in waiting:
+                raise DepositInPendingReport(reference_id)
             if security.due_date is None:
                 raise NoDueDateToExtend(reference_id)
 

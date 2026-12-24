@@ -296,6 +296,7 @@ _REFUSED = {
 _CONFLICTS = {
     "security_not_active": "This security is not active",
     "paidoff_already_pending": "A paid-off report for this security is already waiting",
+    "deposit_in_pending_report": "A report with this deposit is waiting for approval",
 }
 # Where a 422 refusal points: the request field it is about.
 _REFUSAL_LOC: dict[str, list[str | int]] = {

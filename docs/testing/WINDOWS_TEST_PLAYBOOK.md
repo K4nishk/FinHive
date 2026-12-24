@@ -2,7 +2,7 @@
 
 ## What it is
 
-You test the branch `stack/next-7` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
+You test the branch `stack/next-8` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
 
 - The launcher, `run_windows.bat`, works the same in a checkout as in the zip.
 - The zip holds a built web app and a checkout does not. So you build it once, with Node.
@@ -74,7 +74,7 @@ If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, do P
 ```powershell
 git clone https://github.com/K4nishk/FinHive.git C:\FHtest
 cd C:\FHtest
-git checkout stack/next-7
+git checkout stack/next-8
 git log -1 --oneline
 cd C:\FHtest\web
 npm.cmd ci
@@ -94,7 +94,7 @@ Make a file for your results. Notepad opens it. Type `pass`, or `fail` and what 
 ```powershell
 $r = "$env:USERPROFILE\Desktop\finhive-results.txt"
 "Commit: $(git -C C:\FHtest log -1 --format=%h)" | Set-Content $r
-1..25 | ForEach-Object { "N$($_): " } | Add-Content $r
+1..26 | ForEach-Object { "N$($_): " } | Add-Content $r
 1..12 | ForEach-Object { "$($_): " } | Add-Content $r
 notepad $r
 ```
@@ -214,6 +214,7 @@ Write down the deposit's reference. The next checks call it **your D id**.
 
 | # | Do this | Expected result |
 |---|---|---|
+| N26 ★ | On **Deposits**, tick Asha Test and click **Report on 1 ticked**. Type `12` for the interest rate and `0` for the commission rate. Click **Send for approval**. Go back to **Deposits** and tick Asha Test again | **Extend deposit** is off, and a line says "1 ticked deposit waits for approval." Then **Reject** that report on **Approvals**, before the next check |
 | N16 ★ | On **Deposits**, tick Asha Test and click **Extend deposit**. Type `3` months, `12` interest and `0` commission. Click **Extend** | The box says "New due date: 15/9/2027". The deposit waits for approval, and **Due on** is still 15/6/2027 |
 | N23 ★ | On **Approvals**, open **Deposits: Extend** | You see everything before you approve: Due 15/6/2027, New due date 15/9/2027, Interest 3,750 |
 | N16 | Click **Approve**, and again in the box. Look at **Deposits**. Then open the report under **Approved** and click **Revert** | After the approval, **Due on** is 15/9/2027 and **Given on** is 15/6/2027. After the revert, the old dates are back |

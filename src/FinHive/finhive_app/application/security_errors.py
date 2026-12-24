@@ -84,6 +84,16 @@ class SecurityInPendingReport(SecurityWriteRefused):
         super().__init__(f"Cannot delete security {reference_id}: it is part of a pending report")
 
 
+class DepositInPendingReport(SecurityWriteRefused):
+    """An extension moves the dates that a waiting report was worked out on, so the owner would
+    approve figures for dates the deposit no longer has. Decide that report first."""
+
+    code = "deposit_in_pending_report"
+
+    def __init__(self, reference_id: str) -> None:
+        super().__init__(f"Cannot extend deposit {reference_id}: it is part of a pending report")
+
+
 class DueDateMismatch(SecurityWriteRefused):
     """A due period and a due date that do not agree (R1.2: due date = giving date + period)."""
 

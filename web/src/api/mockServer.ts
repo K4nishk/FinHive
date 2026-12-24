@@ -388,6 +388,10 @@ function extendRows({ body }: Ctx, list: ReportList): Response {
   if (parseRateOrNull(commission) === null) return problem(422, "validation_failed", "The request is not valid");
   const securities = resolveActive(refs, list);
   if (securities instanceof Response) return securities;
+  const waits = (ref: string) =>
+    state.reports.some((r) => r.status === "pending" && r.records.some((row) => row.reference_id === ref));
+  if (list === "deposits" && securities.some((d) => waits(d.reference_id)))
+    return problem(409, "deposit_in_pending_report", "A report with this deposit is waiting for approval");
   const interest = body.interest_rate == null ? "0" : String(body.interest_rate);
   const report = queueExtend(securities, { months: period, unit, interest, tds, commission }, list);
   return json(202, { report_id: report.report_id, status: "pending" });

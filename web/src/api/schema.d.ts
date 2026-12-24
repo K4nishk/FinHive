@@ -760,7 +760,8 @@ export interface paths {
         /**
          * Extend Deposits
          * @description Extend one deposit or several: a report waits for approval (202), as for securities.
-         *     Nothing is extended until it is approved.
+         *     Nothing is extended until it is approved. A deposit in a report that already waits is a 409
+         *     `deposit_in_pending_report`, and then no report is made.
          */
         post: operations["extend_deposits_api_deposits_extend_post"];
         delete?: never;

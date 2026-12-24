@@ -8,7 +8,9 @@ import { App } from "@/App";
 import { extendSecurities, listAllSecurities, requestPaidOff } from "@/api/securities";
 import { resetMock, setMockLatency } from "@/api/mockServer";
 import { RoleProvider } from "@/auth/role";
+import { DEPOSITS } from "./ledger";
 import { byReference } from "./SpreadsheetTab";
+import { describeError } from "./useSecurities";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -119,6 +121,28 @@ describe("the Deposits tab", () => {
     await waitFor(() => expect(footer()).toContain(securitiesLine));
     await openDeposits();
     await waitFor(() => expect(footer()).toContain("1 awaiting approval"));
+  });
+
+  it("says why a ticked deposit that waits for approval cannot be extended", async () => {
+    const [deposit] = await listAllSecurities(undefined, "/api/deposits");
+    const terms = { extension_period: 3, extension_period_unit: "months" as const, interest_rate: "12" };
+    const extend = () =>
+      extendSecurities([deposit!], { ...terms, commission_rate: "0", tds_flag: false }, "/api/deposits");
+    await extend();
+    renderApp();
+    await openDeposits();
+    await waitFor(() => expect(footer()).toContain("1 awaiting approval"));
+    expect(screen.queryByText(/ticked deposit waits/)).toBeNull();
+    fireEvent.click(document.querySelector(".ag-header-select-all input[type=checkbox]")!);
+    expect((await screen.findByText(/ticked deposit waits/)).textContent).toBe(
+      "1 ticked deposit waits for approval. Approve or reject that report first, then extend.",
+    );
+
+    // a page that does not know it yet: the server refuses, in plain words
+    const refusal = await extend().catch((error: unknown) => error);
+    expect(describeError(refusal, deposit!.reference_id, "Nothing was extended.", DEPOSITS)).toBe(
+      `Deposit ${deposit!.reference_id}: a report with it waits for approval. Approve or reject that report first. Nothing was extended.`,
+    );
   });
 
   it("calls a paid-off report Paid-off in Approvals, as the printed page does", async () => {

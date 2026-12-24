@@ -38,7 +38,7 @@ import { formatInr } from "@/lib/utils";
 import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
 import { ExactValueFilter } from "./ExactValueFilter";
-import { SECURITIES, type Ledger, type PickedRows } from "./ledger";
+import { SECURITIES, waitingText, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
 import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, usePhoneWidth } from "./phoneColumns";
 import { ReferenceCell } from "./ReferenceCell";
@@ -469,6 +469,7 @@ export function SpreadsheetTab({
   const total = securitiesQuery.data?.length ?? 0;
   const actionable = selected.filter((l) => !awaitingApproval.has(l.reference_id));
   const deletable = actionable;
+  const waiting = selected.length - actionable.length;
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-3 p-4 max-md:px-2">
@@ -515,6 +516,11 @@ export function SpreadsheetTab({
         <Button variant="outline" onClick={onOpenExport}>
           <Download /> Export
         </Button>
+        {canWrite && waiting > 0 ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {waitingText(waiting, ledger)}
+          </p>
+        ) : null}
         <div className="relative ml-auto w-72">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
           <Input

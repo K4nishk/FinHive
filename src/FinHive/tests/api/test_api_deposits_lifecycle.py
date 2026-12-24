@@ -10,10 +10,12 @@ import pytest
 from tests.api.test_api_calculations_reports import stack  # noqa: F401 - the fixture
 from tests.api.test_api_deposits_reports import (  # noqa: F401 - `s` is a fixture
     DEP1,
+    DEP2,
     _act,
     _figures,
     _report,
     _save,
+    _send,
     s,
 )
 
@@ -97,3 +99,45 @@ def test_modify_a_waiting_extension_recalculates_and_approval_writes_it(s, days,
     after = _deposit(s)
     assert (after.giving_date, after.due_date) == new_dates
     assert after.amount == before.amount
+
+
+def _extend(s, *refs):
+    body = {"reference_ids": list(refs), "extension_period": 3, "interest_rate": "12"}
+    return _post(s, "/api/deposits/extend", body)
+
+
+def _pending(s):
+    with s.container.get_uow() as uow:
+        return {str(r.report_id) for r in uow.reports.get_all_pending()}
+
+
+def test_a_deposit_in_a_waiting_interest_report_cannot_be_extended(s):
+    """The owner would approve interest worked out on dates that the extension moves."""
+    interest = _send(s, refs=(DEP1,)).json()["report_id"]
+
+    answer = _extend(s, DEP1)
+
+    assert (answer.status_code, answer.json()["code"]) == (409, "deposit_in_pending_report")
+    assert _pending(s) == {interest}
+    _decide(s, interest, "approve")
+    assert _extend(s, DEP1).status_code == 202
+
+
+def test_a_rejected_interest_report_frees_the_deposit(s):
+    interest = _send(s, refs=(DEP1,)).json()["report_id"]
+    assert _extend(s, DEP1).status_code == 409
+    _decide(s, interest, "reject")
+    assert _extend(s, DEP1).status_code == 202
+
+
+def test_a_second_extension_of_a_waiting_deposit_is_refused(s):
+    first = _extend(s, DEP1).json()["report_id"]
+    assert _extend(s, DEP1).status_code == 409
+    assert _pending(s) == {first}
+
+
+def test_one_waiting_deposit_stops_the_whole_request_and_another_is_free(s):
+    interest = _send(s, refs=(DEP1,)).json()["report_id"]
+    assert _extend(s, DEP2, DEP1).status_code == 409
+    assert _pending(s) == {interest}
+    assert _extend(s, DEP2).status_code == 202

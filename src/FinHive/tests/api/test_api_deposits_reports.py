@@ -218,7 +218,7 @@ def test_the_dates_of_the_made_up_rows_are_what_the_tests_think(s):
 
 def test_both_lists_say_which_reports_move_due_dates(s):
     """A queue item has no rows, so the server says it: interest only, or an extension."""
-    interest = _send(s).json()["report_id"]
+    interest = _send(s, refs=(DEP2,)).json()["report_id"]  # not DEP1: it could not be extended
     securities = generate(s).json()["report_id"]
     extension = s.client.post(
         "/api/deposits/extend",
