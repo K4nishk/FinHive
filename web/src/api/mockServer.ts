@@ -16,7 +16,7 @@
 // on purpose.
 import { outcomeFor, type Action } from "@/auth/permissions";
 import { addMonthsIst } from "@/features/reports/ReportLifecycle";
-import { copyKey, IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
+import { copiesOf, IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
 import { calcRow, depositRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
@@ -1064,7 +1064,7 @@ function ledgerView(target: ReportList) {
         .filter((r) => r.mode === "Replace" && r.status === "pending")
         .flatMap((r) => Object.keys(r.replacements)),
     ),
-    copies: new Map(rows.map((l) => [copyKey(l), l.reference_id])),
+    copies: copiesOf(rows),
   };
 }
 

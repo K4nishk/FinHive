@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import openapi from "@/api/openapi.json";
 import { parseCsv } from "@/lib/csv";
-import { MESSAGE_TEXT, messageText, previewImport, type LedgerView } from "./importPreview";
+import { copiesOf, MESSAGE_TEXT, messageText, previewImport, type LedgerView } from "./importPreview";
 import { buildSampleCsv } from "./sample";
 
 const ledger: LedgerView = {
@@ -82,6 +82,20 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
     const preview = check(row({ ref: "SECURITY-7" }), row({ giving: "" }));
     expect(preview).toMatchObject({ total_new: 2, total_invalid: 0 });
     expect(preview.notes.map((n) => n.code)).toEqual(["legacy_reference_id", "giving_date_blank"]);
+  });
+
+  it("a blank giving date matches an entry, or a row of the file, of any date", () => {
+    const entry = { borrower_name: "ravi", depositor_name: "meera", amount: 1000, giving_date: "2026-01-05" };
+    const copies = copiesOf([{ ...entry, reference_id: "2026_01_001" }]);
+    const warned = (view: LedgerView, ...rows: string[]) => {
+      const result = previewImport(parseCsv([HEADER, ...rows].join("\n")), view);
+      if (!result.ok) throw new Error(result.code);
+      return result.preview.warnings.map((w) => [w.code, w.line, w.reference_id ?? w.other_line]);
+    };
+    expect(warned({ ...ledger, copies }, row({ giving: "" }), row())).toEqual([["same_as_existing", 2, "2026_01_001"]]);
+    expect(warned(ledger, row(), row({ giving: "" }))).toEqual([["same_as_row", 3, 2]]);
+    expect(warned(ledger, row({ giving: "" }), row())).toEqual([["same_as_row", 2, 3]]);
+    expect(warned(ledger, row({ giving: "" }), row({ giving: "" }))).toEqual([["same_as_row", 3, 2]]);
   });
 
   it("never carries cell text: only codes, lines and our field names", () => {

@@ -5,8 +5,11 @@ refusal, so the commit still adds the row. Real Container on a throwaway ledger;
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import pytest
+from finhive_app.application.interfaces.clock import FixedClock
+from sqlalchemy import event
 from tests.api.test_api_import_deposits import commit, refs, row, sheet, stack, upload  # noqa: F401
 
 LISTS = [("securities", "2026_05_001"), ("deposits", "D2026_05_1")]
@@ -75,11 +78,80 @@ def test_a_row_that_differs_in_one_of_the_five_is_no_copy(stack, changed):  # no
     assert preview(stack, "securities", changed, row(amount=7))[0]["warnings"] == []
 
 
-def test_a_blank_giving_date_is_compared_as_the_day_it_would_be_stored_with(stack):  # noqa: F811
-    blank = ",made up,grp,,100,,"
-    _, import_id = preview(stack, "securities", blank)
+def undated(name="made up", depositor="dep", amount=100, due="2026-09-01"):
+    return f",{name},grp,{depositor},{amount},,{due}"
+
+
+@pytest.mark.parametrize("target, reference", LISTS)
+def test_a_blank_giving_date_warns_on_a_later_day_and_can_still_be_committed(
+    stack, target, reference  # noqa: F811
+):
+    _, import_id = preview(stack, target, undated())
     commit(stack, import_id)
-    assert preview(stack, "securities", blank)[0]["warnings"] == [existing(2, "2026_05_001")]
+    assert preview(stack, target, undated())[0]["warnings"] == [existing(2, reference)]
+    stack.container.clock = FixedClock(date(2026, 6, 20))
+    again, import_id = preview(stack, target, undated())
+    assert again["warnings"] == [existing(2, reference)]
+    assert commit(stack, import_id).json()["inserted"] == 1
+    assert len(refs(stack, target)) == 2
+
+
+def test_a_blank_giving_date_still_needs_the_other_four_to_agree(stack):  # noqa: F811
+    _, import_id = preview(stack, "securities", undated())
+    commit(stack, import_id)
+    stack.container.clock = FixedClock(date(2026, 6, 20))
+    others = [
+        undated(name="someone else"),
+        undated(depositor="other"),
+        undated(amount=101),
+        undated(due=""),
+    ]
+    assert preview(stack, "securities", *others)[0]["warnings"] == []
+
+
+def test_a_row_with_a_date_does_not_match_an_entry_of_another_date(stack):  # noqa: F811
+    _, import_id = preview(stack, "securities", undated())  # stored as 2026-05-15
+    commit(stack, import_id)
+    assert preview(stack, "securities", row())[0]["warnings"] == []
+
+
+@pytest.mark.parametrize("target, _", LISTS)
+def test_inside_one_file_a_blank_giving_date_matches_a_row_of_any_date(
+    stack, target, _  # noqa: F811
+):
+    today = ",made up,grp,dep,100,2026-05-15,2026-09-01"
+    for rows, expected in [
+        ((row(), undated()), [repeated(3, 2)]),
+        ((undated(), row()), [repeated(2, 3)]),
+        ((undated(), undated()), [repeated(3, 2)]),
+        ((undated(), today), [repeated(3, 2)]),  # one warning for the pair, not two
+        ((undated(), row(amount=101)), []),
+    ]:
+        assert preview(stack, target, *rows)[0]["warnings"] == expected
+
+
+def test_the_number_of_queries_does_not_grow_with_the_rows(stack):  # noqa: F811
+    _, import_id = preview(stack, "securities", *(undated(amount=n) for n in range(1, 31)))
+    commit(stack, import_id)
+    stack.container.clock = FixedClock(date(2026, 6, 20))
+    sent = []
+
+    def count(*_args):
+        sent.append(1)
+
+    with stack.container.get_uow() as uow:
+        engine = uow._session.get_bind()
+    counts = []
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        for size in (2, 30):
+            sent.clear()
+            got, _ = preview(stack, "securities", *(undated(amount=n) for n in range(1, size + 1)))
+            assert got["total_warnings"] == size
+            counts.append(len(sent))
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert counts[0] == counts[1] > 0
 
 
 def test_a_row_equal_to_another_row_of_the_file_names_that_row(stack):  # noqa: F811
