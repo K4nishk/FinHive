@@ -62,9 +62,7 @@ export FINHIVE_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:54330/postgres
 .venv/bin/python tests/e2e_run/run.py real
 ```
 
-**You must see** `server: 43 of 43 passed` and `real: 36 of 36 passed`.
-
-<!-- TODO-LEAD: confirm the `real` count of 36 after the first run with the merged server, route and screen changes. -->
+**You must see** `server: 43 of 43 passed` and `real: 39 of 39 passed`.
 
 Then stop that database server and delete its folder:
 
@@ -119,7 +117,7 @@ Do these checks on the online app with Supabase sign-in, with made-up data and a
 | S3 | **My team**, **Add a member**: a test address, bookkeeper. Sign in as that member in a private window | "Choose a new password" shows, and nothing else opens until they do |
 | S4 | As the owner, reset that member | Their open window asks them to sign in. The old password does not work |
 | S5 | Switch the member off, then on | Off: their next click is refused. On: they can work again |
-| S6 | Deploy without `SUPABASE_SECRET_KEY`, then add a member and reset one | Both are refused. Your own password change and the switch still work |
+| S6 | Deploy without `SUPABASE_SECRET_KEY`, then add a member and reset one | **Add a member** is greyed out and **Reset password** is not there. Your own password change and the switch still work |
 | S7 | Read the log of the service | No email address, password or key |
 
 ## Result of the run on 24 December 2026
@@ -130,13 +128,15 @@ Claude ran this on a Mac, on the branch `stack/next-9`.
 |---|---|
 | Stage 1, PC | 39 of 39 passed |
 | Stage 2, server | 43 of 43 passed, after the fix of the fault above |
-| Stage 2, real data | TODO-LEAD: run it again with the Supabase password and team screens |
+| Stage 2, real data | 39 of 39 passed, with the Supabase password and team screens (stand-in) |
 | Stage 3 | E1 to E5 passed in a browser. E6 and E7 passed in the automatic test. The new key was also made on the screen, during the first start |
 | All other tests | TODO-LEAD: new numbers of server tests and screen tests |
 
 Stage 2 ran on a Postgres server that was already there. The `initdb` and `pg_ctl` commands above have not been run in this form.
 
-<!-- TODO-LEAD: fill in the two rows above, and check the branch name and the Stage 3 row. -->
+A walk with a browser in real-data mode found one more fault: after sign-in, the online app never got past "Loading...". The fault was in `web/src/features/key/useKeyState.ts` and is fixed. The automatic test did not see it, because it does not use a browser.
+
+<!-- TODO-LEAD: fill in the "All other tests" row, and check the branch name and the Stage 3 row. -->
 
 **Not run:** the Supabase checks S1 to S7, anything on Windows, the real Google Cloud, Cloudflare and Supabase, a live Ask FinHive question, and a page on paper.
 

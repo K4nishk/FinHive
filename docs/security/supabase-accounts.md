@@ -27,7 +27,7 @@ A new bookkeeper starts on Monday. You click **Add a member** and type their ema
 
 ## The direct answer: what works with and without the secret key
 
-The secret key is the setting `SUPABASE_SECRET_KEY`. It is optional.
+The secret key is the setting `SUPABASE_SECRET_KEY`. It is optional. Without it, **Add a member** is greyed out and **Reset password** is not there.
 
 | Action | Without the secret key | With the secret key |
 |---|---|---|
@@ -35,11 +35,11 @@ The secret key is the setting `SUPABASE_SECRET_KEY`. It is optional.
 | Add a member | 409 `team_key_missing` | Works |
 | Reset a password | 409 `team_key_missing` | Works |
 | Switch a member off or on | Works | Works |
-| See the email of each member | Not shown | Shown |
+| See the email addresses in **My team** | Only your own | All |
 
 ## Set-up, from an empty Supabase project to a first member
 
-Before you start, the server and its database must be in place. See the server deployment guide, `deployment_setup_guide.md`.
+Before you start, the server and its database must be in place. The server deployment guide, `deployment_setup_guide.md`, is not in this repository. Ask the person who keeps it.
 
 ### 1. Prepare the Supabase project
 
@@ -71,14 +71,18 @@ FinHive accepts only tokens signed with `RS256` or `ES256`.
 
 Run this on your own computer, in `src/FinHive`, with the Python environment of the app. It writes to the database of the server. Do not run it as a Cloud Run job.
 
-1. Set the database address without a trace in the shell history:
+1. Set the database address without a trace in the shell history. Use the address of the Supabase **Session pooler** (port 5432) or the direct connection, and end it with `?sslmode=verify-full`. FinHive refuses the Transaction pooler (port 6543). The CA certificate is a file that you download from the database settings of the project.
 
    ```bash
    read -rs FINHIVE_DATABASE_URL && export FINHIVE_DATABASE_URL
    export FINHIVE_DATABASE_CA_FILE=/absolute/path/to/the-ca-certificate.pem
    ```
 
-2. If the database is new, do the database upgrade first (`python -m finhive_app.tools.upgrade_ledger`, see the deployment guide). Take a backup before an upgrade of a database that has data.
+2. Upgrade the database. A new database needs this, and so does a database from before this release (migration `0022`). Take a backup of a database that has data, and check that the backup is good. Then run:
+
+   ```bash
+   python -m finhive_app.tools.upgrade_ledger --backup-confirmed
+   ```
 3. Add yourself:
 
    ```bash
@@ -92,6 +96,8 @@ Run this on your own computer, in `src/FinHive`, with the Python environment of 
    ```
 
 5. Remove the settings: `unset FINHIVE_DATABASE_URL FINHIVE_DATABASE_CA_FILE`
+
+Set the two database settings again (step 1) before each later `add_member` command. Without them, the command works on a local file and not on the server.
 
 The command has these options: `--user-id`, `--role` (`owner`, `bookkeeper` or `viewer`), `--email` (a label that is printed and not stored), `--org-name` (used only for the first member), `--list` and `--remove`. It never reads the secret key.
 
@@ -112,7 +118,9 @@ The command has these options: `--user-id`, `--role` (`owner`, `bookkeeper` or `
 | `SUPABASE_ANON_KEY` | The publishable or `anon` key | Secret Manager |
 | `SUPABASE_SECRET_KEY` | The secret key (optional) | Secret Manager |
 
-1. Put a key into Secret Manager. Do this one time for each of the two keys:
+Do steps 1 and 2 for `SUPABASE_ANON_KEY`. If you want add and reset, do them again for `SUPABASE_SECRET_KEY`.
+
+1. Put the key into Secret Manager. Change the name in the command for the anon key:
 
    ```bash
    read -rs K
@@ -129,13 +137,15 @@ The command has these options: `--user-id`, `--role` (`owner`, `bookkeeper` or `
      --role="roles/secretmanager.secretAccessor"
    ```
 
-3. Deploy the settings. Keep all other settings as they are:
+3. Deploy the settings. Keep all other settings as they are. Without a secret key, leave `SUPABASE_SECRET_KEY` out of `--update-secrets`:
 
    ```bash
    gcloud run services update <service> --region=<region> \
      --update-env-vars=FINHIVE_AUTH_PROVIDER=supabase,SUPABASE_URL=https://<project>.supabase.co \
      --update-secrets=SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:1,SUPABASE_SECRET_KEY=SUPABASE_SECRET_KEY:1
    ```
+
+If `SUPABASE_ANON_KEY` is a plain environment variable on the service today, add `--remove-env-vars=SUPABASE_ANON_KEY` to the same command.
 
 The commands give a version number (`:1`), not `latest`. Cloud Run reads a secret in an environment variable when an instance starts, and Google recommends a fixed version.
 
@@ -148,7 +158,12 @@ All sign-ins reach Supabase from the one address of your server. So all your peo
 | Sign-in and session refresh together | 150 in 5 minutes, in bursts of up to 30 |
 | User updates (your own password change) | 30 in 5 minutes |
 
-Failed tries count. Above a limit, Supabase answers 429 and FinHive answers 503 `signin_unavailable`. For a small office the defaults are enough. To change them, see https://supabase.com/docs/guides/auth/rate-limits/change
+Failed tries count at Supabase. Above a limit, Supabase answers 429 and FinHive answers 503 `signin_unavailable`. For a small office the defaults are enough. To change them, see https://supabase.com/docs/guides/auth/rate-limits/change
+
+FinHive also protects these shared limits. For one internet address, in 5 minutes:
+
+- After 20 refused session refreshes, FinHive answers 429 and does not call Supabase.
+- After 20 sign-outs, FinHive does not call Supabase. The browser signs out, and the session at Supabase ends when it expires.
 
 ## How to check that it worked
 
@@ -207,7 +222,9 @@ To add a new member without the secret key, do steps 2 and 3 only. The password 
 4. Do a test with **Add a member**.
 5. Delete the old secret key in Supabase. You cannot undo this.
 
-If the key leaked and somebody can be using it, delete the old key first. If the leaked key is the legacy `service_role` key, deactivate the legacy keys and revoke the legacy JWT secret. Guide: https://supabase.com/docs/guides/security/rotate-leaked-api-keys
+If the key leaked and somebody can be using it, delete the old key first.
+
+If the leaked key is the legacy `service_role` key, first deploy the publishable key as `SUPABASE_ANON_KEY` and a new `sb_secret_` key as `SUPABASE_SECRET_KEY`. Do a test. Then deactivate the legacy keys and revoke the legacy JWT secret. If you deactivate them first, nobody can sign in. Guide: https://supabase.com/docs/guides/security/rotate-leaked-api-keys
 
 **To remove it:**
 
@@ -233,7 +250,8 @@ The screen can use different words. The code is the same.
 | 409 `password_refused` | The sign-in service refused that password | Check the password rules (set-up step 1). Then see "A second factor" below |
 | 409 `team_key_missing` | The server has no key to manage accounts | Set `SUPABASE_SECRET_KEY`, or use the dashboard and `add_member` |
 | 429 `rate_limited` | Too many sign-in attempts. Try again later | Wait. FinHive locks an address after 5 wrong tries in 15 minutes |
-| 503 `signin_unavailable` | The sign-in service did not answer | Wait and try again. Check the status of Supabase, the rate limits and the secret key |
+| 500 `password_changed_unfinished` | Your new password is set, but FinHive could not finish. Sign in again with it | Sign in with the new password. Then check the database, because FinHive could not write to it |
+| 503 `signin_unavailable` | The sign-in service did not answer | Wait and try again. Check the status of Supabase, the rate limits and the keys. A proxy or a firewall that answers instead of Supabase shows as this code too |
 
 ### An account without a member
 
