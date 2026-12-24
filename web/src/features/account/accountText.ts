@@ -96,7 +96,10 @@ const MESSAGES: Record<string, string> = {
   nothing_pending: "There is no new password waiting. Make a new one.",
   not_found: "That person is not in your organisation.",
   not_resettable: "Change the owner's password under Your password.",
-  unsupported_provider: "Passwords are changed in your sign-in provider.",
+  unsupported_provider: "This server cannot do that for your kind of sign-in.",
+  signin_unavailable: "The sign-in service did not answer. Try again in a minute.",
+  password_refused: "That new password was not accepted. Make a new one with 24 random characters.",
+  team_key_missing: "The server needs a Supabase secret key for this. Until then, use the Supabase dashboard.",
   key_from_environment: `${ENVIRONMENT_BANNER}. Change it there.`,
   key_not_there: "The key is not at its saved place. Plug in your key drive, then try again. Nothing changed.",
   key_not_saved:
@@ -126,6 +129,17 @@ export function failureText(error: unknown): string {
     return MESSAGES[code] ?? "That did not work. Try again.";
   }
   return "FinHive could not be reached. Try again.";
+}
+
+/** Codes that prove Supabase was not changed. */
+const NOT_CHANGED = ["wrong_password", "rate_limited", "password_refused"];
+
+/** Q230: a failed `/password/saved` with Supabase sign-in. Says the old password works only when certain. */
+export function savedFailureText(error: unknown): string {
+  if (error instanceof ApiError && (error.status === 429 || NOT_CHANGED.includes(error.code))) {
+    return `${failureText(error)} Your old password still works.`;
+  }
+  return "We could not confirm the change. Try your new password first. If it does not work, use your old one.";
 }
 
 /** The sign-in notice after "Rotate now": every web session ended with the old sign-in key. */

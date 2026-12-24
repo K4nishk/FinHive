@@ -1,13 +1,14 @@
 // Account settings (lane W-ACCT, Q145): three sections, reached from "Account settings" in the top bar.
 //
-// 1. Your password (every role): FinHive makes a new password; it waits until you say you saved it
-//    and sign in with it once (Q136). The old one works until then.
+// 1. Your password (every role): FinHive makes a new password. Local sign-in: it waits until you say
+//    you saved it and sign in with it once (Q136). Supabase (Q230): it starts when you click Done.
 // 2. My team (owner): add a member, switch one off or on (Q226), and an immediate password reset (Q153).
 // 3. Encryption key (owner): its status and banner, "Rotate now" and "Download key backup" (Q139-Q151).
 //
-// A new password or passphrase is held in this page's state only while its dialog is open.
+// A new password or passphrase is held in this page's state only while its dialog is open. So is the
+// current password, and only with Supabase sign-in.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   addMember,
   changeMyPassword,
@@ -40,6 +41,7 @@ import {
   keyBanner,
   ROTATED_NOTICE,
   ROTATION_GUIDE_URL,
+  savedFailureText,
   type Banner,
 } from "./accountText";
 import { AddMemberDialog } from "./AddMemberDialog";
@@ -132,8 +134,17 @@ export function YourPassword() {
   const [kind, setKind] = useState<PasswordKind>("words");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [made, setMade] = useState<{ password: string; expires_at?: string | null } | null>(null);
+  const [made, setMade] = useState<{ password: string; supabase: boolean } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Supabase only: the current password, kept while the new one's dialog is open.
+  const held = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      held.current = null;
+    },
+    [],
+  );
   const [outcome, setOutcome] = useState<"confirmed" | "dropped" | null>(null);
 
   async function submit(event: FormEvent) {
@@ -142,7 +153,12 @@ export function YourPassword() {
     setFailure(null);
     setOutcome(null);
     try {
-      setMade(await changeMyPassword(current, kind));
+      // Who keeps the passwords decides what Done does, so it must be known first.
+      const account = me.data ?? (await getAccount());
+      const supabase = account.sign_in === "supabase";
+      const answer = await changeMyPassword(current, kind);
+      held.current = supabase ? current : null;
+      setMade({ password: answer.password, supabase });
       setSaved(false);
     } catch (error) {
       setFailure(failureText(error));
@@ -152,7 +168,32 @@ export function YourPassword() {
     }
   }
 
+  function close() {
+    if (saving) return; // the change is on its way: its answer closes the dialog
+    held.current = null;
+    setMade(null);
+    setOutcome("dropped");
+  }
+
+  async function doneAtSupabase(newPassword: string) {
+    const currentPassword = held.current;
+    if (currentPassword === null) return;
+    held.current = null;
+    setSaving(true);
+    try {
+      await confirmPasswordSaved({ current_password: currentPassword, new_password: newPassword });
+      setMade(null);
+      await signOut("Sign in with your new password."); // every session of this person has ended
+    } catch (error) {
+      setMade(null);
+      setFailure(savedFailureText(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function done() {
+    if (made?.supabase) return doneAtSupabase(made.password);
     try {
       await confirmPasswordSaved();
       setOutcome("confirmed");
@@ -163,7 +204,8 @@ export function YourPassword() {
     void client.invalidateQueries({ queryKey: accountKeys.me });
   }
 
-  const pending = me.data?.pending_expires_at;
+  const supabase = me.data?.sign_in === "supabase";
+  const pending = supabase ? null : me.data?.pending_expires_at;
   return (
     <div className="flex max-w-xl flex-col gap-3">
       <Heading>Your password</Heading>
@@ -212,26 +254,29 @@ export function YourPassword() {
       ) : null}
       {outcome === "dropped" ? (
         <p className="text-sm" role="status">
-          You closed it before you saved it, so it will not work. Make a new one when you are ready.
+          {supabase
+            ? "You closed it before you clicked Done, so nothing changed. Your old password still works."
+            : "You closed it before you saved it, so it will not work. Make a new one when you are ready."}
         </p>
       ) : null}
       {made ? (
         <ShowOnceDialog
           title="Your new password"
-          description="Save it in your password manager now. It is not your password until you sign in with it once."
+          description={
+            made.supabase
+              ? "Save it in your password manager now. Your new password starts when you tick “I saved it in a safe place” and click Done. If you close this first, nothing changes."
+              : "Save it in your password manager now. It is not your password until you sign in with it once."
+          }
           label="New password"
           secret={made.password}
-          onClose={() => {
-            setMade(null);
-            setOutcome("dropped");
-          }}
+          onClose={close}
         >
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I saved it in a safe
             place
           </label>
           <div className="flex justify-end">
-            <Button disabled={!saved} onClick={() => void done()}>
+            <Button disabled={!saved || saving} onClick={() => void done()}>
               Done
             </Button>
           </div>
@@ -243,12 +288,16 @@ export function YourPassword() {
 
 // ---- 2. My team (owner) ------------------------------------------------------------------------------
 
+/** Supabase may not give an email (no admin key, or no answer): the user number names them then. */
+const nameOf = (member: TeamMember) => member.email ?? `User ${member.user_number}`;
+
 function TeamPasswords() {
   const team = useQuery({ queryKey: accountKeys.team, queryFn: getTeam });
   const [target, setTarget] = useState<TeamMember | null>(null);
   const [kind, setKind] = useState<PasswordKind>("words");
   const [failure, setFailure] = useState<string | null>(null);
-  const [made, setMade] = useState<{ email: string; password: string } | null>(null);
+  const [made, setMade] = useState<{ who: string; password: string } | null>(null);
+  const canAdd = team.data?.can_add !== false;
 
   const [adding, setAdding] = useState(false);
   const [switching, setSwitching] = useState<TeamMember | null>(null);
@@ -257,7 +306,7 @@ function TeamPasswords() {
     setFailure(null);
     try {
       const answer = await addMember(email, role, ownerPassword, kind);
-      setMade({ email, password: answer.password });
+      setMade({ who: email, password: answer.password });
     } catch (error) {
       setFailure(failureText(error));
     }
@@ -278,7 +327,7 @@ function TeamPasswords() {
     setFailure(null);
     try {
       const answer = await resetMemberPassword(member.user_id, ownerPassword, kind);
-      setMade({ email: member.email, password: answer.password });
+      setMade({ who: nameOf(member), password: answer.password });
     } catch (error) {
       setFailure(failureText(error));
     }
@@ -288,18 +337,19 @@ function TeamPasswords() {
     <div className="flex max-w-xl flex-col gap-3">
       <Heading>My team</Heading>
       <p className="text-sm text-muted-foreground">
-        A reset works at once: the old password stops and that person is signed out. Give them the new one yourself.
-        They must change it when they sign in.
+        {canAdd
+          ? "A reset works at once: the old password stops and that person is signed out. Give them the new one yourself. They must change it when they sign in."
+          : "To add members or reset passwords here, the server needs a Supabase secret key. Until then, do both in the Supabase dashboard."}
       </p>
       <div>
-        <Button size="sm" onClick={() => setAdding(true)}>
+        <Button size="sm" disabled={!canAdd} onClick={() => setAdding(true)}>
           Add a member
         </Button>
       </div>
-      <KindChoice kind={kind} onChange={setKind} name="team-kind" />
+      {canAdd ? <KindChoice kind={kind} onChange={setKind} name="team-kind" /> : null}
       {team.isError ? <Failure text={failureText(team.error)} /> : null}
       <table className="w-full text-left text-sm">
-        <thead className="text-muted-foreground">
+        <thead className="text-muted-foreground max-sm:sr-only">
           <tr>
             <th className="py-2 pr-3 font-medium">User</th>
             <th className="py-2 pr-3 font-medium">Email</th>
@@ -310,25 +360,28 @@ function TeamPasswords() {
           </tr>
         </thead>
         <tbody>
-          {(team.data ?? []).map((m) => (
-            <tr key={m.user_id} className="border-t border-border">
+          {(team.data?.members ?? []).map((m) => (
+            // On a phone a row wraps: number, email and role, then the buttons.
+            <tr key={m.user_id} className="border-t border-border max-sm:flex max-sm:flex-wrap">
               <td className="py-2 pr-3">{m.user_number}</td>
-              <td className="py-2 pr-3">{m.email}</td>
+              <td className="min-w-0 py-2 pr-3 [overflow-wrap:anywhere]">{nameOf(m)}</td>
               <td className="py-2 pr-3">
                 {m.role}
                 {m.active ? null : " (switched off)"}
               </td>
-              <td className="py-2 text-right">
-                {m.can_reset ? (
-                  <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
-                    Reset password
-                  </Button>
-                ) : null}
-                {m.can_switch ? (
-                  <Button variant="outline" size="sm" className="ml-2" onClick={() => setSwitching(m)}>
-                    {m.active ? "Switch off" : "Switch on"}
-                  </Button>
-                ) : null}
+              <td className="py-2 max-sm:w-full">
+                <div className="flex flex-wrap justify-end gap-2 max-sm:justify-start sm:flex-nowrap">
+                  {m.can_reset ? (
+                    <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
+                      Reset password
+                    </Button>
+                  ) : null}
+                  {m.can_switch ? (
+                    <Button variant="outline" size="sm" onClick={() => setSwitching(m)}>
+                      {m.active ? "Switch off" : "Switch on"}
+                    </Button>
+                  ) : null}
+                </div>
               </td>
             </tr>
           ))}
@@ -346,7 +399,7 @@ function TeamPasswords() {
       ) : null}
       {switching ? (
         <PasswordCheckDialog
-          title={`Switch ${switching.active ? "off" : "on"} ${switching.email}?`}
+          title={`Switch ${switching.active ? "off" : "on"} ${nameOf(switching)}?`}
           description={
             switching.active
               ? "They are signed out now and cannot sign in until you switch them on. Type your own password to go on."
@@ -363,7 +416,7 @@ function TeamPasswords() {
       ) : null}
       {target ? (
         <PasswordCheckDialog
-          title={`Reset the password of ${target.email}?`}
+          title={`Reset the password of ${nameOf(target)}?`}
           description="Their current password stops working now and they are signed out. You see the new one once. Type your own password to go on."
           confirmLabel="Reset password"
           destructive
@@ -376,7 +429,7 @@ function TeamPasswords() {
       ) : null}
       {made ? (
         <ShowOnceDialog
-          title={`New password for ${made.email}`}
+          title={`New password for ${made.who}`}
           description="Give it to them in person or by phone. It works now, and they must change it when they sign in."
           label="New password"
           secret={made.password}

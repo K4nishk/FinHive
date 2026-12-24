@@ -27,14 +27,15 @@ export function changeMyPassword(currentPassword: string, kind: PasswordKind): P
   });
 }
 
-/** 204. Its first sign-in then makes the pending password current. */
-export async function confirmPasswordSaved(): Promise<void> {
-  await request("/api/account/password/saved", { method: "POST" });
+/** 204. Local sign-in: no body, and its first sign-in then makes the pending password current. Supabase
+ * (Q230): send both passwords; the change happens now and every session of this person ends. */
+export async function confirmPasswordSaved(passwords?: Schemas["PasswordSavedRequest"]): Promise<void> {
+  await request("/api/account/password/saved", { method: "POST", body: passwords });
 }
 
-/** Owner only. */
-export async function getTeam(): Promise<TeamMember[]> {
-  return (await requestJson<{ members: TeamMember[] }>("/api/account/team")).members;
+/** Owner only. `can_add` is false when the server has no Supabase admin key. */
+export function getTeam(): Promise<Schemas["TeamResponse"]> {
+  return requestJson<Schemas["TeamResponse"]>("/api/account/team");
 }
 
 export type NewMemberRole = Schemas["MemberAddRequest"]["role"];

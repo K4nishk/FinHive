@@ -35,6 +35,7 @@ export function ShowOnceDialog(props: {
       onOpenChange={(open) => (open ? undefined : props.onClose())}
       title={props.title}
       description={props.description}
+      className="[overflow-wrap:anywhere]"
     >
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
