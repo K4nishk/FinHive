@@ -139,6 +139,24 @@ describe("before the sign-in", () => {
     expect(await screen.findByText(APP)).toBeTruthy();
   });
 
+  it.each([
+    [404, "not_found"],
+    [503, "unavailable"],
+  ])("with both gates, as in the app, a %s asks once and opens (it asked for ever)", async (status, code) => {
+    answers["GET /api/key/state"] = () => refused(status, code, "No");
+    show(
+      <KeyGate mock={false}>
+        <SetupGate mock={false}>
+          <p>{APP}</p>
+        </SetupGate>
+      </KeyGate>,
+    );
+    expect(await screen.findByText(APP)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByText(APP)).toBeTruthy();
+    expect(sent("GET /api/key/state")).toHaveLength(1);
+  });
+
   it("restores from the backup file and its 6 words to a new place", async () => {
     answers["GET /api/key/state"] = () => json(LOCKED);
     answers["POST /api/key/restore"] = () => refused(400, "wrong_words", "Those words do not open this backup");
