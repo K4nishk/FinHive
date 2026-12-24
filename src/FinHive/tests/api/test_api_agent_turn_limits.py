@@ -23,6 +23,7 @@ from finhive_app.application.agent.llm_router import (
     RoutingLLM,
 )
 from finhive_app.application.interfaces.identity import Role
+from finhive_app.application.use_cases.agent.run_agent_turn import RunAgentTurn
 
 from .test_api_agent_ask import NAME, REF, fake, rec, routed, stack  # noqa: F401
 from .test_api_agent_confirm import decide
@@ -117,14 +118,15 @@ def test_a_draft_made_before_the_monthly_cap_is_shown_not_hidden_behind_a_429(st
 
 
 class SlowPort:
-    """A cloud port that takes `seconds` (real time), then times out or answers."""
+    """A cloud port that takes `seconds` (on `sleep`'s clock), then times out or answers."""
 
-    def __init__(self, seconds: float, script=None, *, times_out: bool = False) -> None:
+    def __init__(self, seconds: float, script=None, *, times_out: bool = False, sleep=None) -> None:
         self.seconds, self.script, self.times_out, self.calls = seconds, script, times_out, 0
+        self.sleep = sleep or time.sleep
 
     def complete(self, messages, tools=None):
         self.calls += 1
-        time.sleep(self.seconds)
+        self.sleep(self.seconds)
         if self.times_out:
             raise LLMTimeoutError("took too long")
         return self.script.complete(messages, tools)
@@ -144,35 +146,39 @@ def two_slow_routes(luna: SlowPort, sol: SlowPort) -> RoutingLLM:
 def test_a_hosted_turn_with_a_stalling_first_route_ends_before_the_request_limit(
     stack, monkeypatch
 ):
-    """R = 1.2 s (so a call is capped at 0.4 s and a step starts before 0.6 s). Step 1 drafts the
-    change at 0.5 s; step 2's first route stalls 0.4 s and times out; the fallback route would
-    take another 0.4 s and end the turn at about 1.3 s, past R. With one deadline for the turn it
-    is never started: the answer comes in time, the slow route is not called and the draft is
-    shown."""
+    """R = 120 s (so a call is capped at 40 s and a step starts before 60 s). Step 1 drafts the
+    change at 50 s; step 2's first route stalls 40 s and times out; the fallback route would
+    take another 40 s and end the turn at 130 s, past R. With one deadline for the turn it is
+    never started: the answer comes in time, the slow route is not called and the draft is shown.
+
+    The turn runs on a virtual clock that only a model call advances, so a busy machine cannot
+    change which side of a deadline anything falls on."""
     monkeypatch.setenv(config.HOSTED_ENV, "1")
     monkeypatch.setenv(config.ASK_ENABLED_ENV, "1")
-    monkeypatch.setenv(config.REQUEST_TIMEOUT_ENV, "1.2")
+    monkeypatch.setenv(config.REQUEST_TIMEOUT_ENV, "120")
+    now = [1000.0]
+    monkeypatch.setitem(RunAgentTurn.__init__.__kwdefaults__, "monotonic", lambda: now[0])
     script = fake(DRAFT, rec("Never reached."))
 
     class FirstThenStall(SlowPort):
         def complete(self, messages, tools=None):
             self.calls += 1
             if self.calls == 1:
-                time.sleep(0.5)
+                now[0] += 50
                 return script.complete(messages, tools)
-            time.sleep(self.seconds)
+            now[0] += self.seconds
             raise LLMTimeoutError("took too long")
 
-    luna = FirstThenStall(0.4)
-    sol = SlowPort(0.4, fake(rec("Too late.")))
+    luna = FirstThenStall(40)
+    sol = SlowPort(40, fake(rec("Too late.")), sleep=lambda s: now.__setitem__(0, now[0] + s))
     stack.use(two_slow_routes(luna, sol))
-    started = time.monotonic()
+    started = now[0]
 
     got = stack.ask(QUESTION, Role.OWNER)
 
-    took = time.monotonic() - started
     assert got.status_code == 200, got.text  # not the middleware's 504
-    assert took < 1.2
+    assert now[0] - started == 90 < 120  # the draft step and one stalled call, nothing more
+    assert luna.calls == 2
     assert sol.calls == 0  # no more model calls, so no more spend
     body = got.json()
     assert body["outcome"] == "llm_error" and body["proposal"] is not None
