@@ -2,10 +2,10 @@
 
 ## What it is
 
-You run the full FinHive web app on a Windows PC and test it from start to end. You start from one zip file, and everything goes on drive `E:`. Each part has the exact commands to copy and the result that you must see.
+You run the full FinHive web app on a Windows PC and test it from start to end. You start from one zip file, or you build FinHive from GitHub. Everything goes on drive `E:`. Each part has the exact commands to copy and the result that you must see.
 
 - FinHive runs on this PC only. You use it in the browser, at `http://127.0.0.1:8765/`.
-- The PC needs Python 3.13, and an internet connection for the first start. It does not need Git or Node.
+- The PC needs Python 3.13, and an internet connection for the first start. It needs Git and Node.js only if you build from GitHub.
 - You test with made-up data. **Never use the client's real ledger here.**
 
 | Folder or file | What it holds |
@@ -30,7 +30,7 @@ The lock that stops a second FinHive uses a Windows-only file lock. On the Mac i
 | Part | What you do |
 |---|---|
 | 1 | Install Python, one time |
-| 2 | Unzip FinHive on `E:` and check it |
+| 2 | Put FinHive on `E:`, from the zip or from GitHub, and check it |
 | 3 | Set up the OpenRouter API key for Ask FinHive |
 | 4 | Start FinHive, make the owner, move the key |
 | 5 | Check each feature |
@@ -79,9 +79,13 @@ py -3.13 --version
 
 ---
 
-### Part 2: unzip FinHive on E: and check it
+### Part 2: put FinHive on E: and check it
 
 If `E:\FinHive`, `E:\FHdemo` or `E:\FHkey` exists from an earlier test, do Part 7 first.
+
+Do 2A **or** 2B, not both. The two give the same folders, so all the later steps are the same.
+
+#### 2A: from the zip
 
 Copy `FinHive-web-app-test.zip` to `E:\`. Then unzip it:
 
@@ -91,6 +95,31 @@ Expand-Archive E:\FinHive-web-app-test.zip -DestinationPath E:\
 New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
 Get-Content E:\FinHive\BUILD.txt
 ```
+
+#### 2B: build it from GitHub
+
+Install Git and Node.js, one time:
+
+```powershell
+winget install --id Git.Git -e --source winget
+winget install --id OpenJS.NodeJS.22 -e --source winget
+```
+
+No `winget`? Use https://git-scm.com/download/win and https://nodejs.org/en/download . Close PowerShell and open it again. Then get the code and build the web page:
+
+```powershell
+git clone --branch stack/next-10 https://github.com/K4nishk/FinHive.git E:\FinHive
+cd E:\FinHive\web
+npm.cmd ci
+npm.cmd run build
+New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
+"Built from: stack/next-10 $(git -C E:\FinHive log -1 --format=%h)" | Set-Content E:\FinHive\BUILD.txt
+Get-Content E:\FinHive\BUILD.txt
+```
+
+The build must end with no error. `ECONNRESET` means that the network failed: run the two `npm.cmd` lines again.
+
+#### Both: the settings and the self-check
 
 Make the settings file. It keeps the test ledger, the AI count and the downloaded packages on `E:`:
 
@@ -106,7 +135,7 @@ Set-Content -Path .env -Encoding ascii -Value @(
 
 | You must see | If not |
 |---|---|
-| `BUILD.txt` shows `Built from:` and 7 characters | The zip is not complete: copy it again |
+| `BUILD.txt` shows `Built from:` and 7 characters | 2A: the zip is not complete, so copy it again. 2B: read the first error above |
 | `Loaded 3 setting(s) from .env` | Run the settings block again |
 | `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few minutes | Stop. Send the output to Claude |
 
