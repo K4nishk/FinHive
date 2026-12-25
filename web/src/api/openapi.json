@@ -5840,7 +5840,7 @@
           "people"
         ],
         "summary": "Reveal Pan",
-        "description": "The full PAN, for the owner. A POST, because it writes: the reveal is recorded first.",
+        "description": "The full PAN, for the owner or a bookkeeper (Q237). A POST, because it writes: the reveal\nis recorded first.",
         "operationId": "reveal_pan_api_people__person_id__pan_reveal_post",
         "parameters": [
           {
@@ -5903,7 +5903,7 @@
             }
           },
           "403": {
-            "description": "Only the owner may do this",
+            "description": "A viewer may not do this",
             "content": {
               "application/json": {
                 "schema": {
@@ -11261,13 +11261,25 @@
               "removed"
             ],
             "title": "Action"
+          },
+          "by_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role that person has now; null when they have none"
           }
         },
         "type": "object",
         "required": [
           "at",
           "name",
-          "action"
+          "action",
+          "by_role"
         ],
         "title": "PanEventResponse"
       },

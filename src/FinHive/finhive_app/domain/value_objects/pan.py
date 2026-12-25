@@ -15,5 +15,5 @@ def parse_pan(text: str | None) -> str | None:
 
 
 def mask_pan(pan: str) -> str:
-    """What every screen shows until the owner asks for it: the first three and the last two."""
-    return f"{pan[:3]}xxxxx{pan[-2:]}"
+    """What everybody sees until the owner or a bookkeeper asks for it: the last two (Q237)."""
+    return "x" * (len(pan) - 2) + pan[-2:]

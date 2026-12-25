@@ -15,7 +15,7 @@ import { PeopleTab } from "./PeopleTab";
 import { namesCsv, reasonText } from "./panText";
 
 const PAN = "ABCPD1234E";
-const MASK = "ABCxxxxx4E";
+const MASK = "xxxxxxxx4E";
 
 beforeEach(() => {
   setMockLatency(0);
@@ -78,7 +78,7 @@ describe("the owner", () => {
     press(row(0), "Remove");
     press(within(await screen.findByRole("alertdialog")), "Remove");
     await waitFor(() => expect(row(0).getByText("Not added")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText(/Revealed/)).toBeTruthy()); // the record
+    await waitFor(() => expect(screen.getByText(/Revealed by the owner/)).toBeTruthy()); // the record
   });
 
   it("is told when another person has the PAN, and may save it anyway", async () => {
@@ -94,11 +94,21 @@ describe("the owner", () => {
   });
 });
 
-it("a bookkeeper adds a person or a first PAN, and can do nothing else", async () => {
+it("a bookkeeper adds a person or a first PAN and shows a PAN, and can do nothing else", async () => {
   const person = (await api.listPeople())[0]!;
   await api.savePan({ name: person.name, pan: PAN, row_version: null, allow_shared: false });
   const { row } = await show("bookkeeper");
-  expect(row(0).queryAllByRole("button")).toEqual([]);
+  expect(
+    row(0)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Show"]); // no Change, no Remove
+  expect(screen.queryByRole("button", { name: "Import PANs" })).toBeNull();
+  press(row(0), "Show");
+  await waitFor(() => expect(row(0).getByText(PAN)).toBeTruthy());
+  press(row(0), "Hide");
+  expect(row(0).getByText(MASK)).toBeTruthy();
+  expect(screen.queryByText("PAN record")).toBeNull(); // the owner's
   expect(row(1).getByRole("button", { name: "Add" })).toBeTruthy();
   press(screen, "Add person");
   fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Made Up Person" } });
@@ -115,6 +125,7 @@ it.each(["viewer"] as const)("a %s sees the mask and no buttons", async (role) =
   const { row } = await show(role);
   expect(row(0).getByText(MASK)).toBeTruthy();
   expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.getByText(/Only the owner and a bookkeeper can show a full PAN/)).toBeTruthy();
 });
 
 const held = (line: number, more: Partial<PanImportRow>): PanImportRow => ({

@@ -20,7 +20,7 @@ from finhive_app.infrastructure.security import key_provider
 from sqlalchemy import text
 
 A, B, C = "ABCPD1234E", "QWEPR5678T", "ZXCPV4321M"
-MASK = {A: "ABCxxxxx4E", B: "QWExxxxx8T", C: "ZXCxxxxx1M"}
+MASK = {A: "xxxxxxxx4E", B: "xxxxxxxx8T", C: "xxxxxxxx1M"}
 
 
 @pytest.fixture
@@ -135,21 +135,32 @@ def test_the_owner_adds_reveals_changes_and_removes_and_each_is_recorded(stack):
 
 
 @pytest.mark.parametrize("role", [Role.BOOKKEEPER, Role.VIEWER])
-def test_only_the_owner_changes_reveals_removes_and_imports(stack, role):
+def test_only_the_owner_changes_removes_and_imports(stack, role):
     pid = save(stack, "ravi mehta", A).json()["person_id"]
     before = actions(stack)
     refused = [
         save(stack, "ravi mehta", B, version=1, role=role),
         save(stack, "anil kumar", B, role=role, allow_shared=True),
-        reveal(stack, pid, role),
         stack.client.delete(
             f"/api/people/{pid}/pan", headers={**stack.auth(role), "If-Match": '"v1"'}
         ),
         stack.client.get("/api/people/pan-events", headers=stack.auth(role)),
         upload(stack, f"Anil Kumar,{B}", role=role),
     ]
-    assert [r.status_code for r in refused] == [403] * 6
+    assert [r.status_code for r in refused] == [403] * 5
     assert actions(stack) == before
+
+
+def test_a_bookkeeper_may_show_a_pan_a_viewer_may_not_and_the_record_says_which_role(stack):
+    pid = save(stack, "ravi mehta", A).json()["person_id"]
+    refused = reveal(stack, pid, Role.VIEWER)
+    assert refused.status_code == 403 and A not in refused.text
+    assert reveal(stack, pid, Role.BOOKKEEPER).json() == {"pan": A}
+    items = stack.client.get("/api/people/pan-events", headers=stack.auth()).json()["items"]
+    assert [(e["action"], e["by_role"]) for e in items] == [
+        ("revealed", "bookkeeper"),
+        ("added", "owner"),
+    ]
 
 
 def add_person(stack, name, pan, role=Role.BOOKKEEPER, **more):

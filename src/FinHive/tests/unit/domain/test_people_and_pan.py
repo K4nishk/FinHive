@@ -27,7 +27,7 @@ def test_anything_else_is_not_one(text):
 
 
 def test_the_mask_and_the_object_hide_the_middle():
-    assert mask_pan("ABCPD1234E") == "ABCxxxxx4E"
+    assert mask_pan("ABCPD1234E") == "xxxxxxxx4E"
     assert "ABCPD1234E" not in repr(PersonPan(1, "made up", "ABCPD1234E"))
 
 

@@ -1,9 +1,10 @@
 """People and their PANs (wave 5; Q215 to Q217, Q221).
 
-Everybody signed in may list the people: a PAN is always masked there. Only the owner imports, adds,
-changes, reveals or removes one. A PAN leaves the server in one answer only, `POST .../reveal`,
-which records who asked before it answers (and is `no-store`, as every API answer is). No PAN is
-in a URL, a log line, an error body, an export, a report or anything Ask FinHive can read.
+Everybody signed in may list the people: a PAN is always masked there. Only the owner imports,
+changes or removes one; a bookkeeper may also add (Q226) and show one (Q237). A PAN leaves the
+server in one answer only, `POST .../reveal`, which records who asked before it answers (and is
+`no-store`, as every API answer is). No PAN is in a URL, a log line, an error body, an export, a
+report or anything Ask FinHive can read.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from finhive_app.api.errors import problem_response
 from finhive_app.api.import_store import PREVIEW_TTL_SECONDS, GuardedReader, StoreFull
 from finhive_app.api.models.common import FieldProblem, Problem
 from finhive_app.api.routers.imports import ImportIdPath, _BadUpload, _file_part, _upload_refusal
-from finhive_app.application.interfaces.identity import Role
+from finhive_app.api.routers.reports import role_lookup
 from finhive_app.application.errors import LedgerBusyError
+from finhive_app.application.interfaces.identity import Role
 from finhive_app.application.use_cases.people.import_pans import (
     ImportPans,
     PanFileUnreadable,
@@ -49,6 +51,7 @@ _AUTH = {
     401: {"model": Problem, "description": "Not signed in"},
     403: {"model": Problem, "description": "Only the owner may do this"},
 }
+_AUTH_SHOW = {**_AUTH, 403: {"model": Problem, "description": "A viewer may not do this"}}
 _NOT_FOUND = {404: {"model": Problem, "description": "No such person"}}
 _STALE = {
     409: {
@@ -114,6 +117,9 @@ class PanEventResponse(BaseModel):
     at: datetime
     name: str | None = Field(description="Null only for an old record of a PAN that was removed")
     action: Literal["added", "changed", "revealed", "removed"]
+    by_role: Role | None = Field(
+        description="The role that person has now; null when they have none"
+    )
 
 
 class PanEventsResponse(BaseModel):
@@ -236,10 +242,13 @@ def save_pan(body: PanSaveRequest, principal: BookkeeperDep, container: Containe
 
 
 @router.post(
-    "/{person_id}/pan/reveal", response_model=PanRevealed, responses={**_AUTH, **_NOT_FOUND}
+    "/{person_id}/pan/reveal",
+    response_model=PanRevealed,
+    responses={**_AUTH_SHOW, **_NOT_FOUND},
 )
-def reveal_pan(person_id: PersonId, principal: OwnerDep, container: ContainerDep):
-    """The full PAN, for the owner. A POST, because it writes: the reveal is recorded first."""
+def reveal_pan(person_id: PersonId, principal: BookkeeperDep, container: ContainerDep):
+    """The full PAN, for the owner or a bookkeeper (Q237). A POST, because it writes: the reveal
+    is recorded first."""
     try:
         pan = RevealPan(container.get_uow, container.clock).execute(person_id, principal.user_id)
     except PanRefused as exc:
@@ -258,9 +267,7 @@ def remove_pan(
 ) -> Response:
     """Delete the PAN. The person stays on their list; the record keeps that it was removed."""
     try:
-        RemovePan(container.get_uow, container.clock).execute(
-            person_id, version, principal.user_id
-        )
+        RemovePan(container.get_uow, container.clock).execute(person_id, version, principal.user_id)
     except PanRefused as exc:
         return _refused(exc)
     return Response(status_code=204)
@@ -270,9 +277,16 @@ def remove_pan(
 def list_pan_events(principal: OwnerDep, container: ContainerDep) -> PanEventsResponse:
     """The last 200 times a PAN was added, changed, revealed or removed, newest first."""
     events = ListPanEvents(container.get_uow).execute()
+    role_of = role_lookup(container)
+    roles = {user_id: role_of(user_id) for user_id in {e.user_id for e in events}}
     return PanEventsResponse(
         items=[
-            PanEventResponse(at=e.at.replace(tzinfo=UTC), name=e.name, action=e.action)
+            PanEventResponse(
+                at=e.at.replace(tzinfo=UTC),
+                name=e.name,
+                action=e.action,
+                by_role=roles[e.user_id],
+            )
             for e in events
         ]
     )

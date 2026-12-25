@@ -15,6 +15,7 @@ const PLAN: Record<Action, [owner: string, bookkeeper: string, viewer: string]> 
   "report.write": ["yes", "yes", "403"],
   "approval.decide": ["yes", "403", "403"],
   "pan.add": ["yes", "yes", "403"], // Q226
+  "pan.show": ["yes", "yes", "403"], // Q237
   "pan.write": ["yes", "403", "403"], // Q217
   export: ["yes", "yes", "yes"],
   preferences: ["yes", "yes", "yes"],

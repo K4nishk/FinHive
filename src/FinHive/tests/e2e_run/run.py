@@ -358,11 +358,15 @@ def ledger_checks(run: Run, owner: str, book: str, view: str) -> str:
     people = run.items("/api/people", owner)
     masked = PAN not in json.dumps(people)
     shown = run.call("POST", f"/api/people/{got.get('person_id')}/pan/reveal", {}, owner)
+    clerk = run.call("POST", f"/api/people/{got.get('person_id')}/pan/reveal", {}, book)
     hidden = run.call("POST", f"/api/people/{got.get('person_id')}/pan/reveal", {}, view)
     run.check(
-        "A PAN is hidden in the list, the owner can show it, a viewer cannot",
-        code == 200 and masked and PAN in json.dumps(shown[1]) and hidden[0] == 403,
-        (code, got, masked, shown[0], hidden[0]),
+        "A PAN is hidden in the list, the owner and a bookkeeper can show it, a viewer cannot",
+        code == 200
+        and masked
+        and all(PAN in json.dumps(answer[1]) for answer in (shown, clerk))
+        and hidden[0] == 403,
+        (code, got, masked, shown[0], clerk[0], hidden[0]),
     )
     return ref
 

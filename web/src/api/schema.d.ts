@@ -911,7 +911,8 @@ export interface paths {
         put?: never;
         /**
          * Reveal Pan
-         * @description The full PAN, for the owner. A POST, because it writes: the reveal is recorded first.
+         * @description The full PAN, for the owner or a bookkeeper (Q237). A POST, because it writes: the reveal
+         *     is recorded first.
          */
         post: operations["reveal_pan_api_people__person_id__pan_reveal_post"];
         delete?: never;
@@ -2444,6 +2445,8 @@ export interface components {
              * @enum {string}
              */
             action: "added" | "changed" | "revealed" | "removed";
+            /** @description The role that person has now; null when they have none */
+            by_role: components["schemas"]["Role"] | null;
         };
         /** PanEventsResponse */
         PanEventsResponse: {
@@ -7128,7 +7131,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Only the owner may do this */
+            /** @description A viewer may not do this */
             403: {
                 headers: {
                     [name: string]: unknown;

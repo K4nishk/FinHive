@@ -129,7 +129,7 @@ The web app is the React page the desktop serves at `http://127.0.0.1:8765/`. It
 - The ledger tables have no organisation column. One server is for one client. FinHive cannot make a second organisation. Do not share a server between two clients.
 - 5 wrong passwords in 15 minutes lock an internet address, so also a full office, for up to 15 minutes.
 - With Supabase, a member who is switched off and then on again can use an old session.
-- Every role sees 5 of the 10 characters of a PAN. Only the owner can show the full PAN, and each time is recorded.
+- Every role sees only the last 2 of the 10 characters of a PAN. The owner and a bookkeeper can show the full PAN, one at a time. Each time is recorded, with who did it (Q237).
 - The Python packages in the server image have version limits, but no lock file.
 
 **Not done.** No penetration test and no dynamic scan of a running copy. The server image was not built or scanned here. Nothing ran against the real Google Cloud, Cloudflare or Supabase. Do a security test by a separate person before real client data goes online.

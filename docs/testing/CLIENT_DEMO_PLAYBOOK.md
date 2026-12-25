@@ -29,7 +29,7 @@ Click **Show me**, wait until it stops, then say the sentence. **Next** goes on.
 | 1 | Your ledger | "This is your register. Change an amount in the cell, and it saves by itself." |
 | 2 | Different people, different buttons | "Your bookkeeper and a viewer see only what they may do." |
 | 3 | Deposits | "Deposits have their own list. This mark says that the same entry is in Securities too." |
-| 4 | People and their PAN | Click **Show** beside a hidden PAN. "Only you can show it, and each time is written down." |
+| 4 | People and their PAN | Click **Show** beside a hidden PAN. "Everybody sees only the last two characters. You or your bookkeeper can show it, and each time is written down." |
 | 5 | Extend, or mark paid off | "Nothing moves yet. It waits for your yes." |
 | 6 | Delete several | "A big step also waits for you." |
 | 7 | The owner reviews a request | "Two requests touch the same entry. FinHive tells you first." |

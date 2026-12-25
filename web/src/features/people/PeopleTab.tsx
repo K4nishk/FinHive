@@ -1,6 +1,6 @@
 // People (Q215 to Q217, Q221): every borrower and depositor of both lists, once each, with the PAN
-// masked. A bookkeeper may add a person or a first PAN (Q226); the owner also imports, changes, shows
-// and removes. A shown PAN lives in this
+// masked. A bookkeeper may add a person or a first PAN (Q226) and show a PAN (Q237); the owner also
+// imports, changes and removes. A shown PAN lives in this
 // component's state only, never in the query cache, and hides itself after 30 seconds.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileUp, Search, UserPlus } from "lucide-react";
@@ -21,12 +21,20 @@ import { panErrorText } from "./panText";
 export const SHOWN_FOR_MS = 30_000;
 const peopleKey = ["people"] as const;
 const LIST_NAME = { securities: "Securities", deposits: "Deposits" } as const;
+/** Who did it, by the role they have now (never an email). */
+const BY = {
+  owner: "by the owner",
+  bookkeeper: "by a bookkeeper",
+  viewer: "by a viewer",
+  none: "by a former member",
+} as const;
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export function PeopleTab() {
   const { role } = useRole();
   const owner = can(role, "pan.write");
   const adds = can(role, "pan.add");
+  const shows = can(role, "pan.show");
   const [adding, setAdding] = useState(false);
   const client = useQueryClient();
   const people = useQuery({ queryKey: [...peopleKey, "list"], queryFn: listPeople });
@@ -111,7 +119,7 @@ export function PeopleTab() {
         ) : null}
         <p className="text-sm text-muted-foreground">
           {people.data ? `${people.data.length} people, ${missing} without a PAN.` : ""}{" "}
-          {owner ? "Each time a PAN is shown, it is recorded." : "Only the owner can see a full PAN."}
+          {shows ? "Each time a PAN is shown, it is recorded." : "Only the owner and a bookkeeper can show a full PAN."}
         </p>
         <div className="relative ml-auto w-72">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
@@ -146,7 +154,7 @@ export function PeopleTab() {
           <table className="w-full min-w-[56rem] table-fixed text-left text-sm">
             <thead className="bg-muted text-xs text-muted-foreground">
               <tr>
-                <th className="p-2 font-medium">Name</th>
+                <th className="sticky left-0 bg-muted p-2 font-medium">Name</th>
                 <th className="w-44 p-2 font-medium">Is a</th>
                 <th className="w-44 p-2 font-medium">In</th>
                 <th className="w-32 p-2 font-medium">PAN</th>
@@ -158,7 +166,7 @@ export function PeopleTab() {
                 const open = shown !== null && shown.id === p.person_id ? shown.pan : null;
                 return (
                   <tr key={p.name.toLowerCase()} className="h-12 border-t border-border" data-person={p.name}>
-                    <td className="break-words p-2">{p.name}</td>
+                    <td className="sticky left-0 break-words bg-background p-2">{p.name}</td>
                     <td className="p-2">{p.roles.map(capital).join(", ") || "-"}</td>
                     <td className="p-2">{p.lists.map((l) => LIST_NAME[l]).join(", ") || "Neither list"}</td>
                     <td className="p-2 tabular-nums">
@@ -171,24 +179,30 @@ export function PeopleTab() {
                             <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
                               Add
                             </Button>
-                          ) : owner ? (
+                          ) : (
                             <>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                aria-pressed={open !== null}
-                                onClick={() => (open ? setShown(null) : void show(p))}
-                              >
-                                {open ? "Hide" : "Show"}
-                              </Button>
-                              <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
-                                Change
-                              </Button>
-                              <Button size="sm" variant="ghost" onClick={() => setRemoving(p)}>
-                                Remove
-                              </Button>
+                              {shows ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  aria-pressed={open !== null}
+                                  onClick={() => (open ? setShown(null) : void show(p))}
+                                >
+                                  {open ? "Hide" : "Show"}
+                                </Button>
+                              ) : null}
+                              {owner ? (
+                                <>
+                                  <Button size="sm" variant="outline" onClick={() => setEditing(p)}>
+                                    Change
+                                  </Button>
+                                  <Button size="sm" variant="ghost" onClick={() => setRemoving(p)}>
+                                    Remove
+                                  </Button>
+                                </>
+                              ) : null}
                             </>
-                          ) : null}
+                          )}
                         </div>
                       </td>
                     ) : null}
@@ -207,7 +221,8 @@ export function PeopleTab() {
           <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
             {events.data.map((e, i) => (
               <li key={i}>
-                {formatWhen(e.at)} · {capital(e.action)} · {e.name ?? "name not recorded (PAN removed)"}
+                {formatWhen(e.at)} · {capital(e.action)} {BY[e.by_role ?? "none"]} ·{" "}
+                {e.name ?? "name not recorded (PAN removed)"}
               </li>
             ))}
           </ul>

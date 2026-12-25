@@ -302,8 +302,8 @@ Nobody Here,ZXCPV4321M
 | # | Do this | Expected result |
 |---|---|---|
 | N15 ★ | On **People**, click **Import PANs** and choose `pan-test.csv` | 1 ready, 2 need you, 1 not found |
-| N15 | Tick line 3 ("Second Borower"), which is a spelling slip. Click **Save 2 PANs** | "test borrower" shows `ABCxxxxx4E` and "second borrower" shows `QWExxxxx8T` |
-| N15 ★ | Click **Show** beside "test borrower" | The full PAN shows, and hides after 30 seconds. **PAN record** at the bottom lists it |
+| N15 | Tick line 3 ("Second Borower"), which is a spelling slip. Click **Save 2 PANs** | "test borrower" shows `xxxxxxxx4E` and "second borrower" shows `xxxxxxxx8T` |
+| N15 ★ | Click **Show** beside "test borrower" | The full PAN shows, and hides after 30 seconds. **PAN record** at the bottom lists it, with "by the owner" |
 
 **N25 ★: the ledger file is not readable.** Close FinHive, then run:
 
@@ -322,7 +322,7 @@ The first line says `True`, which proves that the search works. The next two mus
 |---|---|---|
 | N18 ★ | On **Account settings**, under My team, click **Add a member**. Type `books@example.test`, choose **bookkeeper**, and type your own password. Click **Reveal** and copy the temporary password. Sign out, and sign in as the new member | FinHive asks for a new password before it shows anything else |
 | N10 | As the bookkeeper, open **Account settings** | It does not show where the key is kept |
-| N19 | As the bookkeeper, open **People**. Click **Add person** and type a made-up name and `LKJPH2222G` | The person shows with a masked PAN. There is no **Show**, **Change**, **Remove** or **Import PANs** button |
+| N19 | As the bookkeeper, open **People**. Click **Add person** and type a made-up name and `LKJPH2222G` | The person shows with `xxxxxxxx2G`. **Show** gives the full PAN. There is no **Change**, **Remove** or **Import PANs** button. The owner's **PAN record** says "by a bookkeeper" |
 | N10 | As the owner, add `viewer@example.test` with the role **viewer**. Sign in as the viewer and open **Deposits** | The viewer sees the deposits, and cannot add one |
 | N18 ★ | As the owner, click **Switch off** beside `books@example.test` and type your password | That member cannot sign in |
 

@@ -1431,6 +1431,8 @@ function seedPans(): void {
   );
 }
 
+/** Only the last two characters (Q237), as the server does. */
+const maskPan = (pan: string) => "x".repeat(pan.length - 2) + pan.slice(-2);
 const panKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
 function listPeople(): Response {
@@ -1445,7 +1447,7 @@ function listPeople(): Response {
           roles: [],
           lists: [],
           person_id: held?.id ?? null,
-          pan_masked: held ? `${held.pan.slice(0, 3)}xxxxx${held.pan.slice(-2)}` : null,
+          pan_masked: held ? maskPan(held.pan) : null,
           row_version: held?.version ?? null,
         };
         if (!person.roles.includes(role)) person.roles.push(role);
@@ -1460,16 +1462,16 @@ function listPeople(): Response {
         roles: [],
         lists: [],
         person_id: held.id,
-        pan_masked: `${held.pan.slice(0, 3)}xxxxx${held.pan.slice(-2)}`,
+        pan_masked: maskPan(held.pan),
         row_version: held.version,
       });
   return json(200, { items: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)) });
 }
 
-const panEvent = (name: string | null, action: PanEvent["action"]) =>
-  state.panEvents.unshift({ at: new Date().toISOString(), name, action });
+const panEvent = (name: string | null, action: PanEvent["action"], by_role: Role) =>
+  state.panEvents.unshift({ at: new Date().toISOString(), name, action, by_role });
 
-function savePan({ body }: Ctx): Response {
+function savePan({ body, role }: Ctx): Response {
   const pan = String(body?.pan ?? "")
     .replace(/\s/g, "")
     .toUpperCase();
@@ -1484,29 +1486,29 @@ function savePan({ body }: Ctx): Response {
     return problem(409, "pan_used_by_other", "Another person has the same PAN");
   const next = { id: held?.id ?? state.panEvents.length + 1, pan, version: (held?.version ?? 0) + 1 };
   state.pans.set(key, next);
-  panEvent(String(body.name), held ? "changed" : "added");
+  panEvent(String(body.name), held ? "changed" : "added", role);
   return json(200, { person_id: next.id, row_version: next.version });
 }
 
-function addPerson({ body }: Ctx): Response {
+function addPerson({ body, role }: Ctx): Response {
   if (state.pans.has(panKey(String(body?.name))))
     return problem(409, "person_exists", "This person is already in the list");
-  return savePan({ body: { ...body, row_version: null } } as unknown as Ctx);
+  return savePan({ body: { ...body, row_version: null }, role } as unknown as Ctx);
 }
 
 function panAction(action: "revealed" | "removed") {
-  return ({ params, ifMatch }: Ctx): Response => {
+  return ({ params, ifMatch, role }: Ctx): Response => {
     const found = [...state.pans].find(([, p]) => p.id === Number(params[0]));
     if (!found) return problem(404, "not_found", "Not found");
     const [key, held] = found;
     if (action === "revealed") {
-      panEvent(key, action);
+      panEvent(key, action, role);
       return json(200, { pan: held.pan });
     }
     const stale = checkVersion(ifMatch, held.version);
     if (stale) return stale;
     state.pans.delete(key);
-    panEvent(null, action);
+    panEvent(null, action, role);
     return new Response(null, { status: 204 });
   };
 }
@@ -1536,7 +1538,7 @@ const ROUTES: Route[] = [
   ["GET", /^\/api\/people\/pan-events$/, "pan.write", () => json(200, { items: state.panEvents })],
   ["POST", /^\/api\/people$/, "pan.add", addPerson],
   ["PUT", /^\/api\/people\/pan$/, "pan.add", savePan],
-  ["POST", /^\/api\/people\/(\d+)\/pan\/reveal$/, "pan.write", panAction("revealed")],
+  ["POST", /^\/api\/people\/(\d+)\/pan\/reveal$/, "pan.show", panAction("revealed")],
   ["DELETE", /^\/api\/people\/(\d+)\/pan$/, "pan.write", panAction("removed")],
   ["POST", /^\/api\/people\/pan-imports$/, "pan.write", () => problem(422, "validation_failed", "Not in the demo")],
   ["GET", /^\/api\/reports$/, null, listReports],

@@ -79,7 +79,7 @@ const ALL_STEPS: DemoStep[] = [
   {
     id: "people",
     title: "People and their PAN",
-    text: "Every borrower and depositor in one place. A PAN stays hidden. Only the owner can show it in full, and FinHive records each time.",
+    text: "Every borrower and depositor in one place. Of a PAN you see only the last two characters. The owner or a bookkeeper can show it in full, and FinHive records each time.",
     screen: "people",
     actions: [
       show(async (ctx) => {

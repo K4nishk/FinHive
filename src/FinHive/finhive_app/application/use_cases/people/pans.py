@@ -2,8 +2,8 @@
 
 A person is a borrower or depositor name of an active security or deposit; the same name in both
 lists is one person with one PAN. Everybody signed in may see who has a PAN, masked. A bookkeeper may
-add a person with a PAN, or a PAN to a person with none (Q226). Only the owner changes, reveals or
-removes one (the routes check it), and each of those writes its line in
+add a person with a PAN, or a PAN to a person with none (Q226), and show one (Q237). Only the owner
+changes or removes one (the routes check it), and each of those writes its line in
 `pan_events` in the same transaction: a PAN that could not be recorded is not shown.
 """
 
