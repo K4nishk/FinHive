@@ -37,7 +37,7 @@ Do Parts 1 and 2 of `WINDOWS_TEST_PLAYBOOK.md` first. The test uses a temporary 
 On Windows, in PowerShell:
 
 ```powershell
-cd C:\FHtest\src\FinHive
+cd E:\FinHive\src\FinHive
 .\.venv\Scripts\python.exe tests\e2e_run\run.py pc
 ```
 

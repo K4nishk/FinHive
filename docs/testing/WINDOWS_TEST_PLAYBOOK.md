@@ -1,16 +1,25 @@
-# Windows test playbook (before a client zip)
+# Windows test playbook (FinHive from the zip, on drive E:)
 
 ## What it is
 
-You test the branch `stack/next-10` on a Windows PC, from a git checkout, before Claude builds the zip for the client. Each part has the exact commands to copy and the result that you must see.
+You run the full FinHive web app on a Windows PC and test it from start to end. You start from one zip file, and everything goes on drive `E:`. Each part has the exact commands to copy and the result that you must see.
 
-- The launcher, `run_windows.bat`, works the same in a checkout as in the zip.
-- The zip holds a built web app and a checkout does not. So you build it once, with Node.
-- You test on a demo ledger, in a new folder. **Never use the client's real ledger here.**
+- FinHive runs on this PC only. You use it in the browser, at `http://127.0.0.1:8765/`.
+- The PC needs Python 3.13, and an internet connection for the first start. It does not need Git or Node.
+- You test with made-up data. **Never use the client's real ledger here.**
+
+| Folder or file | What it holds |
+|---|---|
+| `E:\FinHive` | The program, its Python packages and the logs |
+| `E:\FHdemo` | The test ledger, its sign-in accounts, the count of AI use and the downloaded packages |
+| `E:\FHkey` | The master key, if you have no pendrive |
+| `E:\FHfiles` | The test files and your results |
+
+Three things stay on `C:`, because Windows or the browser puts them there: Python itself, temporary files, and what you download in the browser, such as a key backup.
 
 ## In everyday words
 
-The zip is a packed suitcase. Before you pack it for the client, you try on the clothes straight from the wardrobe. If something does not fit, you fix it before you pack.
+The zip is a packed suitcase. Before the client gets one, you open yours in a new room and try on everything in it. If something does not fit, Claude fixes it and packs again.
 
 ## A real example
 
@@ -20,14 +29,15 @@ The lock that stops a second FinHive uses a Windows-only file lock. On the Mac i
 
 | Part | What you do |
 |---|---|
-| 1 | Install the tools, one time |
-| 2 | Get the branch and build it |
+| 1 | Install Python, one time |
+| 2 | Unzip FinHive on `E:` and check it |
 | 3 | Set up the OpenRouter API key for Ask FinHive |
 | 4 | Start FinHive, make the owner, move the key |
 | 5 | Check each feature |
 | 6 | Check the launcher, the backup and an update |
 | 7 | Clean up |
 | 8 | Show the demo, on this PC or online. Do 8A before Part 7 |
+| 9 | Start again with an empty ledger |
 
 **Short of time?** Do Parts 1 to 4, then the checks with a star (★).
 
@@ -43,51 +53,61 @@ To stop FinHive, close the minimised window titled **FinHive Web - close to stop
 
 ---
 
-### Part 1: install the tools (one time)
+### Part 1: install Python (one time)
+
+First check drive `E:`:
 
 ```powershell
-winget install --id Git.Git -e --source winget
-winget install --id Python.Python.3.13 -e --source winget
-winget install --id OpenJS.NodeJS.22 -e --source winget
+Get-Volume -DriveLetter E | Select-Object FileSystemType, SizeRemaining
 ```
 
-No `winget` on the PC? Use these installers with the default options:
+It must say `NTFS`. **If it says `exFAT` or `FAT32`, stop.** FinHive locks its key and its sign-in files to your Windows account, and those drives cannot do that. Use another drive.
 
-- Git: https://git-scm.com/download/win
-- Python 3.13: https://www.python.org/downloads/windows/ (tick "Add python.exe to PATH")
-- Node.js 22: https://nodejs.org/en/download
-
-Close PowerShell and open it again. Each line must show a version:
+Then install Python:
 
 ```powershell
-git --version
+winget install --id Python.Python.3.13 -e --source winget
+```
+
+No `winget` on the PC? Use the installer from https://www.python.org/downloads/windows/ . Tick "Add python.exe to PATH". To put Python on `E:` too, choose **Customize installation** there and type `E:\Python313` as the location.
+
+Close PowerShell and open it again. This must show `Python 3.13` and a number:
+
+```powershell
 py -3.13 --version
-node --version
-npm.cmd --version
 ```
 
 ---
 
-### Part 2: get the branch and build it
+### Part 2: unzip FinHive on E: and check it
 
-If `C:\FHtest` or `%USERPROFILE%\finhive-demo` exists from an earlier test, do Part 7 first.
+If `E:\FinHive`, `E:\FHdemo` or `E:\FHkey` exists from an earlier test, do Part 7 first.
+
+Copy `FinHive-web-app-test.zip` to `E:\`. Then unzip it:
 
 ```powershell
-git clone https://github.com/K4nishk/FinHive.git C:\FHtest
-cd C:\FHtest
-git checkout stack/next-10
-git log -1 --oneline
-cd C:\FHtest\web
-npm.cmd ci
-npm.cmd run build
-cd C:\FHtest\src\FinHive
+Unblock-File E:\FinHive-web-app-test.zip
+Expand-Archive E:\FinHive-web-app-test.zip -DestinationPath E:\
+New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
+Get-Content E:\FinHive\BUILD.txt
+```
+
+Make the settings file. It keeps the test ledger, the AI count and the downloaded packages on `E:`:
+
+```powershell
+cd E:\FinHive\src\FinHive
+Set-Content -Path .env -Encoding ascii -Value @(
+  "FINHIVE_DEMO_DB=E:\FHdemo\demo.db",
+  "FINHIVE_SPEND_DIR=E:\FHdemo\spend",
+  "PIP_CACHE_DIR=E:\FHdemo\pip-cache"
+)
 .\run_windows.bat --smoke
 ```
 
 | You must see | If not |
 |---|---|
-| `git log` shows one commit. Write down its first 7 characters | Check the branch name |
-| `npm.cmd run build` ends with no error | `ECONNRESET` means that the network failed: run `npm.cmd ci` and the build again |
+| `BUILD.txt` shows `Built from:` and 7 characters | The zip is not complete: copy it again |
+| `Loaded 3 setting(s) from .env` | Run the settings block again |
 | `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few minutes | Stop. Send the output to Claude |
 
 Now run the automatic test. It uses made-up data in a temporary folder:
@@ -96,13 +116,13 @@ Now run the automatic test. It uses made-up data in a temporary folder:
 .\.venv\Scripts\python.exe tests\e2e_run\run.py pc
 ```
 
-It must end with `pc: 39 of 39 passed. Failed: none`. If not, send the FAIL lines to Claude, and go on. `E2E_PLAYBOOK.md`, in the same folder, says what it checks. It also covers the server version, the key and the passwords.
+It must end with `pc: 39 of 39 passed. Failed: none`. If not, send the FAIL lines to Claude, and go on.
 
 Make a file for your results. Notepad opens it. Type `pass`, or `fail` and what you saw, after each number:
 
 ```powershell
-$r = "$env:USERPROFILE\Desktop\finhive-results.txt"
-"Commit: $(git -C C:\FHtest log -1 --format=%h)" | Set-Content $r
+$r = "E:\FHfiles\finhive-results.txt"
+Get-Content E:\FinHive\BUILD.txt | Set-Content $r
 1..26 | ForEach-Object { "N$($_): " } | Add-Content $r
 1..12 | ForEach-Object { "$($_): " } | Add-Content $r
 notepad $r
@@ -129,26 +149,24 @@ Test-Path Env:OPENROUTER_API_KEY
 
 It must say `False`. If it says `True`, that key wins over the file in step 3. Run `Remove-Item Env:OPENROUTER_API_KEY` in this window first.
 
-**Step 3: save the key for FinHive.** Paste the key when PowerShell asks. It goes into the file `.env`, and not into your command history.
+**Step 3: save the key for FinHive.** Paste the key when PowerShell asks. It goes into the file `.env`, and not into your command history. Run this block one time only.
 
 ```powershell
-cd C:\FHtest\src\FinHive
+cd E:\FinHive\src\FinHive
 $k = (Read-Host "Paste the OpenRouter key, then press Enter").Trim()
-Set-Content -Path .env -Value "OPENROUTER_API_KEY=$k" -Encoding ascii
+Add-Content -Path .env -Value "OPENROUTER_API_KEY=$k" -Encoding ascii
 ```
 
 **Step 4: check the key.** This asks OpenRouter about the key only. It sends no question to a model.
 
 ```powershell
 (Invoke-RestMethod https://openrouter.ai/api/v1/key -Headers @{ Authorization = "Bearer $k" }).data | Select-Object limit, limit_remaining, usage
-git check-ignore .env
 Clear-Host; Remove-Variable k
 ```
 
 | You must see | If not |
 |---|---|
-| `limit` is 2, and `limit_remaining` is more than 0 | `401`: the key is wrong. Do step 3 again |
-| `.env`: git ignores the file, so it can never be pushed | Stop and tell Claude |
+| `limit` is 2, and `limit_remaining` is more than 0 | `401`: the key is wrong. Run `notepad .env`, delete the line `OPENROUTER_API_KEY=`, save the file, and do step 3 again |
 
 FinHive has its own limits too: 50 model calls each day and 5 dollars each month. One question can use several calls.
 
@@ -161,15 +179,15 @@ FinHive has its own limits too: 50 model calls each day and 5 dollars each month
 Use a pendrive for the key if you have one. If not, this folder takes its place:
 
 ```powershell
-New-Item -ItemType Directory -Force C:\FHkey | Out-Null
-cd C:\FHtest\src\FinHive
+New-Item -ItemType Directory -Force E:\FHkey | Out-Null
+cd E:\FinHive\src\FinHive
 .\run_windows.bat demo
 ```
 
-With a key from Part 3, the PowerShell window says `Loaded 1 setting(s) from .env`. The browser opens `http://127.0.0.1:8765/`.
+With a key from Part 3, the PowerShell window says `Loaded 4 setting(s) from .env`. The browser opens `http://127.0.0.1:8765/`.
 
 1. **Create the owner's account:** type `owner@example.test` and a made-up password of at least 12 characters, two times. Click **Continue**.
-2. **Where should the master key live?** Choose the pendrive. No pendrive? Choose **Another folder** and type `C:\FHkey`. Click **Continue**.
+2. **Where should the master key live?** Choose the pendrive. No pendrive? Choose **Another folder** and type `E:\FHkey`. Click **Continue**.
 3. Type the owner's password and click **Save the backup file**. Write down the 6 words. These are the **old words**.
 4. Type word 2 and word 5, and click **Save the key here and check it**.
 5. FinHive asks **Make a new key?** Before you click, give the first backup file a name that you will know later:
@@ -187,8 +205,8 @@ With a key from Part 3, the PowerShell window says `Loaded 1 setting(s) from .en
 | N20 ★ | Open **Account settings** | Under Encryption key, **Version** is 2. The steps 5 to 7 above worked |
 
 ```powershell
-Test-Path "C:\FHtest\src\FinHive\data\encryption\master_key.key"
-Test-Path "C:\FHkey\master_key.key"
+Test-Path "E:\FinHive\src\FinHive\data\encryption\master_key.key"
+Test-Path "E:\FHkey\master_key.key"
 ```
 
 ---
@@ -241,11 +259,11 @@ borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,d
 Test Borrower,Test Group,Test Depositor,,100000,15/12/2026,15/06/2027
 Second Borrower,Test Group,Second Depositor,,250000,16/12/2026,16/06/2027
 Bad Row,Test Group,No Amount,,,16/12/2026,16/06/2027
-"@ | Set-Content "$env:USERPROFILE\Downloads\deposits-test.csv"
+"@ | Set-Content "E:\FHfiles\deposits-test.csv"
 @"
 reference_id,borrower_name,borrower_group,depositor_name,depositor_group,amount,giving_date,due_date
 $id,Asha Test,Test Group,Ravi Depositor,,150000,15/12/2026,15/06/2027
-"@ | Set-Content "$env:USERPROFILE\Downloads\deposits-replace.csv"
+"@ | Set-Content "E:\FHfiles\deposits-replace.csv"
 ```
 
 | # | Do this | Expected result |
@@ -275,12 +293,12 @@ Claude tested these answers with a stand-in model only. Your test is the first w
 Did a question fail? Read the last lines of the log. They hold no names, amounts or keys:
 
 ```powershell
-Get-Content "C:\FHtest\src\FinHive\data\logs\web-service.log" -Tail 15
+Get-Content "E:\FinHive\src\FinHive\data\logs\web-service.log" -Tail 15
 ```
 
 | The panel says | What to do |
 |---|---|
-| "Ask FinHive is not set up yet…" | FinHive did not read the key. Check that `.env` is in `C:\FHtest\src\FinHive`. Close FinHive and start it again |
+| "Ask FinHive is not set up yet…" | FinHive did not read the key. Check that `.env` is in `E:\FinHive\src\FinHive`. Close FinHive and start it again |
 | "The assistant is unavailable right now. Please try again." | Try once more. Then do the key check (Part 3, steps 3 and 4). `limit_remaining` must be more than 0 |
 | "The daily limit for the AI service is reached…" | You used the 50 calls. Go on tomorrow |
 | "You are asking too quickly…" | Wait one minute |
@@ -296,7 +314,7 @@ test borrower,ABCPD1234E
 Second Borower,QWEPR5678T
 Test Depositor,ABC123
 Nobody Here,ZXCPV4321M
-"@ | Set-Content "$env:USERPROFILE\Downloads\pan-test.csv"
+"@ | Set-Content "E:\FHfiles\pan-test.csv"
 ```
 
 | # | Do this | Expected result |
@@ -308,7 +326,7 @@ Nobody Here,ZXCPV4321M
 **N25 ★: the ledger file is not readable.** Close FinHive, then run:
 
 ```powershell
-$db = "$env:USERPROFILE\finhive-demo\demo.db"
+$db = "E:\FHdemo\demo.db"
 Select-String -Path $db -Pattern "SQLite format 3" -SimpleMatch -Quiet
 Select-String -Path $db -Pattern "ABCPD1234E" -SimpleMatch -Quiet
 Select-String -Path $db -Pattern "vikram sharma" -SimpleMatch -Quiet
@@ -330,23 +348,23 @@ The first line says `True`, which proves that the search works. The next two mus
 
 | # | Do this | Expected result |
 |---|---|---|
-| N2 | On **Account settings**, click **Change location**, choose **Another folder** and type `C:\FHtest\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
+| N2 | On **Account settings**, click **Change location**, choose **Another folder** and type `E:\FinHive\key`. Then cancel | "That folder is inside the FinHive folder. Choose a place outside it." |
 | N5 | Pendrive only: with FinHive open, take the pendrive out and open **Deposits** | FinHive still works. Plug the pendrive in again |
 | N3 ★ | Close FinHive. Run block A below, or take the pendrive out and run only its last two lines | **Plug in your key drive**. No securities or deposits show |
 | N4 ★ | Run block B, or plug the pendrive in. Click **Look again** | FinHive opens, with no restart |
-| N11 ★ | Close FinHive and run block A again. Click **The drive is lost or broken**. Choose the newest `finhive-key-backup-….json` in Downloads. Type 6 wrong words first, then the **new words**. For the new place, type `C:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
-| N12 | Close FinHive. Run `.\run_windows.bat demo` | FinHive opens with the key in `C:\FHkey2` |
+| N11 ★ | Close FinHive and run block A again. Click **The drive is lost or broken**. Choose the newest `finhive-key-backup-….json` in Downloads. Type 6 wrong words first, then the **new words**. For the new place, type `E:\FHkey2` | The wrong words are refused. The right words open FinHive, and the deposits are there |
+| N12 | Close FinHive. Run `.\run_windows.bat demo` | FinHive opens with the key in `E:\FHkey2` |
 
 ```powershell
 # Block A: the drive is missing
-Rename-Item C:\FHkey C:\FHkey-away
-cd C:\FHtest\src\FinHive
+Rename-Item E:\FHkey FHkey-away
+cd E:\FinHive\src\FinHive
 .\run_windows.bat demo
 ```
 
 ```powershell
 # Block B: the drive is back
-Rename-Item C:\FHkey-away C:\FHkey
+Rename-Item E:\FHkey-away FHkey
 ```
 
 If N3 or N11 shows any securities or deposits before the key is back, stop and tell Claude.
@@ -370,15 +388,15 @@ If N3 or N11 shows any securities or deposits before the key is back, stop and t
 | 11 | On **Securities**, tick a security and click **Report on 1 ticked**. A window opens on the same tab, and each dropdown opens under its box. Set the mode to **Daily**, the rate to `12` and the period to `30` | Interest = amount x 12 x 30 / 36000. Example: 1,00,000 gives 1,000.00 |
 | 12 | Close FinHive. Run `.\run_windows.bat demo-reset`. Sign in as the owner | The sign-in works, and the demo securities are new again |
 
-The block for check 7. The key is in `C:\FHkey2` after N11. If you skipped N11, use `C:\FHkey`:
+The block for check 7. The key is in `E:\FHkey2` after N11. If you skipped N11, use `E:\FHkey`:
 
 ```powershell
-cd C:\FHtest\src\FinHive
-Rename-Item C:\FHkey2 C:\FHkey2-away
-$env:FINHIVE_DB_PATH = "$env:USERPROFILE\finhive-demo\demo.db"
+cd E:\FinHive\src\FinHive
+Rename-Item E:\FHkey2 FHkey2-away
+$env:FINHIVE_DB_PATH = "E:\FHdemo\demo.db"
 .\.venv\Scripts\python.exe -m finhive_app.infrastructure.security.key_backup restore "$env:USERPROFILE\Downloads\FH-OLD-backup.json"
 Remove-Item Env:FINHIVE_DB_PATH
-Rename-Item C:\FHkey2-away C:\FHkey2
+Rename-Item E:\FHkey2-away FHkey2
 ```
 
 | It says | What it means |
@@ -396,11 +414,12 @@ This makes the folders look like the client's older version, then updates them. 
 2. Run this block:
 
    ```powershell
-   cd C:\FHtest\src\FinHive
+   cd E:\FinHive\src\FinHive
    New-Item -ItemType Directory -Force "..\Loan Manager" | Out-Null
    Move-Item "data" "..\Loan Manager\data"
    Rename-Item "..\Loan Manager\data\finhive.db" "loans.db"
-   git checkout -- data/settings.json
+   New-Item -ItemType Directory -Force "data" | Out-Null
+   Copy-Item "..\Loan Manager\data\settings.json" "data\settings.json"
    .\run_windows.bat
    Test-Path "data\finhive.db"
    Test-Path "..\Loan Manager\data\loans.db"
@@ -416,17 +435,18 @@ If "Update Test" is missing, stop and tell Claude. Do not delete anything.
 
 1. Close FinHive.
 2. On https://openrouter.ai/keys , delete the key `finhive-windows-test`.
-3. Read the list below, then run it. It deletes the test folders, the test keys and the test files only. It also deletes `.env`, which is in `C:\FHtest`.
+3. Copy `finhive-results.txt` to a safe place, if Claude does not have it yet.
+4. Read the list below, then run it. It deletes the test folders, the test keys and the test files only. It also deletes `.env`, which is in `E:\FinHive`.
 
    ```powershell
-   cd C:\
-   Remove-Item -Recurse -Force C:\FHtest, C:\FHkey, C:\FHkey-away, C:\FHkey2, "$env:USERPROFILE\finhive-demo" -ErrorAction SilentlyContinue
-   Remove-Item "$env:USERPROFILE\Downloads\deposits-test.csv", "$env:USERPROFILE\Downloads\deposits-replace.csv", "$env:USERPROFILE\Downloads\pan-test.csv", "$env:USERPROFILE\Downloads\FH-OLD-backup.json" -ErrorAction SilentlyContinue
+   cd E:\
+   Remove-Item -Recurse -Force E:\FinHive, E:\FHkey, E:\FHkey-away, E:\FHkey2, E:\FHkey2-away, E:\FHdemo, E:\FHfiles -ErrorAction SilentlyContinue
+   Remove-Item "$env:USERPROFILE\Downloads\FH-OLD-backup.json" -ErrorAction SilentlyContinue
    Get-ChildItem "$env:USERPROFILE\Downloads\finhive-key-backup-*.json"
    ```
 
-4. The last line only lists the other key backups. Delete the ones from today by hand. **Keep a backup of a real ledger, if one is there.**
-5. Delete `master_key.key` from the pendrive, if you used one for this test.
+5. The last line only lists the other key backups. Delete the ones from today by hand. **Keep a backup of a real ledger, if one is there.**
+6. Delete `master_key.key` from the pendrive, if you used one for this test.
 
 ---
 
@@ -447,7 +467,7 @@ There are two ways to show FinHive. Both use made-up data only: 30 securities, 4
 Before the client joins, make the demo new again and sign in. Close FinHive first:
 
 ```powershell
-cd C:\FHtest\src\FinHive
+cd E:\FinHive\src\FinHive
 .\run_windows.bat demo-reset
 ```
 
@@ -539,6 +559,19 @@ The commands were tested with stand-ins for Google and Cloudflare. The first rea
 
 Real client data online is a separate step, the cloud pilot. It has not started.
 
+### Part 9: start again with an empty ledger
+
+The test ledger has sample rows. To see FinHive as the client sees it on the first day, do Part 7, then Part 2 again up to `Smoke run passed.` Then start it **without** `demo`:
+
+```powershell
+cd E:\FinHive\src\FinHive
+.\run_windows.bat
+```
+
+FinHive opens with no rows. The ledger is now `E:\FinHive\src\FinHive\data\finhive.db`. Make the owner's account and move the key, as in Part 4.
+
+**Caution:** `E:\FHkey` is on the same drive as the ledger. That is fine for a test. With real data, keep the key on a pendrive, and its backup in another place. Do not put real data in this test build: wait for the zip that Claude builds after your OK.
+
 ## Takeaway
 
-Send Claude the file `finhive-results.txt` from the Desktop. If all pass, give your OK, and Claude builds the zip. A fail goes back to a fix first.
+Send Claude the file `E:\FHfiles\finhive-results.txt`. If all pass, give your OK, and Claude builds the zip for the client. A fail goes back to a fix first.
