@@ -1,5 +1,7 @@
 # Local Setup — Windows
 
+Starting from nothing? Use [Build FinHive on Windows, and use it](BUILD_AND_USE_WINDOWS.md). This page is the reference.
+
 ## FinHive on this PC
 
 This is what most people need. FinHive runs on your PC and you use it in the browser. Run the

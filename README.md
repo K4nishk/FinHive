@@ -1,5 +1,7 @@
 # FinHive
 
+**New Windows PC?** Follow [Build FinHive on Windows, and use it](docs/BUILD_AND_USE_WINDOWS.md). To check every feature, follow [the Windows test playbook](docs/testing/WINDOWS_TEST_PLAYBOOK.md).
+
 ## Which app do you want?
 
 | App | Status | Start it with | Docs |
