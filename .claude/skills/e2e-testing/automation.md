@@ -8,22 +8,21 @@ Findings graduate from manual observation to permanent tests.
 
 | Layer | Tool | Location | Runs against |
 |---|---|---|---|
-| Web e2e | Playwright | `tests/e2e/` | The **Vercel preview**, not localhost |
+| Web e2e | Playwright | `web/e2e/` (config `web/playwright.config.ts`) | A throwaway server on this computer (`web/e2e/serve.py`) |
 | API / RLS | pytest + httpx | `tests/integration/` | Ephemeral Supabase branch |
-| Accessibility | `@axe-core/playwright` | `tests/e2e/a11y.spec.ts` | Every route |
-| Secret sweep | Custom Playwright fixture | `tests/e2e/bot-readiness.spec.ts` | Console, network, storage per route |
-| MVP1 desktop | pytest (+ `pytest-qt`) | `src/FinHive/tests/` | Local app |
+| Accessibility (*Planned*) | `@axe-core/playwright` | none yet | Every route |
+| Secret sweep (*Planned*) | Custom Playwright fixture | none yet | Console, network, storage per route |
+| FinHive app | pytest | `src/FinHive/tests/` | Local app |
 
 ```bash
-BASE_URL=https://pr-42.vercel.app npx playwright test          # full suite
-npx playwright test tests/e2e/bot-readiness.spec.ts            # Persona C
-npx playwright test --debug --headed                           # watch it
+(cd web && npm run build && npm run e2e -- --project=chromium)  # full suite
+(cd web && npm run e2e -- --debug --headed)                     # watch it
 cd "src/FinHive" && python -m pytest tests/ -v --cov=finhive_app
 ```
 
 ### Non-negotiable assertions
 
-These encode known failure modes. **Never delete one to make a suite green.**
+The examples below are sketches from the paused MVP2 design (old `/api/loans` paths). These encode known failure modes. **Never delete one to make a suite green.**
 
 ```ts
 // C1.11 + C1.12 — masked on the wire, real on the screen

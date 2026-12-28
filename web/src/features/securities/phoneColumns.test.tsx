@@ -49,6 +49,28 @@ describe("toPhoneColumns", () => {
     expect(used + width("actions")).toBeLessThanOrEqual(grid);
   });
 
+  // A 360 px window: the tick box, the name, the amount and the due date, and the row menu where it stays in view.
+  it.each([
+    ["the normal size", 1],
+    ["Large", 1.2],
+    ["Largest", 1.4],
+  ])("shows the due date in a 360 px window at %s", (_, scale) => {
+    const tight = toPhoneColumns(DESKTOP, scale, true);
+    const of = (id: string) => tight.find((def) => idOf(def) === id)!;
+    const menu = of("actions").pinned ? of("actions").width! : 0;
+    const used = ["borrower_name", "amount", "due_date"].reduce((sum, id) => sum + of(id).width!, menu);
+    expect(PHONE_SELECTION.width! + used).toBeLessThanOrEqual(360 - 56 - 16 - 2);
+    const date = of("due_date").valueFormatter as (p: { value: string | null }) => string;
+    expect(date({ value: "2027-12-15" })).toBe("15/12\n2027");
+    expect(date({ value: null })).toBe("");
+  });
+
+  it("with larger text lets the row menu scroll with the rest, and keeps it in view otherwise", () => {
+    const menu = (scale: number) => toPhoneColumns(DESKTOP, scale, true).find((def) => def.colId === "actions")!;
+    expect(menu(1).pinned).toBe("right");
+    expect(menu(1.4).pinned).toBeNull();
+  });
+
   it("does not change the desktop columns it was given", () => {
     expect(DESKTOP[0]).toEqual({ field: "reference_id", pinned: "left", width: 160 });
   });
@@ -120,5 +142,28 @@ describe("the grid across the breakpoint", () => {
     expect(widthOf("borrower_name")).toBe("200px");
     expect(widthOf("ag-Grid-SelectionColumn")).toBe("50px");
     expect(screen.getByRole("button", { name: "Report on 1 ticked" })).toBeTruthy();
+  });
+
+  // On a phone the toolbar is one row of icons (the class hides the words from the eye, not from a screen reader).
+  it.each(["Securities", "Deposits"])("%s: every toolbar action keeps its name on a phone", async (list) => {
+    narrow = true;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RoleProvider>
+          <App />
+        </RoleProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTitle(list));
+    await screen.findByRole("button", { name: /^Report on all \d+ shown$/ });
+    const names =
+      list === "Securities"
+        ? [/^Extend security$/, /^Delete security$/, /^Report on all \d+ shown$/, /^Export$/]
+        : [/^Extend deposit$/, /^Report on all \d+ shown$/, /^Export$/];
+    for (const name of names) {
+      const button = screen.getAllByRole("button", { name }).at(-1)!; // the sidebar has an Export too
+      expect(button.querySelector("span")!.className).toContain("max-md:sr-only");
+    }
+    expect(screen.getByRole("button", { name: list === "Securities" ? "New security" : "New Deposit" })).toBeTruthy();
   });
 });

@@ -23,14 +23,14 @@ import {
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { BarChart3, CalendarPlus, Download, FlaskConical, Plus, Search, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { until, hold, useDemoTarget } from "@/demo/bus";
 import { todayIso } from "@/lib/dates";
 import { SECURITY_STATUSES, type Security, type SecurityPatch, type SecurityStatus } from "@/api/types";
 import { can } from "@/auth/permissions";
 import { useRole } from "@/auth/role";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AMOUNT_PROBLEM, MAX_AMOUNT, wholeNumber } from "@/lib/money";
@@ -40,7 +40,7 @@ import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
 import { ExactValueFilter } from "./ExactValueFilter";
 import { DEPOSITS, SECURITIES, waitingText, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
-import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, usePhoneWidth } from "./phoneColumns";
+import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, useNarrowPhone, usePhoneWidth } from "./phoneColumns";
 import { ReferenceCell } from "./ReferenceCell";
 import { RowActions, type SecurityGridContext } from "./RowActions";
 import { scaleOf } from "@/features/settings/preferences";
@@ -148,6 +148,16 @@ export function dropHiddenSelection(api: GridApi<Security>): number {
   return hidden.length;
 }
 
+/** A toolbar button: its icon and words; on a phone the icon alone, with the words for a screen reader. */
+function Action({ icon, label, ...button }: ButtonProps & { icon: ReactNode; label: string }) {
+  return (
+    <Button variant="outline" {...button} className="max-md:w-10 max-md:px-0">
+      {icon}
+      <span className="max-md:sr-only">{label}</span>
+    </Button>
+  );
+}
+
 /** The grid's empty state, as a component: AG Grid's own empty-overlay option takes an HTML string, which the sink scan refuses. */
 export function NoSecuritiesOverlay({ nouns = "securities" }: { nouns?: string }) {
   return <span className="ag-overlay-no-rows-center">No {nouns} match these filters.</span>;
@@ -188,6 +198,7 @@ export function SpreadsheetTab({
   const { remove, create, bulkDelete, extend, paidOff } = useSecurityWrites(ledger);
   const gridRef = useRef<AgGridReact<Security>>(null);
   const phone = usePhoneWidth();
+  const narrow = useNarrowPhone();
   const sizes = usePreferences().data;
   const values = scaleOf(sizes?.value_size);
   const headings = scaleOf(sizes?.heading_size);
@@ -288,10 +299,15 @@ export function SpreadsheetTab({
     ],
     [canWrite, awaitingApproval, ledger, twins],
   );
+  const largest = Math.max(1, values, headings);
   const columnDefs = useMemo(
-    () => widened(phone ? toPhoneColumns(desktopColumns) : desktopColumns, Math.max(1, values, headings)),
-    [phone, desktopColumns, values, headings],
+    () => (phone ? toPhoneColumns(desktopColumns, largest, narrow) : widened(desktopColumns, largest)),
+    [phone, narrow, desktopColumns, largest],
   );
+  // The grid keeps a drawn cell until its value changes, so the date is drawn again when its layout changes.
+  useEffect(() => {
+    gridRef.current?.api?.refreshCells({ columns: ["due_date"], force: true });
+  }, [columnDefs]);
   const wasPhone = useRef(false);
   useEffect(() => {
     if (wasPhone.current && !phone) gridRef.current?.api?.setColumnWidths(DESKTOP_WIDTHS);
@@ -508,55 +524,62 @@ export function SpreadsheetTab({
 
   return (
     <section className="flex h-full min-h-0 flex-col gap-3 p-4 max-md:px-2">
+      {/* On a phone the actions are one row of icons; each keeps its words for a screen reader. */}
       <div className="flex flex-wrap items-center gap-2">
         {canWrite ? (
           <>
-            <Button onClick={() => setNewSecurityOpen(true)}>
-              <Plus /> {ledger.list === "securities" ? "New security" : "New Deposit"}
+            <Button className="max-md:px-3" onClick={() => setNewSecurityOpen(true)}>
+              <Plus />
+              <span>
+                New <span className="max-md:sr-only">{ledger.list === "securities" ? "security" : "Deposit"}</span>
+              </span>
             </Button>
           </>
         ) : null}
         {canWrite ? (
           <>
-            <Button
-              variant="outline"
+            <Action
+              icon={<CalendarPlus />}
+              label={actionable.length > 1 ? `Extend ${actionable.length} ${ledger.nouns}` : `Extend ${ledger.noun}`}
               disabled={actionable.length === 0}
               onClick={() => setExtendSecurities(actionable)}
-            >
-              <CalendarPlus />{" "}
-              {actionable.length > 1 ? `Extend ${actionable.length} ${ledger.nouns}` : `Extend ${ledger.noun}`}
-            </Button>
+            />
             {ledger.bulkDelete ? (
-              <Button variant="outline" disabled={deletable.length === 0} onClick={() => askDelete(deletable)}>
-                <Trash2 /> {deletable.length > 1 ? `Delete ${deletable.length} securities` : "Delete security"}
-              </Button>
+              <Action
+                icon={<Trash2 />}
+                label={deletable.length > 1 ? `Delete ${deletable.length} securities` : "Delete security"}
+                disabled={deletable.length === 0}
+                onClick={() => askDelete(deletable)}
+              />
             ) : null}
             {__API_MOCK__ && !__DEMO_FILE__ ? (
-              <Button
+              <Action
+                icon={<FlaskConical />}
+                label="Simulate someone else's edit"
                 variant="ghost"
                 onClick={() => void simulateOtherUser()}
                 title="Demo: edits a row on the server, as another user would"
-              >
-                <FlaskConical /> Simulate someone else&apos;s edit
-              </Button>
+              />
             ) : null}
           </>
         ) : null}
         {canWrite && onReport ? (
-          <Button variant="outline" disabled={selected.length === 0 && (shown ?? total) === 0} onClick={report}>
-            <BarChart3 />
-            {selected.length > 0 ? `Report on ${selected.length} ticked` : `Report on all ${shown ?? total} shown`}
-          </Button>
+          <Action
+            icon={<BarChart3 />}
+            label={
+              selected.length > 0 ? `Report on ${selected.length} ticked` : `Report on all ${shown ?? total} shown`
+            }
+            disabled={selected.length === 0 && (shown ?? total) === 0}
+            onClick={report}
+          />
         ) : null}
-        <Button variant="outline" onClick={onOpenExport}>
-          <Download /> Export
-        </Button>
+        <Action icon={<Download />} label="Export" onClick={onOpenExport} />
         {canWrite && waiting > 0 ? (
           <p role="status" className="text-xs text-muted-foreground">
             {waitingText(waiting, ledger)}
           </p>
         ) : null}
-        <div className="relative ml-auto w-72">
+        <div className="relative ml-auto w-72 max-md:w-full">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
           <Input
             className="pl-8"

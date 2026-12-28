@@ -1,6 +1,6 @@
 ---
 name: finhive-conventions
-description: How to write code that fits the FinHive codebase, and where things live. Load before writing, moving or reviewing code under src/FinHive (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching presentation/ (tables, column filters, date pickers, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
+description: How to write code that fits the FinHive codebase, and where things live. Load before writing, moving or reviewing code under src/FinHive (placing a module in the right layer, adding a use case, repository, DTO, entity or value object, wiring the Container), before touching the screens in web/ or the API in finhive_app/api (tables, column filters, themes and colours), when choosing a library or checking a version constraint, when looking for a file, doc or artefact in the repo, and before creating or importing a FinHive Linear issue.
 ---
 
 # FinHive conventions
@@ -18,33 +18,36 @@ testing, prohibitions.
 /input/*                          Requirements and prompt specs (read-only reference)
 /output/<Title>/<run_order>/*     Design artefacts per run (ARD, WIKI, FINAL_REVIEW, docs/)
 /src/<Title>/*                    Source code
-/.claude/agents/*                 Subagent definitions (markdown + YAML frontmatter)
 /.claude/skills/*                 Skill definitions (markdown)
-/.claude/tools/*                  Reference snippets (do not modify)
+/web/*                            The screens (React, TypeScript, AG Grid)
 ```
 
 - **Input**: `/input/REQUIREMENTS.md` (authoritative business spec — only its storage
   claims are superseded; `src/` is the truth there), `/input/prompt*.md` (build/fix
   prompts)
-- **Output**: `/output/YYYY/MM/DD/stdout_HHMMSS.md` (design artefacts, ARD, WIKI,
-  FINAL_REVIEW)
-- **WIKI**: `/output/Loan Manager/run_8/WIKI.md` — file index, data flows, business
-  rules. Read it before an architectural decision.
-- **ARD**: `/output/Loan Manager/run_8/ARD.md` — architecture reference.
-- **Filter design**: `src/FinHive/docs/filter_architecture.md`
+- **Output**: `/output/Loan Manager/` (design artefacts; the folder keeps its old name)
+- **WIKI**: `/output/Loan Manager/run_8/WIKI.md` — written for the legacy desktop app.
+  The business rules still apply; its file index does not.
+- **ARD**: `/output/Loan Manager/run_8/ARD.md` — the desktop-era architecture.
 
 ### FinHive source (`/src/FinHive/finhive_app/`)
 
 ```
-main.py              Entry point: logging → recovery check → DB init → key ring → status recompute → UI launch
+web_service.py       Entry point on this computer: serves the API and the built screens on 127.0.0.1:8765
+hosted_service.py    Entry point for a server
 config.py            All path constants: DATA_DIR, DB_PATH, LOG_FILE, RECOVERY_FILE, etc.
 container.py         DI wiring: Container class
+api/                 Layer 4: FastAPI app, routers/, models/, middleware
 domain/              Layer 1: entities, value_objects, services, repositories (interfaces), events, errors
-application/         Layer 2: use_cases/, dtos/, interfaces/unit_of_work.py, event_bus.py
+application/         Layer 2: use_cases/, dtos/, interfaces/, agent/, event_bus.py
 infrastructure/      Layer 3: database/ (ORM models, session, UoW, encrypted types), repositories/,
-                              csv/ (import/export), recovery/, logging/, migrations/, security/
-presentation/        Layer 4: main_window, tabs/, dialogs/, widgets/, view_models/, themes/, errors
+                              csv/ (import/export), recovery/, logging/, migrations/, security/,
+                              auth/, llm/, tracing/, seed/
 ```
+
+The screens are in `web/src/`: `features/` (one folder for each screen), `api/`, `auth/`,
+`components/ui/`, `lib/`, `index.css` (colour and size tokens). The old desktop app
+(PySide6) is legacy and is not in this repo (Q208).
 
 ---
 
@@ -54,11 +57,9 @@ presentation/        Layer 4: main_window, tabs/, dialogs/, widgets/, view_model
   runs MVP1 regression on all three and the rest on 3.13; the launchers prefer 3.13 and
   refuse anything outside the range. 3.10 and 3.14 are not supported (`asyncpg` has no
   cp314 wheel).
-- PySide6 >= 6.8.0 for the GUI.
-- SQLAlchemy >= 2.0 ORM, **sync**. The desktop app runs on **SQLite through MVP1.1**:
-  ARB D-16 approved local Postgres but **deferred it to M1a** — SQLite carries the PoC
-  and the demo. The Postgres migrations and integration lane exist and pass, ready for
-  that move. No raw SQL outside `migrations/`.
+- React, TypeScript, Vite, Tailwind, AG Grid Community (`web/package.json`).
+- SQLAlchemy >= 2.0 ORM, **sync**, on SQLite by default and on Postgres when
+  `FINHIVE_DATABASE_URL` is set. No raw SQL outside `migrations/`.
 - Alembic for schema migrations.
 - Pydantic >= 2.5 for all DTOs: `BaseModel`, field validators, model validators.
 - `python-dateutil` (`relativedelta`) for date arithmetic. No manual month maths.
@@ -71,19 +72,19 @@ presentation/        Layer 4: main_window, tabs/, dialogs/, widgets/, view_model
 
 ## Layers in detail
 
-`Presentation → Application → Domain ← Infrastructure`. Dependency flows inward only.
+`Presentation (api/, web/) → Application → Domain ← Infrastructure`. Dependency flows
+inward only. Some routers and use cases already import `infrastructure/`; do not add more.
 
 - **Domain** (`domain/`): pure Python. No imports from `infrastructure/`,
-  `presentation/`, PySide6 or SQLAlchemy. Entities, value objects, domain services,
+  `api/` or SQLAlchemy. Entities, value objects, domain services,
   repository interfaces, domain events, domain errors.
 - **Application** (`application/`): use cases and DTOs only. Imports `domain/` only. No
   DB queries, no UI code.
 - **Infrastructure** (`infrastructure/`): implements the domain repository interfaces.
-  Imports `domain/` and SQLAlchemy. No PySide6. Translates storage failures into domain
-  errors (e.g. a `DecryptionError` becomes `DataUnreadableError`) so presentation never
-  imports the crypto layer.
-- **Presentation** (`presentation/`): PySide6 UI. Calls use cases. No business logic, no
-  direct repository access.
+  Imports `domain/` and SQLAlchemy. Translates storage failures into domain
+  errors (e.g. a `DecryptionError` becomes `DataUnreadableError`).
+- **Presentation** (`api/`, `web/`): routers call use cases; the screens call the API.
+  No business logic, no direct repository access.
 
 If logic needs an import that crosses a boundary in the wrong direction, restructure
 instead of importing. Note that `lint-imports` covers the `finhive` package only, not
@@ -96,27 +97,22 @@ framework, and no service locator beyond `Container`.
 
 ## Presentation conventions
 
-- **Tables**: `QAbstractTableModel` + `QSortFilterProxyModel` for every data table. Never
-  `QTableWidget`. Sorting happens in the proxy's `lessThan` over decrypted display values,
-  which is why encrypting columns at rest did not break sorting.
-- **Filter state**: `ColumnFilterWidget` owns a single-source-of-truth `FilterState`. The
-  popup is a pure view and holds no permanent state. Read
-  `src/FinHive/docs/filter_architecture.md` before touching filter code.
+- **Tables**: AG Grid Community. The two lists share `web/src/features/securities/SpreadsheetTab.tsx`;
+  phone widths are in `phoneColumns.ts` beside it.
+- **Filters**: `ExactValueFilter.tsx` and `filterLogic.ts`, in the same folder.
 - **Filter checkpoints** (sample data): `bg3` → 2 records (b3, b4); `dg3` → 4 records
   (b6, b7, b8, b9). Exact match, not substring: `bg1` must not match `bg13`.
-- **Date picker**: `setCalendarPopup(True)` + `QTimer.singleShot(0, showPopup)`. Never
-  `showCalendarWidget()` — it does not exist in PySide6.
-- **Theme**: every colour comes from `ThemeManager` + `dark_config.json` /
-  `light_config.json`. Never hardcode hex in UI code.
-- **Storage errors**: wrap reads in `presentation.errors.surfacing_storage_errors`, never
-  `except Exception: pass`. An unreadable security book and an empty one must not look alike.
+- **Theme**: every colour is a token in `web/src/index.css`. Never hardcode hex in a component.
+- **Text**: do not give the page HTML strings (`src/FinHive/tests/security/test_web_sinks.py`).
+- **Phones**: check 360 px and 390 px wide, also with Text size set to Largest.
+- **Storage errors**: an unreadable ledger and an empty one must not look alike.
 
 ---
 
 ## Coding conventions
 
 - PEP 8.
-- Modules: lowercase with underscores (`interest_calculator.py`). Agent and skill files:
+- Python modules: lowercase with underscores (`interest_calculator.py`). Agent and skill files:
   lowercase with hyphens (`python-reviewer.md`).
 - `from __future__ import annotations` at the top of every module.
 - `Optional[X]` for dataclass fields, `X | None` in function signatures.
