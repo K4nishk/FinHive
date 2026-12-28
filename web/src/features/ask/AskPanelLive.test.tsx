@@ -329,11 +329,16 @@ describe("a proposal that went out of date", () => {
 
 describe("when asking does not work", () => {
   // The client's zip holds no docs folder, so the message must say all of it.
-  it("says who can set it up, and names the setting and the file that the launcher reads", () => {
-    expect(NOT_SET_UP).not.toMatch(/the person who runs this service|docs\//);
-    expect(NOT_SET_UP).toContain("OPENROUTER_API_KEY=your-key in the file .env in the src/FinHive folder");
-    const launcher = readFileSync("../src/FinHive/run_windows.bat", "utf8");
-    expect(launcher).toContain("%APP_DIR%\\.env");
+  it("says who can set it up, and names the screen where the key is saved", () => {
+    expect(NOT_SET_UP).not.toMatch(/the person who runs this service|docs\/|\.env/);
+    expect(NOT_SET_UP).toContain("under Account settings, in Ask FinHive's key");
+    const account = readFileSync("src/features/account/SecuritySections.tsx", "utf8");
+    expect(account).toContain("Ask FinHive's key</h2>");
+  });
+
+  it("says that a question does not carry on from the one before", () => {
+    show();
+    expect(screen.getByText(/Each question is answered on its own/)).toBeTruthy();
   });
 
   it("the first words name both lists", () => {
