@@ -142,6 +142,7 @@ def test_the_saved_key_wins_over_the_env_file_and_the_owner_is_told(stack, monke
 
 @pytest.mark.sqlite_only("a key rotation first copies the ledger file")
 def test_the_saved_key_survives_a_key_rotation(stack):
+    stack.container.get_key_ring()  # makes the throwaway key file
     stack.container.app_secrets().put(NAME, KEY)
     before = _stored()
 
