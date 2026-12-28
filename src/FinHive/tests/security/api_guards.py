@@ -123,6 +123,9 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     ("MoveRequest", "current_password"),
     # Q247: the owner pastes the AI service's key. Kept encrypted, and never in an answer.
     ("AskKeyRequest", "api_key"),
+    # Q243 and Q249: yes or no, never a key: is the key drive in, and should a new key be made?
+    ("KeyStateResponse", "key_there"),
+    ("KeyPlaceStatus", "new_key_advised"),
     # Q226: the owner adds a member (step-up, as for a reset) and switches one off or on. The
     # email and role are the new member's; the role is bookkeeper or viewer only.
     ("MemberAddRequest", "current_password"),

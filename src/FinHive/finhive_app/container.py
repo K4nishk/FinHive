@@ -254,10 +254,11 @@ class Container:
     def _sign_in_key(self, salt: bytes) -> bytes:
         """Q241: the key that signs sign-in tokens, from the master key and the stored salt. The
         ACTIVE ring, which a rotation replaces."""
-        from finhive_app.infrastructure.security.key_provider import active_sign_in_key
+        from finhive_app.infrastructure.security import key_provider
 
-        self.get_key_ring()
-        return active_sign_in_key(salt)
+        if not key_provider.has_active_key_ring():
+            self.get_key_ring()  # raises while the key is locked or away
+        return key_provider.active_sign_in_key(salt)
 
     def password_service(self):
         """Passwords and accounts at the outside sign-in service (Q230), or None for local

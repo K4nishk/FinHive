@@ -126,6 +126,11 @@ def set_active_key_ring(ring: KeyRing | None) -> None:
     _active = ring
 
 
+def has_active_key_ring() -> bool:
+    """True while a key is open: False before the first load, and after a lock."""
+    return _active is not None
+
+
 def active_key_data() -> bytes:
     """The 32-byte AES-GCM key the encrypted-column TypeDecorators bind and
     decrypt with.

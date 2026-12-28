@@ -107,7 +107,6 @@ def test_the_server_log_holds_no_name_group_or_amount(stack, caplog):
 def test_the_summary_runs_one_read_of_the_securities(stack):
     from sqlalchemy import event
 
-    stack.container.get_key_ring()  # the first use checks the key against a few rows, one time
     statements: list[str] = []
     engine = DatabaseSession.get_engine()
 
