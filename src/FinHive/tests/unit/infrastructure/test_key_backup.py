@@ -57,8 +57,10 @@ def test_the_file_holds_neither_a_key_nor_the_passphrase(key_file):
     for value in _vars(key_file).values():
         if len(value) > 4:
             assert value not in text
-    for word in words.split(passphrase.SEPARATOR):
-        assert f'"{word}"' not in text
+    doc = json.loads(text)
+    kept = {str(v) for part in (doc, doc["kdf"]) for v in part.values()}
+    # The values only: a word drawn at random can be a field's name, such as "name".
+    assert not kept & {words, *words.split(passphrase.SEPARATOR)}
     assert "FINHIVE_MASTER" not in text
 
 

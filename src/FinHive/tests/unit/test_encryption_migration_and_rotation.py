@@ -79,9 +79,9 @@ def _legacy_db(path) -> None:
             updated_at DATETIME NOT NULL
         );
         INSERT INTO loans VALUES
-            (1,'2026_01_1','ravindra','bg1','anita','dg1',10000,'2026-01-01',
+            (1,'2026_01_1','ravindra','borrower-group-1','anita','depositor-group-1',10000,'2026-01-01',
              NULL,'2026-06-01','Active',1,'2026-01-01','2026-01-01'),
-            (2,'2026_01_2','sunita','bg13','vijay',NULL,25000,'2026-01-02',
+            (2,'2026_01_2','sunita','borrower-group-13','vijay',NULL,25000,'2026-01-02',
              NULL,'2026-07-01','Active',1,'2026-01-02','2026-01-02');
         """
     )
@@ -151,7 +151,7 @@ class TestExistingDatabaseMigration:
         migrate(db, _ring(1, v1=M1))
 
         raw = db.read_bytes()
-        for secret in (b"ravindra", b"sunita", b"anita", b"bg1", b"bg13"):
+        for secret in (b"ravindra", b"sunita", b"anita", b"borrower-group"):
             assert secret not in raw, f"{secret!r} survived the migration in free pages"
 
     def test_migration_writes_a_backup_before_touching_anything(self, tmp_path):
@@ -196,7 +196,7 @@ class TestKeyRotation:
         session.add(
             SecurityModel(
                 reference_id="2026_01_1", borrower_name="ravindra",
-                borrower_group="bg1", depositor_name="anita", depositor_group="dg1",
+                borrower_group="borrower-group-1", depositor_name="anita", depositor_group="depositor-group-1",
                 amount=10000, giving_date=date(2026, 1, 1),
                 created_at=datetime(2026, 1, 1), updated_at=datetime(2026, 1, 1),
                 status="Active", is_active=True,
@@ -221,7 +221,7 @@ class TestKeyRotation:
         session = sessionmaker(bind=engine)()
         session.add(
             SecurityModel(
-                reference_id="2026_01_9", borrower_name="x", borrower_group="bg1",
+                reference_id="2026_01_9", borrower_name="x", borrower_group="borrower-group-1",
                 depositor_name="y", depositor_group=None, amount=1,
                 giving_date=date(2026, 1, 1), created_at=datetime(2026, 1, 1),
                 updated_at=datetime(2026, 1, 1), status="Active", is_active=True,
@@ -261,7 +261,7 @@ class TestKeyRotation:
 
         set_active_key_ring(_ring(2, v1=M1, v2=M2))
         repo = SqlAlchemySecurityRepository(sessionmaker(bind=engine)())
-        assert len(repo.get_all_active({"borrower_group": "bg1"})) == 1
+        assert len(repo.get_all_active({"borrower_group": "borrower-group-1"})) == 1
         assert len(repo.get_all_active({"borrower_group": "bg99"})) == 0
 
     def test_dropping_the_old_master_fails_loudly(self, tmp_path):
@@ -300,7 +300,7 @@ class TestWholeRupeeGuardOnTheWayIn:
         session = sessionmaker(bind=engine)()
         session.add(
             SecurityModel(
-                reference_id="2026_01_3", borrower_name="x", borrower_group="bg1",
+                reference_id="2026_01_3", borrower_name="x", borrower_group="borrower-group-1",
                 depositor_name="y", depositor_group=None,
                 amount=Decimal("100.50"),
                 giving_date=date(2026, 1, 1), created_at=datetime(2026, 1, 1),
@@ -333,7 +333,7 @@ class TestWholeRupeeGuardOnTheWayIn:
         session = sessionmaker(bind=engine)()
         session.add(
             SecurityModel(
-                reference_id="2026_01_4", borrower_name="x", borrower_group="bg1",
+                reference_id="2026_01_4", borrower_name="x", borrower_group="borrower-group-1",
                 depositor_name="y", depositor_group=None, amount=100.0,
                 giving_date=date(2026, 1, 1), created_at=datetime(2026, 1, 1),
                 updated_at=datetime(2026, 1, 1), status="Active", is_active=True,
@@ -436,8 +436,9 @@ def test_legacy_migration_leaves_no_plaintext_names_in_file(tmp_path):
     _legacy_db(db)
     migrate(db, _ring(1, v1=M1))
 
+    # Long words only: three letters turn up in random encrypted bytes now and then.
     raw = db.read_bytes()
-    for secret in (b"ravindra", b"sunita", b"anita", b"vijay", b"bg1", b"bg13", b"dg1"):
+    for secret in (b"ravindra", b"sunita", b"anita", b"vijay", b"borrower-group", b"depositor-group"):
         assert secret not in raw, f"{secret!r} is readable without the key"
 
 
