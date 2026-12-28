@@ -136,12 +136,12 @@ winget install --id OpenJS.NodeJS.22 -e --source winget
 No `winget`? Use https://git-scm.com/download/win and https://nodejs.org/en/download . Close PowerShell and open it again. Then get the code and build the web page:
 
 ```powershell
-git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git E:\FinHive
+git clone --branch development https://github.com/K4nishk/FinHive.git E:\FinHive
 cd E:\FinHive\web
 npm.cmd ci
 npm.cmd run build
 New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
-"Built from: stack/next-11 $(git -C E:\FinHive log -1 --format=%h)" | Set-Content E:\FinHive\BUILD.txt
+"Built from: development $(git -C E:\FinHive log -1 --format=%h)" | Set-Content E:\FinHive\BUILD.txt
 Get-Content E:\FinHive\BUILD.txt
 ```
 
@@ -587,7 +587,7 @@ Run them in **Terminal on your Mac**, where `gcloud` is set up. A Windows PC nee
 **Step 1: get the code into a new folder, and check that all is ready.** The check changes nothing.
 
 ```bash
-git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
+git clone --branch development https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
 cd ~/finhive-online-demo
 ops/demo_online.sh check
 ```

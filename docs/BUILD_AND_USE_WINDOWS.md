@@ -48,7 +48,7 @@ No `winget`? Use these installers: https://git-scm.com/download/win , https://ww
 `E:\FinHive` must not exist yet.
 
 ```powershell
-git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git E:\FinHive
+git clone --branch development https://github.com/K4nishk/FinHive.git E:\FinHive
 cd E:\FinHive\web
 npm.cmd ci
 npm.cmd run build
