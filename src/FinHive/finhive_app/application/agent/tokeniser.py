@@ -74,6 +74,7 @@ from enum import Enum
 from typing import Any
 
 from finhive_app.application.agent.entity_index import EntityIndex, Hit, HitKind, ScanMode
+from finhive_app.application.agent.system_prompt import SYSTEM_PROMPT
 from finhive_app.application.agent.tools.read_format import format_inr
 from finhive_app.domain.services.entity_resolver import EntityResolver
 
@@ -1063,7 +1064,7 @@ def assert_no_plaintext(body: Mapping[str, Any], token_map: TokenMap) -> None:
     """The last-resort guard immediately before a network call (ARB D-15,
     OQ-01 amended). Raises `PlaintextLeakError` the instant it finds, in any
     leaf of `body["messages"]` (review1 m2 ORCH ruling: message content
-    only -- never a tool schema) other than an opaque id (`id`,
+    only -- never a tool schema, and never the fixed system prompt) other than an opaque id (`id`,
     `tool_call_id`, `call_id`), with every issued token's span ignored:
 
       G1 a stored name as a whole, separator-blind ("azim prem-ji",
@@ -1099,6 +1100,10 @@ def assert_no_plaintext(body: Mapping[str, Any], token_map: TokenMap) -> None:
         # word the user typed in turn 1, otherwise raises on ordinary words.
         # G1/G2/G4 still apply to it. User and tool messages get G3.
         role = message.get("role") if isinstance(message, Mapping) else None
+        # The app's own fixed prompt is the same text for every ledger, so it says nothing about
+        # this one. Checked, a group called "new" or "old" (words it holds) refused every question.
+        if role == "system" and message.get("content") == SYSTEM_PROMPT:
+            continue
         _check_leaves(message, token_map, issued_texts=role not in _AUTHORED_ROLES, passed=passed)
     # Review 2 n1 ruling: a body that raised was never sent, so its leaves
     # are cached as passed only once the WHOLE body has passed.

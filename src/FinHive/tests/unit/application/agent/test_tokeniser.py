@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from finhive_app.application.agent.system_prompt import SYSTEM_MESSAGE, SYSTEM_PROMPT
 from finhive_app.application.agent.tokeniser import (
     _AMOUNT_CANDIDATE_RE,
     MONEY_RE,
@@ -45,6 +46,19 @@ TODAY = date(2026, 9, 25)
 
 def _resolver(**values) -> EntityResolver:
     return EntityResolver(values)
+
+
+def test_only_the_fixed_system_prompt_is_not_checked_for_names() -> None:
+    """The fixed prompt is the same for every ledger. Any other system text is still checked."""
+    tm = TokenMap(_resolver(borrower_group=["new"]))
+
+    assert_no_plaintext({"messages": [dict(SYSTEM_MESSAGE)]}, tm)
+
+    for content in (SYSTEM_PROMPT + " The new group.", "The group is new."):
+        with pytest.raises(PlaintextLeakError):
+            assert_no_plaintext({"messages": [{"role": "system", "content": content}]}, tm)
+    with pytest.raises(PlaintextLeakError):
+        assert_no_plaintext({"messages": [{"role": "user", "content": SYSTEM_PROMPT}]}, tm)
 
 
 # ── token stability & sharing ───────────────────────────────────────────────
