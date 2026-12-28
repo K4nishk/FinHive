@@ -46,6 +46,7 @@ KEPT = {
         'was called "Loan Manager" before', "..\\Loan Manager\\.env", "src\\Loan Manager\\data"),
     "docs/LOCAL_SETUP_MACOS.md": ("the `Loan Manager` folder", "src/Loan Manager"),
     "docs/LOCAL_SETUP_WINDOWS.md": ("the `Loan Manager` folder", "src\\Loan Manager"),
+    "docs/USE_ON_WINDOWS.md": ("src\\Loan Manager",),
     "docs/testing/WINDOWS_TEST_PLAYBOOK.md": ("..\\Loan Manager",),
     ".gitignore": ("src/Loan Manager/",),
     ".dockerignore": ("src/Loan Manager",),
