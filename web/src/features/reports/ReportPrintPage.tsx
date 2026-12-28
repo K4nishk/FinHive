@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useApproval } from "@/features/approvals/useApprovals";
 import { leavePrint } from "@/lib/route";
-import { formatDate, formatWhenIst } from "@/lib/utils";
+import { cn, formatDate, formatWhenIst } from "@/lib/utils";
 import {
   BORROWER_HEADING_BOX,
   BORROWER_NAME_STYLE,
@@ -148,7 +148,7 @@ export function ReportSheet({ report, balance = true }: { report: ReportDetail; 
                 {section.rows.map((r) => (
                   <tr key={r.id ?? r.reference_id} className="border-b border-gray-300" data-record={r.reference_id}>
                     {columns.map((c) => (
-                      <td key={c.key} className={cellClass(c)}>
+                      <td key={c.key} className={cn(cellClass(c), c.key === "depositor" && "person-name")}>
                         {printCell(r, c.key, list)}
                       </td>
                     ))}

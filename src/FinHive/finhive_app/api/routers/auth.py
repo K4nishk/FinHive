@@ -78,6 +78,12 @@ from finhive_app.infrastructure.auth.first_owner import (
 )
 from finhive_app.infrastructure.auth.local_provider import MIN_PASSWORD_LENGTH, REFRESH_TTL_S
 from finhive_app.infrastructure.auth.throttle import SignInThrottle
+from finhive_app.infrastructure.security.security_log import (
+    SIGN_IN_BLOCKED,
+    SIGN_IN_FAILED,
+    SIGNED_IN,
+    note,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -477,6 +483,20 @@ def create_owner(
     return Response(status_code=204)
 
 
+def _known(provider, email: str) -> str | None:
+    """Whose account an attempt was on, for the owner's record only (Q246). The same lookup for
+    every attempt, and never in an answer. An outside sign-in service is not asked again."""
+    find = getattr(provider, "user_id_for", None)
+    return find(email) if find is not None else None
+
+
+def _signed_in(provider, access_token: str) -> str | None:
+    try:
+        return provider.verify(access_token).user_id
+    except Exception:  # noqa: BLE001 - the record must not stop a sign-in
+        return None
+
+
 @router.post(
     "/token",
     response_model=TokenResponse | CookieTokenResponse,
@@ -506,16 +526,19 @@ def sign_in(
         wait, stamp = throttle.begin(client, body.email)
         if stamp is None:
             logger.warning("sign_in_locked_out")
+            note(container, SIGN_IN_BLOCKED, _known(provider, body.email))
             return _too_many(wait or BUSY_RETRY_AFTER_S)
         try:
             tokens = provider.sign_in(body.email, body.password)
         except InvalidCredentialsError:
             logger.warning("sign_in_refused")  # wrong password or unknown email: one wording
+            note(container, SIGN_IN_FAILED, _known(provider, body.email))
             raise  # the failure was counted by `begin`
         except BaseException:
             throttle.abandon(client, body.email, stamp)
             raise
         throttle.succeed(client, body.email, stamp)
+        note(container, SIGNED_IN, _signed_in(provider, tokens.access_token))
         if cookie:
             answer = JSONResponse(CookieTokenResponse.from_tokens(tokens).model_dump())
             _set_refresh_cookie(answer, request, tokens.refresh_token)

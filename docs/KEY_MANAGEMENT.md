@@ -98,7 +98,7 @@ account may not be able to read it. Restore from the backup file there.
 
 ### Start, and the locked screen
 
-FinHive reads the key once, at start. After that you can remove the drive.
+FinHive reads the key at start and when it is unlocked. After that you can remove the drive.
 
 If the key is not at its saved place, FinHive is **locked**. It opens no ledger, runs no job and
 answers every data request with 423. It **never makes a new key**, because a new key cannot read
@@ -132,6 +132,26 @@ The command-line restore (`python -m finhive_app.infrastructure.security.key_bac
 key, and it refuses a backup of another key. Else it puts the key in the data folder, and FinHive
 asks for a new place again. A backup file that asks for more than 128 MiB of memory to open is
 not a FinHive backup, and is refused.
+
+### Lock, idle lock and Lock down
+
+A lock ends the running service inside FinHive, closes the ledger and drops the key from memory.
+Python cannot promise that no copy of the bytes stays in memory until it is used again.
+
+- **Lock** (everybody signed in) and 15 minutes with no use lock FinHive. The key drive, taken out
+  and put back, opens it with no password. A drive that stayed in needs a sign-in.
+- The third idle lock in a row, and **Lock down** (owner), always need a sign-in. A sign-in sets the
+  count back to zero.
+- "Needs a sign-in" means that FinHive makes a new sign-in key before it answers anybody, so every
+  earlier session is over.
+- `data/encryption/lock.json` holds the reason and the count, so a restart does not go round it. A
+  damaged file asks for a sign-in.
+- A key from the environment or a hosted service has no lock.
+
+### The sign-in key
+
+`data/auth/signing.key` holds a salt, not a key. The key that signs sessions comes from the master
+key and that salt, so a copy of the data folder cannot make a valid session.
 
 ### Who moved the key
 

@@ -79,6 +79,13 @@ function send(path: string, options: RequestOptions): Promise<Response> {
   });
 }
 
+const lockedHooks = new Set<() => void>();
+/** Runs when an answer says that FinHive is locked, so the page shows it at once (Q243). */
+export function onKeyLocked(hook: () => void): () => void {
+  lockedHooks.add(hook);
+  return () => lockedHooks.delete(hook);
+}
+
 /**
  * One request. Never logs or echoes the body: it can hold names and amounts. A 401 (the access token
  * ran out) refreshes the session once and repeats the request once; if the refresh fails the session
@@ -104,7 +111,9 @@ export async function request(path: string, options: RequestOptions = {}): Promi
     }
   }
   if (!response.ok) {
-    throw new ApiError(await readProblem(response));
+    const error = new ApiError(await readProblem(response));
+    if (error.code === "key_locked") lockedHooks.forEach((hook) => hook());
+    throw error;
   }
   return response;
 }

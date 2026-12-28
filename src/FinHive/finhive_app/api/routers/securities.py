@@ -75,6 +75,7 @@ from finhive_app.application.use_cases.securities.update_security import UpdateS
 from finhive_app.domain.errors import ReferenceIdUnavailableError
 from finhive_app.domain.services.reference_id_service import ReferenceIdService
 from finhive_app.domain.value_objects.status import SecurityStatus
+from finhive_app.infrastructure.security.security_log import SECURITIES_EXPORTED, note
 
 router = APIRouter(prefix="/api/securities", tags=["securities"])
 
@@ -271,6 +272,7 @@ def export_securities(
     a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula (CWE-1236).
     The same writer serves the desktop's export."""
     exported = ExportSecurities(container.get_uow).execute(file_format)
+    note(container, SECURITIES_EXPORTED, principal.user_id)
     return StreamingResponse(
         iter([exported.data]),
         media_type=exported.content_type,

@@ -65,7 +65,7 @@ const PreferencesTab = DEV_TOOLS
   ? lazy(() => import("@/features/settings/PreferencesTab").then((m) => ({ default: m.PreferencesTab })))
   : null;
 
-/** Keeps the saved theme and status colours on the page (the preferences screen is a later lane's). */
+/** Keeps the saved theme, status colours and text sizes on the page. */
 function SavedLook() {
   useApplySavedPreferences();
   return null;
@@ -194,7 +194,7 @@ export function App() {
 
   return (
     <div className="flex h-full">
-      {MOCK ? <SavedLook /> : null}
+      <SavedLook />
       <aside
         className={cn(
           "flex shrink-0 flex-col border-r border-border bg-muted transition-[width]",

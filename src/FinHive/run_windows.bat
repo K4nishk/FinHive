@@ -196,7 +196,7 @@ REM With no FINHIVE_KEY_VERSION in the environment, the app creates its encrypti
 REM file on first launch and reuses it after that (F-006). Where it is kept is the app's
 REM to say, not ours. See docs\AskFinHive_instructions.md and docs\KEY_MANAGEMENT.md.
 if not defined FINHIVE_KEY_VERSION echo Back up your encryption key, master_key.key, from Account settings - without it your data cannot be read.
-if not defined OPENROUTER_API_KEY echo Note: OPENROUTER_API_KEY is not set, so Ask FinHive will say it is not configured. Put it in .env next to this launcher.
+echo Ask FinHive needs an OpenRouter key: the owner saves it in Account settings.
 
 REM ---- Step 8b: data of an older version ------------------------------------
 REM Moves ledger, key and accounts from "src\Loan Manager\data" once; else does nothing.

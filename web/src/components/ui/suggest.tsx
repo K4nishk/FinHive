@@ -20,8 +20,8 @@ export function suggestionsFor(text: string, known: readonly string[]): string[]
 
 export const SuggestField = forwardRef<
   HTMLInputElement,
-  { label: string; value: string; known: readonly string[]; onChange: (value: string) => void }
->(({ label, value, known, onChange }, ref) => {
+  { label: string; value: string; known: readonly string[]; onChange: (value: string) => void; className?: string }
+>(({ label, value, known, onChange, className }, ref) => {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -45,6 +45,7 @@ export const SuggestField = forwardRef<
       <Input
         ref={ref}
         id={id}
+        className={className}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={shown}
@@ -91,6 +92,7 @@ export const SuggestField = forwardRef<
               className={cn(
                 "cursor-pointer break-words rounded-sm px-2 py-1.5 hover:bg-muted",
                 i === active && "bg-muted",
+                className,
               )}
             >
               {text}

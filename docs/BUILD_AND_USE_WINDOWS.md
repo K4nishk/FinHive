@@ -110,16 +110,7 @@ FinHive is ready to use.
 
 ## Switch on Ask FinHive (if you want it)
 
-Ask FinHive uses a paid AI service. Make a key at https://openrouter.ai/keys and give it a credit limit. Close FinHive, then run this block one time:
-
-```powershell
-cd E:\FinHive\src\FinHive
-$k = (Read-Host "Paste the OpenRouter key, then press Enter").Trim()
-Add-Content -Path .env -Value "OPENROUTER_API_KEY=$k" -Encoding ascii
-Clear-Host; Remove-Variable k
-```
-
-Start FinHive again. **Caution:** the key spends your money. Do not send the `.env` file to anybody.
+Ask FinHive uses a paid AI service. Make a key at https://openrouter.ai/keys and give it a credit limit. As the owner, open **Account settings**, paste it under **Ask FinHive's key** and click **Save the key**. FinHive keeps it encrypted. **Caution:** the key spends your money. Do not send it to anybody.
 
 ## Get a newer version
 

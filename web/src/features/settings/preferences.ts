@@ -3,6 +3,25 @@
 // cells change at once (they read the same variables as the rest of the app).
 import { SECURITY_STATUSES, type SecurityStatus, type StatusColour, type StatusColours } from "@/api/types";
 
+/** The text sizes, as a share of the normal size. */
+export const TEXT_SIZES = {
+  small: { label: "Small", scale: 0.9 },
+  normal: { label: "Normal", scale: 1 },
+  large: { label: "Large", scale: 1.2 },
+  largest: { label: "Largest", scale: 1.4 },
+} as const;
+export type TextSize = keyof typeof TEXT_SIZES;
+export const scaleOf = (size: TextSize | null | undefined): number => TEXT_SIZES[size ?? "normal"].scale;
+
+/** The two sizes as CSS variables: index.css works every tab's text out from them. */
+export function applyTextSizes(
+  sizes: { value_size?: TextSize | null; heading_size?: TextSize | null },
+  root: HTMLElement = document.documentElement,
+): void {
+  root.style.setProperty("--value-scale", String(scaleOf(sizes.value_size)));
+  root.style.setProperty("--heading-scale", String(scaleOf(sizes.heading_size)));
+}
+
 export type ColourDraft = Record<SecurityStatus, StatusColour>;
 
 const WEIGHT_BOLD = "600";

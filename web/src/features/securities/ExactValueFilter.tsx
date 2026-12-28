@@ -17,6 +17,7 @@ const label = (key: string, kind: FilterKind) =>
 export function ExactValueFilter(props: CustomFilterProps<Security, unknown, ExactFilterModel> & ExactFilterParams) {
   const { model, onModelChange, getValue, api } = props;
   const kind: FilterKind = props.kind ?? "exact";
+  const names = ["borrower_name", "depositor_name"].includes(props.colDef?.field ?? "");
   const [search, setSearch] = useState("");
   const [opened, setOpened] = useState(0);
 
@@ -50,7 +51,7 @@ export function ExactValueFilter(props: CustomFilterProps<Security, unknown, Exa
   const row = (key: string, indent = false) => (
     <label key={key} className={`flex items-center gap-2 py-0.5 ${indent ? "pl-5" : ""}`}>
       <input type="checkbox" checked={selected.has(key)} onChange={(e) => toggle([key], e.target.checked)} />
-      <span className="truncate">{label(key, kind)}</span>
+      <span className={`truncate ${names ? "person-name" : ""}`}>{label(key, kind)}</span>
     </label>
   );
 

@@ -121,6 +121,7 @@ export function NewSecurityDialog(props: {
       <SuggestField
         ref={who === "borrower" ? borrowerBox : undefined}
         label={name}
+        className="person-name"
         value={form[`${who}_name`]}
         known={known[who].names}
         onChange={(text) => setName(who, text)}

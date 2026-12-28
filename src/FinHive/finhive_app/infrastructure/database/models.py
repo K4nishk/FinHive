@@ -560,6 +560,28 @@ class ReportSetupModel(Base):
     key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
 
+class SecurityEventModel(Base):
+    """The owner's security record (Alembic 0024, Q246): a time, one word and a user id. No name,
+    no email and no value, so there is no encrypted column. The newest 2,000 are kept."""
+
+    __tablename__ = "security_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # UTC, naive
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class AppSecretModel(Base):
+    """FinHive's own secrets, encrypted (Alembic 0024, Q247): the AI service's key."""
+
+    __tablename__ = "app_secrets"
+
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column("value_ct", EncryptedString(), nullable=False)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+
+
 class UserPreferencesModel(Base):
     """One person's display preferences (wave 3, lane W-P; Alembic 0008). The row is the
     person's own: `user_id` is the key, and the API only ever reads or writes the caller's row.
@@ -575,6 +597,8 @@ class UserPreferencesModel(Base):
     status_colours: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    value_size: Mapped[str | None] = mapped_column(String(8), nullable=True)  # Alembic 0024
+    heading_size: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     __mapper_args__ = {"version_id_col": row_version}
 

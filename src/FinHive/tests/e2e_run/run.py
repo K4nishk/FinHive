@@ -80,6 +80,7 @@ class Run:
         self.proc: subprocess.Popen | None = None
         self.headers = {"Origin": self.base}
         self.secrets: list[str] = [PAN, NAME]
+        self.secrets_of: dict[str, str] = {}
         self.env = {
             k: v
             for k, v in os.environ.items()
@@ -523,6 +524,7 @@ def pc(run: Run) -> None:
         )[1]["password"]
         run.call("POST", "/api/account/password/saved", token=start)
         run.secrets += [temporary, people[email]]
+    run.secrets_of = people
     ledger_checks(run, owner, run.token(BOOK, people[BOOK]), run.token(VIEW, people[VIEW]))
     count = len(run.items("/api/deposits", owner))
 
@@ -573,6 +575,9 @@ def pc(run: Run) -> None:
         said,
     )
 
+    lock_checks(run, keys, owner, run.token(BOOK, people[BOOK]), pw, count)
+    owner = run.token(OWNER, pw)
+
     run.stop()
     keys.rename(run.tmp / "drive-in-a-pocket")
     said = run.start()
@@ -612,6 +617,76 @@ def pc(run: Run) -> None:
         (code, state),
     )
     run.last_checks()
+
+
+def lock_checks(run: Run, keys: Path, owner: str, book: str, pw: str, count: int) -> None:
+    """Lock, Lock down, the security record and the AI service's key (Q243 to Q247)."""
+    away, page = run.tmp / "drive-in-a-pocket", {"X-FinHive-Session": "cookie"}
+
+    def state() -> dict:
+        return run.call("GET", "/api/key/state")[1]
+
+    code = run.call("POST", "/api/key/lock", {}, book)[0]
+    shut = run.call("GET", "/api/securities", token=owner)[0]
+    run.check(
+        "Lock closes the ledger at once, for everybody",
+        code == 204 and shut == 423 and state().get("locked_by") == "manual",
+        (code, shut, state()),
+    )
+    keys.rename(away)
+    for _ in range(20):  # FinHive looks for the drive once a second, and then the screen says so
+        if not state().get("needs_sign_in"):
+            break
+        time.sleep(0.5)
+    away.rename(keys)
+    back = run.call("POST", "/api/key/look-again", {}, headers=page)[1]
+    run.check(
+        "The drive taken out and put back opens it, with the same session",
+        back.get("state") == "open" and len(run.items("/api/deposits", owner)) == count,
+        back,
+    )
+    run.call("POST", "/api/key/lock", {}, owner)
+    asked = state().get("needs_sign_in")
+    run.call("POST", "/api/key/look-again", {}, headers=page)
+    old = run.call("GET", "/api/securities", token=owner)[0]
+    owner = run.token(OWNER, pw)
+    run.check(
+        "A drive that stayed in: FinHive asks for the password",
+        asked is True and old == 401 and len(run.items("/api/deposits", owner)) == count,
+        (asked, old),
+    )
+    refused = run.call("POST", "/api/key/lock-down", {}, run.token(BOOK, run.secrets_of[BOOK]))[0]
+    code = run.call("POST", "/api/key/lock-down", {}, owner)[0]
+    said = state()
+    run.stop()
+    run.start()
+    old = run.call("GET", "/api/securities", token=owner)[0]
+    owner = run.token(OWNER, pw)
+    run.check(
+        "Lock down (owner only) ends every session, and a restart does not go round it",
+        refused == 403
+        and code == 204
+        and said.get("locked_by") == "lockdown"
+        and old == 401,
+        (refused, code, old, said),
+    )
+    record = run.call("GET", "/api/security/activity", token=owner)[1]
+    seen = {i["action"] for i in record["items"]}
+    wanted = {"signed_in", "sign_in_failed", "pan_shown", "key_moved", "key_replaced", "locked_down"}
+    run.check("The security record has what happened", wanted <= seen, wanted - seen)
+
+    ai_key = "sk-or-made-up-0123456789"
+    run.secrets.append(ai_key)
+    code = run.call("PUT", "/api/security/ask-key", {"api_key": ai_key}, owner)[0]
+    kept = run.call("GET", "/api/security/ask-key", token=owner)
+    raw = b"".join(f.read_bytes() for f in (run.tmp / "data").glob("finhive.db*") if f.is_file())
+    run.check(
+        "The AI service's key is saved encrypted, and is not shown again",
+        code == 204
+        and kept[1] == {"kept_in": "finhive", "in_env_file": False}
+        and ai_key.encode() not in raw,
+        (code, kept),
+    )
 
 
 # ---- the web app with a separate database --------------------------------------------------------

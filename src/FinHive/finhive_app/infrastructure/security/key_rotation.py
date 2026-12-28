@@ -51,7 +51,7 @@ from finhive.db.encryption import DecryptionError, decrypt_field, encrypt_field
 from finhive.db.keys import KeyRing
 from finhive_app.infrastructure.alembic_migrations import ledger_upgrade_lock
 from finhive_app.infrastructure.database.session import SQLITE_WRITE_LOCK
-from finhive_app.infrastructure.security import hosted_key_state, key_custody
+from finhive_app.infrastructure.security import hosted_key_state, key_custody, key_log
 from finhive_app.infrastructure.security.hosted_key_state import HostedKeyState
 from finhive_app.infrastructure.security.key_provider import key_source, load_keys
 from finhive_app.infrastructure.security.key_store import KeyStore, KeyStoreError, LocalKeyFile
@@ -165,6 +165,17 @@ def record_backup_saved(key_file: Path) -> None:
     state = _load_state(path) or {}
     state["backup_due"] = False
     _save_state(path, state)
+
+
+def new_key_advised(key_file: Path) -> bool:
+    """Q249: the key was moved out of FinHive's own folder and has not been replaced since. A copy
+    of it may remain on the PC. Worked out from the two records, so that it is also true for an
+    owner who chose "Not now" before this was asked again."""
+    left = [m.at for m in key_log.read(Path(key_file).parent) if m.action == "set"]
+    if not left:
+        return False
+    rotated = _day((_load_state(_state_path(key_file)) or {}).get("rotated_on"))
+    return rotated is None or rotated < max(left).astimezone().date()
 
 
 def _backup_outdated(state: Mapping[str, Any], version: int) -> bool:

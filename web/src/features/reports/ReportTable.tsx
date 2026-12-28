@@ -181,7 +181,12 @@ export function ReportTable(props: {
       <p className="px-1 py-1 text-sm font-medium" data-testid="report-rate">
         {reportRateLine(records, list)}
       </p>
-      <table className={cn("w-full text-left text-sm", modify ? "min-w-[1500px]" : "table-fixed min-w-[980px]")}>
+      <table
+        className={cn(
+          "w-full text-left text-sm",
+          modify ? "min-w-[calc(1500px*var(--widest,1))]" : "table-fixed min-w-[calc(980px*var(--widest,1))]",
+        )}
+      >
         {modify ? null : <ReportColGroup list={list} moves={moves} />}
         <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
           <tr>
@@ -268,7 +273,7 @@ function SectionBody(props: {
         return (
           <tr key={r.id ?? r.reference_id} className="border-t border-border align-top" data-record={r.reference_id}>
             <td className={num}>{showMoney(r.amount)}</td>
-            <td className={cell}>{r.depositor_name}</td>
+            <td className={cn(cell, "person-name")}>{r.depositor_name}</td>
             <td className={cell}>
               {deposits ? dateOrDash(formatDate(r.due_date)) : (wait ?? dateOrDash(formatDate(v.newGiving)))}
             </td>

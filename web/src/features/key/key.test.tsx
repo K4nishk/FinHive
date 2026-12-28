@@ -90,7 +90,10 @@ beforeEach(() => {
       headers: new Headers(init.headers),
     });
     const answer = answers[`${method} ${url}`];
-    return answer ? answer() : refused(404, "not_found", "Not found");
+    const said = answer ? answer() : refused(404, "not_found", "Not found");
+    // As the real server: a move that worked opens FinHive.
+    if (url === "/api/key/move" && said.ok) answers["GET /api/key/state"] = () => json({ state: "open" });
+    return said;
   });
 });
 afterEach(() => {

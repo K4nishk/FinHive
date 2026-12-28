@@ -21,13 +21,14 @@ const createdDue = (r: ReportRecord): string | null =>
 export function fieldLines(mode: ReportMode, record: ReportRecord, now?: Security): string[] {
   const create = mode === "Create";
   const text = (value: string | null | undefined) => value || "none";
+  const name = (value: string | null | undefined) => value?.toLocaleUpperCase("en") || "none"; // as in the lists
   const date = (value: string | null | undefined) => formatDate(value) || "none";
   const line = <T,>(label: string, show: (value: T) => string, next: T, old: T | undefined) =>
     now && show(old as T) !== show(next) ? `${label}: ${show(old as T)} → ${show(next)}` : `${label}: ${show(next)}`;
   const names = [
-    line("Borrower", text, record.borrower_name, now?.borrower_name),
+    line("Borrower", name, record.borrower_name, now?.borrower_name),
     line("Borrower group", text, record.borrower_group, now?.borrower_group),
-    line("Depositor", text, record.depositor_name, now?.depositor_name),
+    line("Depositor", name, record.depositor_name, now?.depositor_name),
     line("Depositor group", text, record.depositor_group, now?.depositor_group),
   ];
   const amount = line("Amount", formatInr, record.amount, now?.amount);
@@ -72,7 +73,7 @@ export function ChangeTable({ report }: { report: ReportDetail }) {
           {report.records.map((record, i) => (
             <tr key={`${record.reference_id}-${i}`} className="border-t border-border align-top">
               <td className="whitespace-nowrap p-2">{record.reference_id}</td>
-              <td className="p-2">{record.borrower_name}</td>
+              <td className="person-name p-2">{record.borrower_name}</td>
               <td className="whitespace-nowrap p-2 text-right">{formatInr(record.amount)}</td>
               <td className="whitespace-nowrap p-2">
                 {formatDate(mode === "Create" ? createdDue(record) : record.due_date)}

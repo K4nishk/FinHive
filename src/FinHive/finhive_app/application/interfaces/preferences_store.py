@@ -24,9 +24,11 @@ class UserPreferences:
     """`status_colours` maps a status name ("Active") to `{"background", "text", "bold"}`,
     the shape the desktop's `custom_colours` already has. An empty map means "the theme's own"."""
 
-    theme: str = DEFAULT_THEME
+    theme: str | None = DEFAULT_THEME  # None in a saved row: follow the system
     status_colours: dict[str, dict] = field(default_factory=dict)
     row_version: int = NO_ROW_VERSION
+    value_size: str | None = None  # None: normal
+    heading_size: str | None = None
 
 
 class IPreferencesStore(Protocol):
@@ -34,7 +36,14 @@ class IPreferencesStore(Protocol):
         """The person's row, or None when they have never saved one."""
 
     def save(
-        self, user_id: str, theme: str, status_colours: dict[str, dict], expected_version: int
+        self,
+        user_id: str,
+        theme: str | None,
+        status_colours: dict[str, dict],
+        expected_version: int,
+        *,
+        value_size: str | None = None,
+        heading_size: str | None = None,
     ) -> UserPreferences:
         """Write the person's row if it is still at `expected_version` (`NO_ROW_VERSION` for
         "no row yet"); else raise `StaleVersionError(current)`. Returns the row as saved."""

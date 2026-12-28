@@ -36,7 +36,8 @@ export function DepositMath({ records }: { records: ReportRow[] }) {
         {records.map((r) => (
           <li key={r.id ?? r.reference_id} data-math={r.reference_id}>
             <p className="font-medium">
-              {r.reference_id} · {r.borrower_name} · {r.depositor_name}
+              {r.reference_id} · <span className="person-name">{r.borrower_name}</span> ·{" "}
+              <span className="person-name">{r.depositor_name}</span>
             </p>
             {mathLines(r).map((line) => (
               <p key={line} className="tabular-nums text-muted-foreground">

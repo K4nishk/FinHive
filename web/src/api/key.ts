@@ -1,6 +1,6 @@
 // Where the master key is kept (lane KEY; Q212 to Q214). The owner's routes are in schema.d.ts. The
 // restore routes exist only while FinHive is locked, so the app's schema has no type for their body.
-import { requestJson } from "./client";
+import { request, requestJson } from "./client";
 import type { components } from "./schema";
 
 type Schemas = components["schemas"];
@@ -32,7 +32,18 @@ export function restoreKey(body: RestoreBody): Promise<KeyState> {
   return requestJson<KeyState>("/api/key/restore", { method: "POST", body, headers: FROM_PAGE });
 }
 
+/** Somebody is at the page (Q243). */
+export async function noteActivity(): Promise<void> {
+  await request("/api/key/activity", { method: "POST" });
+}
+export async function lockNow(): Promise<void> {
+  await request("/api/key/lock", { method: "POST" });
+}
+
 /** Owner only, from here down. */
+export async function lockDown(): Promise<void> {
+  await request("/api/key/lock-down", { method: "POST" });
+}
 export function getKeyPlaceStatus(): Promise<KeyPlaceStatus> {
   return requestJson<KeyPlaceStatus>("/api/key");
 }

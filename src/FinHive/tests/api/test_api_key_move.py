@@ -293,7 +293,7 @@ def test_a_restore_opens_finhive_with_the_key_at_the_new_place(lost, caplog, tmp
         got = _restore(lost)
 
     assert got.status_code == 200, got.text
-    assert got.json() == {"state": "open", "reason": None, "saved_place": None}
+    assert got.json()["state"] == "open"
     assert lost["client"].get("/api/securities").status_code == 401  # the real app now
     assert (lost["new"] / "master_key.key").exists()
     from finhive_app.infrastructure.security import key_log

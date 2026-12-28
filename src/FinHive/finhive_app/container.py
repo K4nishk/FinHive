@@ -173,6 +173,7 @@ class Container:
                 load_router_settings(),
                 load_llm_settings(),
                 self.get_spend_meter(),
+                client_factory=self._cloud_client,
                 # looked up only at a cap hit, so building the router starts no metrics writer
                 on_cap_hit=lambda name: self.metrics_store().record_cap_hit(name),
             )
@@ -244,9 +245,19 @@ class Container:
                 upgrade_to_head(DatabaseSession.get_engine())
                 sessions = DatabaseSession.get_session
                 data_dir = accounts_data_dir(sessions)  # a demo ledger has its own (Q208)
-            provider = build_identity_provider(settings, data_dir, session_factory=sessions)
+            provider = build_identity_provider(
+                settings, data_dir, session_factory=sessions, derive_key=self._sign_in_key
+            )
             self._identity_provider_instance = provider
         return provider
+
+    def _sign_in_key(self, salt: bytes) -> bytes:
+        """Q241: the key that signs sign-in tokens, from the master key and the stored salt. The
+        ACTIVE ring, which a rotation replaces."""
+        from finhive_app.infrastructure.security.key_provider import active_sign_in_key
+
+        self.get_key_ring()
+        return active_sign_in_key(salt)
 
     def password_service(self):
         """Passwords and accounts at the outside sign-in service (Q230), or None for local
@@ -307,9 +318,57 @@ class Container:
             except LLMConfigError:  # no settings file yet: the default route and key apply
                 settings = RouterSettings(routes=default_routes())
             # A server database counts in the database (T5); SQLite keeps the spend file.
-            meter = spend_meter_for(settings, DatabaseSession.get_engine())
+            meter = spend_meter_for(
+                settings, DatabaseSession.get_engine(), environ=self._ask_environ()
+            )
             self._spend_meter_instance = meter
         return meter
+
+    # --- the security record and FinHive's own secrets (Q246, Q247) ----------
+
+    def security_log(self):
+        from finhive_app.infrastructure.security.security_log import SecurityLog
+
+        return SecurityLog(DatabaseSession.get_session)
+
+    def app_secrets(self):
+        from finhive_app.infrastructure.security.app_secrets import AppSecrets
+
+        self.get_key_ring()  # the active key encrypts them
+        return AppSecrets(DatabaseSession.get_session)
+
+    def ask_key_name(self) -> str:
+        """The name of the AI service's key: every cloud route uses the same one."""
+        from finhive_app.application.agent.llm_port import LLMConfigError
+        from finhive_app.infrastructure.llm.settings import (
+            DEFAULT_KEY_ENV,
+            cloud_key_env,
+            load_router_settings,
+        )
+
+        try:
+            return cloud_key_env(load_router_settings()) or DEFAULT_KEY_ENV
+        except LLMConfigError:
+            return DEFAULT_KEY_ENV
+
+    def _ask_environ(self):
+        """Where Ask FinHive's key is read: FinHive's own store, then the environment. A hosted
+        service has only the environment (its secret store fills it)."""
+        import os
+
+        from finhive_app import config
+        from finhive_app.infrastructure.security.app_secrets import SecretsFirst
+
+        if config.hosted_mode():
+            return os.environ
+        return SecretsFirst(self.app_secrets(), frozenset({self.ask_key_name()}))
+
+    def _cloud_client(self, settings, api_key: str | None = None):
+        from finhive_app.infrastructure.llm.openai_compat_client import OpenAICompatClient
+
+        return OpenAICompatClient(
+            settings, api_key=api_key or self._ask_environ().get(settings.api_key_env)
+        )
 
     # --- metrics and health (lane I, ARB D-19 items 19-21) ------------------
 
@@ -758,6 +817,12 @@ class Container:
         if key_source(os.environ) == "environment":
             raise key_rotation.RotationRefused("key_from_environment")
         key_rotation.record_backup_saved(config.KEY_FILE)
+
+    def forget_keys(self) -> None:
+        """After `shutdown()`, for a lock (Q243): drop everything here that holds a key, or can
+        make one again. This Container is not used afterwards."""
+        for name in list(self.__dict__):
+            delattr(self, name)
 
     def shutdown(self) -> None:
         """Stop the background work, then release the ledger. Call once when the app or the

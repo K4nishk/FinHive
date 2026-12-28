@@ -11,13 +11,19 @@
   bearer token passes through: the data routes refuse it anyway, and signing in (or making the
   first account) must work.
 
-After the start the key stays in memory: the drive may be taken out.
+After the start the key stays in memory: the drive may be taken out. A lock (Q243, Q245) takes it
+out of memory again: the Lock button, 15 minutes with nobody at the page, or the owner's Lock down.
+The full app is dropped and the locked one is served; `lock_state` says what opens it again. Python
+cannot overwrite the key's old bytes in memory: the lock drops every reference to them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -47,6 +53,7 @@ from finhive_app.api.routers.key import (
     KeyStateResponse,
     gate_of,
     move_refused,
+    open_state,
     place_refused,
 )
 from finhive_app.api.static_web import StaticWebMiddleware, is_api_path
@@ -56,7 +63,9 @@ from finhive_app.infrastructure.security import (
     key_log,
     key_move,
     key_places,
+    lock_state,
 )
+from finhive_app.infrastructure.security.key_provider import set_active_key_ring
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +86,11 @@ _SETUP_PREFIXES = ("/api/auth/", "/api/key/")
 # The throttle counts restore attempts as it counts sign-ins: 5 failures, then 15 minutes.
 _RESTORE_ACCOUNT = "restore-on-the-locked-screen"
 
+IDLE_SECONDS = 15 * 60  # Q243
+_IDLE_CHECK_SECONDS = 15.0
+_DRIVE_CHECK_SECONDS = 1.0
+_DRAIN_SECONDS = 20.0  # how long a lock waits for requests that are still being answered
+
 
 def _locked_problem() -> JSONResponse:
     return problem_response(423, "key_locked", "FinHive is locked: its key is not there")
@@ -96,9 +110,16 @@ locked_router = APIRouter(prefix="/api/key")
 
 def _locked_state(gate: KeyGateApp) -> KeyStateResponse:
     if not gate.locked:
-        return KeyStateResponse(state="setup" if gate.setup_required() else "open")
+        return open_state(gate)
+    lock = gate.lock_state
     return KeyStateResponse(
-        state="locked", reason=gate.problem, saved_place=key_custody.saved_place()
+        state="locked",
+        reason=gate.problem,
+        saved_place=key_custody.saved_place(),
+        locked_by=lock.reason,
+        key_there=key_custody.key_is_there() if lock.reason else None,
+        needs_sign_in=lock.needs_sign_in,
+        replug_opens=lock.reason is not None and not lock.always_signs_in,
     )
 
 
@@ -244,6 +265,10 @@ class KeyGateApp:
         self._serving = False
         self._unlocking = asyncio.Lock()
         self.restoring = asyncio.Lock()  # one restore at a time, so one new copy of the key
+        self.lock_state = lock_state.LockState(config.KEY_FILE.parent)
+        self._answering = 0  # requests inside the full app now
+        self._last_active = (time.monotonic(), time.time())
+        self._jobs: set[asyncio.Task[None]] = set()
         self._guarded = LoopbackHostGuard(self._route, port=port)
 
     @property
@@ -256,7 +281,11 @@ class KeyGateApp:
         self.problem = key_custody.saved_key_problem()
         if self.problem is None:
             self._full = self._open()
+            self.lock_state.opened()
+            self.active()
         else:
+            if self.lock_state.reason is not None:
+                self.lock_state.drive_was_out = True  # it is out now
             logger.warning("web service: locked (%s)", self.problem)
             self._locked = locked_app(self, web_dist=self._web_dist)
 
@@ -274,9 +303,91 @@ class KeyGateApp:
         except BaseException:
             container.shutdown()
             raise
+        try:
+            if self.lock_state.needs_sign_in:
+                # Before anybody is answered. A failure keeps FinHive locked.
+                container.identity_provider().rotate_signing_key()
+        except BaseException:
+            container.shutdown()
+            raise
         app.state.key_gate = self
         self.container = container
         return app
+
+    # ---- the lock (Q243, Q245) ----------------------------------------------------------------
+
+    def can_lock(self) -> bool:
+        """Only a key that can be read again may be forgotten, and only FinHive's own sign-in can
+        be asked for afterwards."""
+        container = self.container
+        if self._full is None or container is None or not key_custody.place_in_use():
+            return False
+        return getattr(container.identity_provider(), "name", "local") == "local"
+
+    def active(self) -> None:
+        """Somebody is at the page: the 15 minutes start again."""
+        self._last_active = (time.monotonic(), time.time())
+
+    def idle_seconds(self) -> float:
+        """By the clock that went further: one of them stops while the PC sleeps."""
+        steady, wall = self._last_active
+        return max(time.monotonic() - steady, time.time() - wall)
+
+    def lock(self, reason: str) -> bool:
+        """Lock now. Called on the event loop. From here on every request answers 423; the ledger
+        is closed and the key forgotten as soon as the requests under way have ended (the one that
+        asked for the lock is among them)."""
+        full, container = self._full, self.container
+        if full is None:
+            return False
+        self._full = self.container = None
+        self.problem = None
+        if self._locked is None:
+            self._locked = locked_app(self, web_dist=self._web_dist)
+        self.lock_state.locked(reason)
+        logger.warning("web service: locked (%s)", reason)
+        self._start_job(self._forget(full, container))
+        self._start_job(self._watch_the_drive())
+        return True
+
+    def _start_job(self, work: Any) -> None:
+        task = asyncio.get_running_loop().create_task(work)
+        self._jobs.add(task)
+        task.add_done_callback(self._jobs.discard)
+
+    async def _forget(self, full: FastAPI, container: Any) -> None:
+        async with self._unlocking:  # an unlock waits until this ledger is closed
+            deadline = time.monotonic() + _DRAIN_SECONDS
+            while self._answering and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            entered, self._lifespan = self._lifespan, None
+            if entered is not None:
+                with contextlib.suppress(Exception):
+                    await entered.__aexit__(None, None, None)
+            await asyncio.to_thread(container.shutdown)
+            set_active_key_ring(None)
+            container.forget_keys()
+            full.state._state.clear()
+            gc.collect()
+            logger.warning("web service: the key is out of memory")
+
+    async def _watch_the_drive(self) -> None:
+        """While locked by a person or by time: was the key drive taken out?"""
+        while self.locked and not self.lock_state.drive_was_out:
+            if not await asyncio.to_thread(key_custody.key_is_there):
+                self.lock_state.drive_was_out = True
+                return
+            await asyncio.sleep(_DRIVE_CHECK_SECONDS)
+
+    async def _lock_when_idle(self) -> None:
+        while True:
+            await asyncio.sleep(_IDLE_CHECK_SECONDS)
+            self.lock_if_idle()
+
+    def lock_if_idle(self) -> bool:
+        if self._answering or self.idle_seconds() < IDLE_SECONDS or not self.can_lock():
+            return False
+        return self.lock(lock_state.IDLE)
 
     async def look_again(self) -> None:
         """Open the ledger if the key is back. One at a time; a no-op once open."""
@@ -295,6 +406,8 @@ class KeyGateApp:
                 self.problem = "start_failed"
                 self.close()  # nothing half-open stays behind for the next try
                 return
+            self.lock_state.opened()
+            self.active()
             self._full = app
             logger.warning("web service: unlocked")
 
@@ -332,7 +445,23 @@ class KeyGateApp:
             )
             await refusal(scope, receive, send)
             return
-        await full(scope, receive, send)
+        self._answering += 1
+        try:
+            await full(scope, receive, self._sees_a_sign_in(scope, send))
+        finally:
+            self._answering -= 1
+
+    def _sees_a_sign_in(self, scope: Any, send: Any) -> Any:
+        if (scope.get("method"), scope.get("path")) != ("POST", "/api/auth/token"):
+            return send
+
+        async def watched(message: Any) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 200:
+                self.lock_state.signed_in()
+                self.active()
+            await send(message)
+
+        return watched
 
     def _held_for_setup(self, scope: Any) -> bool:
         path = str(scope.get("path", ""))
@@ -349,6 +478,13 @@ class KeyGateApp:
         self._lifespan = app.router.lifespan_context(app)
         await self._lifespan.__aenter__()
 
+    async def _stop_jobs(self) -> None:
+        async with self._unlocking:  # a lock that is closing the ledger finishes first
+            jobs = list(self._jobs)
+            for job in jobs:
+                job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+
     async def _run_lifespan(self, receive: Any, send: Any) -> None:
         while True:
             message = await receive()
@@ -357,11 +493,13 @@ class KeyGateApp:
                     self._serving = True
                     if self._full is not None:
                         await self._enter(self._full)
+                    self._start_job(self._lock_when_idle())
                 except Exception as exc:  # noqa: BLE001 - the server does not serve
                     await send({"type": "lifespan.startup.failed", "message": type(exc).__name__})
                     return
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
+                await self._stop_jobs()
                 entered, self._lifespan = self._lifespan, None
                 if entered is not None:
                     await entered.__aexit__(None, None, None)

@@ -151,7 +151,7 @@ export function PeopleTab() {
         <p className="text-sm text-muted-foreground">Loading people…</p>
       ) : (
         <div className="shrink-0 overflow-x-auto rounded-md border border-border">
-          <table className="w-full min-w-[56rem] table-fixed text-left text-sm">
+          <table className="w-full min-w-[calc(56rem*var(--widest,1))] table-fixed text-left text-sm">
             <thead className="bg-muted text-xs text-muted-foreground">
               <tr>
                 <th className="sticky left-0 bg-muted p-2 font-medium">Name</th>
@@ -166,7 +166,7 @@ export function PeopleTab() {
                 const open = shown !== null && shown.id === p.person_id ? shown.pan : null;
                 return (
                   <tr key={p.name.toLowerCase()} className="h-12 border-t border-border" data-person={p.name}>
-                    <td className="sticky left-0 break-words bg-background p-2">{p.name}</td>
+                    <td className="person-name sticky left-0 break-words bg-background p-2">{p.name}</td>
                     <td className="p-2">{p.roles.map(capital).join(", ") || "-"}</td>
                     <td className="p-2">{p.lists.map((l) => LIST_NAME[l]).join(", ") || "Neither list"}</td>
                     <td className="p-2 tabular-nums">
@@ -222,7 +222,7 @@ export function PeopleTab() {
             {events.data.map((e, i) => (
               <li key={i}>
                 {formatWhen(e.at)} · {capital(e.action)} {BY[e.by_role ?? "none"]} ·{" "}
-                {e.name ?? "name not recorded (PAN removed)"}
+                {e.name ? <span className="person-name">{e.name}</span> : "name not recorded (PAN removed)"}
               </li>
             ))}
           </ul>

@@ -73,16 +73,24 @@ class StatusColours(BaseModel):
         }
 
 
+TextSize = Literal["small", "normal", "large", "largest"]
+
+
 class PreferencesBody(BaseModel):
     """The whole preference row."""
 
     model_config = ConfigDict(extra="forbid")
 
-    theme: Literal["dark", "light"]
+    theme: Literal["dark", "light"] | None = Field(description="Null: follow the system")
     status_colours: StatusColours = Field(default_factory=StatusColours)
+    value_size: TextSize | None = Field(default=None, description="Left out: normal")
+    heading_size: TextSize | None = Field(default=None, description="Left out: normal")
 
 
 class PreferencesResponse(PreferencesBody):
+    theme: Literal["dark", "light"] | None = Field(
+        default=None, description="Left out: follow the system"
+    )
     row_version: int = Field(description="0 until the person has saved once")
 
     @classmethod
@@ -90,6 +98,8 @@ class PreferencesResponse(PreferencesBody):
         return cls(
             theme=prefs.theme,  # type: ignore[arg-type]
             status_colours=StatusColours.model_validate(prefs.status_colours),
+            value_size=prefs.value_size,  # type: ignore[arg-type]
+            heading_size=prefs.heading_size,  # type: ignore[arg-type]
             row_version=prefs.row_version,
         )
 
@@ -128,6 +138,8 @@ def replace_my_preferences(
         body.theme,
         body.status_colours.to_stored(),
         version,
+        value_size=body.value_size,
+        heading_size=body.heading_size,
     )
     response.headers["ETag"] = etag_for(saved.row_version)
     return PreferencesResponse.from_entity(saved)

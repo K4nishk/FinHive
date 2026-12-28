@@ -36,8 +36,18 @@ class ReplaceMyPreferences:
     def execute(
         self,
         user_id: str,
-        theme: str,
+        theme: str | None,
         status_colours: dict[str, dict],
         expected_version: int,
+        *,
+        value_size: str | None = None,
+        heading_size: str | None = None,
     ) -> UserPreferences:
-        return self._store.save(user_id, theme, status_colours, expected_version)
+        return self._store.save(
+            user_id,
+            theme,
+            status_colours,
+            expected_version,
+            value_size=value_size,
+            heading_size=heading_size,
+        )

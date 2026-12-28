@@ -95,6 +95,7 @@ def build_identity_provider(
     data_dir: Path,
     env: Mapping[str, str] | None = None,
     session_factory: Callable[[], Session] | None = None,
+    derive_key: Callable[[bytes], bytes] | None = None,
 ) -> IdentityProvider:
     env = os.environ if env is None else env
     if settings.provider == "local":
@@ -102,7 +103,9 @@ def build_identity_provider(
 
         if session_factory is None:
             raise AuthConfigError("the local provider needs a ledger session factory")
-        return LocalIdentityProvider(Path(data_dir) / "auth", session_factory)
+        return LocalIdentityProvider(
+            Path(data_dir) / "auth", session_factory, derive_key=derive_key
+        )
     if settings.provider == "supabase":
         from finhive_app.infrastructure.auth.supabase_provider import SupabaseIdentityProvider
 

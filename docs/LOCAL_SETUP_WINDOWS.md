@@ -67,7 +67,8 @@ Example:
 OPENROUTER_API_KEY=your-key-here
 ```
 
-- `OPENROUTER_API_KEY` switches on Ask FinHive. Make a key at https://openrouter.ai/keys, add this
+- `OPENROUTER_API_KEY` switches on Ask FinHive. In FinHive Web the owner can save it in **Account
+  settings** instead: it is encrypted there, and it wins over this file. Make a key at https://openrouter.ai/keys, add this
   line, then close FinHive and start it again. Each question costs a little money.
 - Git ignores `.env`. Never commit it.
 - A variable that is already set in your environment wins over the file.

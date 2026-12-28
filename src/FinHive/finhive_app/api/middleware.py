@@ -84,6 +84,7 @@ ROUTE_BODY_CAPS: dict[str, int] = {
     "/api/auth/token": 4 * 1024,
     # Lane KEY: a folder path, a password and two words; a restore also carries the backup file.
     "/api/key/move": 4 * 1024,
+    "/api/security/ask-key": 4 * 1024,
     "/api/key/place-check": 4 * 1024,
     "/api/key/look-again": 1024,
     "/api/key/restore": 16 * 1024,

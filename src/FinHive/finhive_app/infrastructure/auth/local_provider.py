@@ -58,6 +58,9 @@ _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
 _ACCOUNTS_LOCK = threading.Lock()
 
 
+_SALT_MARK = "salt:"  # `signing.key` holds a salt, not a key (Q241)
+
+
 class AccountExistsError(ValueError):
     """An account with that email is there already."""
 
@@ -101,9 +104,13 @@ class LocalIdentityProvider:
         auth_dir: Path,
         session_factory: Callable[[], Session],
         now: Callable[[], float] = time.time,
+        derive_key: Callable[[bytes], bytes] | None = None,
     ) -> None:
         """`session_factory` opens a session on the ledger (the `refresh_tokens`
-        table, from Alembic revision 0002)."""
+        table, from Alembic revision 0002). `derive_key` turns the salt in `signing.key` into the
+        sign-in key with the master key (Q241): the file alone then signs nothing. Without it
+        (tools and tests that have no master key) the file holds the key itself, as before."""
+        self._derive_key = derive_key
         self._dir = Path(auth_dir)
         self._sessions = session_factory
         self._now = now
@@ -153,7 +160,7 @@ class LocalIdentityProvider:
                         fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
                         try:
                             with os.fdopen(fd, "w") as handle:
-                                handle.write(secrets.token_hex(32))
+                                handle.write(self._new_key_text())
                             # Restricted BEFORE `os.link` publishes it: the access list belongs
                             # to the file, so the key has it from its first instant. Nothing is
                             # restricted or removed after the link, which may have found a key
@@ -171,7 +178,7 @@ class LocalIdentityProvider:
                             windows_acl.restrict_to_current_user(
                                 self.accounts_file, directory=False
                             )
-                    key = bytes.fromhex(self._key_file.read_text(encoding="utf-8").strip())
+                    key = self._read_key()
                 except windows_acl.KeyAccessError:
                     # No path and no exception text on the line (rule 9).
                     logger.error("signing key not used: its access could not be restricted")
@@ -182,6 +189,44 @@ class LocalIdentityProvider:
                     raise InvalidTokenError("signing key unavailable")
                 self._key = key
         return self._key
+
+    def _new_key_text(self) -> str:
+        fresh = secrets.token_hex(32)
+        return fresh if self._derive_key is None else _SALT_MARK + fresh
+
+    def _key_from(self, text: str) -> bytes:
+        if text.startswith(_SALT_MARK):
+            if self._derive_key is None:
+                raise ValueError("a salt, and no master key to use it with")
+            salt = bytes.fromhex(text.removeprefix(_SALT_MARK))
+            if len(salt) < 32:
+                raise ValueError("the salt is too short")
+            return self._derive_key(salt)
+        return bytes.fromhex(text)
+
+    def _read_key(self) -> bytes:
+        text = self._key_file.read_text(encoding="utf-8").strip()
+        if self._derive_key is not None and not text.startswith(_SALT_MARK):
+            # A key from before Q241, in plain text: a copy of the folder may hold it, so it is
+            # replaced and not wrapped. A page that is open renews its session with its cookie.
+            logger.warning("the sign-in key was in plain text: replaced")
+            return self._replace_key()
+        return self._key_from(text)
+
+    def _replace_key(self) -> bytes:
+        """A new `signing.key` in one step. The caller holds the lock."""
+        fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
+        try:
+            text = self._new_key_text()
+            with os.fdopen(fd, "w") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            windows_acl.restrict_to_current_user(Path(tmp), directory=False)
+            os.replace(tmp, self._key_file)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        return self._key_from(text)
 
     # --- accounts (the seed command uses these) ---------------------------------
     def has_accounts(self) -> bool:
@@ -265,18 +310,7 @@ class LocalIdentityProvider:
         key stop verifying, and every refresh token is deleted."""
         with self._lock:
             self._ensure_dir()
-            fd, tmp = tempfile.mkstemp(dir=self._dir, prefix="signing.key.")
-            try:
-                key = secrets.token_hex(32)
-                with os.fdopen(fd, "w") as handle:
-                    handle.write(key)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                windows_acl.restrict_to_current_user(Path(tmp), directory=False)
-                os.replace(tmp, self._key_file)
-            finally:
-                Path(tmp).unlink(missing_ok=True)
-            self._key = bytes.fromhex(key)
+            self._key = self._replace_key()
         session = self._sessions()
         try:
             session.execute(delete(RefreshTokenModel))

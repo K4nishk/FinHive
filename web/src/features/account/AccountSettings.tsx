@@ -48,6 +48,8 @@ import {
 import { AddMemberDialog } from "./AddMemberDialog";
 import { PasswordCheckDialog } from "./PasswordCheckDialog";
 import { ReminderAddresses } from "./ReminderAddresses";
+import { TextSize } from "@/features/settings/TextSize";
+import { AskKeySection, LockDownSection, SecurityRecord } from "./SecuritySections";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {
@@ -60,10 +62,14 @@ export function AccountSettings({ role }: { role: Role }) {
   return (
     <section className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto p-4" aria-label="Account settings">
       <h1 className="text-lg font-semibold">Account settings</h1>
+      <TextSize />
       <YourPassword />
       {role === "owner" ? <TeamPasswords /> : null}
       {role === "owner" ? <EncryptionKey /> : null}
       {role === "owner" ? <KeyPlaceSection /> : null}
+      {role === "owner" ? <AskKeySection /> : null}
+      {role === "owner" ? <SecurityRecord /> : null}
+      {role === "owner" ? <LockDownSection /> : null}
     </section>
   );
 }

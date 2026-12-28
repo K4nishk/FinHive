@@ -147,7 +147,7 @@ describe.each<[ReportList, "/api/securities" | "/api/deposits"]>([
     table("Create", list, row({ post_extension_giving_date: "2026-05-01", post_extension_due_date: "2026-09-01" }));
     for (const words of [
       "Borrower group: north",
-      "Depositor: made up depositor",
+      "Depositor: MADE UP DEPOSITOR",
       "Depositor group: south",
       `Giving date: ${formatDate("2026-05-01")}`,
       `Due date: ${formatDate("2026-09-01")}`,
@@ -165,14 +165,14 @@ describe.each<[ReportList, "/api/securities" | "/api/deposits"]>([
     const record = row({ ...now, id: 1, amount: now.amount + 5, depositor_name: "someone new" } as never);
     table("Update", list, record);
     expect(await screen.findByText(`Amount: ${formatInr(now.amount)} → ${formatInr(now.amount + 5)}`)).toBeTruthy();
-    expect(screen.getByText(`Depositor: ${now.depositor_name} → someone new`)).toBeTruthy();
-    expect(screen.getByText(`Borrower: ${now.borrower_name}`)).toBeTruthy();
+    expect(screen.getByText(`Depositor: ${now.depositor_name.toUpperCase()} → SOMEONE NEW`)).toBeTruthy();
+    expect(screen.getByText(`Borrower: ${now.borrower_name.toUpperCase()}`)).toBeTruthy();
   });
 
   it("shows only what an Update writes: not a date or a group that was changed by hand since", async () => {
     const now = await current();
     table("Update", list, row({ ...now, id: 1, due_date: "2020-01-01", borrower_group: "old group" } as never));
-    expect(await screen.findByText(`Borrower: ${now.borrower_name}`)).toBeTruthy();
+    expect(await screen.findByText(`Borrower: ${now.borrower_name.toUpperCase()}`)).toBeTruthy();
     expect(shown()).not.toMatch(/→|Due date:|Giving date:|group:/);
   });
 

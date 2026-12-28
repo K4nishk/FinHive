@@ -461,7 +461,7 @@ export function ReportCalculator({
                       aria-label={`Include ${l.reference_id}`}
                     />
                     <span className="font-medium">{l.reference_id}</span>
-                    <span className="truncate text-muted-foreground">{l.borrower_name}</span>
+                    <span className="person-name truncate text-muted-foreground">{l.borrower_name}</span>
                   </label>
                   {mode === "Both" ? (
                     <Select

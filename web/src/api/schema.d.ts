@@ -394,6 +394,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/key/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Note Activity
+         * @description The page saw a key press or a pointer: the 15 idle minutes start again (Q243).
+         */
+        post: operations["note_activity_api_key_activity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lock Now
+         * @description The Lock button, for everybody signed in: FinHive forgets the key (Q243).
+         */
+        post: operations["lock_now_api_key_lock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/lock-down": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lock Down
+         * @description The owner thinks somebody got in (Q245): end every session, then forget the key. Opening
+         *     again always needs a sign-in.
+         */
+        post: operations["lock_down_api_key_lock_down_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/key": {
         parameters: {
             query?: never;
@@ -1211,6 +1272,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/security/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Activity */
+        get: operations["read_activity_api_security_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/security/ask-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Ask Key */
+        get: operations["read_ask_key_api_security_ask_key_get"];
+        /** Save Ask Key */
+        put: operations["save_ask_key_api_security_ask_key_put"];
+        post?: never;
+        /** Remove Ask Key */
+        delete: operations["remove_ask_key_api_security_ask_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/approvals": {
         parameters: {
             query?: never;
@@ -1475,6 +1572,44 @@ export interface components {
              */
             sign_in: "finhive" | "supabase";
         };
+        /** ActivityItem */
+        ActivityItem: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "signed_in" | "sign_in_failed" | "sign_in_blocked" | "securities_exported" | "deposits_exported" | "pan_shown" | "password_changed" | "team_changed" | "key_backup" | "key_moved" | "key_replaced" | "ask_key_changed" | "locked_down";
+            /**
+             * User Number
+             * @description Null: nobody that FinHive knows
+             */
+            user_number: number | null;
+            /** By You */
+            by_you: boolean;
+        };
+        /** ActivityResponse */
+        ActivityResponse: {
+            /**
+             * Items
+             * @description Newest first, 200 at most
+             */
+            items: components["schemas"]["ActivityItem"][];
+            /**
+             * Since
+             * @description Your sign-in before this one
+             */
+            since: string | null;
+            /**
+             * To Check
+             * @description Failed sign-ins, and what other people did, since that sign-in
+             */
+            to_check: number;
+        };
         /**
          * ApiReportStatus
          * @enum {string}
@@ -1635,6 +1770,24 @@ export interface components {
             /** Row Version */
             row_version: number;
             overridden?: components["schemas"]["ApprovalConflicts"];
+        };
+        /** AskKeyRequest */
+        AskKeyRequest: {
+            /** Api Key */
+            api_key: string;
+        };
+        /** AskKeyStatus */
+        AskKeyStatus: {
+            /**
+             * Kept In
+             * @description Null: no key is set
+             */
+            kept_in: ("finhive" | "env_file") | null;
+            /**
+             * In Env File
+             * @description A key is also in `.env`, in plain text
+             */
+            in_env_file: boolean;
         };
         /** AskRequest */
         AskRequest: {
@@ -2213,6 +2366,11 @@ export interface components {
              * @description A copy of the key is still in the data folder
              */
             old_copy_left: boolean;
+            /**
+             * New Key Advised
+             * @description The key left FinHive's folder and was not replaced since, so a copy of it may remain on this PC (Q249)
+             */
+            new_key_advised: boolean;
             /** Moves */
             moves: components["schemas"]["KeyMoveEntry"][];
         };
@@ -2249,6 +2407,40 @@ export interface components {
              * @description Only while locked: the folder FinHive looked in
              */
             saved_place?: string | null;
+            /**
+             * Locked By
+             * @description Locked by time, a person or the owner's Lock down (Q243, Q245)
+             */
+            locked_by?: ("idle" | "manual" | "lockdown") | null;
+            /**
+             * Key There
+             * @description With `locked_by`: is the key at its saved place now?
+             */
+            key_there?: boolean | null;
+            /**
+             * Needs Sign In
+             * @description With `locked_by`: opening now ends every session
+             * @default false
+             */
+            needs_sign_in: boolean;
+            /**
+             * Replug Opens
+             * @description With `locked_by`: the key drive, taken out and put back, opens it with no password
+             * @default false
+             */
+            replug_opens: boolean;
+            /**
+             * Can Lock
+             * @description Open, and the key can be read again
+             * @default false
+             */
+            can_lock: boolean;
+            /**
+             * Idle Minutes
+             * @description With `can_lock`: locks after this time
+             * @default 15
+             */
+            idle_minutes: number;
         };
         /** KeyStatusResponse */
         KeyStatusResponse: {
@@ -2756,19 +2948,39 @@ export interface components {
         PreferencesBody: {
             /**
              * Theme
-             * @enum {string}
+             * @description Null: follow the system
              */
-            theme: "dark" | "light";
+            theme: ("dark" | "light") | null;
             status_colours?: components["schemas"]["StatusColours"];
+            /**
+             * Value Size
+             * @description Left out: normal
+             */
+            value_size?: ("small" | "normal" | "large" | "largest") | null;
+            /**
+             * Heading Size
+             * @description Left out: normal
+             */
+            heading_size?: ("small" | "normal" | "large" | "largest") | null;
         };
         /** PreferencesResponse */
         PreferencesResponse: {
             /**
              * Theme
-             * @enum {string}
+             * @description Left out: follow the system
              */
-            theme: "dark" | "light";
+            theme?: ("dark" | "light") | null;
             status_colours?: components["schemas"]["StatusColours"];
+            /**
+             * Value Size
+             * @description Left out: normal
+             */
+            value_size?: ("small" | "normal" | "large" | "largest") | null;
+            /**
+             * Heading Size
+             * @description Left out: normal
+             */
+            heading_size?: ("small" | "normal" | "large" | "largest") | null;
             /**
              * Row Version
              * @description 0 until the person has saved once
@@ -5117,6 +5329,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyStateResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    note_activity_api_key_activity_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lock_now_api_key_lock_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key has no place of its own */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lock_down_api_key_lock_down_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key has no place of its own */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             /** @description Validation failed */
@@ -8264,6 +8617,229 @@ export interface operations {
             };
             /** @description No such setup */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_activity_api_security_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_ask_key_api_security_ask_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskKeyStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_ask_key_api_security_ask_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_ask_key_api_security_ask_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

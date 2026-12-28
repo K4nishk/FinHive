@@ -1209,14 +1209,15 @@ function putPreferences({ body, ifMatch }: Ctx): Response {
   const theme = body?.theme;
   const colours = (body?.status_colours ?? {}) as StatusColours;
   const valid = Object.values(colours).every((c) => !c || (HEX.test(c.background) && HEX.test(c.text)));
-  if ((theme !== "dark" && theme !== "light") || !valid)
+  if ((theme !== "dark" && theme !== "light" && theme !== null) || !valid)
     return problem(422, "validation_failed", "The request is not valid");
   const lowered: StatusColours = {};
   for (const [status, c] of Object.entries(colours) as [keyof StatusColours, StatusColours[keyof StatusColours]][]) {
     if (c)
       lowered[status] = { background: c.background.toLowerCase(), text: c.text.toLowerCase(), bold: c.bold ?? true };
   }
-  state.prefs = { theme, status_colours: lowered, row_version: state.prefs.row_version + 1 };
+  const { value_size, heading_size } = body as Partial<Preferences>;
+  state.prefs = { theme, status_colours: lowered, value_size, heading_size, row_version: state.prefs.row_version + 1 };
   return json(200, state.prefs, { ETag: etag(state.prefs.row_version) });
 }
 

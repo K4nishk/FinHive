@@ -121,6 +121,8 @@ ALLOWED_SECRET_FIELDS: set[tuple[str, str]] = {
     # Lane KEY (Q214, step-up): the same check before the key moves. The restore takes no
     # password: it is served only while locked, so it is not in this app's schema.
     ("MoveRequest", "current_password"),
+    # Q247: the owner pastes the AI service's key. Kept encrypted, and never in an answer.
+    ("AskKeyRequest", "api_key"),
     # Q226: the owner adds a member (step-up, as for a reset) and switches one off or on. The
     # email and role are the new member's; the role is bookkeeper or viewer only.
     ("MemberAddRequest", "current_password"),

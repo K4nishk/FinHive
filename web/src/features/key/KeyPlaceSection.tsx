@@ -41,6 +41,7 @@ export function KeyPlaceSection() {
       </p>
       {s.saved_place ? <p className="text-sm text-muted-foreground">{TEXT.keptNote}</p> : null}
       {s.keeps_access_rules === false ? <p className="text-sm text-destructive">{TEXT.noAccessRules}</p> : null}
+      {s.new_key_advised ? <p className="text-sm text-destructive">{TEXT.newKeyAdvised}</p> : null}
       {s.old_copy_left ? <p className="text-sm text-destructive">{TEXT.oldCopyLeft}</p> : null}
       {done ? (
         <p role="status" className="text-sm">

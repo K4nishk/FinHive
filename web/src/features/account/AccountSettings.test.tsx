@@ -172,13 +172,13 @@ describe("the words", () => {
 });
 
 describe("what each role sees", () => {
-  it.each(["bookkeeper", "viewer"] as const)("a %s sees only Your password", async (role) => {
+  it.each(["bookkeeper", "viewer"] as const)("a %s sees only their own settings", async (role) => {
     show(role);
     expect(await screen.findByText("You are user 2 (bookkeeper).")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your password" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "My team" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Encryption key" })).toBeNull();
-    expect(calls.map((c) => c.url)).toEqual(["/api/account"]);
+    expect(calls.map((c) => c.url)).toEqual(["/api/me/preferences", "/api/account"]);
   });
 
   it("the owner sees the three sections", async () => {
@@ -456,7 +456,9 @@ describe("the app-wide key banner (owner)", () => {
         <KeyBanner onOpen={onOpen} />
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(calls.map((c) => c.url)).toEqual(["/api/account/key"]));
+    await waitFor(() =>
+      expect(calls.map((c) => c.url)).toEqual(["/api/account/key", "/api/key", "/api/security/activity"]),
+    );
     return onOpen;
   }
 

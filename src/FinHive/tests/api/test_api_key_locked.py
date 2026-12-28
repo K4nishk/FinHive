@@ -125,6 +125,11 @@ def _client(gate) -> TestClient:
     )
 
 
+def _said(answer) -> dict:
+    """The answer without what is empty or off."""
+    return {k: v for k, v in answer.json().items() if v and k != "idle_minutes"}
+
+
 def _every_route() -> list[tuple[str, str]]:
     """Every method and path the OPEN app serves, from the app itself, so a route added by any
     later lane is walked here without being named."""
@@ -162,7 +167,7 @@ def test_a_locked_start_serves_the_page_and_says_why_and_where(drive, web_dist):
     assert "<title>FinHive</title>" in client.get("/").text
     state = client.get("/api/key/state")
 
-    assert state.json() == {
+    assert _said(state) == {
         "state": "locked",
         "reason": "missing",
         "saved_place": str(drive.folder),
@@ -203,7 +208,7 @@ def test_look_again_opens_the_ledger_without_a_restart(drive, opened, claimed):
 
             found = client.post("/api/key/look-again", headers=PAGE)
 
-            assert found.json() == {"state": "open", "reason": None, "saved_place": None}
+            assert _said(found) == {"state": "open", "can_lock": True}
             assert opened == [1]
             assert client.get("/api/admin/health").status_code == 200
             assert client.get("/api/securities").status_code == 401  # the real app now
@@ -264,7 +269,7 @@ def test_a_start_that_fails_at_the_unlock_stays_locked_and_logs_no_path(drive, c
     with caplog.at_level(logging.DEBUG):
         got = client.post("/api/key/look-again", headers=PAGE)
 
-    assert got.json() == {
+    assert _said(got) == {
         "state": "locked",
         "reason": "start_failed",
         "saved_place": str(drive.folder),
@@ -462,4 +467,4 @@ def test_an_app_without_a_gate_says_open(stack):
         "/api/key/state"
     )
 
-    assert got.json() == {"state": "open", "reason": None, "saved_place": None}
+    assert _said(got) == {"state": "open"}

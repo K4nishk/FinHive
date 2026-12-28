@@ -178,6 +178,7 @@ def _add_rows(s: Session) -> None:
     s.add(PanEventModel(**event, action="revealed", name=None, key_version=None))  # before 0021
     colours = {"Active": {"background": "#112233", "text": "#ddeeff"}}
     s.add(UserPreferencesModel(user_id=PC_OWNER, theme="dark", status_colours=colours,
+                               value_size="large", heading_size="small",
                                updated_at=WHEN))  # fmt: skip
     s.add(UserPreferencesModel(user_id=PC_CLERK, theme=None, status_colours=None,
                                updated_at=WHEN))  # fmt: skip

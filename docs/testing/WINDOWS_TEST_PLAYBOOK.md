@@ -420,6 +420,29 @@ The first line says `True`, which proves that the search works. The next two mus
 | N10 | As the owner, add `viewer@example.test` with the role **viewer**. Sign in as the viewer and open **Deposits** | The viewer sees the deposits, and cannot add one |
 | N18 ★ | As the owner, click **Switch off** beside `books@example.test` and type your password | That member cannot sign in |
 
+#### Lock, Lock down and the security record
+
+Do these with the key on a pendrive.
+
+| # | Do this | Expected result |
+|---|---|---|
+| N38 ★ | Click **Lock** at the top right | The page says **FinHive is locked**. No list is on the screen |
+| N39 ★ | Take the pendrive out, wait for "Plug in your key drive", and plug it in again | FinHive opens by itself in a few seconds, with no password |
+| N40 | Click **Lock** again, leave the pendrive in, and click **Open with my password** | FinHive asks for your email and password, and says that it was locked |
+| N41 ★ | Do not touch the PC for 15 minutes | After 14 minutes a line says that FinHive locks in 1 minute. Then it locks |
+| N42 | Type a wrong password one time, then sign in as the owner. Open **Account settings** and look at **Security record** | A line at the top says that there is something to check. The record shows the wrong password |
+| N43 | Under **Ask FinHive's key**, paste your OpenRouter key and click **Save the key** | It says that a key is saved, encrypted. If the `.env` file has one too, it tells you which line to delete |
+| N44 | Click **Lock down**, then **Lock down now** | The page shows six next steps. Every person must sign in again |
+
+#### Text size and names in capitals
+
+| # | Do this | Expected result |
+|---|---|---|
+| N45 ★ | Look at **Deposits**, **Securities** and **People** | Every borrower's and depositor's name is in capitals. Type a name in small letters in the search box: it is found |
+| N46 ★ | Open **Account settings**. Under **Text size**, choose **Largest** for Values and **Large** for Headings. Open **Deposits** and a report | The text is larger, the columns are wider, and no amount is cut |
+| N47 | Sign out, sign in again, then sign in as the bookkeeper | Your sizes are still there. The bookkeeper has their own |
+| N48 | Print a report | The paper has its normal size, with the names in capitals |
+
 #### The key drive
 
 | # | Do this | Expected result |

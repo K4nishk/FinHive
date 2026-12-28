@@ -112,6 +112,37 @@ body {
   font-feature-settings: "tnum"; /* tabular figures: amounts line up */
 }
 
+/* A borrower's or a depositor's name reads in capitals (the owner's rule, 2026-12-28). Only how it
+   looks: the text itself, and so every search, match, import and export, stays as it was typed. */
+.person-name {
+  text-transform: uppercase;
+}
+
+/* Each person's own text sizes (Account settings). The tabs' and dialogs' Tailwind sizes are worked
+   out from the two scales: the small sizes are values, the large ones are headings. */
+:root {
+  --value-scale: 1;
+  --heading-scale: 1;
+}
+main,
+[role="dialog"] {
+  /* A table's smallest width grows with its text, or a name gets one letter a line. */
+  --widest: max(1, var(--value-scale), var(--heading-scale));
+  --text-xs: calc(0.75rem * var(--value-scale));
+  --text-sm: calc(0.875rem * var(--value-scale));
+  --text-base: calc(1rem * var(--heading-scale));
+  --text-lg: calc(1.125rem * var(--heading-scale));
+}
+/* A button or a choice is neither a value nor a heading. */
+main button,
+[role="dialog"] button {
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+}
+main thead th {
+  font-size: calc(1em * var(--heading-scale) / var(--value-scale));
+}
+
 /* Status cells, by class from the grid's cellClassRules. */
 .status-active {
   background: var(--status-active-bg);
@@ -161,6 +192,13 @@ body {
 .print-sheet {
   --highlight: #e7edff;
   --highlight-foreground: #0b0b0c;
+  /* The paper has one size, whatever the person chose for the screen. */
+  --value-scale: 1;
+  --heading-scale: 1;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
   /* The paper's font on screen too, so the print page shows the paper's columns (demo 4). */
   font-size: 8pt;
 }
@@ -170,8 +208,9 @@ body {
   .ag-row .ag-cell[col-id="borrower_name"]:not(.ag-cell-inline-editing) {
     display: flex;
     align-items: safe center; /* a third line falls off the end, never the first */
-    height: 34px; /* two lines and the borders: in a taller (marked) row the name stays level with the amount */
-    line-height: 16px;
+    /* two lines and the borders: in a taller (marked) row the name stays level with the amount */
+    height: calc(2px + 32px * max(1, var(--value-scale)));
+    line-height: calc(16px * max(1, var(--value-scale)));
     overflow-wrap: anywhere;
     white-space: normal;
   }

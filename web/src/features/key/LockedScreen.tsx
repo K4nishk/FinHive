@@ -1,8 +1,9 @@
 // FinHive is locked: its key is not at the saved place (Q213). Look again, or restore from the key
 // backup to a new place when the drive is lost. No sign-in: no data is open.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { getRestorePlaces, lookAgain, restoreKey, type KeyState } from "@/api/key";
+import { sessionLost } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { keyFailure, lockedLead, TEXT, wordsOf } from "./keyText";
@@ -40,6 +41,7 @@ export function LockedScreen({ state }: { state: KeyState }) {
     setFailure(null);
     try {
       const answer = await lookAgain();
+      if (answer.state !== "locked" && state.needs_sign_in) sessionLost(TEXT.lockedSignIn);
       client.setQueryData(keyStateKey, answer);
       if (answer.state === "locked") setFailure(TEXT.stillMissing);
     } catch {
@@ -50,7 +52,51 @@ export function LockedScreen({ state }: { state: KeyState }) {
     }
   }
 
+  // Q243: the drive was taken out and is back, so nothing more is asked. Once for each return.
+  const back = state.locked_by !== null && state.key_there === true && !state.needs_sign_in;
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!back) tried.current = false;
+    else if (!tried.current) {
+      tried.current = true;
+      void retry();
+    }
+  });
+
   if (restoring) return <Restore onBack={() => setRestoring(false)} />;
+  if (state.locked_by) {
+    return (
+      <KeyCard title={TEXT.finhiveLocked}>
+        <p className="text-sm">
+          {TEXT.lockedBy[state.locked_by]} {TEXT.keyForgotten}
+        </p>
+        {state.locked_by === "lockdown" ? (
+          <ol className="grid list-decimal gap-1 pl-5 text-sm">
+            {TEXT.lockdownSteps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        ) : null}
+        {state.reason && state.reason !== "missing" ? <p className="text-sm">{lockedLead(state)}</p> : null}
+        <p className="text-sm font-medium">
+          {!state.needs_sign_in ? TEXT.opensByItself : state.replug_opens ? TEXT.replug : TEXT.signInToOpen}
+        </p>
+        {failure ? (
+          <p role="alert" className="text-sm text-destructive">
+            {failure}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => void retry()}>
+            {state.needs_sign_in ? TEXT.openWithPassword : TEXT.lookAgain}
+          </Button>
+          <Button variant="outline" onClick={() => setRestoring(true)}>
+            {TEXT.driveLost}
+          </Button>
+        </div>
+      </KeyCard>
+    );
+  }
   return (
     <KeyCard title={TEXT.lockedTitle}>
       <p className="break-words text-sm">{lockedLead(state)}</p>

@@ -4,12 +4,24 @@ import { getKeyState, type KeyState } from "@/api/key";
 
 export const keyStateKey = ["key", "state"] as const;
 
+const OPEN_HOSTED: KeyState = {
+  state: "open",
+  reason: null,
+  saved_place: null,
+  locked_by: null,
+  key_there: null,
+  needs_sign_in: false,
+  replug_opens: false,
+  can_lock: false,
+  idle_minutes: 15,
+};
+
 /** A hosted FinHive has no such route (404): its key is in the server's settings, so it is open. */
 async function readKeyState(): Promise<KeyState> {
   try {
     return await getKeyState();
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return { state: "open", reason: null, saved_place: null };
+    if (error instanceof ApiError && error.status === 404) return OPEN_HOSTED;
     throw error;
   }
 }
@@ -27,5 +39,7 @@ export function useKeyState(enabled: boolean) {
     retry: false,
     retryOnMount: false,
     staleTime: 30_000,
+    // Locked by time or by a person: watch for the drive. Open: notice a lock from another tab.
+    refetchInterval: ({ state }) => (state.data?.locked_by ? 1_000 : state.data?.can_lock ? 15_000 : false),
   });
 }

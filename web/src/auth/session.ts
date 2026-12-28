@@ -262,8 +262,8 @@ export async function signOut(notice: string | null = null): Promise<void> {
 }
 
 /** A request could not be refreshed: the session is over. */
-export function sessionLost(): void {
-  if (state.status === "signedIn") endSession("Your session ended. Sign in again.");
+export function sessionLost(notice = "Your session ended. Sign in again."): void {
+  if (state.status === "signedIn") endSession(notice);
 }
 
 /** Tests only: back to a page that has just loaded. */

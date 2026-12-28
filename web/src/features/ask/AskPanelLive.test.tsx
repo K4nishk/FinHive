@@ -189,7 +189,7 @@ describe("a proposal", () => {
     await ask("extend security 2026_05_001 by 3 months at 12 percent");
 
     const card = await screen.findByRole("region", { name: "Proposed change" });
-    expect(within(card).getByText(/2026_05_001 · zorbaxquill/)).toBeTruthy();
+    expect(within(card).getByText("zorbaxquill")).toBeTruthy();
     expect(within(card).getByText(PROPOSAL_NOTHING_CHANGED)).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Confirm" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Cancel" })).toBeTruthy();

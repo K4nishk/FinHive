@@ -43,6 +43,7 @@ from finhive_app.application.use_cases.people.pans import (
     SavePan,
 )
 from finhive_app.infrastructure.csv.pan_sheet import PanSheetReader
+from finhive_app.infrastructure.security.security_log import PAN_SHOWN, note
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 
@@ -253,6 +254,7 @@ def reveal_pan(person_id: PersonId, principal: BookkeeperDep, container: Contain
         pan = RevealPan(container.get_uow, container.clock).execute(person_id, principal.user_id)
     except PanRefused as exc:
         return _refused(exc)
+    note(container, PAN_SHOWN, principal.user_id)
     return PanRevealed(pan=pan)
 
 

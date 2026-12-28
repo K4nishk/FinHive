@@ -27,7 +27,7 @@ R0013 = "0013_row_level_security"
 R0014 = "0014_spend_ledger_on_server"
 R0015 = "0015_hosted_key_state"
 R0016 = "0016_ask_usage"
-HEAD = "0023_report_setups"
+HEAD = "0024_security_record"
 RENAMED_BACK = {new: old for old, new in RENAMED_TABLES.items()}
 
 
@@ -75,7 +75,7 @@ def test_on_sqlite_the_hosting_pair_goes_down_and_up_again(tmp_path) -> None:
         old = {RENAMED_BACK.get(name, name) for name in before}  # 0018 goes down too, and 0017:
         assert _tables(engine) == old - {
             "deposits", "deposit_meta", "person_pans", "pan_events",  # 0020 goes down as well
-            "report_setups",  # and 0023
+            "report_setups", "security_events", "app_secrets",  # and 0023 and 0024
         }
         upgrade_to_head(engine)
         assert _tables(engine) == before

@@ -43,6 +43,8 @@ import { NewSecurityDialog } from "./NewSecurityDialog";
 import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, usePhoneWidth } from "./phoneColumns";
 import { ReferenceCell } from "./ReferenceCell";
 import { RowActions, type SecurityGridContext } from "./RowActions";
+import { scaleOf } from "@/features/settings/preferences";
+import { usePreferences } from "@/features/settings/usePreferences";
 import { duplicateOf, useCellEdits, useSecurityWrites, useSecurities, useMatches } from "./useSecurities";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -59,6 +61,25 @@ const gridTheme = themeQuartz.withParams({
   fontSize: 13,
 });
 const phoneTheme = gridTheme.withParams({ cellHorizontalPadding: 4, headerFontSize: 11, iconSize: 14, rowHeight: 36 });
+
+/** The grid at a person's own text sizes; the normal sizes keep the grid's own heights. */
+function themeAt(phone: boolean, values: number, headings: number) {
+  const base = phone ? phoneTheme : gridTheme;
+  if (values === 1 && headings === 1) return base;
+  return base.withParams({
+    fontSize: Math.round(13 * values),
+    headerFontSize: Math.round((phone ? 11 : 13) * headings),
+    rowHeight: Math.round(36 * Math.max(1, values)),
+    headerHeight: Math.round(40 * Math.max(1, headings)),
+  });
+}
+
+/** Larger text needs wider columns, or the amounts end in "…". */
+function widened(defs: ColDef<Security>[], scale: number): ColDef<Security>[] {
+  if (scale === 1) return defs;
+  // 200 is the grid's own width, which the two name columns have.
+  return defs.map((def) => (def.colId === "actions" ? def : { ...def, width: Math.round((def.width ?? 200) * scale) }));
+}
 
 const EDITABLE = new Set<keyof SecurityPatch>([
   "borrower_name",
@@ -167,6 +188,10 @@ export function SpreadsheetTab({
   const { remove, create, bulkDelete, extend, paidOff } = useSecurityWrites(ledger);
   const gridRef = useRef<AgGridReact<Security>>(null);
   const phone = usePhoneWidth();
+  const sizes = usePreferences().data;
+  const values = scaleOf(sizes?.value_size);
+  const headings = scaleOf(sizes?.heading_size);
+  const theme = useMemo(() => themeAt(phone, values, headings), [phone, values, headings]);
 
   const [quickFilter, setQuickFilter] = useState(""); // in state only, never in the URL (Q36)
   const [selected, setSelected] = useState<Security[]>([]);
@@ -203,9 +228,9 @@ export function SpreadsheetTab({
         comparator: byReference,
         ...exactFilter,
       },
-      { field: "borrower_name", headerName: "Borrower", minWidth: 160, ...exactFilter },
+      { field: "borrower_name", headerName: "Borrower", minWidth: 160, cellClass: "person-name", ...exactFilter },
       { field: "borrower_group", headerName: "Borrower group", width: 140, ...exactFilter },
-      { field: "depositor_name", headerName: "Depositor", minWidth: 160, ...exactFilter },
+      { field: "depositor_name", headerName: "Depositor", minWidth: 160, cellClass: "person-name", ...exactFilter },
       { field: "depositor_group", headerName: "Depositor group", width: 140, ...exactFilter },
       {
         field: "amount",
@@ -263,7 +288,10 @@ export function SpreadsheetTab({
     ],
     [canWrite, awaitingApproval, ledger, twins],
   );
-  const columnDefs = useMemo(() => (phone ? toPhoneColumns(desktopColumns) : desktopColumns), [phone, desktopColumns]);
+  const columnDefs = useMemo(
+    () => widened(phone ? toPhoneColumns(desktopColumns) : desktopColumns, Math.max(1, values, headings)),
+    [phone, desktopColumns, values, headings],
+  );
   const wasPhone = useRef(false);
   useEffect(() => {
     if (wasPhone.current && !phone) gridRef.current?.api?.setColumnWidths(DESKTOP_WIDTHS);
@@ -286,14 +314,15 @@ export function SpreadsheetTab({
 
   // A marked row holds two lines, so only it is taller. The matches arrive after the rows do.
   const getRowHeight = useCallback(
-    (p: RowHeightParams<Security>) => (p.data && twins.has(p.data.reference_id) ? MARKED_ROW_HEIGHT : undefined),
-    [twins],
+    (p: RowHeightParams<Security>) =>
+      p.data && twins.has(p.data.reference_id) ? Math.round(MARKED_ROW_HEIGHT * Math.max(1, values)) : undefined,
+    [twins, values],
   );
   useEffect(() => {
     const api = gridRef.current?.api;
     api?.resetRowHeights();
     api?.refreshCells({ columns: ["reference_id"], force: true });
-  }, [twins]);
+  }, [twins, values]);
 
   // readOnlyEdit: the grid never changes its own rows. Every edit goes through the query cache,
   // so the screen and the server can only disagree for as long as a request is in flight.
@@ -553,7 +582,7 @@ export function SpreadsheetTab({
         ) : (
           <AgGridReact<Security>
             ref={gridRef}
-            theme={phone ? phoneTheme : gridTheme}
+            theme={theme}
             rowData={securitiesQuery.data}
             getRowHeight={getRowHeight}
             loading={securitiesQuery.isPending}

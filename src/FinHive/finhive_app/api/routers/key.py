@@ -6,6 +6,7 @@
 - `GET  /api/key` (owner): where the key is kept, and who moved it.
 - `GET  /api/key/places` (owner): the drives this PC has.
 - `POST /api/key/place-check` (owner): whether a typed folder can take the key.
+- `POST /api/key/lock` (signed in), `/lock-down` (owner), `/activity` (signed in): Q243, Q245.
 - `POST /api/key/move` (owner): the password, two words of the backup just saved, the folder.
 
 A restore from the backup exists only on the locked screen (`api/key_gate.py`).
@@ -16,16 +17,17 @@ key goes on a log line or in an error body (rule 9).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import asdict
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from finhive_app.api.deps import ContainerDep, OwnerDep
+from finhive_app.api.deps import ContainerDep, OwnerDep, PrincipalDep
 from finhive_app.api.errors import problem_response
 from finhive_app.api.models.common import Problem
 from finhive_app.api.routers.account import _local, _step_up, _unsupported
@@ -33,6 +35,8 @@ from finhive_app.api.routers.auth import MAX_PASSWORD_CHARS
 from finhive_app.infrastructure.security import key_custody, key_location, key_log, key_places
 from finhive_app.infrastructure.security.key_move import MoveRefused
 from finhive_app.infrastructure.security.key_store import FolderKeyStore, KeyStoreError
+from finhive_app.infrastructure.security.lock_state import LOCKDOWN, MANUAL
+from finhive_app.infrastructure.security.security_log import KEY_MOVED, LOCKED_DOWN, note
 
 router = APIRouter(prefix="/api/key", tags=["key"])
 logger = logging.getLogger(__name__)
@@ -84,6 +88,28 @@ class KeyStateResponse(BaseModel):
     saved_place: str | None = Field(
         default=None, description="Only while locked: the folder FinHive looked in"
     )
+    locked_by: Literal["idle", "manual", "lockdown"] | None = Field(
+        default=None, description="Locked by time, a person or the owner's Lock down (Q243, Q245)"
+    )
+    key_there: bool | None = Field(
+        default=None, description="With `locked_by`: is the key at its saved place now?"
+    )
+    needs_sign_in: bool = Field(
+        default=False, description="With `locked_by`: opening now ends every session"
+    )
+    replug_opens: bool = Field(
+        default=False,
+        description="With `locked_by`: the key drive, taken out and put back, opens it with no "
+        "password",
+    )
+    can_lock: bool = Field(default=False, description="Open, and the key can be read again")
+    idle_minutes: int = Field(default=15, description="With `can_lock`: locks after this time")
+
+
+def open_state(gate) -> KeyStateResponse:
+    if gate is not None and gate.setup_required():
+        return KeyStateResponse(state="setup")
+    return KeyStateResponse(state="open", can_lock=gate is not None and gate.can_lock())
 
 
 class KeyMoveEntry(BaseModel):
@@ -100,6 +126,10 @@ class KeyPlaceStatus(BaseModel):
         description="False: the drive cannot limit who reads the key (exFAT, most pendrives)"
     )
     old_copy_left: bool = Field(description="A copy of the key is still in the data folder")
+    new_key_advised: bool = Field(
+        description="The key left FinHive's folder and was not replaced since, so a copy of it "
+        "may remain on this PC (Q249)"
+    )
     moves: list[KeyMoveEntry]
 
 
@@ -167,7 +197,48 @@ def gate_of(request: Request):
 @router.get("/state", response_model=KeyStateResponse, summary="Is the key in place?")
 def read_state(request: Request) -> KeyStateResponse:
     gate = gate_of(request)
-    return KeyStateResponse(state="setup" if gate and gate.setup_required() else "open")
+    return open_state(gate)
+
+
+def _cannot_lock() -> JSONResponse:
+    return problem_response(409, "cannot_lock", "FinHive can lock once its key has a place")
+
+
+_LOCKS = {409: {"model": Problem, "description": "The key has no place of its own"}}
+
+
+@router.post("/activity", status_code=204, responses={401: _OWNER[401]})
+async def note_activity(request: Request, principal: PrincipalDep) -> Response:
+    """The page saw a key press or a pointer: the 15 idle minutes start again (Q243)."""
+    gate = gate_of(request)
+    if gate is not None:
+        gate.active()
+    return Response(status_code=204)
+
+
+@router.post("/lock", status_code=204, responses={401: _OWNER[401], **_LOCKS})
+async def lock_now(request: Request, principal: PrincipalDep) -> Response:
+    """The Lock button, for everybody signed in: FinHive forgets the key (Q243)."""
+    gate = gate_of(request)
+    if gate is None or not gate.can_lock() or not gate.lock(MANUAL):
+        return _cannot_lock()
+    return Response(status_code=204)
+
+
+@router.post("/lock-down", status_code=204, responses={**_OWNER, **_LOCKS})
+async def lock_down(request: Request, principal: OwnerDep, container: ContainerDep) -> Response:
+    """The owner thinks somebody got in (Q245): end every session, then forget the key. Opening
+    again always needs a sign-in."""
+    gate = gate_of(request)
+    if gate is None or not gate.can_lock():
+        return _cannot_lock()
+    try:
+        await asyncio.to_thread(container.identity_provider().rotate_signing_key)
+    except Exception as exc:  # noqa: BLE001 - it locks all the same; opening ends the sessions
+        logger.error("lock down: the sessions were not ended yet (%s)", type(exc).__name__)
+    await asyncio.to_thread(note, container, LOCKED_DOWN, principal.user_id)
+    gate.lock(LOCKDOWN)
+    return Response(status_code=204)
 
 
 @router.get("", response_model=KeyPlaceStatus, responses=_OWNER, summary="Where the key is kept")
@@ -175,6 +246,7 @@ def read_place(principal: OwnerDep) -> KeyPlaceStatus:
     import os
 
     from finhive_app import config
+    from finhive_app.infrastructure.security import key_rotation
     from finhive_app.infrastructure.security.key_provider import key_source
 
     saved = key_custody.saved_place()
@@ -185,6 +257,7 @@ def read_place(principal: OwnerDep) -> KeyPlaceStatus:
         saved_place=saved,
         keeps_access_rules=keeps,
         old_copy_left=saved is not None and config.KEY_FILE.exists(),
+        new_key_advised=saved is not None and key_rotation.new_key_advised(config.KEY_FILE),
         moves=[KeyMoveEntry(**asdict(m)) for m in key_log.read(config.KEY_FILE.parent)],
     )
 
@@ -261,6 +334,7 @@ def move_key(
         return problem_response(
             409, "key_not_movable", "This key is not kept by FinHive, so it cannot be moved here"
         )
+    note(container, KEY_MOVED, principal.user_id)
     saved = key_custody.saved_place() or ""
     return MoveResponse(
         saved_place=saved,

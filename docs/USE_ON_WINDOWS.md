@@ -69,6 +69,9 @@ A small window named **FinHive Web - close to stop** stays open while FinHive ru
 4. Type word 2 and word 5. Click **Save the key here and check it**.
 5. FinHive offers **Make a new key**. Accept it, and sign in again.
 6. Save the new backup file, and write down its 6 new words. The first backup does not open the new key.
+7. Make one more copy of the key: copy the folder with the key from the pendrive to a **second pendrive**. Keep it in another place, for the day the first one breaks. Copy it again after each new key.
+
+**Did you click Not now at step 5?** Your data is safe to use, but a copy of the first key may still be on this PC. FinHive shows a line at the top until you have made a new key. Click **Account settings**, then **Rotate now**, and do step 6 and step 7. Your entries stay the same.
 
 **Caution:** without the key, or the backup file and its 6 words, nobody can read your data. Copy the backup file from Downloads to a place that is not on this PC. Keep the 6 words apart from it.
 
@@ -166,6 +169,30 @@ When the import is right, delete the CSV files from the PC, or keep them on a lo
 3. Click **Print**. For a deposits report, choose **With Balance** or **Without Balance**.
 4. Click **Approve**. An extension or a pay-off changes the list only after this.
 
+#### Make the text larger or smaller
+
+Open **Account settings**. Under **Text size**, choose a size for **Values** and one for **Headings**: Small, Normal, Large or Largest. It changes every tab at once, only for you, and stays after you sign out. Printed reports keep their size.
+
+#### Lock FinHive when you leave the PC
+
+**Sign out does not lock the ledger.** It closes your session, but FinHive still has the key. Use **Lock** at the top right: FinHive forgets the key at once, for everybody.
+
+FinHive also locks itself when nobody uses it for 15 minutes. It tells you one minute before.
+
+| How it was locked | How to open it |
+|---|---|
+| By itself, the first or second time in a row, or with **Lock** | Take the pendrive out and plug it in again: no password. Or click **Open with my password** |
+| By itself, the third time in a row | Plug in the pendrive and sign in. The count then starts again |
+| With **Lock down** | Plug in the pendrive and sign in |
+
+Work that you did not save is lost when FinHive locks.
+
+#### If you think that somebody else is in FinHive or in this PC
+
+As the owner, open **Account settings** and click **Lock down**. FinHive signs everybody out, forgets the key and shows the next steps. Take the pendrive out, and disconnect the PC from the internet.
+
+The **Security record** on the same page shows sign-ins, wrong passwords, exports, full PANs shown and key changes. When you sign in, FinHive tells you if there is something new to check.
+
 ### Part 7: add your team
 
 1. As the owner, open **Account settings**. Under My team, click **Add a member**.
@@ -197,6 +224,17 @@ Test-Path "$to\finhive.db"
 
 The copy is encrypted, so it needs the key too. Keep the key backup file and its 6 words, but not in the same place.
 
+**Do you have the FinHive zip from before 28 December 2026?** Copy your data as above, then do Part 9. Everybody signs in again one time after the update.
+
+#### Encrypt the whole drive
+
+FinHive encrypts the names, amounts and PANs in your ledger. Windows can also encrypt everything on the drive, which protects you if the PC is stolen.
+
+1. Open **Settings**, then **Privacy & security**, then **Device encryption**. If you see it, switch it on. On Windows Pro, search for **Manage BitLocker** and switch it on for `C:` and for the drive with FinHive.
+2. Save the recovery key where you can reach it without this PC, and check that you can read it.
+
+**Caution:** without the recovery key, a repair of the PC can lock you out of the whole drive.
+
 **Caution:** your ledger is in `src\FinHive\data`. Never delete the FinHive folder while you need that data.
 
 ### Part 9: bring the data of an older version
@@ -227,17 +265,10 @@ else {
 Ask FinHive answers questions about your lists. It uses a paid AI service on the internet, so each question costs a little money. FinHive replaces the names and amounts that it knows with codes before it sends a question. FinHive works without this.
 
 1. Make a key at https://openrouter.ai/keys and give it a credit limit.
-2. Close FinHive. Open PowerShell in `src\FinHive` and run this block:
+2. As the owner, open **Account settings**. Under **Ask FinHive's key**, paste the key and click **Save the key**. It works at once. FinHive keeps it encrypted and never shows it again.
+3. Did you put a key in the `.env` file before? The page tells you. Open `src\FinHive\.env` in Notepad and delete the line that starts with `OPENROUTER_API_KEY=`.
 
-```powershell
-$k = (Read-Host "Paste the OpenRouter key, then press Enter").Trim()
-Add-Content -Path .env -Value "OPENROUTER_API_KEY=$k" -Encoding ascii
-Clear-Host; Remove-Variable k
-```
-
-3. Start FinHive again.
-
-**Caution:** the key spends your money. Do not send the `.env` file to anybody.
+**Caution:** the key spends your money. Do not send it to anybody.
 
 ### Part 11: if something goes wrong
 
@@ -247,6 +278,7 @@ Clear-Host; Remove-Variable k
 | The launcher stops with an error | It names the step. The log is `data\logs\launcher.log` |
 | "FinHive is already open on port 8765" | FinHive runs already. Close the window **FinHive Web - close to stop**, then start it again |
 | "Plug in your key drive" | Plug it in, then click **Look again** |
+| "FinHive is locked" | See **Lock FinHive when you leave the PC** in Part 6 |
 | The pendrive is lost | Click **The drive is lost or broken**. Choose the newest key backup file, type its 6 words, and choose a new place for the key |
 | The browser cannot connect | Open the window **FinHive Web - close to stop** and read it. Its log is `data\logs\web-service.log` |
 | "Too many attempts" at sign-in | Wait, then try again |

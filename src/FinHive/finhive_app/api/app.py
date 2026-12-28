@@ -83,6 +83,7 @@ from finhive_app.api.routers import preferences as preferences_routes
 from finhive_app.api.routers import report_setups as report_setups_routes
 from finhive_app.api.routers import reports as reports_routes
 from finhive_app.api.routers import securities as securities_routes
+from finhive_app.api.routers import security as security_routes
 from finhive_app.api.static_web import StaticWebMiddleware
 from finhive_app.config import hosted_allowed_hosts, hosted_mode, purge_settings
 from finhive_app.housekeeping import DailyStatusRecompute
@@ -107,6 +108,7 @@ ROUTERS: dict[str, str] = {
     "calculations": "/api/calculations",
     "reports": "/api/reports",
     "report_setups": "/api/report-setups",
+    "security": "/api/security",
     "approvals": "/api/approvals",
     "portfolio": "/api/portfolio",
     "admin": "/api/admin",
@@ -226,6 +228,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         calculations_routes.router,
         reports_routes.router,
         report_setups_routes.router,
+        security_routes.router,
         approvals_routes.router,
         portfolio_routes.router,
         preferences_routes.router,

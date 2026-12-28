@@ -767,6 +767,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "DELETE /api/report-setups/{setup_id}",  # saved report setups (Q239)
         "DELETE /api/reports/{report_id}",
         "DELETE /api/securities/{reference_id}",
+        "DELETE /api/security/ask-key",  # the owner's key of the AI service (Q247)
         "PATCH /api/deposits/{reference_id}",
         "PATCH /api/reports/{report_id}/records/{record_id}",
         "PATCH /api/securities/{reference_id}",
@@ -802,6 +803,11 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/deposits/{reference_id}/paid-off",
         "POST /api/imports",
         "POST /api/imports/{import_id}/commit",
+        # The locks (Q243, Q245): no body. Activity and Lock for everybody signed in, Lock down for
+        # the owner.
+        "POST /api/key/activity",
+        "POST /api/key/lock",
+        "POST /api/key/lock-down",
         # Lane KEY (Q214): the owner's move of the key (password, two words, folder) and the
         # check of a typed folder, both 4 KiB. The restore is served only while locked.
         "POST /api/key/move",
@@ -823,6 +829,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "PUT /api/me/preferences",
         "PUT /api/people/pan",
         "PUT /api/reports/{report_id}/records",
+        "PUT /api/security/ask-key",
     ]
     assert limit_violations(stack, *g.extra_routers_from_package()) == []
 

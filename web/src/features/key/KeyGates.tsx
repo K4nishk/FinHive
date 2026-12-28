@@ -3,11 +3,13 @@
 // before anything else, and nobody else gets past until that is done.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
+import { onKeyLocked } from "@/api/client";
 import type { Moved } from "@/api/key";
 import { useRole } from "@/auth/role";
 import { signOut } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import { TEXT } from "./keyText";
+import { IdleWatch } from "./IdleWatch";
 import { KeyCard, LockedScreen } from "./LockedScreen";
 import { MoveKeyFlow } from "./MoveKeyFlow";
 import { NewKeyBackup } from "./NewKeyBackup";
@@ -19,6 +21,13 @@ const loading = <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
 
 export function KeyGate({ mock, children }: { mock: boolean; children: ReactNode }) {
   const state = useKeyState(!mock);
+  const client = useQueryClient();
+  const locked = state.data?.state === "locked";
+  useEffect(() => onKeyLocked(() => void client.invalidateQueries({ queryKey: keyStateKey })), [client]);
+  useEffect(() => {
+    // The page forgets what it holds, as the server does.
+    if (locked) client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "key" });
+  }, [locked, client]);
   if (mock) return <>{children}</>;
   if (state.isPending) return loading;
   if (state.data?.state === "locked") return <LockedScreen state={state.data} />;
@@ -45,7 +54,12 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
   if (state.isPending) return loading;
   if (!needed && !settingUp) {
     if (backupOwed && role === "owner") return <NewKeyBackup onSaved={() => setBackupOwed(false)} />;
-    return <>{children}</>;
+    return (
+      <>
+        <IdleWatch enabled />
+        {children}
+      </>
+    );
   }
   if (role !== "owner") {
     return (
@@ -95,6 +109,7 @@ export function SetupGate({ mock, children }: { mock: boolean; children: ReactNo
           // The server is open from here on. A new key signs the owner out, and this step must not
           // be asked again after the sign-in.
           client.setQueryData(keyStateKey, { state: "open" });
+          void client.invalidateQueries({ queryKey: keyStateKey });
           setMoved(answer);
         }}
       />

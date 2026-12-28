@@ -33,7 +33,7 @@ export function PreferencesTab() {
     if (!saved.data || loaded.current) return;
     loaded.current = true;
     if (saved.data.row_version > 0) {
-      setTheme(saved.data.theme);
+      setTheme(saved.data.theme ?? null);
       setOverrides(saved.data.status_colours ?? {});
     }
   }, [saved.data]);
@@ -50,7 +50,7 @@ export function PreferencesTab() {
     () => () => {
       const data = savedRef.current;
       const kept = data && data.row_version > 0;
-      applyTheme(kept ? data.theme : null);
+      applyTheme(kept ? (data.theme ?? null) : null);
       applyStatusColours(kept ? (data.status_colours ?? {}) : {});
     },
     [],
@@ -64,9 +64,14 @@ export function PreferencesTab() {
     if (!saved.data) return;
     setBusy(true);
     try {
-      const next = await putPreferences(saved.data, { theme: theme ?? systemTheme(), status_colours: overrides });
+      const next = await putPreferences(saved.data, {
+        value_size: saved.data.value_size,
+        heading_size: saved.data.heading_size,
+        theme: theme ?? systemTheme(),
+        status_colours: overrides,
+      });
       client.setQueryData(preferencesKey, next);
-      setTheme(next.theme);
+      setTheme(next.theme ?? null);
       toast.success("Preferences saved.");
     } catch (error) {
       toast.error(

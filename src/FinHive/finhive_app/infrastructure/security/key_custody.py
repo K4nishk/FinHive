@@ -239,6 +239,28 @@ def setup_required(env: Mapping[str, str] | None = None) -> bool:
     return not key_location.is_saved(config.key_location_file())
 
 
+def place_in_use(env: Mapping[str, str] | None = None) -> bool:
+    """True when this run reads its key from a saved place, so that FinHive can forget the key and
+    read it again (the lock, Q243). Not for a key from the environment, hosted mode, a server
+    database, or a key that still has no place."""
+    from finhive_app import config
+
+    env = os.environ if env is None else env
+    if config.hosted_mode(env) or _key_vars(env) or config.database_url_setting(env):
+        return False
+    return key_location.is_saved(config.key_location_file())
+
+
+def key_is_there() -> bool:
+    """Is the key file at its saved place now? It reads no key. False when that cannot be told."""
+    from finhive_app import config
+
+    try:
+        return current_store(config.key_location_file(), config.KEY_FILE).exists()
+    except (OSError, KeyStoreError):
+        return False
+
+
 def saved_place() -> str | None:
     """The saved folder, for the locked screen and the owner; None when unreadable or unset."""
     from finhive_app import config

@@ -165,6 +165,13 @@ def active_key_index() -> bytes:
     return _active.key_index()
 
 
+def active_sign_in_key(salt: bytes) -> bytes:
+    """The key that signs sign-in tokens (Q241), from the current master and a stored salt."""
+    if _active is None:
+        raise KeyConfigurationError(f"No active key ring is set.\n\n{_SETUP_HELP}")
+    return _active.key_sign_in(salt)
+
+
 def active_key_version() -> int:
     """The key version new ciphertext is being written under.
 

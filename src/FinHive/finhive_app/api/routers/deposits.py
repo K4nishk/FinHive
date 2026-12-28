@@ -76,6 +76,7 @@ from finhive_app.application.use_cases.securities.update_security import UpdateS
 from finhive_app.domain.errors import ReferenceIdUnavailableError
 from finhive_app.domain.services.reference_id_service import DepositReferenceIdService
 from finhive_app.domain.value_objects.status import ReportList, SecurityStatus
+from finhive_app.infrastructure.security.security_log import DEPOSITS_EXPORTED, note
 
 router = APIRouter(prefix="/api/deposits", tags=["deposits"])
 
@@ -167,6 +168,7 @@ def export_deposits(
     """Every deposit as a CSV or XLSX file, written by the security export's own writer, with its
     formula guard (CWE-1236)."""
     exported = ExportSecurities(deposit_uow(container.get_uow), "deposits").execute(file_format)
+    note(container, DEPOSITS_EXPORTED, principal.user_id)
     return StreamingResponse(
         iter([exported.data]),
         media_type=exported.content_type,

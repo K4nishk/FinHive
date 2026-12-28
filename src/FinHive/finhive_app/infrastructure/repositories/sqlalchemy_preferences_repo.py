@@ -19,9 +19,11 @@ from finhive_app.infrastructure.database.versioning import compare_and_swap
 
 def _to_entity(row: UserPreferencesModel) -> UserPreferences:
     return UserPreferences(
-        theme=row.theme or "dark",
+        theme=row.theme,
         status_colours=dict(row.status_colours or {}),
         row_version=row.row_version,
+        value_size=row.value_size,
+        heading_size=row.heading_size,
     )
 
 
@@ -38,7 +40,14 @@ class SqlAlchemyPreferencesStore:
             session.close()
 
     def save(
-        self, user_id: str, theme: str, status_colours: dict[str, dict], expected_version: int
+        self,
+        user_id: str,
+        theme: str | None,
+        status_colours: dict[str, dict],
+        expected_version: int,
+        *,
+        value_size: str | None = None,
+        heading_size: str | None = None,
     ) -> UserPreferences:
         session = self._session_factory()
         try:
@@ -52,6 +61,8 @@ class SqlAlchemyPreferencesStore:
                         user_id=user_id,
                         theme=theme,
                         status_colours=status_colours,
+                        value_size=value_size,
+                        heading_size=heading_size,
                         updated_at=datetime.now(),
                     )
                 )
@@ -69,6 +80,8 @@ class SqlAlchemyPreferencesStore:
                 def apply() -> None:
                     row.theme = theme
                     row.status_colours = status_colours
+                    row.value_size = value_size
+                    row.heading_size = heading_size
                     row.updated_at = datetime.now()
 
                 compare_and_swap(session, row, expected_version, apply)

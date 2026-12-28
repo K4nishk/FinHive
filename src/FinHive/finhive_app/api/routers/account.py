@@ -109,6 +109,13 @@ from finhive_app.infrastructure.auth.local_provider import (
     AccountExistsError,
     LocalIdentityProvider,
 )
+from finhive_app.infrastructure.security.security_log import (
+    KEY_BACKUP,
+    KEY_REPLACED,
+    PASSWORD_CHANGED,
+    TEAM_CHANGED,
+    note,
+)
 
 router = APIRouter(prefix="/api/account", tags=["account"])
 logger = logging.getLogger(__name__)
@@ -496,6 +503,7 @@ def confirm_saved(
             return _change_at_service(body, request, principal, container, service)
     if not provider.confirm_pending_saved(principal.user_id):
         return problem_response(409, "nothing_pending", "No new password is waiting")
+    note(container, PASSWORD_CHANGED, principal.user_id)
     return Response(status_code=204)
 
 
@@ -540,6 +548,7 @@ def _change_at_service(
             logger.error("password_change_unfinished (%s)", type(exc).__name__)
             finished = False
     logger.warning("password changed by %s", who)
+    note(container, PASSWORD_CHANGED, principal.user_id)
     if not finished:
         return problem_response(
             500,
@@ -676,6 +685,7 @@ def add_member(
         for user_id in joined:  # no account was saved: take the membership back
             memberships.remove(user_id, principal.org_id)
         raise
+    note(container, TEAM_CHANGED, principal.user_id)
     logger.warning(
         "team member %d added as %s by %s",
         provider.user_number(user_id) or 0,
@@ -720,6 +730,7 @@ def _add_at_service(
                 except Exception as exc:  # noqa: BLE001 - the first error is the one to answer
                     logger.error("member_add_not_undone (%s)", type(exc).__name__)
             raise
+    note(container, TEAM_CHANGED, principal.user_id)
     logger.warning(
         "team member %s added as %s by %s",
         _who(container, user_id),
@@ -781,6 +792,7 @@ def _switch_member(
     else:
         memberships.set_active(user_id, principal.org_id, False)
         provider.set_switched_off(user_id, True)
+    note(container, TEAM_CHANGED, principal.user_id)
     logger.warning(
         "team member %s switched %s by %s",
         _who(container, user_id).removeprefix("user "),
@@ -917,6 +929,7 @@ def _reset_at_service(
         except (PasswordRefusedError, AccountMissingError):  # no password was set
             memberships.set_must_change(user_id, member.org_id, member.must_change_password)
             raise
+    note(container, TEAM_CHANGED, principal.user_id)
     logger.warning(
         "password of team member %s reset by %s",
         _who(container, user_id),
@@ -1116,6 +1129,7 @@ def rotate_key(principal: OwnerDep, container: ContainerDep) -> KeyRotatedRespon
     except Exception as exc:  # noqa: BLE001 - a fixed answer; the type only goes to the log
         logger.error("key_rotation_failed (%s)", type(exc).__name__)
         return problem_response(500, "rotation_failed", "The key was not rotated")
+    note(container, KEY_REPLACED, principal.user_id)
     return KeyRotatedResponse(version=version, rotated_on=container.clock.today())
 
 
@@ -1292,6 +1306,7 @@ def export_key_backup(
         filename, words, text = container.export_key_backup(principal.user_id)
     except RotationRefused as refused:
         return _key_refused(refused.code)
+    note(container, KEY_BACKUP, principal.user_id)
     logger.warning("key backup exported by user %d", provider.user_number(principal.user_id) or 0)
     return KeyBackupResponse(filename=filename, passphrase=words, file_text=text)
 

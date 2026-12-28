@@ -270,7 +270,7 @@ function ProposalCard({
                 : record.reference_id
                   ? `Security ${record.reference_id}`
                   : "New security"}{" "}
-              · {record.borrower_name}
+              · <span className="person-name">{record.borrower_name}</span>
             </span>
             <span className="text-muted-foreground">
               {formatInr(record.amount)}

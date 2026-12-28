@@ -2304,6 +2304,195 @@
         }
       }
     },
+    "/api/key/activity": {
+      "post": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Note Activity",
+        "description": "The page saw a key press or a pointer: the 15 idle minutes start again (Q243).",
+        "operationId": "note_activity_api_key_activity_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key/lock": {
+      "post": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Lock Now",
+        "description": "The Lock button, for everybody signed in: FinHive forgets the key (Q243).",
+        "operationId": "lock_now_api_key_lock_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key has no place of its own",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/key/lock-down": {
+      "post": {
+        "tags": [
+          "key"
+        ],
+        "summary": "Lock Down",
+        "description": "The owner thinks somebody got in (Q245): end every session, then forget the key. Opening\nagain always needs a sign-in.",
+        "operationId": "lock_down_api_key_lock_down_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key has no place of its own",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/key": {
       "get": {
         "tags": [
@@ -7523,6 +7712,304 @@
         }
       }
     },
+    "/api/security/activity": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Read Activity",
+        "operationId": "read_activity_api_security_activity_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/security/ask-key": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Read Ask Key",
+        "operationId": "read_ask_key_api_security_ask_key_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskKeyStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The server keeps this key itself",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Save Ask Key",
+        "operationId": "save_ask_key_api_security_ask_key_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The server keeps this key itself",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Remove Ask Key",
+        "operationId": "remove_ask_key_api_security_ask_key_delete",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The server keeps this key itself",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/approvals": {
       "get": {
         "tags": [
@@ -8927,6 +9414,95 @@
         ],
         "title": "AccountResponse"
       },
+      "ActivityItem": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "signed_in",
+              "sign_in_failed",
+              "sign_in_blocked",
+              "securities_exported",
+              "deposits_exported",
+              "pan_shown",
+              "password_changed",
+              "team_changed",
+              "key_backup",
+              "key_moved",
+              "key_replaced",
+              "ask_key_changed",
+              "locked_down"
+            ],
+            "title": "Action"
+          },
+          "user_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Number",
+            "description": "Null: nobody that FinHive knows"
+          },
+          "by_you": {
+            "type": "boolean",
+            "title": "By You"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "action",
+          "user_number",
+          "by_you"
+        ],
+        "title": "ActivityItem"
+      },
+      "ActivityResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first, 200 at most"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "Your sign-in before this one"
+          },
+          "to_check": {
+            "type": "integer",
+            "title": "To Check",
+            "description": "Failed sign-ins, and what other people did, since that sign-in"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "since",
+          "to_check"
+        ],
+        "title": "ActivityResponse"
+      },
       "ApiReportStatus": {
         "type": "string",
         "enum": [
@@ -9336,6 +9912,54 @@
         ],
         "title": "ApproveResult",
         "description": "The outcome of an approve. `overridden` is what `force` went past (empty otherwise)."
+      },
+      "AskKeyRequest": {
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 16,
+            "pattern": "^[\\x21-\\x7e]+$",
+            "title": "Api Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "api_key"
+        ],
+        "title": "AskKeyRequest"
+      },
+      "AskKeyStatus": {
+        "properties": {
+          "kept_in": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "finhive",
+                  "env_file"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept In",
+            "description": "Null: no key is set"
+          },
+          "in_env_file": {
+            "type": "boolean",
+            "title": "In Env File",
+            "description": "A key is also in `.env`, in plain text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kept_in",
+          "in_env_file"
+        ],
+        "title": "AskKeyStatus"
       },
       "AskRequest": {
         "properties": {
@@ -10787,6 +11411,11 @@
             "title": "Old Copy Left",
             "description": "A copy of the key is still in the data folder"
           },
+          "new_key_advised": {
+            "type": "boolean",
+            "title": "New Key Advised",
+            "description": "The key left FinHive's folder and was not replaced since, so a copy of it may remain on this PC (Q249)"
+          },
           "moves": {
             "items": {
               "$ref": "#/components/schemas/KeyMoveEntry"
@@ -10802,6 +11431,7 @@
           "saved_place",
           "keeps_access_rules",
           "old_copy_left",
+          "new_key_advised",
           "moves"
         ],
         "title": "KeyPlaceStatus"
@@ -10885,6 +11515,59 @@
             ],
             "title": "Saved Place",
             "description": "Only while locked: the folder FinHive looked in"
+          },
+          "locked_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "manual",
+                  "lockdown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked By",
+            "description": "Locked by time, a person or the owner's Lock down (Q243, Q245)"
+          },
+          "key_there": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key There",
+            "description": "With `locked_by`: is the key at its saved place now?"
+          },
+          "needs_sign_in": {
+            "type": "boolean",
+            "title": "Needs Sign In",
+            "description": "With `locked_by`: opening now ends every session",
+            "default": false
+          },
+          "replug_opens": {
+            "type": "boolean",
+            "title": "Replug Opens",
+            "description": "With `locked_by`: the key drive, taken out and put back, opens it with no password",
+            "default": false
+          },
+          "can_lock": {
+            "type": "boolean",
+            "title": "Can Lock",
+            "description": "Open, and the key can be read again",
+            "default": false
+          },
+          "idle_minutes": {
+            "type": "integer",
+            "title": "Idle Minutes",
+            "description": "With `can_lock`: locks after this time",
+            "default": 15
           }
         },
         "type": "object",
@@ -12144,15 +12827,59 @@
       "PreferencesBody": {
         "properties": {
           "theme": {
-            "type": "string",
-            "enum": [
-              "dark",
-              "light"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dark",
+                  "light"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Theme"
+            "title": "Theme",
+            "description": "Null: follow the system"
           },
           "status_colours": {
             "$ref": "#/components/schemas/StatusColours"
+          },
+          "value_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal",
+                  "large",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Size",
+            "description": "Left out: normal"
+          },
+          "heading_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal",
+                  "large",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Size",
+            "description": "Left out: normal"
           }
         },
         "additionalProperties": false,
@@ -12166,15 +12893,59 @@
       "PreferencesResponse": {
         "properties": {
           "theme": {
-            "type": "string",
-            "enum": [
-              "dark",
-              "light"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dark",
+                  "light"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Theme"
+            "title": "Theme",
+            "description": "Left out: follow the system"
           },
           "status_colours": {
             "$ref": "#/components/schemas/StatusColours"
+          },
+          "value_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal",
+                  "large",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Size",
+            "description": "Left out: normal"
+          },
+          "heading_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal",
+                  "large",
+                  "largest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Size",
+            "description": "Left out: normal"
           },
           "row_version": {
             "type": "integer",
@@ -12185,7 +12956,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "theme",
           "row_version"
         ],
         "title": "PreferencesResponse"

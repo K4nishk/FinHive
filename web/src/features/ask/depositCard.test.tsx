@@ -47,12 +47,12 @@ async function card(
 describe("the proposal card", () => {
   it("says Deposit for a deposit", async () => {
     const region = await card("deposits", "D2026_05_1");
-    expect(region.getByText("Deposit D2026_05_1 · zorbaxquill")).toBeTruthy();
+    expect(region.getByText("zorbaxquill").closest("li")!.textContent).toContain("Deposit D2026_05_1 · zorbaxquill");
   });
 
   it("says Security for a security", async () => {
     const region = await card("securities", "2026_05_001");
-    expect(region.getByText("Security 2026_05_001 · zorbaxquill")).toBeTruthy();
+    expect(region.getByText("zorbaxquill").closest("li")!.textContent).toContain("Security 2026_05_001 · zorbaxquill");
     expect(region.queryByText(/Deposit/)).toBeNull();
   });
 
@@ -66,13 +66,13 @@ describe("the proposal card", () => {
       post_extension_due_date: "2026-08-01",
     };
     const region = await card("deposits", null, more, "Create");
-    for (const text of ["Depositor: quillon", "Borrower group: north", "Depositor group: south"])
+    for (const text of ["Depositor: QUILLON", "Borrower group: north", "Depositor group: south"])
       expect(region.getByText(text)).toBeTruthy();
     expect(region.getByText(/^Giving date: /)).toBeTruthy();
   });
 
   it("shows a changed depositor", async () => {
     const region = await card("securities", "2026_05_001", { depositor_name: "quillon" }, "Update");
-    expect(region.getByText("Depositor: quillon")).toBeTruthy();
+    expect(region.getByText("Depositor: QUILLON")).toBeTruthy();
   });
 });

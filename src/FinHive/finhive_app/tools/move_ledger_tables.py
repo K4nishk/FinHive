@@ -45,6 +45,8 @@ MOVED: dict[str, str] = {
 
 NOT_MOVED: dict[str, str] = {
     "memberships": "the server has its own members and roles",
+    "security_events": "the sign-ins and locks of the PC: the server keeps its own record",
+    "app_secrets": "the AI key of the PC: the server has its own, in its secret store",
     "refresh_tokens": "a session of the PC must not work on the server",
     "metrics_events": "timings and model costs of the PC, not business records",
     "metrics_daily": "the daily totals of the same timings and costs",

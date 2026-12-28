@@ -41,8 +41,9 @@ BODY = {"theme": "light", "status_colours": {"Overdue": RED}}
 @pytest.fixture
 def stack():
     DatabaseSession.initialize(config.DB_PATH)
-    demo_seed.seed(DatabaseSession.get_session, today=FIXTURE_TODAY)
     container = Container()
+    container.get_key_ring()  # the key before the first row, as in the app
+    demo_seed.seed(DatabaseSession.get_session, today=FIXTURE_TODAY)
     container.clock = FixedClock(FIXTURE_TODAY)
     provider = container.identity_provider()
     passwords = {}
@@ -113,6 +114,21 @@ def test_a_save_that_names_the_current_version_moves_it_by_one(stack):
     assert second.status_code == 200
     assert second.json() == {"theme": "dark", "status_colours": {}, "row_version": 2}
     assert second.headers["etag"] == '"v2"'
+
+
+def test_the_text_sizes_are_kept_and_need_no_theme(stack):
+    body = {"theme": None, "status_colours": {}, "value_size": "largest", "heading_size": "small"}
+    saved = put(stack, Role.VIEWER, body, 0)
+    assert saved.status_code == 200
+    got = stack.client.get(URL, headers=stack.auth(Role.VIEWER)).json()
+    assert got == {
+        "status_colours": {},
+        "value_size": "largest",
+        "heading_size": "small",
+        "row_version": 1,
+    }
+    assert "value_size" not in stack.client.get(URL, headers=stack.auth(Role.OWNER)).json()
+    assert put(stack, Role.VIEWER, {**body, "value_size": "99px"}, 1).status_code == 422
 
 
 def test_a_save_replaces_the_whole_row(stack):
