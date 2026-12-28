@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { credentialsFileOf, portOf, type ProjectName } from "./e2e/servers";
 
-// The smokes run against the real desktop API on its own port, with the built app (`npm run build`
+// The smokes run against the real API on its own port, with the built app (`npm run build`
 // first). Browsers come from PLAYWRIGHT_BROWSERS_PATH. CI runs the Chromium project; WebKit is for
 // the cookie experiment (`npm run e2e -- --project=webkit e2e/cookie-secure.spec.ts`).
 // Each project has its own server (e2e/servers.ts): Chromium on FINHIVE_E2E_PORT (8791), WebKit on

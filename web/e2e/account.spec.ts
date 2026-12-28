@@ -52,7 +52,7 @@ test("a viewer sees only Your password, and a new password waits masked until Re
   const csp = await watchCsp(page);
   await signIn(page, "viewer");
   await openAccount(page);
-  await expect(page.getByRole("heading", { name: "Team passwords" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "My team" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Encryption key" })).toHaveCount(0);
 
   await page.getByLabel("Current password").fill(credentialsOf("viewer").password);
@@ -85,7 +85,7 @@ test("a wrong current password is refused and keeps the session", async ({ page 
 test("the owner sees the team, and a reset asks for the owner's password first (cancelled here)", async ({ page }) => {
   await signIn(page, "owner");
   await openAccount(page);
-  await expect(page.getByRole("heading", { name: "Team passwords" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My team" })).toBeVisible();
   const { email } = credentialsOf("bookkeeper");
   const row = page.getByRole("row", { name: new RegExp(email.replace(".", "\\.")) });
   await row.getByRole("button", { name: "Reset password" }).click();
