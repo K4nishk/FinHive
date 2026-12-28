@@ -1,4 +1,4 @@
-"""Saved report setups (Q238): the inputs of a report under a name, so that the same report is one
+"""Saved report setups (Q239): the inputs of a report under a name, so that the same report is one
 choice the next time. The rates of a new report still start empty (Q115): a person chooses a setup
 and sees its rates before anything is sent. A name is used once in each list.
 """

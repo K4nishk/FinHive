@@ -29,6 +29,7 @@ from finhive_app.infrastructure.database.models import (
     PersonPanModel,
     ReportModel,
     ReportRecordModel,
+    ReportSetupModel,
     SecurityHistoryModel,
     SecurityModel,
     UserPreferencesModel,
@@ -171,7 +172,7 @@ def test_what_belongs_to_the_pc_stays_there(move: Move, capsys) -> None:
         assert conn.execute(text("SELECT DISTINCT org_id FROM memberships")).all() == [
             ("server-org",)
         ]
-    assert "memberships" in out and "Moved and compared: 18 rows" in out
+    assert "memberships" in out and "Moved and compared: 19 rows" in out
 
 
 def test_the_pc_ledger_is_not_changed_by_one_byte(move: Move, capsys) -> None:
@@ -246,6 +247,9 @@ def test_a_new_row_after_the_move_gets_the_next_number(move: Move, capsys) -> No
         # Not 3: person 9 was removed on the PC, and the PAN record can still name number 9.
         PersonPanModel(**person): made.REMOVED_PERSON + 1,
         PanEventModel(at=made.WHEN, person_id=2, action="added", user_id="u"): 3,
+        ReportSetupModel(list_name="deposits", name="x", mode="Daily", interest_rate="1",
+                         commission_rate="1", commission_per="year", period=1, unit="days",
+                         tds=False, key_version=3): 2,
     }  # fmt: skip
     assert {type(r).__tablename__ for r in new} == set(move_ledger_tables.numbered_tables())
     with Session(move.server) as s:

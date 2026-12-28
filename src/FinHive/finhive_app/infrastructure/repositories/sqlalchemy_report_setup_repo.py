@@ -1,5 +1,5 @@
-"""`report_setups` (Alembic 0023). The caller holds the ledger's write lock for every write, which is
-what keeps a name once per list: the name is ciphertext, so the database cannot."""
+"""`report_setups` (Alembic 0023). The caller holds the ledger's write lock for every write, which
+keeps a name once per list: the name is ciphertext, so the database cannot."""
 
 from __future__ import annotations
 

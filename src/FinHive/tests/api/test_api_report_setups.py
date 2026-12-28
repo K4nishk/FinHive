@@ -1,4 +1,4 @@
-"""Saved report setups (Q238), through the real Container. Made-up names only."""
+"""Saved report setups (Q239), through the real Container. Made-up names only."""
 
 from __future__ import annotations
 
@@ -36,13 +36,13 @@ def test_a_setup_comes_back_as_it_was_typed_for_everybody_on_the_ledger(stack): 
     assert made.status_code == 201, made.text
     for role in Role:
         items = stack.client.get(URL, headers=stack.auth(role)).json()["items"]
-        assert items == [{**QUARTERLY, "id": made.json()["id"]}]
+        assert items == [{**QUARTERLY, "setup_id": made.json()["setup_id"]}]
 
 
 def test_a_viewer_and_a_stranger_save_and_delete_nothing(stack):  # noqa: F811
     made = save(stack).json()
     assert save(stack, Role.VIEWER, name="other").status_code == 403
-    gone = stack.client.delete(f"{URL}/{made['id']}", headers=stack.auth(Role.VIEWER))
+    gone = stack.client.delete(f"{URL}/{made['setup_id']}", headers=stack.auth(Role.VIEWER))
     assert gone.status_code == 403
     assert stack.client.get(URL).status_code == 401
     assert stack.client.post(URL, json=QUARTERLY).status_code == 401
@@ -59,13 +59,13 @@ def test_a_name_is_used_once_in_a_list_until_the_person_says_replace(stack):  # 
     )
     assert other_list.status_code == 201
     replaced = save(stack, name="quarterly, 12%", interest_rate="13", replace=True).json()
-    assert (replaced["id"], replaced["interest_rate"]) == (first["id"], "13")
+    assert (replaced["setup_id"], replaced["interest_rate"]) == (first["setup_id"], "13")
     assert len(names(stack)) == 2
 
 
 def test_a_setup_can_be_deleted_once(stack):  # noqa: F811
     made = save(stack).json()
-    url = f"{URL}/{made['id']}"
+    url = f"{URL}/{made['setup_id']}"
     assert stack.client.delete(url, headers=stack.auth(Role.BOOKKEEPER)).status_code == 204
     assert stack.client.delete(url, headers=stack.auth()).status_code == 404
     assert names(stack) == []

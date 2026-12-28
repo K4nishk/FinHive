@@ -2,6 +2,8 @@
 
 ## What it is
 
+**Do you have the zip?** Then use [FinHive on your Windows PC](USE_ON_WINDOWS.md): it needs no Git and no Node.js, and it works on any drive.
+
 This page takes a new Windows PC from nothing to a FinHive that you can use. You get the code from GitHub, build it on drive `E:`, and open it in the browser. Allow about 30 minutes.
 
 FinHive runs on this PC only. Another PC or phone cannot open it.
@@ -46,7 +48,7 @@ No `winget`? Use these installers: https://git-scm.com/download/win , https://ww
 `E:\FinHive` must not exist yet.
 
 ```powershell
-git clone --branch stack/next-10 https://github.com/K4nishk/FinHive.git E:\FinHive
+git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git E:\FinHive
 cd E:\FinHive\web
 npm.cmd ci
 npm.cmd run build

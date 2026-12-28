@@ -136,12 +136,12 @@ winget install --id OpenJS.NodeJS.22 -e --source winget
 No `winget`? Use https://git-scm.com/download/win and https://nodejs.org/en/download . Close PowerShell and open it again. Then get the code and build the web page:
 
 ```powershell
-git clone --branch stack/next-10 https://github.com/K4nishk/FinHive.git E:\FinHive
+git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git E:\FinHive
 cd E:\FinHive\web
 npm.cmd ci
 npm.cmd run build
 New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
-"Built from: stack/next-10 $(git -C E:\FinHive log -1 --format=%h)" | Set-Content E:\FinHive\BUILD.txt
+"Built from: stack/next-11 $(git -C E:\FinHive log -1 --format=%h)" | Set-Content E:\FinHive\BUILD.txt
 Get-Content E:\FinHive\BUILD.txt
 ```
 
@@ -280,6 +280,16 @@ Do the checks in this order, because the later ones use the earlier data. Sign i
 
 Write down the deposit's reference. The next checks call it **your D id**.
 
+#### Quick entry
+
+These two rows are for this check only. Delete both after N33, because later checks look for one Asha Test.
+
+| # | Do this | Expected result |
+|---|---|---|
+| N31 ★ | On **Deposits**, click **New Deposit**. Type `ash` in **Borrower**. Press the down arrow, then Enter | A list with `asha test` opens under the box. After Enter, **Borrower group** says `test group`. You did not type it |
+| N32 ★ | Go on: Depositor `Ravi Depositor`, Amount `1000`, Giving date 01/12/2026. Click **Save and add another** | The window stays open, and the cursor is in **Borrower**. The group, the giving date and the due period are still there. The names and the amount are empty |
+| N33 | Type `Kiran Test` in **Borrower**, `Ravi Depositor` in **Depositor** and `2000` in **Amount**. Click **Save deposit** | The window closes. The list has two new deposits with the same giving date. Now delete both: the **⋯** button of the row, then **Delete** |
+
 #### A Deposits report
 
 | # | Do this | Expected result |
@@ -293,6 +303,15 @@ Write down the deposit's reference. The next checks call it **your D id**.
 5. Change the commission rate to `2.4`. The row shows Commission 740 and Balance 2,959. Click **Save changes**.
 6. Click **Print**. FinHive asks **With Balance** or **Without Balance**. Choose **Without Balance**: the page has no Balance column. Click **With Balance** at the top: the column is back, with the same figures. Click **Back**.
 7. Click **Approve**, and approve again in the box.
+
+#### Saved report setups
+
+| # | Do this | Expected result |
+|---|---|---|
+| N34 ★ | On **Deposits**, tick one deposit and click **Report on 1 ticked**. Type `12` and `0.15`, keep **a month** and `90` days, and tick **TDS**. Click **Save as setup**, type `Quarterly, 12%`, and click **Save setup** | **Saved setup** says `Quarterly, 12%` |
+| N35 ★ | Close the window. Tick another deposit and click **Report on 1 ticked** | The rate boxes are empty. Choose `Quarterly, 12%` in **Saved setup**: the rates, the period and TDS fill in, and you see them before you send |
+| N36 | Change the interest rate to `13` | **Saved setup** is empty again, because the figures are no longer that setup |
+| N37 | Sign in as the bookkeeper and open the same window | The same setup is in the list |
 
 #### Extend and pay off, through Approvals
 
@@ -545,7 +564,7 @@ Run them in **Terminal on your Mac**, where `gcloud` is set up. A Windows PC nee
 **Step 1: get the code into a new folder, and check that all is ready.** The check changes nothing.
 
 ```bash
-git clone --branch stack/next-10 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
+git clone --branch stack/next-11 https://github.com/K4nishk/FinHive.git ~/finhive-online-demo
 cd ~/finhive-online-demo
 ops/demo_online.sh check
 ```

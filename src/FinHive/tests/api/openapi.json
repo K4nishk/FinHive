@@ -13681,9 +13681,9 @@
             "title": "Tds",
             "default": false
           },
-          "id": {
+          "setup_id": {
             "type": "integer",
-            "title": "Id"
+            "title": "Setup Id"
           }
         },
         "additionalProperties": false,
@@ -13696,7 +13696,7 @@
           "commission_rate",
           "period",
           "unit",
-          "id"
+          "setup_id"
         ],
         "title": "SetupResponse"
       },

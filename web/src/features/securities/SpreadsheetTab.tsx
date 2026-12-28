@@ -38,7 +38,7 @@ import { formatInr } from "@/lib/utils";
 import { useAwaitingRefs } from "@/features/approvals/useApprovals";
 import { ExtendDialog, securityIdsText, PaidOffDialog } from "./ActionDialogs";
 import { ExactValueFilter } from "./ExactValueFilter";
-import { SECURITIES, waitingText, type Ledger, type PickedRows } from "./ledger";
+import { DEPOSITS, SECURITIES, waitingText, type Ledger, type PickedRows } from "./ledger";
 import { NewSecurityDialog } from "./NewSecurityDialog";
 import { DESKTOP_WIDTHS, PHONE_SELECTION, toPhoneColumns, usePhoneWidth } from "./phoneColumns";
 import { ReferenceCell } from "./ReferenceCell";
@@ -153,6 +153,13 @@ export function SpreadsheetTab({
   const securitiesQuery = useSecurities(ledger);
   const awaitingQuery = useAwaitingRefs(ledger.list);
   const awaitingApproval = awaitingQuery.data ?? EMPTY;
+  const [newSecurityOpen, setNewSecurityOpen] = useState(false);
+  // The other list's names are suggested too: one person can be in both. Loaded when the form opens.
+  const otherList = useSecurities(ledger.list === "deposits" ? SECURITIES : DEPOSITS, newSecurityOpen);
+  const knownRows = useMemo(
+    () => [...(securitiesQuery.data ?? []), ...(otherList.data ?? [])],
+    [securitiesQuery.data, otherList.data],
+  );
   const matchesQuery = useMatches();
   const matched = ledger.list === "securities" ? matchesQuery.data?.securities : matchesQuery.data?.deposits;
   const twins = useMemo<ReadonlySet<string>>(() => new Set(matched ?? []), [matched]);
@@ -164,7 +171,6 @@ export function SpreadsheetTab({
   const [quickFilter, setQuickFilter] = useState(""); // in state only, never in the URL (Q36)
   const [selected, setSelected] = useState<Security[]>([]);
   const [shown, setShown] = useState<number | null>(null);
-  const [newSecurityOpen, setNewSecurityOpen] = useState(false);
   const [extendSecurities, setExtendSecurities] = useState<Security[]>([]);
   const [paidOffSecurity, setPaidOffSecurity] = useState<Security | null>(null);
   const [confirm, setConfirm] = useState<{ securities: Security[] } | null>(null);
@@ -593,6 +599,7 @@ export function SpreadsheetTab({
         onCreate={(security) => create.mutateAsync(security)}
         busy={create.isPending}
         noun={ledger.noun}
+        rows={knownRows}
       />
       <ExtendDialog
         noun={ledger.noun}

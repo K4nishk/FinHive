@@ -100,7 +100,7 @@ describe("hostile text stays text", () => {
     expect((within(dialog).getByLabelText("Depositor") as HTMLInputElement).value).toBe(SCRIPT);
     expectNoElementFromText(dialog);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /^(Save|Create|Add)/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save security" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await screen.findByText("Showing 601 of 601 securities", {}, { timeout: 5000 });
 

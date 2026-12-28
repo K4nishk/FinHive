@@ -18,6 +18,9 @@ export function addToDate(iso: string, amount: number, unit: "months" | "days"):
   return target.toISOString().slice(0, 10);
 }
 
-export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+const IST_AHEAD_MS = 330 * 60_000;
+
+/** Today in India, where the business is. The UTC date is still yesterday until 05:30 there. */
+export function todayIso(now: Date = new Date()): string {
+  return new Date(now.getTime() + IST_AHEAD_MS).toISOString().slice(0, 10);
 }

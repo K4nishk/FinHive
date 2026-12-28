@@ -542,7 +542,7 @@ class PanEventModel(Base):
 
 
 class ReportSetupModel(Base):
-    """The inputs of a report under a name (Alembic 0023, Q238). The name is free text, so it may
+    """The inputs of a report under a name (Alembic 0023, Q239). The name is free text, so it may
     hold a client's name: ciphertext. The rest is a mode, rates and a period."""
 
     __tablename__ = "report_setups"

@@ -3278,8 +3278,8 @@ export interface components {
              * @default false
              */
             tds: boolean;
-            /** Id */
-            id: number;
+            /** Setup Id */
+            setup_id: number;
         };
         /** SetupSaveRequest */
         SetupSaveRequest: {

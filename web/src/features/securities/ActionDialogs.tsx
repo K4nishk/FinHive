@@ -51,7 +51,7 @@ export function PaidOffDialog(props: {
   onSubmit: (body: PaidOffRequest) => void;
   busy: boolean;
 }) {
-  const [date, setDate] = useState(todayIso);
+  const [date, setDate] = useState(() => todayIso());
   const [rate, setRate] = useState(""); // no default: the person types the annual rate (Q115)
   const valid = date !== "" && rateProblem(rate, "interest") === null;
 

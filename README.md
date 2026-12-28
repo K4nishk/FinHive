@@ -1,6 +1,8 @@
 # FinHive
 
-**New Windows PC?** Follow [Build FinHive on Windows, and use it](docs/BUILD_AND_USE_WINDOWS.md). To check every feature, follow [the Windows test playbook](docs/testing/WINDOWS_TEST_PLAYBOOK.md).
+**Do you have the zip?** Follow [FinHive on your Windows PC](docs/USE_ON_WINDOWS.md): install, import your data, daily use, on any drive.
+
+**Building from GitHub on a new Windows PC?** Follow [Build FinHive on Windows, and use it](docs/BUILD_AND_USE_WINDOWS.md). To check every feature, follow [the Windows test playbook](docs/testing/WINDOWS_TEST_PLAYBOOK.md).
 
 ## Which app do you want?
 

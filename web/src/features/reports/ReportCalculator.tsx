@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { getApproval } from "@/api/approvals";
 import { ApiError } from "@/api/client";
 import { calculate, sendForApproval } from "@/api/reports";
-import type { CalculatorBody, ReportList, ReportRow, ReportUnit, RowOverride } from "@/api/types";
+import type { CalculatorBody, ReportList, ReportRow, ReportSetup, ReportUnit, RowOverride } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -20,6 +20,7 @@ import { countOf, ledgerOf, type PickedRows } from "@/features/securities/ledger
 import { rateProblem, rateToSend, wholeNumber, yearlyRate } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { ReportTable } from "./ReportTable";
+import { SetupBar } from "./SetupBar";
 import { UNITS } from "./reportColumns";
 
 type Mode = CalculatorBody["mode"];
@@ -68,7 +69,7 @@ export function ReportCalculator({
   const [allSecurities, setAllSecurities] = useState(false);
   // A deposits report is by the day (the owner's rule of 2026-12-23), so that is where it starts.
   const [mode, setMode] = useState<Mode>(deposits ? "Daily" : "Monthly");
-  const [interest, setInterest] = useState(""); // no default: the person types the annual rates (Q115)
+  const [interest, setInterest] = useState(""); // no default (Q115): the person types the rates, or chooses a saved setup (Q239)
   const [tds, setTds] = useState(false);
   const [commission, setCommission] = useState("");
   const [commissionPer, setCommissionPer] = useState<"month" | "year">("month"); // deposits only
@@ -120,6 +121,18 @@ export function ReportCalculator({
   function chooseMode(next: Mode) {
     chooseUnit(next === "Both" ? effectiveUnit : next === "Daily" ? "days" : "months");
     setMode(next);
+  }
+
+  /** Every input as the setup has it. The rows and who they are for stay as chosen. */
+  function applySetup(setup: ReportSetup) {
+    setMode(setup.mode);
+    setUnit(setup.unit);
+    setRowUnits({});
+    setInterest(setup.interest_rate);
+    setCommission(setup.commission_rate);
+    setCommissionPer(setup.commission_per === "month" ? "month" : "year");
+    setPeriod(String(setup.period));
+    setTds(setup.tds ?? false);
   }
 
   /** A security's own unit in Both mode, when it differs from the one chosen above. */
@@ -342,6 +355,25 @@ export function ReportCalculator({
         )}
 
         <div className="flex min-w-0 flex-col gap-3">
+          <SetupBar
+            key={list}
+            inputs={
+              problems.length === 0
+                ? {
+                    list_name: list,
+                    mode,
+                    interest_rate: rateToSend(interest)!,
+                    commission_rate: rateToSend(commission)!,
+                    commission_per: monthly ? "month" : "year",
+                    period: periodNumber!,
+                    unit: effectiveUnit,
+                    tds,
+                  }
+                : null
+            }
+            list={list}
+            onChoose={applySetup}
+          />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="grid content-start gap-1 text-sm">
               <span className={FIELD_NAME}>Mode</span>

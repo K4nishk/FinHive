@@ -368,6 +368,30 @@ def ledger_checks(run: Run, owner: str, book: str, view: str) -> str:
         and hidden[0] == 403,
         (code, got, masked, shown[0], clerk[0], hidden[0]),
     )
+
+    setup = {
+        "list_name": "deposits",
+        "name": f"{NAME} quarterly",
+        "mode": "Daily",
+        "interest_rate": "12",
+        "commission_rate": "0.15",
+        "commission_per": "month",
+        "period": 90,
+        "unit": "days",
+        "tds": True,
+    }
+    code, saved = run.call("POST", "/api/report-setups", setup, owner)
+    again = run.call("POST", "/api/report-setups", setup, book)
+    refused = run.call("POST", "/api/report-setups", {**setup, "name": "other"}, view)
+    listed = [run.items("/api/report-setups", token) for token in (owner, book, view)]
+    run.check(
+        "A saved report setup is the same for everybody, a viewer cannot save one, and a name "
+        "is used once",
+        code == 201
+        and all(items == [{**setup, "setup_id": saved["setup_id"]}] for items in listed)
+        and (refused[0], again[0], again[1].get("code")) == (403, 409, "setup_exists"),
+        (code, saved, again, refused[0], listed),
+    )
     return ref
 
 

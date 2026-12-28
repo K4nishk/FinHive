@@ -1,4 +1,4 @@
-"""Saved report setups: `report_setups` (Q238).
+"""Saved report setups: `report_setups` (Q239).
 
 Idempotent like 0020: a ledger that `create_all` already gave the table is left as it is. On
 Postgres it gets row-level security. The downgrade drops it: a setup is typed again in a minute.

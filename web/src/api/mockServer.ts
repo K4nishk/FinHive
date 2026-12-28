@@ -41,6 +41,7 @@ import {
   type ReportList,
   type ReportMode,
   type ReportRow,
+  type ReportSetup,
   type RowEdit,
   type RowOverride,
   type Role,
@@ -92,6 +93,7 @@ interface MockState {
   pans: Map<string, { id: number; pan: string; version: number }>;
   panEvents: PanEvent[];
   prefs: Preferences;
+  setups: ReportSetup[];
   imports: Map<string, { table: string[][]; target: "securities" | "deposits"; counts: [number, number, number] }>;
   turns: Map<string, { answered: boolean }>;
 }
@@ -108,6 +110,7 @@ function initialState(): MockState {
     pans: new Map(),
     panEvents: [],
     prefs: { theme: "dark", status_colours: {}, row_version: 0 },
+    setups: [],
     imports: new Map(),
     turns: new Map(),
   };
@@ -122,7 +125,10 @@ function initialState(): MockState {
   const rejected = queuePaidoff(at(16), { paidoff_date: todayIso(), interest_rate: "2" });
   mark(rejected, "rejected");
   seedDeposits();
-  if (__DEMO_FILE__) seedPans();
+  if (__DEMO_FILE__) {
+    seedPans();
+    seedSetups();
+  }
   return state;
 }
 
@@ -1422,6 +1428,59 @@ function seedDeposits(): void {
   }
 }
 
+// ---- Saved report setups (Q239) ----------------------------------------------------------------
+
+/** Two made-up setups, so the one-file demo has one to choose. */
+function seedSetups(): void {
+  const common = { interest_rate: "12", tds: true };
+  state.setups = [
+    {
+      ...common,
+      setup_id: 1,
+      list_name: "deposits",
+      name: "Quarterly, 12%",
+      mode: "Daily",
+      commission_rate: "0.15",
+      commission_per: "month",
+      period: 90,
+      unit: "days",
+    },
+    {
+      ...common,
+      setup_id: 2,
+      list_name: "securities",
+      name: "Three months, 12%",
+      mode: "Monthly",
+      commission_rate: "1",
+      commission_per: "year",
+      period: 3,
+      unit: "months",
+    },
+  ];
+}
+
+function saveSetup({ body }: Ctx): Response {
+  const { replace, ...typed } = body as ReportSetup & { replace?: boolean };
+  const name = typed.name.trim().replace(/\s+/g, " ");
+  if (!name) return problem(422, "validation_failed", "The request is not valid");
+  const same = state.setups.find((s) => s.list_name === typed.list_name && s.name.toLowerCase() === name.toLowerCase());
+  if (same && !replace) return problem(409, "setup_exists", "A setup with this name is already saved");
+  const saved: ReportSetup = {
+    ...typed,
+    name,
+    setup_id: same?.setup_id ?? Math.max(0, ...state.setups.map((s) => s.setup_id)) + 1,
+  };
+  state.setups = [...state.setups.filter((s) => s !== same), saved].sort((a, b) => a.name.localeCompare(b.name));
+  return json(201, saved);
+}
+
+function removeSetup({ params }: Ctx): Response {
+  const id = Number(params[0]);
+  if (!state.setups.some((s) => s.setup_id === id)) return problem(404, "not_found", "Not found");
+  state.setups = state.setups.filter((s) => s.setup_id !== id);
+  return new Response(null, { status: 204 });
+}
+
 // ---- People and PANs (Q215 to Q217). Reading a sheet is the real server's: here it answers 422. ----
 
 /** Made-up PANs for the first people in the list, so the one-file demo has one to show. */
@@ -1554,6 +1613,9 @@ const ROUTES: Route[] = [
   ["POST", /^\/api\/imports$/, "import", createImport],
   ["POST", /^\/api\/imports\/([^/]+)\/commit$/, "import", commitImport],
   ["DELETE", /^\/api\/imports\/([^/]+)$/, "import", cancelImport],
+  ["GET", /^\/api\/report-setups$/, null, () => json(200, { items: state.setups })],
+  ["POST", /^\/api\/report-setups$/, "report.write", saveSetup],
+  ["DELETE", /^\/api\/report-setups\/(\d+)$/, "report.write", removeSetup],
   ["GET", /^\/api\/me\/preferences$/, null, readPreferences],
   ["PUT", /^\/api\/me\/preferences$/, "preferences", putPreferences],
   ["POST", /^\/api\/admin\/statuses\/recompute$/, "admin.recompute", recompute],

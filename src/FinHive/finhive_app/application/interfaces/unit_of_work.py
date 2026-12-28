@@ -20,7 +20,7 @@ class IUnitOfWork(ABC):
     deposit_meta: ISecurityMetaRepository
     # The PANs (Q215). Only `use_cases/people` reads it: not a report, an export or Ask.
     people: IPersonPanRepository
-    # Saved report inputs (Q238).
+    # Saved report inputs (Q239).
     report_setups: IReportSetupRepository
 
     @abstractmethod

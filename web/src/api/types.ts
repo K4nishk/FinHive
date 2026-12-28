@@ -50,6 +50,9 @@ export const REPORT_STATUSES: readonly ApiReportStatus[] = ["pending", "approved
 /** The report kinds; `Replace` is the import's (W-I). */
 export type ReportMode = Schemas["CalculationMode"];
 
+export type ReportSetup = Schemas["SetupResponse"];
+export type ReportSetupBody = Schemas["SetupSaveRequest"];
+
 export type StatusColour = Schemas["StatusColour"];
 export type StatusColours = Schemas["StatusColours"];
 export type Preferences = Schemas["PreferencesResponse"];

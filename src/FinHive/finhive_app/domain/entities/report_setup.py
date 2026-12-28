@@ -21,7 +21,7 @@ class SetupInputs:
 
 @dataclass(frozen=True)
 class ReportSetup:
-    """Report inputs saved under a name, to choose again (Q238). Everybody on the ledger shares
+    """Report inputs saved under a name, to choose again (Q239). Everybody on the ledger shares
     them. The name is free text, so it may hold a client's name: never in a log line."""
 
     id: int

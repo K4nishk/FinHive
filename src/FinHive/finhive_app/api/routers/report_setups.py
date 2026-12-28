@@ -1,4 +1,4 @@
-"""Saved report setups (Q238): mode, rates, period, unit and TDS under a name.
+"""Saved report setups (Q239): mode, rates, period, unit and TDS under a name.
 
 Everybody signed in reads them; a bookkeeper or the owner saves and deletes them. All members share
 one list. The name travels in the body, never in a URL (Q36), and is encrypted in the ledger.
@@ -63,13 +63,13 @@ class SetupSaveRequest(SetupBody):
 
 
 class SetupResponse(SetupBody):
-    id: int
+    setup_id: int
 
     @classmethod
     def of(cls, setup: ReportSetup) -> SetupResponse:
         i = setup.inputs
         return cls(
-            id=setup.id,
+            setup_id=setup.id,
             list_name=setup.list_name,
             name=setup.name,
             mode=i.mode,  # type: ignore[arg-type]
