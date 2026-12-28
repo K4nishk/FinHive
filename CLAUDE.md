@@ -3,10 +3,14 @@
 ## Project
 
 - **What**: One-Stop shop for custom finance solutions
-- **Active product**: FinHive **MVP1.1 — `Ask FinHive`**: a conversational agent
-  tab added to the existing single-user PySide6 desktop app, as an extension of MVP1.
-  Governed by `/docs/MVP1_1_ASK_FINHIVE.md`. MVP2 (web/Postgres) is **paused after
-  KCH-109**. Demo and onboarding: `/docs/AskFinHive_instructions.md`.
+- **Active product**: the FinHive **web app**. The API is FastAPI in
+  `src/FinHive/finhive_app/`. The screens are React and TypeScript with AG Grid in `web/`.
+  `./run_local_mac.sh` or `run_local_windows.bat` starts it at `http://127.0.0.1:8765/`.
+- **The desktop app is legacy.** It is no longer in this repo (Q208), and
+  `src/FinHive/tests/unit/test_no_desktop.py` keeps it out.
+- **Ask FinHive** (the agent panel in the web app): scope in
+  `docs/MVP1_1_ASK_FINHIVE.md`, demo and onboarding in `docs/AskFinHive_instructions.md`.
+  The MVP2 cloud prototype is **paused after KCH-109**.
 - **Building a `KCH-*` issue? Invoke the `build-issue` skill first** — per-issue
   workflow, when to plan or review with Opus, stacking and blocking rules, debt policy.
 - **Before any commit: run the `verify-change` skill** — CI-parity test commands,
@@ -17,8 +21,10 @@
 - **Decisions**: `/output/Loan Manager/mvp2/ARB_DECISIONS.md` is LIVE and
   authoritative. Read the M1.1 block before any architectural choice — several
   decisions are conditional and one (D-17) is deliberately unresolved. The run_8
-  WIKI (`/output/Loan Manager/run_8/WIKI.md`) is the file and data-flow index.
-- **Data layer truth**: MVP1 is **SQLite + SQLAlchemy 2.0**, not CSV.
+  WIKI (`/output/Loan Manager/run_8/WIKI.md`) describes the desktop app: use it for
+  the business rules, not for file locations.
+- **Data layer truth**: **SQLAlchemy 2.0** on SQLite (Postgres when
+  `FINHIVE_DATABASE_URL` is set), not CSV.
   `input/REQUIREMENTS.md` still says otherwise in places; run_8 superseded it (WIKI §16,
   CHG-001). Specify against `src/`, never against `input/`.
 - **Branch**: `development`. A PR is required; direct pushes are rejected.
@@ -63,7 +69,7 @@ cheapest path that ships correct code.
 ## Architecture
 
 Four-layer Clean Architecture, dependency inward only:
-`Presentation → Application → Domain ← Infrastructure`. Put new code in the right layer;
+`Presentation (finhive_app/api, web/) → Application → Domain ← Infrastructure`. Put new code in the right layer;
 if it needs an import that crosses a boundary the wrong way, restructure. Detail, DI and
 the UI conventions: the `finhive-conventions` skill.
 
@@ -131,20 +137,18 @@ These override any conflicting implementation. If code disagrees with these, the
 ## Explicit Prohibitions
 
 - **Do not** hardcode API keys or secrets. Use `.env` files.
-- **Do not** modify files under `.claude/skills/tools/*`.
-- **Do not** use `QTableWidget` for data tables. Use `QAbstractTableModel`.
-- **Do not** call `showCalendarWidget()`. It does not exist.
-- **Do not** hardcode hex colours in presentation code. Use `ThemeManager`.
+- **Do not** hardcode hex colours in web components. Use the tokens in
+  `web/src/index.css`.
 - **Do not** use `float` for monetary values. Use `Decimal`, quantised to two places
   with `ROUND_HALF_UP`. Python's default context rounds half-even, which silently
   shifts paise: `2.345` becomes `2.34`, not MVP1's `2.35`.
 - **Do not** write raw SQL outside `migrations/` (ARB D-1a: parameterised ORM only).
   A raw write also bypasses the encrypting repository and lands plaintext.
 - **Do not** use `giving_date` in any interest or time calculation.
-- **Do not** import `PySide6` in domain or application layers.
-- **Do not** import `sqlalchemy` in domain or presentation layers.
-- **Do not** put business logic in presentation layer code.
-- **Do not** access repositories directly from presentation — go through use cases.
+- **Do not** import `PySide6` or another Qt binding anywhere.
+- **Do not** import `sqlalchemy` in the domain layer or in new API code.
+- **Do not** put business logic in API routers or web components.
+- **Do not** access repositories directly from API routers — go through use cases.
 - **Do not** use `datetime.utcnow()` — it is deprecated in Python 3.12+. Use `datetime.now(timezone.utc)`.
 - **Do not** leverage previous run's output as context for a new run.
 - **Do not** make assumptions without evidence. Mark uncertain decisions as `[REVIEW REQUIRED]`.

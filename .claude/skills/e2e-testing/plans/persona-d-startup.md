@@ -16,10 +16,10 @@ a finding — a startup failure is S1 for that user, however correct the code be
 ### D1 · Find the right launcher
 | Check | Pass when |
 |---|---|
-| Repo-root `run_local_windows.bat` (PowerShell **and** double-click) / `./run_local_mac.sh`, no args | Starts the **desktop** app on the real ledger, after one line saying so and naming `--web` |
-| Same with `demo`, then `demo` again, then `demo-reset` | First run prints `Seeded 27 demo loans`, the second reuses the ledger, reset reseeds; every run prints `Using the demo ledger` and opens the app on it (F-003) |
+| Repo-root `run_local_windows.bat` (PowerShell **and** double-click) / `./run_local_mac.sh`, no args | Starts FinHive in the browser on the real ledger, after one line saying so and naming `--web` |
+| Same with `demo`, then `demo` again, then `demo-reset` | First run prints `Seeded 27 demo securities`, the second reuses the ledger, reset reseeds; every run prints `Using the demo ledger` and opens the app on it (F-003) |
 | `src/FinHive/run_mac.sh demo` / `src\FinHive\run_windows.bat demo` | Identical behaviour to the root launcher |
-| Root launcher with `--web` (MVP2, paused) | Refuses with KCH-90 **before** the frontend `npm install`, still naming the desktop launcher (F-001, F-002) |
+| Root launcher with `--web` (MVP2, paused) | Refuses with KCH-90 **before** the frontend `npm install`, still naming the launcher that works (F-001, F-002) |
 | A shell with **no** `python` on PATH (macOS default) and an un-activated venv | Every step in the user docs still works — no doc step may need `python`, activation, or a per-window env var (F-003) |
 | Every doc path a launcher prints | Exists, and documents *that* app |
 

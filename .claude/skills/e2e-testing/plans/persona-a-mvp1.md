@@ -4,6 +4,10 @@
 
 ## §A · Persona A — The MVP1 Incumbent
 
+> **Today:** the product is the web app in `src/FinHive` and `web/`. The desktop app is legacy
+> and is not in this repo (Q208). Run every check below against the web app. Where a row names
+> a desktop control or MVP2, read it as the same behaviour on the web screen.
+
 > **Who you are**: the single user who has run the MVP1 desktop app daily for months. You know every keystroke. You are suspicious of the rewrite. You will notice immediately if something you relied on is gone.
 >
 > **What you are testing**: that MVP2 lost nothing. Not just features — *infrastructure behaviour and UI/UX decisions* that were deliberate.
@@ -111,7 +115,7 @@ ByMonth changed from single-selection radio buttons to **multi-selection checkbo
 | A5b.12 | Generated report contains exactly the multi-month filtered set | The filter must reach the report, not just the preview |
 | A5b.13 | Selected months appear in the report's active-filter summary and in print/PDF output | A report that does not state its filter is unauditable |
 
-> **Test on both surfaces.** The requirement lands in MVP1 (desktop, live system) first and MVP2 (web) second. Run A5b against each. MVP2 must match MVP1's behaviour on the same dataset — that is the parity check, and it is why the MVP1 change ships first.
+> **Run A5b against the web app.** The legacy desktop app is no longer the comparison surface.
 
 ### A6 · Approvals (R5/R6)
 
