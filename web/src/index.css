@@ -214,6 +214,11 @@ main thead th {
     overflow-wrap: anywhere;
     white-space: normal;
   }
+  /* A narrow phone, or larger text: the due date is "15/12" over "2026". */
+  .ag-row .ag-cell.due-two-lines:not(.ag-cell-inline-editing) {
+    line-height: calc(16px * max(1, var(--value-scale)));
+    white-space: pre-line;
+  }
 }
 
 @media print {
