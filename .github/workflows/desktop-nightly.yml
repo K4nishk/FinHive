@@ -36,9 +36,23 @@ permissions:
 
 jobs:
   windows:
-    name: Windows launcher and test suite
+    name: Windows launcher and test suite (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      # Four parts side by side: on 2026-12-28 the suite in one job hit the 30 minute limit.
+      # "rest" runs whatever the other three do not, so a new test folder is never left out.
+      fail-fast: false
+      matrix:
+        include:
+          - part: api
+            tests: tests/api
+          - part: integration
+            tests: tests/integration
+          - part: security
+            tests: tests/security
+          - part: rest
+            tests: tests/ --ignore=tests/api --ignore=tests/integration --ignore=tests/security
     defaults:
       run:
         shell: cmd
@@ -66,13 +80,13 @@ jobs:
           # encoding, which tests/unit/test_text_io_encoding.py enforces on
           # every platform.
           PYTHONUTF8: "1"
-        run: .venv\Scripts\python.exe -m pytest tests/ -q -p no:cacheprovider
+        run: .venv\Scripts\python.exe -m pytest ${{ matrix.tests }} -q -p no:cacheprovider --durations=15
 
       - name: Upload launcher log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-launcher-log
+          name: windows-launcher-log-${{ matrix.part }}
           path: src/FinHive/data/logs/launcher.log
           if-no-files-found: ignore
 
