@@ -35,6 +35,7 @@ MOVED: dict[str, str] = {
     "reports": "the reports, with who changed and who approved each one",
     "report_records": "the rows of the reports",
     "report_meta": "the last report number of each day",
+    "report_setups": "the saved report setups",
     "agent_turns": "the questions to Ask FinHive: a report names the question that made it",
     "agent_decision_tally": "the counts of deleted Ask FinHive reports, for the approval rate",
     "person_pans": "the people and their PAN",

@@ -80,6 +80,7 @@ from finhive_app.api.routers import lookups as lookups_routes
 from finhive_app.api.routers import people as people_routes
 from finhive_app.api.routers import portfolio as portfolio_routes
 from finhive_app.api.routers import preferences as preferences_routes
+from finhive_app.api.routers import report_setups as report_setups_routes
 from finhive_app.api.routers import reports as reports_routes
 from finhive_app.api.routers import securities as securities_routes
 from finhive_app.api.static_web import StaticWebMiddleware
@@ -105,6 +106,7 @@ ROUTERS: dict[str, str] = {
     "people": "/api/people",
     "calculations": "/api/calculations",
     "reports": "/api/reports",
+    "report_setups": "/api/report-setups",
     "approvals": "/api/approvals",
     "portfolio": "/api/portfolio",
     "admin": "/api/admin",
@@ -223,6 +225,7 @@ def service_routers() -> tuple[APIRouter, ...]:
         lookups_routes.router,
         calculations_routes.router,
         reports_routes.router,
+        report_setups_routes.router,
         approvals_routes.router,
         portfolio_routes.router,
         preferences_routes.router,

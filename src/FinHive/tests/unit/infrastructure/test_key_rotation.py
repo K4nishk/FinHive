@@ -27,6 +27,7 @@ from finhive_app.infrastructure.database.models import (
     PersonPanModel,
     ReportModel,
     ReportRecordModel,
+    ReportSetupModel,
     SecurityHistoryModel,
     SecurityModel,
 )
@@ -175,6 +176,11 @@ def _write_rows(engine) -> None:
                 at=WHEN, person_id=1, action="added", user_id="u", name=borrower, key_version=1
             )
         )
+        s.add(ReportSetupModel(
+            list_name="deposits", name=borrower, mode="Daily", interest_rate="12",
+            commission_rate="0.15", commission_per="month", period=90, unit="days", tds=True,
+            key_version=1,
+        ))
         s.commit()
 
 
@@ -212,7 +218,7 @@ def _assert_all_under(db: Path, ring: KeyRing, version: int) -> None:
     tables = {t for t, *_ in cells}
     assert tables == {
         "securities", "security_history", "reports", "report_records", "agent_turns", "person_pans",
-        "pan_events",
+        "pan_events", "report_setups",
     }
     for table, base, blob, row_version, index in cells:
         plain = decrypt_field(blob, ring.key_data(version))  # raises if under another key

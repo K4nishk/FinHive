@@ -541,6 +541,25 @@ class PanEventModel(Base):
     key_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
 
+class ReportSetupModel(Base):
+    """The inputs of a report under a name (Alembic 0023, Q238). The name is free text, so it may
+    hold a client's name: ciphertext. The rest is a mode, rates and a period."""
+
+    __tablename__ = "report_setups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    list_name: Mapped[str] = mapped_column(String(10), nullable=False)
+    name: Mapped[str] = mapped_column("name_ct", EncryptedString(), nullable=False)
+    mode: Mapped[str] = mapped_column(String(10), nullable=False)
+    interest_rate: Mapped[str] = mapped_column(String(8), nullable=False)
+    commission_rate: Mapped[str] = mapped_column(String(8), nullable=False)
+    commission_per: Mapped[str] = mapped_column(String(5), nullable=False)
+    period: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit: Mapped[str] = mapped_column(String(6), nullable=False)
+    tds: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    key_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+
+
 class UserPreferencesModel(Base):
     """One person's display preferences (wave 3, lane W-P; Alembic 0008). The row is the
     person's own: `user_id` is the key, and the API only ever reads or writes the caller's row.

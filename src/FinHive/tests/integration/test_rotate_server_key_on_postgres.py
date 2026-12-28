@@ -41,7 +41,7 @@ B64_OLD = base64.b64encode(OLD_MASTER).decode()
 B64_NEW = base64.b64encode(NEW_MASTER).decode()
 TABLES = (
     "securities", "security_history", "reports", "report_records", "agent_turns", "person_pans",
-    "pan_events",
+    "pan_events", "report_setups",
 )
 
 

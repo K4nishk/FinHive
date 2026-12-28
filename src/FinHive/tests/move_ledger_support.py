@@ -25,6 +25,7 @@ from finhive_app.infrastructure.database.models import (
     ReportMetaModel,
     ReportModel,
     ReportRecordModel,
+    ReportSetupModel,
     SecurityHistoryModel,
     SecurityMetaModel,
     SecurityModel,
@@ -166,6 +167,11 @@ def _add_rows(s: Session) -> None:
     )  # fmt: skip
     s.add(AgentDecisionTallyModel(outcome="approved", reports=5))
     s.add(PersonPanModel(id=2, name=BORROWER, pan=PAN, key_version=1))
+    s.add(ReportSetupModel(
+        list_name="deposits", name=BORROWER, mode="Daily", interest_rate="12",
+        commission_rate="0.15", commission_per="month", period=90, unit="days", tds=True,
+        key_version=1,
+    ))
     s.add(PersonPanModel(id=REMOVED_PERSON, name=DEPOSITOR, pan="ABCPZ9999K", key_version=1))
     event = {"at": WHEN, "person_id": 2, "user_id": PC_OWNER}
     s.add(PanEventModel(**event, action="added", name=BORROWER, key_version=1))

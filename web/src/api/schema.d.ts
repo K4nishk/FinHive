@@ -1167,6 +1167,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Setups
+         * @description The setups of both lists, by name.
+         */
+        get: operations["list_setups_api_report_setups_get"];
+        put?: never;
+        /**
+         * Save Setup
+         * @description Save the inputs under a name. `replace` writes over the setup that has the name.
+         */
+        post: operations["save_setup_api_report_setups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-setups/{setup_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Setup
+         * @description Delete a setup. The reports made with it do not change.
+         */
+        delete: operations["remove_setup_api_report_setups__setup_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/approvals": {
         parameters: {
             query?: never;
@@ -3203,6 +3247,78 @@ export interface components {
             /** Row Version */
             row_version: number;
         };
+        /** SetupResponse */
+        SetupResponse: {
+            list_name: components["schemas"]["ReportList"];
+            /** Name */
+            name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "Monthly" | "Daily" | "Both";
+            /** Interest Rate */
+            interest_rate: string;
+            /**
+             * Commission Rate
+             * @description As typed: a month or a year, by `commission_per`
+             */
+            commission_rate: string;
+            /**
+             * Commission Per
+             * @default year
+             * @enum {string}
+             */
+            commission_per: "month" | "year";
+            /** Period */
+            period: number;
+            unit: components["schemas"]["ExtensionPeriodUnit"];
+            /**
+             * Tds
+             * @default false
+             */
+            tds: boolean;
+            /** Id */
+            id: number;
+        };
+        /** SetupSaveRequest */
+        SetupSaveRequest: {
+            list_name: components["schemas"]["ReportList"];
+            /** Name */
+            name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "Monthly" | "Daily" | "Both";
+            /** Interest Rate */
+            interest_rate: number | string;
+            /**
+             * Commission Rate
+             * @description As typed: a month or a year, by `commission_per`
+             */
+            commission_rate: number | string;
+            /**
+             * Commission Per
+             * @default year
+             * @enum {string}
+             */
+            commission_per: "month" | "year";
+            /** Period */
+            period: number;
+            unit: components["schemas"]["ExtensionPeriodUnit"];
+            /**
+             * Tds
+             * @default false
+             */
+            tds: boolean;
+            /**
+             * Replace
+             * @description Write over the setup with this name
+             * @default false
+             */
+            replace: boolean;
+        };
         /** SetupStatusResponse */
         SetupStatusResponse: {
             /**
@@ -3222,6 +3338,11 @@ export interface components {
              * @default false
              */
             demo: boolean;
+        };
+        /** SetupsResponse */
+        SetupsResponse: {
+            /** Items */
+            items: components["schemas"]["SetupResponse"][];
         };
         /**
          * SharedSecurity
@@ -7992,6 +8113,166 @@ export interface operations {
             };
             /** @description If-Match is missing or not a version tag */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_setups_api_report_setups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupsResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_setup_api_report_setups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer may not do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `setup_exists` or `too_many_setups` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_setup_api_report_setups__setup_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                setup_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer may not do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such setup */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

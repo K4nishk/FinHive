@@ -223,7 +223,7 @@ def test_the_server_rows_open_with_the_server_key_only(move: Move, capsys) -> No
                             assert (bytes(held) == wanted_index) is same
     assert seen == {
         "securities", "deposits", "security_history", "reports", "report_records",
-        "agent_turns", "person_pans", "pan_events",
+        "agent_turns", "person_pans", "pan_events", "report_setups",
     }  # fmt: skip
 
 

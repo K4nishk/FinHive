@@ -764,6 +764,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         # Wave 5 (Q215): the owner's PANs: a sheet (5 MiB), one PAN, a reveal (it writes), a removal.
         "DELETE /api/people/pan-imports/{import_id}",
         "DELETE /api/people/{person_id}/pan",
+        "DELETE /api/report-setups/{setup_id}",  # saved report setups (Q238)
         "DELETE /api/reports/{report_id}",
         "DELETE /api/securities/{reference_id}",
         "PATCH /api/deposits/{reference_id}",
@@ -809,6 +810,7 @@ def test_a_route_that_takes_a_body_needs_a_size_limit_and_a_rate_limit(stack):
         "POST /api/people/pan-imports",
         "POST /api/people/pan-imports/{import_id}/commit",
         "POST /api/people/{person_id}/pan/reveal",
+        "POST /api/report-setups",
         "POST /api/reports",
         "POST /api/securities",
         "POST /api/securities/bulk-delete",

@@ -7291,6 +7291,238 @@
         }
       }
     },
+    "/api/report-setups": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "List Setups",
+        "description": "The setups of both lists, by name.",
+        "operationId": "list_setups_api_report_setups_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Save Setup",
+        "description": "Save the inputs under a name. `replace` writes over the setup that has the name.",
+        "operationId": "save_setup_api_report_setups_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A viewer may not do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`setup_exists` or `too_many_setups`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/report-setups/{setup_id}": {
+      "delete": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Remove Setup",
+        "description": "Delete a setup. The reports made with it do not change.",
+        "operationId": "remove_setup_api_report_setups__setup_id__delete",
+        "parameters": [
+          {
+            "name": "setup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Setup Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A viewer may not do this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such setup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/approvals": {
       "get": {
         "tags": [
@@ -13397,6 +13629,167 @@
         ],
         "title": "SecuritySummary"
       },
+      "SetupResponse": {
+        "properties": {
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "Monthly",
+              "Daily",
+              "Both"
+            ],
+            "title": "Mode"
+          },
+          "interest_rate": {
+            "type": "string",
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "type": "string",
+            "title": "Commission Rate",
+            "description": "As typed: a month or a year, by `commission_per`"
+          },
+          "commission_per": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "title": "Commission Per",
+            "default": "year"
+          },
+          "period": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Period"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ExtensionPeriodUnit"
+          },
+          "tds": {
+            "type": "boolean",
+            "title": "Tds",
+            "default": false
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "list_name",
+          "name",
+          "mode",
+          "interest_rate",
+          "commission_rate",
+          "period",
+          "unit",
+          "id"
+        ],
+        "title": "SetupResponse"
+      },
+      "SetupSaveRequest": {
+        "properties": {
+          "list_name": {
+            "$ref": "#/components/schemas/ReportList"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "Monthly",
+              "Daily",
+              "Both"
+            ],
+            "title": "Mode"
+          },
+          "interest_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Interest Rate"
+          },
+          "commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Commission Rate",
+            "description": "As typed: a month or a year, by `commission_per`"
+          },
+          "commission_per": {
+            "type": "string",
+            "enum": [
+              "month",
+              "year"
+            ],
+            "title": "Commission Per",
+            "default": "year"
+          },
+          "period": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Period"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ExtensionPeriodUnit"
+          },
+          "tds": {
+            "type": "boolean",
+            "title": "Tds",
+            "default": false
+          },
+          "replace": {
+            "type": "boolean",
+            "title": "Replace",
+            "description": "Write over the setup with this name",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "list_name",
+          "name",
+          "mode",
+          "interest_rate",
+          "commission_rate",
+          "period",
+          "unit"
+        ],
+        "title": "SetupSaveRequest"
+      },
       "SetupStatusResponse": {
         "properties": {
           "needed": {
@@ -13422,6 +13815,23 @@
           "needed"
         ],
         "title": "SetupStatusResponse"
+      },
+      "SetupsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SetupResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SetupsResponse"
       },
       "SharedSecurity": {
         "properties": {
