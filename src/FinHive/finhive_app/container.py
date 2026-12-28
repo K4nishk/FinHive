@@ -370,6 +370,10 @@ class Container:
             return os.environ
         return SecretsFirst(self.app_secrets(), frozenset({self.ask_key_name()}))
 
+    def ask_key(self) -> str | None:
+        """The AI service's key in force now, or None."""
+        return self._ask_environ().get(self.ask_key_name())
+
     def _cloud_client(self, settings, api_key: str | None = None):
         from finhive_app.infrastructure.llm.openai_compat_client import OpenAICompatClient
 

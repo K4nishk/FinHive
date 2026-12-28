@@ -10,7 +10,8 @@ it. Who may is "as by hand" (Q197a, `confirm_policy.py`): a role that could make
 on the normal route, so a bookkeeper confirms a new security or an edit, the owner anything else.
 A viewer is offered no change tool at all. With no model key, or with the hosted
 switch off, the answer is a plain 503 `ask_not_set_up`; at the daily call cap (Q21) it is 429
-`daily_limit_reached`, at the monthly cap 429 `monthly_limit_reached`. No question, answer, name
+`daily_limit_reached`, at the monthly cap 429 `monthly_limit_reached`; locked while the question ran, 423
+`key_locked`. No question, answer, name
 or amount is logged, counted or put in an error body.
 
 `POST /api/agent/turns/{turn_id}/feedback` rates one turn and answers 204. Every signed-in
@@ -63,6 +64,7 @@ from finhive_app.application.use_cases.agent.record_answer_feedback import (
     TurnNotFoundError,
 )
 from finhive_app.domain.value_objects.status import CalculationMode
+from finhive_app.infrastructure.security.key_provider import KeyConfigurationError
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
@@ -179,6 +181,8 @@ def ask(
         result = service.ask(body.question, principal)
     except AskNotSetUp:
         return problem_response(503, "ask_not_set_up", "Ask FinHive is not set up")
+    except KeyConfigurationError:  # locked while the question ran: the key is forgotten
+        return problem_response(423, "key_locked", "FinHive is locked: its key is not there")
     outcome = result.turn.outcome
     # A turn that drafted a change and THEN hit a cap or an outage still answers 200 with the
     # draft (C3 N1): a 429 or 503 would hide a pending proposal the person cannot see or cancel.

@@ -108,6 +108,7 @@ def stack(monkeypatch):
     monkeypatch.delenv(config.ASK_ENABLED_ENV, raising=False)
     DatabaseSession.initialize(config.DB_PATH)
     container = Container()
+    container.get_key_ring()  # as at a real start: its own key, made before anything is stored
     container.clock = FixedClock(TODAY)
     provider = container.identity_provider()
     passwords, user_ids = {}, {}

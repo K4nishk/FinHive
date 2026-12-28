@@ -13,9 +13,10 @@ may do:
 - the web has no conversation: every question opens a fresh one (a new token map over the
   current book), so the service holds no state of a person's between requests.
 
-The model key comes from the ENVIRONMENT only (`OPENROUTER_API_KEY`, or the variable
-`api_key_env` names); it is read by the client when the router is built and is never put in a
-log line, a body or an error. With no key, or with the hosted switch off (`FINHIVE_ASK_ENABLED`),
+The model key is the one saved on the Account page (Q247), else the ENVIRONMENT's
+(`OPENROUTER_API_KEY`, or the variable `api_key_env` names); a hosted service has the environment
+only. A changed or removed key takes effect at the next question. It is never put in a log line, a
+body or an error. With no key, or with the hosted switch off (`FINHIVE_ASK_ENABLED`),
 the service raises `AskNotSetUp` and the route answers a plain 503. Nothing here logs a question,
 an answer, a name or an amount.
 """
@@ -129,6 +130,7 @@ class AskService:
         self._container = container
         self._llm = llm
         self._run_turn: RunAgentTurn | None = None
+        self._key: str | None = None  # the key `_run_turn`'s model clients were built with
         self._lock = threading.Lock()
 
     def _build_router(self) -> Any:
@@ -142,12 +144,14 @@ class AskService:
             # The count lives in the ledger on a server database (T5), so a restart does not
             # reset the daily cap; every call is counted BEFORE it is made (the router reserves).
             container.get_spend_meter(),
+            client_factory=container._cloud_client,
             on_cap_hit=lambda name: container.metrics_store().record_cap_hit(name),
         )
 
     def _turn_runner(self) -> RunAgentTurn:
         with self._lock:
-            if self._run_turn is None:
+            key = None if self._llm is not None else self._container.ask_key()
+            if self._run_turn is None or key != self._key:
                 try:
                     llm = self._llm if self._llm is not None else self._build_router()
                 except LLMConfigError:
@@ -161,6 +165,7 @@ class AskService:
                         llm=llm, person_daily_call_cap=person_cap
                     )
                 )
+                self._key = key
             return self._run_turn
 
     def is_set_up(self) -> bool:
