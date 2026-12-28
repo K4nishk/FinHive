@@ -53,6 +53,34 @@ To stop FinHive, close the minimised window titled **FinHive Web - close to stop
 
 ---
 
+### Did you already follow "Build FinHive on Windows"?
+
+Then FinHive is on `E:`, and its key has moved. **Do not do Part 7 first, and do not do Parts 1, 2 and 4.** Do this instead:
+
+1. Close FinHive. Run this block one time. It puts the test ledger on `E:` and makes your results file:
+
+   ```powershell
+   cd E:\FinHive\src\FinHive
+   Add-Content -Path .env -Encoding ascii -Value "FINHIVE_DEMO_DB=E:\FHdemo\demo.db"
+   New-Item -ItemType Directory -Force E:\FHfiles, E:\FHdemo | Out-Null
+   $r = "E:\FHfiles\finhive-results.txt"
+   "Built from: $(git -C E:\FinHive log -1 --format=%h)" | Set-Content $r
+   1..26 | ForEach-Object { "N$($_): " } | Add-Content $r
+   1..12 | ForEach-Object { "$($_): " } | Add-Content $r
+   .\.venv\Scripts\python.exe tests\e2e_run\run.py pc
+   .\run_windows.bat demo
+   notepad $r
+   ```
+
+2. Make an owner for the test ledger. It has its own accounts, so your own ledger does not change.
+3. FinHive does not ask about the key again. For N1, run `Test-Path "E:\FinHive\src\FinHive\data\encryption\master_key.key"`: it must say `False`. For N20, **Version** is 2 if you accepted **Make a new key**.
+4. Go on with Part 3 for the AI key, if you have not added one. Then do Parts 5 and 6.
+5. Where a block says `E:\FHkey`, use the folder that you chose, for example `E:\FinHive-key`. For check 7 of Part 6, use your **first** key backup file and its 6 words.
+
+**Caution:** the two ledgers use one key. After N11, the key is in `E:\FHkey2`: keep that folder, because your own ledger needs it too. Part 7 deletes it, together with your own ledger.
+
+---
+
 ### Part 1: install Python (one time)
 
 First check drive `E:`:
