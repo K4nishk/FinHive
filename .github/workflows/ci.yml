@@ -381,9 +381,18 @@ jobs:
   # tests/unit/test_ci_workflow.py. A wrong URL fails at the first connection, never skips.
   # Locally tests/api took 5.5 minutes on Postgres (8 SQLite-only tests skipped, each named).
   finhive-postgres:
-    name: FinHive on Postgres
+    name: FinHive on Postgres (${{ matrix.part.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # Two parts side by side: in one job the suite took 25 of the 30 minutes (2026-12-29).
+      fail-fast: false
+      matrix:
+        part:
+          - name: api-1
+            tests: "tests/api --ignore-glob=tests/api/test_api_[e-z]*"
+          - name: api-2
+            tests: "tests/api --ignore-glob=tests/api/test_api_[a-d]* tests/integration/test_migrations_on_postgres.py tests/integration/test_ledger_on_postgres.py"
     services:
       postgres:
         image: postgres:16
@@ -419,4 +428,4 @@ jobs:
       - name: Run the API suite on Postgres
         env:
           FINHIVE_TEST_POSTGRES_URL: postgresql://finhive:finhive@localhost:5432/postgres
-        run: python -m pytest tests/api tests/integration/test_migrations_on_postgres.py tests/integration/test_ledger_on_postgres.py -p no:cacheprovider -rs
+        run: python -m pytest ${{ matrix.part.tests }} -p no:cacheprovider -rs
