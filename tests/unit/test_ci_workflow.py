@@ -209,10 +209,16 @@ def test_the_finhive_app_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_s
 
     runs = [
         s for s in job["steps"]
-        if "pytest tests/api" in s.get("run", "")
+        if "pytest ${{ matrix.part.tests }}" in s.get("run", "")
         and s.get("if") is None
         and not s.get("continue-on-error", False)
     ]
-    assert runs, "no unconditional step runs `pytest tests/api`"
+    assert runs, "no unconditional step runs the parts"
+    parts = [p["tests"].split() for p in job["strategy"]["matrix"]["part"]]
+    skipped = [{a.split("=")[1] for a in p if a.startswith("--ignore")} for p in parts]
+    assert all(p[0] == "tests/api" for p in parts)
+    assert skipped == [{"tests/api/test_api_[e-z]*"}, {"tests/api/test_api_[a-d]*"}]
+    assert "tests/integration/test_migrations_on_postgres.py" in parts[1]
+    assert "tests/integration/test_ledger_on_postgres.py" in parts[1]
     url = str((runs[0].get("env") or {}).get("FINHIVE_TEST_POSTGRES_URL", ""))
     assert url.startswith("postgresql://"), "without the URL every test runs on SQLite"
