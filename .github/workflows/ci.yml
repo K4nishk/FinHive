@@ -293,17 +293,27 @@ jobs:
         run: dbt build --profiles-dir .
 
   # The MVP1 regression suite runs on every Python the project supports. A matrix names
-  # its jobs "MVP1 regression (3.11)" and so on, which would orphan the required check
+  # its jobs "MVP1 regression (3.11, api-1)" and so on, which would orphan the required check
   # "MVP1 regression" on main, so the matrix lives in `mvp1-regression-matrix` and
   # `mvp1-regression` (below) is the gate that keeps the required name.
   mvp1-regression-matrix:
-    name: MVP1 regression (${{ matrix.python-version }})
+    name: MVP1 regression (${{ matrix.python-version }}, ${{ matrix.part.name }})
     runs-on: ubuntu-latest
     strategy:
       # Let every version finish: one red version must not hide another.
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+        # Three parts side by side: on 2026-12-29 (PR #164) the suite in one job took 25 to 32
+        # minutes, and 3.12 hit the 35 minute limit on a slow machine. "rest" runs whatever the
+        # other two do not, so a new test folder is never left out.
+        part:
+          - name: api-1
+            tests: "tests/api --ignore-glob=tests/api/test_api_[e-z]*"
+          - name: api-2
+            tests: "tests/api --ignore-glob=tests/api/test_api_[a-d]*"
+          - name: rest
+            tests: tests/ --ignore=tests/api
     # Business-continuity gate (KCH-88): the MVP1 app under active real-world
     # use must never regress while MVP2 is built alongside it, so this job runs the
     # full MVP1 suite against src/FinHive on every PR -- regardless of which
@@ -343,7 +353,7 @@ jobs:
         run: pip install -e "$GITHUB_WORKSPACE"
 
       - name: Run MVP1 unit, integration and smoke tests
-        run: python -m pytest tests/ -v --cov=finhive_app
+        run: python -m pytest ${{ matrix.part.tests }} -v --cov=finhive_app
 
   # The required check "MVP1 regression" (since 2026-09-25 the repo ruleset on development
   # and main requires it, with Fast gates and Postgres integration). It needs every matrix
