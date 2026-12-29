@@ -21,7 +21,13 @@ export function Dialog(props: {
     <DialogPrimitive.Root open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className={overlay} />
-        <DialogPrimitive.Content className={cn(panel, props.className)}>
+        <DialogPrimitive.Content
+          className={cn(panel, props.className)}
+          onEscapeKeyDown={(e) => {
+            // Escape in a box with its suggestions open closes the suggestions, not the window.
+            if ((e.target as Element | null)?.matches?.('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+          }}
+        >
           <DialogPrimitive.Title className="text-base font-semibold">{props.title}</DialogPrimitive.Title>
           {props.description ? (
             <DialogPrimitive.Description className="text-sm text-muted-foreground">

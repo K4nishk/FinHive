@@ -1,7 +1,7 @@
-"""This repository is public, and the Loan Manager writes plaintext NPI under
-src/Loan Manager/data/: Settings -> Export CSV/XLSX, legacy CSV imports and their
+"""This repository is public, and FinHive writes plaintext NPI under
+src/FinHive/data/: Settings -> Export CSV/XLSX, legacy CSV imports and their
 .bak copies, backups, logs and the approval recovery file. The encrypted database
-was ignored on 2026-09-25; these must be too, or one `git add` publishes the loan
+was ignored on 2026-09-25; these must be too, or one `git add` publishes the security
 book in clear. settings.json is the one file there that belongs in git.
 
 The patterns are checked in a throwaway repository that holds only this repo's
@@ -19,18 +19,23 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = "src/Loan Manager/data"
+DATA = "src/FinHive/data"
 
 PLAINTEXT_OUTPUTS = [
-    f"{DATA}/loans.db",
+    f"{DATA}/finhive.db",
+    # an old copy keeps the folder's earlier name, with the real files in it
+    "src/Loan Manager/data/loans.db",
+    "src/Loan Manager/data/settings.json",
+    "src/Loan Manager/data/encryption/master_key.key",
+    "src/Loan Manager/.env",
     f"{DATA}/demo.db",
-    f"{DATA}/loans.db.pre-encryption-backup",
-    f"{DATA}/exports/loans_export_20260925_000000.csv",
-    f"{DATA}/exports/loans_export_20260925_000000.xlsx",
+    f"{DATA}/finhive.db.pre-encryption-backup",
+    f"{DATA}/exports/securities_export_20260925_000000.csv",
+    f"{DATA}/exports/securities_export_20260925_000000.xlsx",
     f"{DATA}/loans.csv",
     f"{DATA}/loans.csv.bak",
     f"{DATA}/history.csv",
-    f"{DATA}/backups/loans_backup_1.db",
+    f"{DATA}/backups/securities_backup_1.db",
     f"{DATA}/logs/app.log",
     f"{DATA}/approval_recovery.tmp",
 ]

@@ -14,6 +14,8 @@
   --destructive: #b42318;
   --destructive-foreground: #ffffff;
   --ring: #2f5bff;
+  --highlight: #e7edff; /* the borrower heading's background, 17:1 with its text */
+  --highlight-foreground: #0b0b0c;
 
   --status-active-bg: #d4edda;
   --status-active-fg: #155724;
@@ -44,6 +46,8 @@
     --destructive: #f04438;
     --destructive-foreground: #0b0b0c;
     --ring: #5b7cff;
+    --highlight: #1f2a52;
+    --highlight-foreground: #f4f4f5;
 
     --status-active-bg: #025c33;
     --status-active-fg: #ffffff;
@@ -67,6 +71,8 @@
   --destructive: #f04438;
   --destructive-foreground: #0b0b0c;
   --ring: #5b7cff;
+  --highlight: #1f2a52;
+  --highlight-foreground: #f4f4f5;
 
   --status-active-bg: #025c33;
   --status-active-fg: #ffffff;
@@ -89,6 +95,8 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--ring);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
   --radius-md: 6px;
 }
 
@@ -102,6 +110,37 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-feature-settings: "tnum"; /* tabular figures: amounts line up */
+}
+
+/* A borrower's or a depositor's name reads in capitals (the owner's rule, 2026-12-28). Only how it
+   looks: the text itself, and so every search, match, import and export, stays as it was typed. */
+.person-name {
+  text-transform: uppercase;
+}
+
+/* Each person's own text sizes (Account settings). The tabs' and dialogs' Tailwind sizes are worked
+   out from the two scales: the small sizes are values, the large ones are headings. */
+:root {
+  --value-scale: 1;
+  --heading-scale: 1;
+}
+main,
+[role="dialog"] {
+  /* A table's smallest width grows with its text, or a name gets one letter a line. */
+  --widest: max(1, var(--value-scale), var(--heading-scale));
+  --text-xs: calc(0.75rem * var(--value-scale));
+  --text-sm: calc(0.875rem * var(--value-scale));
+  --text-base: calc(1rem * var(--heading-scale));
+  --text-lg: calc(1.125rem * var(--heading-scale));
+}
+/* A button or a choice is neither a value nor a heading. */
+main button,
+[role="dialog"] button {
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+}
+main thead th {
+  font-size: calc(1em * var(--heading-scale) / var(--value-scale));
 }
 
 /* Status cells, by class from the grid's cellClassRules. */
@@ -131,21 +170,54 @@ body {
   @apply inline-flex h-6 items-center rounded-md px-2 text-xs;
 }
 
-/* A loan named by a pending report (decision Q32: shown as pending, never as gone). */
+/* A security named by a pending report (decision Q32: shown as pending, never as gone). */
 .row-pending-approval {
   opacity: 0.55;
   font-style: italic;
 }
 
-/* Printing a report (rules 15 and 16): A4 landscape, drawn by the print route (`ReportPrintPage`).
+/* Printing a report (rules 15 and 16): A4 portrait, drawn by the print route (`ReportPrintPage`).
    Paper is white with black ink whatever the theme. Page numbers are an @page margin box: Chromium
    draws them. A browser without margin boxes ignores the rule and prints its own page numbers. */
 @page {
-  size: A4 landscape;
+  size: A4 portrait;
   margin: 10mm;
   @bottom-right {
     content: "Page " counter(page) " of " counter(pages);
     font-size: 8pt;
+  }
+}
+
+/* The sheet is white paper whatever the theme, so the heading highlight is the light one too. */
+.print-sheet {
+  --highlight: #e7edff;
+  --highlight-foreground: #0b0b0c;
+  /* The paper has one size, whatever the person chose for the screen. */
+  --value-scale: 1;
+  --heading-scale: 1;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  /* The paper's font on screen too, so the print page shows the paper's columns (demo 4). */
+  font-size: 8pt;
+}
+
+/* The lists at phone width (phoneColumns.ts): a longer borrower name takes a second line in the same row. */
+@media (max-width: 767.98px) {
+  .ag-row .ag-cell[col-id="borrower_name"]:not(.ag-cell-inline-editing) {
+    display: flex;
+    align-items: safe center; /* a third line falls off the end, never the first */
+    /* two lines and the borders: in a taller (marked) row the name stays level with the amount */
+    height: calc(2px + 32px * max(1, var(--value-scale)));
+    line-height: calc(16px * max(1, var(--value-scale)));
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  /* A narrow phone, or larger text: the due date is "15/12" over "2026". */
+  .ag-row .ag-cell.due-two-lines:not(.ag-cell-inline-editing) {
+    line-height: calc(16px * max(1, var(--value-scale)));
+    white-space: pre-line;
   }
 }
 
@@ -165,6 +237,12 @@ body {
     overflow: visible !important;
     background: white !important;
   }
+  /* The heading's highlight must reach the paper (Q191). */
+  .print-sheet,
+  .print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   .print-sheet {
     max-width: none !important;
     margin: 0 !important;
@@ -172,7 +250,7 @@ body {
     box-shadow: none !important;
     font-size: 8pt;
   }
-  /* The column headers (and, on a pending report, the banner above them) repeat on every page a
+  /* The column headers repeat on every page a
      table runs onto (Q108, Q110). */
   .print-sheet thead {
     display: table-header-group;
@@ -188,8 +266,10 @@ body {
     break-before: page;
     page-break-before: always;
   }
-  .print-sheet tr.section-header {
+  /* The borrower's heading stays with its table: never alone at the bottom of a page (Q190). */
+  .print-sheet .print-borrower {
     break-after: avoid;
+    page-break-after: avoid;
   }
   .print-sheet .print-reference {
     break-inside: avoid;

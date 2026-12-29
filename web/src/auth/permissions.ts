@@ -7,12 +7,15 @@ import type { Role } from "@/api/types";
 export type Outcome = "yes" | "202" | "403";
 
 export const ACTIONS = [
-  "loan.write", // create, edit, extend one loan
-  "loan.delete", // delete one loan (Q44: the bookkeeper too)
-  "loan.bulk", // bulk delete, bulk extend, import that replaces loans
+  "security.write", // create, edit, extend one security
+  "security.delete", // delete one security (Q44: the bookkeeper too)
+  "security.bulk", // bulk delete, bulk extend, import that replaces securities
   "import", // upload, preview, commit, cancel
   "report.write", // generate a report, edit its rows (paid-off requests are reports)
   "approval.decide", // approve, reject, revert
+  "pan.add", // add a person with a PAN, or a first PAN (Q226: owner and bookkeeper)
+  "pan.show", // show one full PAN; each time is recorded (Q237: owner and bookkeeper)
+  "pan.write", // change, remove and import PANs (Q217: the owner only)
   "export",
   "preferences", // own preferences
   "feedback", // own feedback
@@ -21,12 +24,15 @@ export const ACTIONS = [
 export type Action = (typeof ACTIONS)[number];
 
 export const WRITE_TABLE: Record<Action, Record<Role, Outcome>> = {
-  "loan.write": { owner: "yes", bookkeeper: "yes", viewer: "403" },
-  "loan.delete": { owner: "yes", bookkeeper: "yes", viewer: "403" },
-  "loan.bulk": { owner: "202", bookkeeper: "202", viewer: "403" },
+  "security.write": { owner: "yes", bookkeeper: "yes", viewer: "403" },
+  "security.delete": { owner: "yes", bookkeeper: "yes", viewer: "403" },
+  "security.bulk": { owner: "202", bookkeeper: "202", viewer: "403" },
   import: { owner: "yes", bookkeeper: "yes", viewer: "403" },
   "report.write": { owner: "yes", bookkeeper: "yes", viewer: "403" },
   "approval.decide": { owner: "yes", bookkeeper: "403", viewer: "403" },
+  "pan.add": { owner: "yes", bookkeeper: "yes", viewer: "403" },
+  "pan.show": { owner: "yes", bookkeeper: "yes", viewer: "403" },
+  "pan.write": { owner: "yes", bookkeeper: "403", viewer: "403" },
   export: { owner: "yes", bookkeeper: "yes", viewer: "yes" },
   preferences: { owner: "yes", bookkeeper: "yes", viewer: "yes" },
   feedback: { owner: "yes", bookkeeper: "yes", viewer: "yes" },

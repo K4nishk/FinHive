@@ -13,7 +13,7 @@ async function signIn(page: Page, role: RoleName) {
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByTestId("signed-in-role")).toHaveText(`Signed in as ${role}`);
-  await expect(page.getByText(/^Showing \d+ of \d+ loans\b/)).toBeVisible();
+  await expect(page.getByText(/^Showing \d+ of \d+ securities\b/)).toBeVisible();
 }
 
 const firstAmountCell = (page: Page) => page.locator('.ag-row[row-index="0"] [col-id="amount"]').first();
@@ -30,7 +30,7 @@ for (const role of ["owner", "bookkeeper"] as const) {
     const before = (await firstAmountCell(page).innerText()).trim();
     await firstAmountCell(page).dblclick();
     const editor = page.locator(".ag-cell-inline-editing input");
-    const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/api/loans/"));
+    const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/api/securities/"));
     await editor.fill(TYPED[role].typed);
     await editor.press("Enter");
     expect((await saved).status()).toBe(200);
@@ -59,7 +59,7 @@ test("viewer: signs in, loads the grid, has no write control and a forced write 
   const csp = await watchCsp(page);
   await signIn(page, "viewer");
 
-  for (const name of ["New loan", "Extend loan", "Delete loan"]) {
+  for (const name of ["New security", "Extend security", "Delete security"]) {
     await expect(page.getByRole("button", { name })).toHaveCount(0);
   }
   await expect(page.getByText(/read.?only/i)).toBeVisible();
@@ -72,12 +72,12 @@ test("viewer: signs in, loads the grid, has no write control and a forced write 
     access_token: string;
   };
   const headers = { Authorization: `Bearer ${token.access_token}` };
-  const list = (await (await request.get("/api/loans?limit=1", { headers })).json()) as {
+  const list = (await (await request.get("/api/securities?limit=1", { headers })).json()) as {
     items: { reference_id: string; row_version: number }[];
   };
-  const loan = list.items[0]!;
-  const forced = await request.patch(`/api/loans/${loan.reference_id}`, {
-    headers: { ...headers, "If-Match": `"v${loan.row_version}"` }, // a current version: only the role can refuse
+  const security = list.items[0]!;
+  const forced = await request.patch(`/api/securities/${security.reference_id}`, {
+    headers: { ...headers, "If-Match": `"v${security.row_version}"` }, // a current version: only the role can refuse
     data: { amount: 1 },
   });
   expect(forced.status()).toBe(403);

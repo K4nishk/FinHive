@@ -52,10 +52,28 @@ export interface paths {
         put?: never;
         /**
          * Recompute Statuses
-         * @description Recompute every active loan's status from its dates (owner only, R3.7). Idempotent: a
+         * @description Recompute every active security's status from its dates (owner only, R3.7). Idempotent: a
          *     second call changes nothing and says 0. The changes go in one bulk UPDATE (R10.3).
          */
         post: operations["recompute_statuses_api_admin_statuses_recompute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Is the first owner needed */
+        get: operations["read_setup_api_auth_setup_get"];
+        put?: never;
+        /** Create the owner's account */
+        post: operations["create_owner_api_auth_setup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -177,7 +195,42 @@ export interface paths {
         /** My team (owner) */
         get: operations["read_team_api_account_team_get"];
         put?: never;
-        post?: never;
+        /** Add a team member (owner) */
+        post: operations["add_member_api_account_team_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/team/{user_id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch a team member off (owner) */
+        post: operations["switch_member_off_api_account_team__user_id__off_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/team/{user_id}/on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch a team member on again (owner) */
+        post: operations["switch_member_on_api_account_team__user_id__on_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -235,6 +288,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/key/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The addresses that get the key rotation reminders (owner) */
+        get: operations["read_key_reminders_api_account_key_reminders_get"];
+        /**
+         * Replace the addresses that get the key rotation reminders (owner)
+         * @description Each NEW address is saved as waiting and gets one email with a confirmation code; it gets no reminder until the code is entered (`POST .../confirm`). An address already on the list keeps its state.
+         */
+        put: operations["write_key_reminders_api_account_key_reminders_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/reminders/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a reminder address with the code it was emailed (owner) */
+        post: operations["confirm_key_reminder_api_account_key_reminders_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account/key/reminders/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a waiting address a new confirmation code (owner) */
+        post: operations["resend_key_reminder_confirmation_api_account_key_reminders_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/key/backup": {
         parameters: {
             query?: never;
@@ -269,31 +377,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans": {
+    "/api/key/state": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Loans
-         * @description Active loans, one page. Only non-NPI filters; names and groups: `POST /api/loans/search`.
-         */
-        get: operations["list_loans_api_loans_get"];
+        /** Is the key in place? */
+        get: operations["read_state_api_key_state_get"];
         put?: never;
-        /**
-         * Create Loan
-         * @description Record a loan (R1.1). The server mints the reference id (R4.1).
-         */
-        post: operations["create_loan_api_loans_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/search": {
+    "/api/key/activity": {
         parameters: {
             query?: never;
             header?: never;
@@ -303,28 +404,66 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search Loans
-         * @description The list with name and group filters in the JSON body (Q36). It reads; it changes nothing.
+         * Note Activity
+         * @description The page saw a key press or a pointer: the 15 idle minutes start again (Q243).
          */
-        post: operations["search_loans_api_loans_search_post"];
+        post: operations["note_activity_api_key_activity_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/facets": {
+    "/api/key/lock": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
-         * Loan Facets
-         * @description Distinct values of one column of the active loans, for the grid's column filters.
+         * Lock Now
+         * @description The Lock button, for everybody signed in: FinHive forgets the key (Q243).
          */
-        get: operations["loan_facets_api_loans_facets_get"];
+        post: operations["lock_now_api_key_lock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/lock-down": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lock Down
+         * @description The owner thinks somebody got in (Q245): end every session, then forget the key. Opening
+         *     again always needs a sign-in.
+         */
+        post: operations["lock_down_api_key_lock_down_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the key is kept */
+        get: operations["read_place_api_key_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -333,7 +472,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans/export": {
+    "/api/key/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Drives for the key */
+        get: operations["read_places_api_key_places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/place-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Can this folder take the key? */
+        post: operations["check_place_api_key_place_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/key/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move the key to another place */
+        post: operations["move_key_api_key_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/securities": {
         parameters: {
             query?: never;
             header?: never;
@@ -341,13 +531,77 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Export Loans
-         * @description Every active loan as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a
+         * List Securities
+         * @description Active securities, one page. Only non-NPI filters; names and groups: `POST /api/securities/search`.
+         */
+        get: operations["list_securities_api_securities_get"];
+        put?: never;
+        /**
+         * Create Security
+         * @description Record a security (R1.1). The server mints the reference id (R4.1).
+         */
+        post: operations["create_security_api_securities_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/securities/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Securities
+         * @description The list with name and group filters in the JSON body (Q36). It reads; it changes nothing.
+         */
+        post: operations["search_securities_api_securities_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/securities/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Security Facets
+         * @description Distinct values of one column of the active securities, for the grid's column filters.
+         */
+        get: operations["security_facets_api_securities_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/securities/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Securities
+         * @description Every active security as a CSV or XLSX file (R6.2, Q35). Every signed-in role may export, a
          *     viewer too, as every role may read. A text cell that starts with `=`, `+`, `-`, `@`, a tab or
          *     a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula (CWE-1236).
          *     The same writer serves the desktop's export.
          */
-        get: operations["export_loans_api_loans_export_get"];
+        get: operations["export_securities_api_securities_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -356,7 +610,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/loans/bulk-delete": {
+    "/api/securities/bulk-delete": {
         parameters: {
             query?: never;
             header?: never;
@@ -366,18 +620,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bulk Delete Loans
-         * @description Delete several loans: nothing is deleted yet, a report waits for the owner (Q33). An
-         *     archived loan cannot be named (409).
+         * Bulk Delete Securities
+         * @description Delete several securities: nothing is deleted yet, a report waits for the owner (Q33). An
+         *     archived security cannot be named (409).
          */
-        post: operations["bulk_delete_loans_api_loans_bulk_delete_post"];
+        post: operations["bulk_delete_securities_api_securities_bulk_delete_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/extend": {
+    "/api/securities/extend": {
         parameters: {
             query?: never;
             header?: never;
@@ -387,46 +641,46 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Extend Loans
-         * @description Extend one loan or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
+         * Extend Securities
+         * @description Extend one security or several (R4.4, D-C, Q74): a report goes to the approval queue (202),
          *     the one the agent's batch extend writes. Nothing is extended until the owner approves.
          */
-        post: operations["extend_loans_api_loans_extend_post"];
+        post: operations["extend_securities_api_securities_extend_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/loans/{reference_id}": {
+    "/api/securities/{reference_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Read Loan */
-        get: operations["read_loan_api_loans__reference_id__get"];
+        /** Read Security */
+        get: operations["read_security_api_securities__reference_id__get"];
         put?: never;
         post?: never;
         /**
-         * Delete Loan
-         * @description Delete one loan (R4.3, Q44). A loan in a pending report can still be deleted; the
-         *     approval warns later (R5.10). An archived loan is refused (409 `loan_not_active`).
-         *     Deleting several loans: `POST /api/loans/bulk-delete`.
+         * Delete Security
+         * @description Delete one security (R4.3, Q44). A security in a pending report can still be deleted; the
+         *     approval warns later (R5.10). An archived security is refused (409 `security_not_active`).
+         *     Deleting several securities: `POST /api/securities/bulk-delete`.
          */
-        delete: operations["delete_loan_api_loans__reference_id__delete"];
+        delete: operations["delete_security_api_securities__reference_id__delete"];
         options?: never;
         head?: never;
         /**
-         * Patch Loan
-         * @description Edit fields of one loan (R2.3, R3.1, R3.2, R3.6, R4.2). The server enforces the allowed
+         * Patch Security
+         * @description Edit fields of one security (R2.3, R3.1, R3.2, R3.6, R4.2). The server enforces the allowed
          *     status changes; the reference id is read-only.
          */
-        patch: operations["patch_loan_api_loans__reference_id__patch"];
+        patch: operations["patch_security_api_securities__reference_id__patch"];
         trace?: never;
     };
-    "/api/loans/{reference_id}/paid-off": {
+    "/api/securities/{reference_id}/paid-off": {
         parameters: {
             query?: never;
             header?: never;
@@ -437,10 +691,160 @@ export interface paths {
         put?: never;
         /**
          * Mark Paid Off
-         * @description Mark a loan Paidoff (R3.3): a Daily report goes to approval, and the loan is archived
+         * @description Mark a security Paidoff (R3.3): a Daily report goes to approval, and the security is archived
          *     only when the owner approves. 422 with no due date; 409 when one is already waiting.
          */
-        post: operations["mark_paid_off_api_loans__reference_id__paid_off_post"];
+        post: operations["mark_paid_off_api_securities__reference_id__paid_off_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deposits
+         * @description The deposits, one page. Only non-NPI filters, as the security list.
+         */
+        get: operations["list_deposits_api_deposits_get"];
+        put?: never;
+        /**
+         * Create Deposit
+         * @description Record a deposit. The server mints the reference id.
+         */
+        post: operations["create_deposit_api_deposits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Deposit Facets */
+        get: operations["deposit_facets_api_deposits_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Matches
+         * @description The rows of each list that have a twin in the other (same borrower, depositor, amount,
+         *     giving date and due date), by reference id. Worked out now; nothing is linked.
+         */
+        get: operations["matches_api_deposits_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Deposits
+         * @description Every deposit as a CSV or XLSX file, written by the security export's own writer, with its
+         *     formula guard (CWE-1236).
+         */
+        get: operations["export_deposits_api_deposits_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/{reference_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Deposit */
+        get: operations["read_deposit_api_deposits__reference_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Deposit
+         * @description Delete one deposit. Its reference id is not issued again.
+         */
+        delete: operations["delete_deposit_api_deposits__reference_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Deposit
+         * @description Edit fields of one deposit, with the security edit's rules.
+         */
+        patch: operations["patch_deposit_api_deposits__reference_id__patch"];
+        trace?: never;
+    };
+    "/api/deposits/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend Deposits
+         * @description Extend one deposit or several: a report waits for approval (202), as for securities.
+         *     Nothing is extended until it is approved. A deposit in a report that already waits is a 409
+         *     `deposit_in_pending_report`, and then no report is made.
+         */
+        post: operations["extend_deposits_api_deposits_extend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/deposits/{reference_id}/paid-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Deposit Paid Off
+         * @description A report goes to approval; the deposit is archived only when it is approved.
+         */
+        post: operations["mark_deposit_paid_off_api_deposits__reference_id__paid_off_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -459,8 +863,8 @@ export interface paths {
         /**
          * Upload Import
          * @description Check a CSV or XLSX file and say what importing it would do (R6.3). Nothing is written.
-         *     A row that names a loan that exists will wait for the owner; a row naming a deleted loan's
-         *     id, or an archived loan, is refused. Every message is a code, a line and a field.
+         *     A row that names a security that exists will wait for the owner; a row naming a deleted security's
+         *     id, or an archived security, is refused. Every message is a code, a line and a field.
          */
         post: operations["upload_import_api_imports_post"];
         delete?: never;
@@ -481,8 +885,8 @@ export interface paths {
         /**
          * Commit Import
          * @description Apply what the preview showed (R6.4, R6.6). New rows are added at once; rows that replace
-         *     a loan are queued for the owner, together, in one report (202). The whole import is one
-         *     transaction: if the loan book no longer matches the preview, or a row cannot be saved, nothing
+         *     a security are queued for the owner, together, in one report (202). The whole import is one
+         *     transaction: if the ledger no longer matches the preview, or a row cannot be saved, nothing
          *     is written (409). A preview commits once.
          */
         post: operations["commit_import_api_imports__import_id__commit_post"];
@@ -507,6 +911,173 @@ export interface paths {
          * @description Throw a preview away (R6.5). Its file leaves memory at once.
          */
         delete: operations["delete_import_api_imports__import_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List People
+         * @description Every borrower and depositor of both lists, once each, with the PAN masked.
+         */
+        get: operations["list_people_api_people_get"];
+        put?: never;
+        /**
+         * Add Person
+         * @description A new person with their PAN, who may be in neither list (Q226).
+         */
+        post: operations["add_person_api_people_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/pan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Pan
+         * @description Add or change one person's PAN; a bookkeeper only adds one to a person with none (Q226).
+         *     The name is in the body, never in a URL (Q36).
+         */
+        put: operations["save_pan_api_people_pan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{person_id}/pan/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reveal Pan
+         * @description The full PAN, for the owner or a bookkeeper (Q237). A POST, because it writes: the reveal
+         *     is recorded first.
+         */
+        post: operations["reveal_pan_api_people__person_id__pan_reveal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{person_id}/pan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Pan
+         * @description Delete the PAN. The person stays on their list; the record keeps that it was removed.
+         */
+        delete: operations["remove_pan_api_people__person_id__pan_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/pan-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pan Events
+         * @description The last 200 times a PAN was added, changed, revealed or removed, newest first.
+         */
+        get: operations["list_pan_events_api_people_pan_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/pan-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Pans
+         * @description Say what importing the file would do. Nothing is written; the file waits in memory for 30
+         *     minutes, never on disk.
+         */
+        post: operations["upload_pans_api_people_pan_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/pan-imports/{import_id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Pans
+         * @description Save the ready rows and the held rows the owner accepted, all or none.
+         */
+        post: operations["commit_pans_api_people_pan_imports__import_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/pan-imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Pan Import
+         * @description Throw a preview away. Its file leaves memory at once.
+         */
+        delete: operations["delete_pan_import_api_people_pan_imports__import_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -647,11 +1218,91 @@ export interface paths {
          * Delete Report
          * @description Delete an approved, rejected or reverted report for good, with its records (Q117). The
          *     owner only: a bookkeeper or a viewer gets 403 before `If-Match` is read. `If-Match` names the
-         *     report's version. A pending report is 409 `reject_first`. The loans are not changed: an
+         *     report's version. A pending report is 409 `reject_first`. The securities are not changed: an
          *     approved report's new dates stay, and its Revert goes with it, here and on the desktop
          *     (Q119). One security log line names the report and the role, never a name or an amount.
          */
         delete: operations["delete_report_api_reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Setups
+         * @description The setups of both lists, by name.
+         */
+        get: operations["list_setups_api_report_setups_get"];
+        put?: never;
+        /**
+         * Save Setup
+         * @description Save the inputs under a name. `replace` writes over the setup that has the name.
+         */
+        post: operations["save_setup_api_report_setups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-setups/{setup_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Setup
+         * @description Delete a setup. The reports made with it do not change.
+         */
+        delete: operations["remove_setup_api_report_setups__setup_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/security/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Activity */
+        get: operations["read_activity_api_security_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/security/ask-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Ask Key */
+        get: operations["read_ask_key_api_security_ask_key_get"];
+        /** Save Ask Key */
+        put: operations["save_ask_key_api_security_ask_key_put"];
+        post?: never;
+        /** Remove Ask Key */
+        delete: operations["remove_ask_key_api_security_ask_key_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -702,8 +1353,8 @@ export interface paths {
         put?: never;
         /**
          * Approve
-         * @description Approve a pending report: the loans change as the report says (R5.10). Another pending
-         *     report that shares a loan, or a loan that was deleted, is a 409 with the conflicts; `force`
+         * @description Approve a pending report: the securities change as the report says (R5.10). Another pending
+         *     report that shares a security, or a security that was deleted, is a 409 with the conflicts; `force`
          *     approves anyway.
          */
         post: operations["approve_api_approvals__report_id__approve_post"];
@@ -724,7 +1375,7 @@ export interface paths {
         put?: never;
         /**
          * Reject
-         * @description Reject a pending report: its status becomes `rejected` and the loans do not change
+         * @description Reject a pending report: its status becomes `rejected` and the securities do not change
          *     (R5.11). The report keeps its rows for reading (Q49). The ledger keeps the word
          *     `Declined`; the API says `rejected` (Q3).
          */
@@ -746,8 +1397,8 @@ export interface paths {
         put?: never;
         /**
          * Revert
-         * @description Revert an approved report: the loans go back as they were (R5.12). A report that cannot
-         *     be undone (not approved, paid off, a kind that has no undo, or a loan changed since) is a
+         * @description Revert an approved report: the securities go back as they were (R5.12). A report that cannot
+         *     be undone (not approved, paid off, a kind that has no undo, or a security changed since) is a
          *     409 whose `code` is the reason.
          */
         post: operations["revert_api_approvals__report_id__revert_post"];
@@ -809,6 +1460,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ask Status
+         * @description Whether Ask FinHive is set up here, so the panel can say so before a question is typed.
+         *     Every signed-in role may read it. No model call is made.
+         */
+        get: operations["ask_status_api_agent_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask
+         * @description Ask one question. Every signed-in role may; a viewer is offered no change tool. A change
+         *     Ask FinHive drafts comes back as `proposal` and has NOT happened.
+         */
+        post: operations["ask_api_agent_turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/turns/{turn_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Proposal
+         * @description Confirm the change this question drafted: the securities change as the report says. The same
+         *     checks as `POST /api/approvals/{id}/approve` (the report's `If-Match` version, still pending, no
+         *     conflict with another pending report; it never forces), and the role a person would need to
+         *     make the same change by hand: a bookkeeper confirms a new security or an edit, the owner anything
+         *     else.
+         */
+        post: operations["confirm_proposal_api_agent_turns__turn_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/turns/{turn_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Proposal
+         * @description Cancel the change this question drafted: the report is rejected and the securities do not
+         *     change (the same use case as `POST /api/approvals/{id}/reject`).
+         */
+        post: operations["cancel_proposal_api_agent_turns__turn_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -826,6 +1564,51 @@ export interface components {
              * @description A new password waits for its first sign-in until then; null when none
              */
             pending_expires_at: string | null;
+            /**
+             * Sign In
+             * @description Who keeps the passwords. `supabase`: a new password starts only when `/password/saved` sends it back, and every session of the user then ends
+             * @default finhive
+             * @enum {string}
+             */
+            sign_in: "finhive" | "supabase";
+        };
+        /** ActivityItem */
+        ActivityItem: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "signed_in" | "sign_in_failed" | "sign_in_blocked" | "securities_exported" | "deposits_exported" | "pan_shown" | "password_changed" | "team_changed" | "key_backup" | "key_moved" | "key_replaced" | "ask_key_changed" | "locked_down";
+            /**
+             * User Number
+             * @description Null: nobody that FinHive knows
+             */
+            user_number: number | null;
+            /** By You */
+            by_you: boolean;
+        };
+        /** ActivityResponse */
+        ActivityResponse: {
+            /**
+             * Items
+             * @description Newest first, 200 at most
+             */
+            items: components["schemas"]["ActivityItem"][];
+            /**
+             * Since
+             * @description Your sign-in before this one
+             */
+            since: string | null;
+            /**
+             * To Check
+             * @description Failed sign-ins, and what other people did, since that sign-in
+             */
+            to_check: number;
         };
         /**
          * ApiReportStatus
@@ -850,7 +1633,7 @@ export interface components {
          */
         ApprovalConflicts: {
             /** Shared With Pending */
-            shared_with_pending?: components["schemas"]["SharedLoan"][];
+            shared_with_pending?: components["schemas"]["SharedSecurity"][];
             /** Deleted Reference Ids */
             deleted_reference_ids?: string[];
             /** Inactive Reference Ids */
@@ -881,6 +1664,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
+            /** Security Version */
+            security_version?: number | null;
             conflicts?: components["schemas"]["ApprovalConflicts"] | null;
         };
         /**
@@ -892,11 +1677,15 @@ export interface components {
         ApprovalResponse: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time
@@ -930,11 +1719,15 @@ export interface components {
         ApprovalSummary: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time
@@ -961,7 +1754,7 @@ export interface components {
         ApproveRequest: {
             /**
              * Force
-             * @description Approve although another pending report shares a loan or a loan in the report was deleted
+             * @description Approve although another pending report shares a security or a security in the report was deleted
              * @default false
              */
             force: boolean;
@@ -978,6 +1771,61 @@ export interface components {
             row_version: number;
             overridden?: components["schemas"]["ApprovalConflicts"];
         };
+        /** AskKeyRequest */
+        AskKeyRequest: {
+            /** Api Key */
+            api_key: string;
+        };
+        /** AskKeyStatus */
+        AskKeyStatus: {
+            /**
+             * Kept In
+             * @description Null: no key is set
+             */
+            kept_in: ("finhive" | "env_file") | null;
+            /**
+             * In Env File
+             * @description A key is also in `.env`, in plain text
+             */
+            in_env_file: boolean;
+        };
+        /** AskRequest */
+        AskRequest: {
+            /**
+             * Question
+             * @description The question or task, in the person's own words (at most 2,000 characters).
+             */
+            question: string;
+        };
+        /**
+         * AskResponse
+         * @description One answered question. `answer` is the model's answer when `outcome` is `answered`, and a
+         *     fixed sentence otherwise (never an exception's text). `proposal` is a change Ask FinHive
+         *     drafted for this question, still PENDING: nothing in the ledger has changed (Q197). It is the
+         *     approval the Approvals tab lists; `can_confirm` says whether the caller's role may confirm it
+         *     (as by hand: Q197a), and `proposal.row_version` is the `If-Match` of the confirm.
+         */
+        AskResponse: {
+            /** Turn Id */
+            turn_id: string;
+            outcome: components["schemas"]["TurnOutcome"];
+            /** Answer */
+            answer: string;
+            proposal?: components["schemas"]["ApprovalResponse"] | null;
+            /**
+             * Can Confirm
+             * @default false
+             */
+            can_confirm: boolean;
+        };
+        /**
+         * AskStatusResponse
+         * @description Whether Ask FinHive can take a question here. It says nothing about the key itself.
+         */
+        AskStatusResponse: {
+            /** Set Up */
+            set_up: boolean;
+        };
         /** BulkDeleteRequest */
         BulkDeleteRequest: {
             /** Reference Ids */
@@ -985,7 +1833,7 @@ export interface components {
         };
         /**
          * CalculationFilters
-         * @description Which active loans to calculate. Names and groups are exact matches (lower-cased) and
+         * @description Which active securities to calculate. Names and groups are exact matches (lower-cased) and
          *     travel in the body, never in a URL (decision Q36).
          */
         CalculationFilters: {
@@ -1034,6 +1882,8 @@ export interface components {
             tds_amount: string;
             /** Chq Amount */
             chq_amount: string;
+            /** Balance Amount */
+            balance_amount?: string | null;
             /** Post Extension Giving Date */
             post_extension_giving_date: string | null;
             /** Post Extension Due Date */
@@ -1052,6 +1902,8 @@ export interface components {
         CalculationMode: "Monthly" | "Daily" | "Both" | "Paidoff" | "Create" | "Update" | "Delete" | "Replace";
         /** CalculationRequest */
         CalculationRequest: {
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             /**
              * Mode
              * @enum {string}
@@ -1070,6 +1922,8 @@ export interface components {
              */
             tds_flag: boolean;
             filters?: components["schemas"]["CalculationFilters"];
+            /** Reference Ids */
+            reference_ids?: string[] | null;
             /** Overrides */
             overrides?: components["schemas"]["RowOverride"][];
         };
@@ -1110,11 +1964,35 @@ export interface components {
             token_type: string;
         };
         /**
+         * DepositExtendRequest
+         * @description `POST /api/deposits/extend`: the securities' body, with deposit ids.
+         */
+        DepositExtendRequest: {
+            /** Reference Ids */
+            reference_ids: string[];
+            /** Extension Period */
+            extension_period: number;
+            /** @default months */
+            extension_period_unit: components["schemas"]["ExtensionPeriodUnit"];
+            /** Interest Rate */
+            interest_rate: number | string;
+            /**
+             * Commission Rate
+             * @default 0
+             */
+            commission_rate: number | string;
+            /**
+             * Tds Flag
+             * @default false
+             */
+            tds_flag: boolean;
+        };
+        /**
          * ExtendRequest
-         * @description `POST /api/loans/extend`. One loan or several, the same way (Q74): nothing is extended
-         *     yet, a report goes to the approval queue (202) with each loan's interest, commission, TDS and
+         * @description `POST /api/securities/extend`. One security or several, the same way (Q74): nothing is extended
+         *     yet, a report goes to the approval queue (202) with each security's interest, commission, TDS and
          *     cheque amount worked out, and the owner approves it. `interest_rate` is required, and each
-         *     loan needs a due date (a loan with none cannot be extended in a report).
+         *     security needs a due date (a security with none cannot be extended in a report).
          */
         ExtendRequest: {
             /** Reference Ids */
@@ -1183,12 +2061,21 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** FirstOwnerRequest */
+        FirstOwnerRequest: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+        };
         /**
          * GenerateReportRequest
-         * @description The loans to put in the report (each with its own overrides, if any), and the inputs
+         * @description The securities to put in the report (each with its own overrides, if any), and the inputs
          *     that apply to all. The report is Pending until an owner decides (Q45: no submit step).
          */
         GenerateReportRequest: {
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             /**
              * Mode
              * @enum {string}
@@ -1238,7 +2125,7 @@ export interface components {
         };
         /**
          * ImportCommitAccepted
-         * @description The new rows were added; the rows that replace a loan wait in the approval queue.
+         * @description The new rows were added; the rows that replace a security wait in the approval queue.
          */
         ImportCommitAccepted: {
             /** Report Id */
@@ -1291,6 +2178,12 @@ export interface components {
              * @description Seconds the preview waits in memory before it is dropped
              */
             expires_in: number;
+            /**
+             * Target
+             * @description The list the file fills; commit goes there only
+             * @enum {string}
+             */
+            target: "securities" | "deposits";
             preview: components["schemas"]["ImportPreview"];
         };
         /**
@@ -1314,7 +2207,7 @@ export interface components {
          * ImportMessageCode
          * @enum {string}
          */
-        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "loan_not_active" | "value_out_of_range" | "value_has_control_character" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first";
+        ImportMessageCode: "file_encoding" | "file_empty" | "header_looks_like_data" | "header_unrecognised" | "header_duplicate" | "header_missing_required" | "dates_mixed_order" | "file_unreadable" | "file_too_large" | "file_too_many_rows" | "file_too_many_columns" | "row_save_failed" | "ledger_busy" | "ledger_changed" | "row_extra_cells" | "required_blank" | "amount_not_number" | "amount_negative" | "amount_has_paise" | "date_unreadable" | "reference_id_repeated" | "reference_id_retired" | "security_not_active" | "value_out_of_range" | "value_has_control_character" | "reference_id_other_list" | "giving_date_blank" | "legacy_reference_id" | "dates_read_month_first" | "dates_ambiguous_day_first" | "same_as_existing" | "same_as_row" | "replacement_waiting";
         /**
          * ImportPreview
          * @description What the file would do. Nothing has been written.
@@ -1322,12 +2215,12 @@ export interface components {
         ImportPreview: {
             /**
              * Total New
-             * @description Rows that add a loan; applied at once on commit
+             * @description Rows that add a security; applied at once on commit
              */
             total_new: number;
             /**
              * Total Replace
-             * @description Rows that name a loan that exists; on commit they wait for the owner
+             * @description Rows that name a security that exists; on commit they wait for the owner
              */
             total_replace: number;
             /**
@@ -1347,6 +2240,16 @@ export interface components {
             /** Notes */
             notes: components["schemas"]["ImportItem"][];
             /**
+             * Warnings
+             * @description Rows that look like a mistake; commit still imports them. The first 200
+             */
+            warnings: components["schemas"]["ImportWarning"][];
+            /**
+             * Total Warnings
+             * @description How many warnings there are in all
+             */
+            total_warnings: number;
+            /**
              * Columns Read
              * @description Our field names the file's columns were read as
              */
@@ -1356,6 +2259,33 @@ export interface components {
              * @description How many columns were not recognised
              */
             ignored_columns: number;
+        };
+        /**
+         * ImportWarning
+         * @description A row that WILL be imported, but looks like a mistake.
+         */
+        ImportWarning: {
+            code: components["schemas"]["ImportMessageCode"];
+            /**
+             * Line
+             * @description The line in the file (the header is 1)
+             */
+            line?: number | null;
+            /**
+             * Field
+             * @description One of our field names, never a header
+             */
+            field?: string | null;
+            /**
+             * Reference Id
+             * @description The entry of this list the warning is about, if it is one
+             */
+            reference_id?: string | null;
+            /**
+             * Other Line
+             * @description The other line of the file the row repeats, if it is one
+             */
+            other_line?: number | null;
         };
         /** KeyBackupRequest */
         KeyBackupRequest: {
@@ -1383,6 +2313,72 @@ export interface components {
              */
             file_text: string;
         };
+        /** KeyMoveEntry */
+        KeyMoveEntry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * User Number
+             * @description Null: done with nobody signed in
+             */
+            user_number: number | null;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "set" | "moved" | "restored";
+        };
+        /** KeyPlace */
+        KeyPlace: {
+            /** Folder */
+            folder: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "removable" | "drive" | "network" | "pc";
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+        };
+        /** KeyPlaceStatus */
+        KeyPlaceStatus: {
+            /** Setup Required */
+            setup_required: boolean;
+            /**
+             * Movable
+             * @description False when the key comes from `.env` or a server ledger
+             */
+            movable: boolean;
+            /** Saved Place */
+            saved_place: string | null;
+            /**
+             * Keeps Access Rules
+             * @description False: the drive cannot limit who reads the key (exFAT, most pendrives)
+             */
+            keeps_access_rules: boolean | null;
+            /**
+             * Old Copy Left
+             * @description A copy of the key is still in the data folder
+             */
+            old_copy_left: boolean;
+            /**
+             * New Key Advised
+             * @description The key left FinHive's folder and was not replaced since, so a copy of it may remain on this PC (Q249)
+             */
+            new_key_advised: boolean;
+            /** Moves */
+            moves: components["schemas"]["KeyMoveEntry"][];
+        };
+        /** KeyPlaces */
+        KeyPlaces: {
+            /** Places */
+            places: components["schemas"]["KeyPlace"][];
+        };
         /** KeyRotatedResponse */
         KeyRotatedResponse: {
             /** Version */
@@ -1392,6 +2388,59 @@ export interface components {
              * Format: date
              */
             rotated_on: string;
+        };
+        /** KeyStateResponse */
+        KeyStateResponse: {
+            /**
+             * State
+             * @description `setup`: the owner must give the key a place before FinHive is used. `locked`: the key is not at its saved place, and no data is open
+             * @enum {string}
+             */
+            state: "open" | "setup" | "locked";
+            /**
+             * Reason
+             * @description Why it is locked
+             */
+            reason?: ("missing" | "damaged" | "location_unreadable" | "unprotected" | "wrong_key" | "start_failed") | null;
+            /**
+             * Saved Place
+             * @description Only while locked: the folder FinHive looked in
+             */
+            saved_place?: string | null;
+            /**
+             * Locked By
+             * @description Locked by time, a person or the owner's Lock down (Q243, Q245)
+             */
+            locked_by?: ("idle" | "manual" | "lockdown") | null;
+            /**
+             * Key There
+             * @description With `locked_by`: is the key at its saved place now?
+             */
+            key_there?: boolean | null;
+            /**
+             * Needs Sign In
+             * @description With `locked_by`: opening now ends every session
+             * @default false
+             */
+            needs_sign_in: boolean;
+            /**
+             * Replug Opens
+             * @description With `locked_by`: the key drive, taken out and put back, opens it with no password
+             * @default false
+             */
+            replug_opens: boolean;
+            /**
+             * Can Lock
+             * @description Open, and the key can be read again
+             * @default false
+             */
+            can_lock: boolean;
+            /**
+             * Idle Minutes
+             * @description With `can_lock`: locks after this time
+             * @default 15
+             */
+            idle_minutes: number;
         };
         /** KeyStatusResponse */
         KeyStatusResponse: {
@@ -1418,9 +2467,9 @@ export interface components {
             due_on: string | null;
             /**
              * Banner
-             * @description due_soon from 14 days before due_on; overdue on and after it
+             * @description Desktop: due_soon from 14 days before due_on, overdue on and after it, or environment for a key set in .env. Hosted server ledger (Q199): due_30, due_7 and due_2 from 30, 7 and 2 days before due_on, overdue once due_on has passed, else null
              */
-            banner: ("due_soon" | "overdue" | "environment") | null;
+            banner: ("due_soon" | "due_30" | "due_7" | "due_2" | "overdue" | "environment") | null;
             /**
              * Backup Exported On
              * @description The last key backup download
@@ -1431,170 +2480,21 @@ export interface components {
              * @description True after a rotation until the next key backup download (Q149)
              */
             backup_due: boolean;
-        };
-        /**
-         * LoanCreateRequest
-         * @description `POST /api/loans`. Give `due_date`, or `due_period` (months: the due date is the giving
-         *     date plus the period), or neither (the loan is then Overdue until a due date is set). Both
-         *     must agree. `depositor_name` is required.
-         */
-        LoanCreateRequest: {
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            /** Amount */
-            amount: number;
             /**
-             * Giving Date
-             * Format: date
+             * Backup Outdated
+             * @description True when the last key backup was made for an earlier key, so it does not open the ledger as it is now
              */
-            giving_date: string;
-            /** Due Period */
-            due_period?: number | null;
-            /** Due Date */
-            due_date?: string | null;
-        };
-        /** LoanDetail */
-        LoanDetail: {
-            /** Reference Id */
-            reference_id: string;
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group: string | null;
-            /** Amount */
-            amount: number;
+            backup_outdated: boolean;
             /**
-             * Giving Date
-             * Format: date
+             * Hosted
+             * @description True on a hosted server ledger (Q199): due_on is a year after rotated_on, kept in the ledger, and reminder emails apply. Absent on the desktop
              */
-            giving_date: string;
-            /** Due Period */
-            due_period: number | null;
-            /** Due Date */
-            due_date: string | null;
-            status: components["schemas"]["LoanStatus"];
-            /** Row Version */
-            row_version: number;
-            /** Is Active */
-            is_active: boolean;
+            hosted?: boolean | null;
             /**
-             * Created At
-             * Format: date-time
+             * Days Left
+             * @description Hosted only: whole days to due_on (0 on the day, negative once past)
              */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Paidoff Pending */
-            paidoff_pending: boolean;
-        };
-        /**
-         * LoanPatchRequest
-         * @description `PATCH /api/loans/{reference_id}`: the fields to change. A field left out, or null, is
-         *     left as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be
-         *     set here (use `POST .../paid-off`), and `Active` on an overdue loan needs a due date in
-         *     the future in the same request.
-         */
-        LoanPatchRequest: {
-            /** Borrower Name */
-            borrower_name?: string | null;
-            /** Borrower Group */
-            borrower_group?: string | null;
-            /** Depositor Name */
-            depositor_name?: string | null;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            /** Amount */
-            amount?: number | null;
-            /** Giving Date */
-            giving_date?: string | null;
-            /** Due Period */
-            due_period?: number | null;
-            /** Due Date */
-            due_date?: string | null;
-            status?: components["schemas"]["LoanStatus"] | null;
-        };
-        /**
-         * LoanSearchRequest
-         * @description The filters of `POST /api/loans/search`. Names and groups are exact matches (lower-cased);
-         *     they travel in this body, never in a URL (decision Q36).
-         */
-        LoanSearchRequest: {
-            /** Borrower Name */
-            borrower_name?: string | null;
-            /** Borrower Group */
-            borrower_group?: string | null;
-            /** Depositor Name */
-            depositor_name?: string | null;
-            /** Depositor Group */
-            depositor_group?: string | null;
-            status?: components["schemas"]["LoanStatus"] | null;
-            /** Due From */
-            due_from?: string | null;
-            /** Due To */
-            due_to?: string | null;
-            /** Giving From */
-            giving_from?: string | null;
-            /** Giving To */
-            giving_to?: string | null;
-            /** Due Month */
-            due_month?: number[] | null;
-            /**
-             * Sort
-             * @default reference_id
-             * @enum {string}
-             */
-            sort: "reference_id" | "giving_date" | "due_date" | "amount" | "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group";
-            /**
-             * Order
-             * @default asc
-             * @enum {string}
-             */
-            order: "asc" | "desc";
-        };
-        /**
-         * LoanStatus
-         * @enum {string}
-         */
-        LoanStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
-        /** LoanSummary */
-        LoanSummary: {
-            /** Reference Id */
-            reference_id: string;
-            /** Borrower Name */
-            borrower_name: string;
-            /** Borrower Group */
-            borrower_group: string;
-            /** Depositor Name */
-            depositor_name: string;
-            /** Depositor Group */
-            depositor_group: string | null;
-            /** Amount */
-            amount: number;
-            /**
-             * Giving Date
-             * Format: date
-             */
-            giving_date: string;
-            /** Due Period */
-            due_period: number | null;
-            /** Due Date */
-            due_date: string | null;
-            status: components["schemas"]["LoanStatus"];
-            /** Row Version */
-            row_version: number;
+            days_left?: number | null;
         };
         /** LookupEntry */
         LookupEntry: {
@@ -1610,6 +2510,16 @@ export interface components {
             /** Values */
             values: components["schemas"]["LookupEntry"][];
         };
+        /**
+         * MatchesResponse
+         * @description Reference ids of each list that have a twin in the other. Ids only.
+         */
+        MatchesResponse: {
+            /** Securities */
+            securities: string[];
+            /** Deposits */
+            deposits: string[];
+        };
         /** MeResponse */
         MeResponse: {
             /** User Id */
@@ -1621,20 +2531,79 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Features */
             features?: string[];
+            /**
+             * Must Change
+             * @description A temporary password: every other route is 403 `password_change_required` until a new password is chosen
+             * @default false
+             */
+            must_change: boolean;
+        };
+        /** MemberAddRequest */
+        MemberAddRequest: {
+            /**
+             * Email
+             * @description A malformed one is 400 `invalid_address`
+             */
+            email: string;
+            /**
+             * Role
+             * @description Never owner: there is one
+             * @enum {string}
+             */
+            role: "bookkeeper" | "viewer";
+            /**
+             * Current Password
+             * @description The OWNER's own password
+             */
+            current_password: string;
+            /**
+             * Kind
+             * @default words
+             * @enum {string}
+             */
+            kind: "words" | "random";
+        };
+        /** MemberSwitchRequest */
+        MemberSwitchRequest: {
+            /**
+             * Current Password
+             * @description The OWNER's own password
+             */
+            current_password: string;
+        };
+        /** MoveRequest */
+        MoveRequest: {
+            /**
+             * Current Password
+             * @description The owner's own password
+             */
+            current_password: string;
+            /** Folder */
+            folder: string;
+            /**
+             * Words
+             * @description Words 2 and 5 of the backup just saved
+             */
+            words: string[];
+        };
+        /** MoveResponse */
+        MoveResponse: {
+            /** Saved Place */
+            saved_place: string;
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+            /** Old Copy Left */
+            old_copy_left: boolean;
+            /**
+             * Offer Rotation
+             * @description The key was in FinHive's own folder until now, so a copy may remain on this PC: offer `POST /api/account/key/rotate` once (Q228)
+             */
+            offer_rotation: boolean;
         };
         /** Page[ApprovalSummary] */
         Page_ApprovalSummary_: {
             /** Items */
             items: components["schemas"]["ApprovalSummary"][];
-            /** Total */
-            total?: number | null;
-            /** Next Cursor */
-            next_cursor?: string | null;
-        };
-        /** Page[LoanSummary] */
-        Page_LoanSummary_: {
-            /** Items */
-            items: components["schemas"]["LoanSummary"][];
             /** Total */
             total?: number | null;
             /** Next Cursor */
@@ -1653,6 +2622,15 @@ export interface components {
         Page_ReportSummary_: {
             /** Items */
             items: components["schemas"]["ReportSummary"][];
+            /** Total */
+            total?: number | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[SecuritySummary] */
+        Page_SecuritySummary_: {
+            /** Items */
+            items: components["schemas"]["SecuritySummary"][];
             /** Total */
             total?: number | null;
             /** Next Cursor */
@@ -1686,6 +2664,114 @@ export interface components {
             /** Report Id */
             report_id: string;
         };
+        /** PanEventResponse */
+        PanEventResponse: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Name
+             * @description Null only for an old record of a PAN that was removed
+             */
+            name: string | null;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "added" | "changed" | "revealed" | "removed";
+            /** @description The role that person has now; null when they have none */
+            by_role: components["schemas"]["Role"] | null;
+        };
+        /** PanEventsResponse */
+        PanEventsResponse: {
+            /** Items */
+            items: components["schemas"]["PanEventResponse"][];
+        };
+        /** PanImportCommit */
+        PanImportCommit: {
+            /** Accepted Lines */
+            accepted_lines?: number[];
+        };
+        /** PanImportDone */
+        PanImportDone: {
+            /** Added */
+            added: number;
+            /** Changed */
+            changed: number;
+            /** Left Out */
+            left_out: number;
+        };
+        /** PanImportPreview */
+        PanImportPreview: {
+            /** Import Id */
+            import_id: string;
+            /** Expires In */
+            expires_in: number;
+            /** Ready */
+            ready: components["schemas"]["PanRowResponse"][];
+            /** Held */
+            held: components["schemas"]["PanRowResponse"][];
+            /**
+             * Not Found
+             * @description Names in neither list. Their PANs are not kept
+             */
+            not_found: string[];
+            /** Already Saved */
+            already_saved: number;
+            /** No Name */
+            no_name: number;
+        };
+        /** PanRevealed */
+        PanRevealed: {
+            /** Pan */
+            pan: string;
+        };
+        /** PanRowResponse */
+        PanRowResponse: {
+            /** Line */
+            line: number;
+            /** Party */
+            party: string;
+            /** Person */
+            person: string;
+            /**
+             * Pan Masked
+             * @description Null when the text is not a PAN
+             */
+            pan_masked: string | null;
+            /** Reasons */
+            reasons: ("wrong_format" | "near_name" | "differs_from_saved" | "two_pans_for_one_name" | "pan_used_by_other")[];
+            /**
+             * Saved Masked
+             * @description The saved PAN this row would replace
+             */
+            saved_masked: string | null;
+            /** Can Accept */
+            can_accept: boolean;
+        };
+        /** PanSaveRequest */
+        PanSaveRequest: {
+            /** Name */
+            name: string;
+            /** Pan */
+            pan: string;
+            /** Row Version */
+            row_version?: number | null;
+            /**
+             * Allow Shared
+             * @default false
+             */
+            allow_shared: boolean;
+        };
+        /** PanSaved */
+        PanSaved: {
+            /** Person Id */
+            person_id: number;
+            /** Row Version */
+            row_version: number;
+        };
         /** PasswordChangeRequest */
         PasswordChangeRequest: {
             /** Current Password */
@@ -1712,6 +2798,19 @@ export interface components {
             kind: "words" | "random";
         };
         /**
+         * PasswordSavedRequest
+         * @description Supabase sign-in only: nothing was changed or kept until the user saved it (Q230).
+         */
+        PasswordSavedRequest: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * New Password
+             * @description The one `/password` answered
+             */
+            new_password: string;
+        };
+        /**
          * PendingApproval
          * @description The body of every 202: the change was not made, it waits in the approval queue (an
          *     owner decides). `report_id` is the approval's id (`reports` is the one queue, decision Q2);
@@ -1726,6 +2825,79 @@ export interface components {
              * @constant
              */
             status: "pending";
+        };
+        /** PeopleResponse */
+        PeopleResponse: {
+            /** Items */
+            items: components["schemas"]["PersonResponse"][];
+        };
+        /** PersonAddRequest */
+        PersonAddRequest: {
+            /** Name */
+            name: string;
+            /** Pan */
+            pan: string;
+            /**
+             * Accept Close
+             * @default false
+             */
+            accept_close: boolean;
+            /**
+             * Allow Shared
+             * @default false
+             */
+            allow_shared: boolean;
+        };
+        /** PersonAddedResponse */
+        PersonAddedResponse: {
+            /**
+             * Person Id
+             * @description Null when nothing was saved
+             */
+            person_id: number | null;
+            /**
+             * Close Name
+             * @description A name already there that is close: send `accept_close` to add anyway
+             */
+            close_name: string | null;
+        };
+        /** PersonResponse */
+        PersonResponse: {
+            /** Name */
+            name: string;
+            /** Roles */
+            roles: ("borrower" | "depositor")[];
+            /** Lists */
+            lists: ("securities" | "deposits")[];
+            /**
+             * Person Id
+             * @description Set when a PAN is held
+             */
+            person_id: number | null;
+            /** Pan Masked */
+            pan_masked: string | null;
+            /** Row Version */
+            row_version: number | null;
+        };
+        /** PlaceCheckRequest */
+        PlaceCheckRequest: {
+            /** Folder */
+            folder: string;
+        };
+        /** PlaceCheckResponse */
+        PlaceCheckResponse: {
+            /**
+             * Folder
+             * @description The folder as FinHive would save it
+             */
+            folder: string;
+            /** Keeps Access Rules */
+            keeps_access_rules: boolean;
+            /**
+             * Taken
+             * @description It holds another key, which FinHive will not replace
+             */
+            taken: boolean;
         };
         /**
          * PortfolioSummaryResponse
@@ -1776,19 +2948,39 @@ export interface components {
         PreferencesBody: {
             /**
              * Theme
-             * @enum {string}
+             * @description Null: follow the system
              */
-            theme: "dark" | "light";
+            theme: ("dark" | "light") | null;
             status_colours?: components["schemas"]["StatusColours"];
+            /**
+             * Value Size
+             * @description Left out: normal
+             */
+            value_size?: ("small" | "normal" | "large" | "largest") | null;
+            /**
+             * Heading Size
+             * @description Left out: normal
+             */
+            heading_size?: ("small" | "normal" | "large" | "largest") | null;
         };
         /** PreferencesResponse */
         PreferencesResponse: {
             /**
              * Theme
-             * @enum {string}
+             * @description Left out: follow the system
              */
-            theme: "dark" | "light";
+            theme?: ("dark" | "light") | null;
             status_colours?: components["schemas"]["StatusColours"];
+            /**
+             * Value Size
+             * @description Left out: normal
+             */
+            value_size?: ("small" | "normal" | "large" | "largest") | null;
+            /**
+             * Heading Size
+             * @description Left out: normal
+             */
+            heading_size?: ("small" | "normal" | "large" | "largest") | null;
             /**
              * Row Version
              * @description 0 until the person has saved once
@@ -1820,6 +3012,8 @@ export interface components {
             errors?: components["schemas"]["FieldProblem"][] | null;
             /** Current Version */
             current_version?: number | null;
+            /** Security Version */
+            security_version?: number | null;
         };
         /**
          * Rating
@@ -1882,6 +3076,80 @@ export interface components {
             refresh_token: string;
         };
         /**
+         * ReminderAddressesRequest
+         * @description The whole list, replacing the stored one (Q199). Addresses travel in the body only: a URL
+         *     can reach a log line, a body does not.
+         */
+        ReminderAddressesRequest: {
+            /**
+             * Addresses
+             * @description At most 5 addresses once cleaned (lower case, no duplicates). An empty list turns the email reminders off
+             */
+            addresses: string[];
+        };
+        /** ReminderAddressesResponse */
+        ReminderAddressesResponse: {
+            /**
+             * Addresses
+             * @description Every address on the list, confirmed or waiting for its code
+             */
+            addresses: string[];
+            /**
+             * Waiting
+             * @description The addresses that have not confirmed yet. A reminder goes to a confirmed address only
+             */
+            waiting?: string[];
+            /**
+             * Confirmation Mail
+             * @description What happened to the confirmation email(s) this call made: `none` (no new address), `sent`, `failed` or `not_configured` (no mail set up on the server). A waiting address can always be sent a new code
+             * @default none
+             * @enum {string}
+             */
+            confirmation_mail: "none" | "sent" | "failed" | "not_configured";
+            /**
+             * Code Valid Hours
+             * @description How long a confirmation code works after it was emailed
+             * @default 24
+             */
+            code_valid_hours: number;
+            /**
+             * Max Addresses
+             * @description How many addresses the list may hold
+             */
+            max_addresses: number;
+            /**
+             * Available
+             * @description False when this ledger is not a hosted server ledger: there is no list
+             */
+            available: boolean;
+            /**
+             * Email Configured
+             * @description False until the mail address and its app password are set on the server; no email goes before that, the banner still shows
+             */
+            email_configured: boolean;
+        };
+        /**
+         * ReminderConfirmRequest
+         * @description The code that one address was emailed (Q203). Both travel in the body, never in a URL.
+         */
+        ReminderConfirmRequest: {
+            /**
+             * Recipient
+             * @description The reminder address that was emailed the code
+             */
+            recipient: string;
+            /** Code */
+            code: string;
+        };
+        /** ReminderResendRequest */
+        ReminderResendRequest: {
+            /**
+             * Recipient
+             * @description A reminder address that is waiting
+             */
+            recipient: string;
+        };
+        /**
          * ReportActor
          * @description Who proposed a report (KCH-242): a human via the form, or the agent
          *     (`Ask FinHive`, KCH-243+) on the user's behalf. Stored in `reports.actor`
@@ -1894,6 +3162,13 @@ export interface components {
             /** Report Id */
             report_id: string;
         };
+        /**
+         * ReportList
+         * @description Which list a report is about (`reports.list_name`, Alembic 0019). A report holds rows of one
+         *     list only, and the list decides the sums (`report_figures`) and what an approval changes.
+         * @enum {string}
+         */
+        ReportList: "securities" | "deposits";
         /**
          * ReportListStatus
          * @description The four API status words, and `all` for every status (a list only).
@@ -1961,6 +3236,8 @@ export interface components {
             original_interest_rate?: string | null;
             /** Original Commission Rate */
             original_commission_rate?: string | null;
+            /** Balance Amount */
+            balance_amount?: string | null;
         };
         /**
          * ReportSummary
@@ -1969,11 +3246,15 @@ export interface components {
         ReportSummary: {
             /** Report Id */
             report_id: string;
+            /** @default securities */
+            list_name: components["schemas"]["ReportList"];
             mode: components["schemas"]["CalculationMode"];
             status: components["schemas"]["ApiReportStatus"];
             actor: components["schemas"]["ReportActor"];
             /** Record Count */
             record_count: number;
+            /** Moves Due Dates */
+            moves_due_dates: boolean;
             /**
              * Created At
              * Format: date-time
@@ -1998,7 +3279,7 @@ export interface components {
         Role: "viewer" | "bookkeeper" | "owner";
         /**
          * RowOverride
-         * @description One loan's own rates, period, unit or TDS flag. A field left out keeps the request's
+         * @description One security's own rates, period, unit or TDS flag. A field left out keeps the request's
          *     value. A unit counts in Both mode only (Monthly and Daily fix the unit).
          */
         RowOverride: {
@@ -2015,11 +3296,272 @@ export interface components {
             tds_flag?: boolean | null;
         };
         /**
-         * SharedLoan
-         * @description A loan this report shares with other pending reports (approving one makes the others
+         * SecurityCreateRequest
+         * @description `POST /api/securities`. Give `due_date`, or `due_period` (months: the due date is the giving
+         *     date plus the period), or neither (the security is then Overdue until a due date is set). Both
+         *     must agree. `depositor_name` is required.
+         */
+        SecurityCreateRequest: {
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period?: number | null;
+            /** Due Date */
+            due_date?: string | null;
+        };
+        /** SecurityDetail */
+        SecurityDetail: {
+            /** Reference Id */
+            reference_id: string;
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period: number | null;
+            /** Due Date */
+            due_date: string | null;
+            status: components["schemas"]["SecurityStatus"];
+            /** Row Version */
+            row_version: number;
+            /** Is Active */
+            is_active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Paidoff Pending */
+            paidoff_pending: boolean;
+        };
+        /**
+         * SecurityPatchRequest
+         * @description `PATCH /api/securities/{reference_id}`: the fields to change. A field left out, or null, is
+         *     left as it is. The reference id is read-only: sending one is a 422. `Paidoff` cannot be
+         *     set here (use `POST .../paid-off`), and `Active` on an overdue security needs a due date in
+         *     the future in the same request.
+         */
+        SecurityPatchRequest: {
+            /** Borrower Name */
+            borrower_name?: string | null;
+            /** Borrower Group */
+            borrower_group?: string | null;
+            /** Depositor Name */
+            depositor_name?: string | null;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /** Giving Date */
+            giving_date?: string | null;
+            /** Due Period */
+            due_period?: number | null;
+            /** Due Date */
+            due_date?: string | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
+        };
+        /**
+         * SecuritySearchRequest
+         * @description The filters of `POST /api/securities/search`. Names and groups are exact matches (lower-cased);
+         *     they travel in this body, never in a URL (decision Q36).
+         */
+        SecuritySearchRequest: {
+            /** Borrower Name */
+            borrower_name?: string | null;
+            /** Borrower Group */
+            borrower_group?: string | null;
+            /** Depositor Name */
+            depositor_name?: string | null;
+            /** Depositor Group */
+            depositor_group?: string | null;
+            status?: components["schemas"]["SecurityStatus"] | null;
+            /** Due From */
+            due_from?: string | null;
+            /** Due To */
+            due_to?: string | null;
+            /** Giving From */
+            giving_from?: string | null;
+            /** Giving To */
+            giving_to?: string | null;
+            /** Due Month */
+            due_month?: number[] | null;
+            /**
+             * Sort
+             * @default reference_id
+             * @enum {string}
+             */
+            sort: "reference_id" | "giving_date" | "due_date" | "amount" | "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group";
+            /**
+             * Order
+             * @default asc
+             * @enum {string}
+             */
+            order: "asc" | "desc";
+        };
+        /**
+         * SecurityStatus
+         * @enum {string}
+         */
+        SecurityStatus: "Active" | "Overdue" | "Pending" | "Paidoff";
+        /** SecuritySummary */
+        SecuritySummary: {
+            /** Reference Id */
+            reference_id: string;
+            /** Borrower Name */
+            borrower_name: string;
+            /** Borrower Group */
+            borrower_group: string;
+            /** Depositor Name */
+            depositor_name: string;
+            /** Depositor Group */
+            depositor_group: string | null;
+            /** Amount */
+            amount: number;
+            /**
+             * Giving Date
+             * Format: date
+             */
+            giving_date: string;
+            /** Due Period */
+            due_period: number | null;
+            /** Due Date */
+            due_date: string | null;
+            status: components["schemas"]["SecurityStatus"];
+            /** Row Version */
+            row_version: number;
+        };
+        /** SetupResponse */
+        SetupResponse: {
+            list_name: components["schemas"]["ReportList"];
+            /** Name */
+            name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "Monthly" | "Daily" | "Both";
+            /** Interest Rate */
+            interest_rate: string;
+            /**
+             * Commission Rate
+             * @description As typed: a month or a year, by `commission_per`
+             */
+            commission_rate: string;
+            /**
+             * Commission Per
+             * @default year
+             * @enum {string}
+             */
+            commission_per: "month" | "year";
+            /** Period */
+            period: number;
+            unit: components["schemas"]["ExtensionPeriodUnit"];
+            /**
+             * Tds
+             * @default false
+             */
+            tds: boolean;
+            /** Setup Id */
+            setup_id: number;
+        };
+        /** SetupSaveRequest */
+        SetupSaveRequest: {
+            list_name: components["schemas"]["ReportList"];
+            /** Name */
+            name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "Monthly" | "Daily" | "Both";
+            /** Interest Rate */
+            interest_rate: number | string;
+            /**
+             * Commission Rate
+             * @description As typed: a month or a year, by `commission_per`
+             */
+            commission_rate: number | string;
+            /**
+             * Commission Per
+             * @default year
+             * @enum {string}
+             */
+            commission_per: "month" | "year";
+            /** Period */
+            period: number;
+            unit: components["schemas"]["ExtensionPeriodUnit"];
+            /**
+             * Tds
+             * @default false
+             */
+            tds: boolean;
+            /**
+             * Replace
+             * @description Write over the setup with this name
+             * @default false
+             */
+            replace: boolean;
+        };
+        /** SetupStatusResponse */
+        SetupStatusResponse: {
+            /**
+             * Needed
+             * @description True when this PC may make the first owner account now
+             */
+            needed: boolean;
+            /**
+             * No Sign In
+             * @description True when no one can sign in and no owner can be made here: the account command is the way in
+             * @default false
+             */
+            no_sign_in: boolean;
+            /**
+             * Demo
+             * @description The online demo with made-up data. With `no_sign_in`: the open ledger is a demo kept outside the data folder
+             * @default false
+             */
+            demo: boolean;
+        };
+        /** SetupsResponse */
+        SetupsResponse: {
+            /** Items */
+            items: components["schemas"]["SetupResponse"][];
+        };
+        /**
+         * SharedSecurity
+         * @description A security this report shares with other pending reports (approving one makes the others
          *     stale).
          */
-        SharedLoan: {
+        SharedSecurity: {
             /** Reference Id */
             reference_id: string;
             /** Report Ids */
@@ -2054,7 +3596,7 @@ export interface components {
         };
         /**
          * StatusColours
-         * @description One optional colour for each loan status, under the status's own name ("Active").
+         * @description One optional colour for each security status, under the status's own name ("Active").
          *     A fixed set of keys, not a free-form object: a client cannot invent one. A status left out
          *     uses the theme's own colour.
          */
@@ -2066,7 +3608,7 @@ export interface components {
         };
         /**
          * StatusRecomputeResponse
-         * @description How many loans changed. Never a name, a reference id or an amount.
+         * @description How many securities changed. Never a name, a reference id or an amount.
          */
         StatusRecomputeResponse: {
             /** Changed */
@@ -2078,16 +3620,35 @@ export interface components {
             user_id: string;
             /** User Number */
             user_number: number;
-            /** Email */
-            email: string;
+            /**
+             * Email
+             * @description Null when the sign-in service cannot be asked (no admin key, or no answer)
+             */
+            email: string | null;
             role: components["schemas"]["Role"];
             /** Can Reset */
             can_reset: boolean;
+            /**
+             * Active
+             * @description False when switched off: they cannot sign in
+             */
+            active: boolean;
+            /**
+             * Can Switch
+             * @description True when they can be switched off or on
+             */
+            can_switch: boolean;
         };
         /** TeamResponse */
         TeamResponse: {
             /** Members */
             members: components["schemas"]["TeamMember"][];
+            /**
+             * Can Add
+             * @description False when the server has no Supabase admin key: adding a member and a reset then answer 409 `team_key_missing`
+             * @default true
+             */
+            can_add: boolean;
         };
         /** TokenResponse */
         TokenResponse: {
@@ -2106,6 +3667,11 @@ export interface components {
              */
             token_type: string;
         };
+        /**
+         * TurnOutcome
+         * @enum {string}
+         */
+        TurnOutcome: "answered" | "budget_exhausted" | "validation_exhausted" | "incomplete_answer" | "blocked_plaintext" | "unknown_token" | "prompt_too_long" | "conversation_full" | "llm_error" | "internal_error" | "loop_detected" | "spend_cap_reached" | "daily_cap_reached";
     };
     responses: never;
     parameters: never;
@@ -2242,6 +3808,96 @@ export interface operations {
             };
         };
     };
+    read_setup_api_auth_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatusResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_owner_api_auth_setup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `cookie` keeps the refresh token in an HttpOnly cookie (the web app) */
+                "X-FinHive-Session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstOwnerRequest"];
+            };
+        };
+        responses: {
+            /** @description The owner's account was made: sign in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie mode: the request names another origin (`cross_site_refused`). Nothing is used up and no cookie is set */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not offered to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An account exists (`owner_exists`), or another sign-in provider is used (`unsupported_provider`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     sign_in_api_auth_token_post: {
         parameters: {
             query?: never;
@@ -2307,6 +3963,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The outside sign-in service did not answer (`signin_unavailable`) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     refresh_api_auth_refresh_post: {
@@ -2358,6 +4023,24 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Outside sign-in service only: too many refused refreshes from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The outside sign-in service did not answer (`signin_unavailable`) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2450,6 +4133,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Validation failed */
             422: {
                 headers: {
@@ -2512,7 +4204,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Only the app's own sign-in can change passwords */
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2539,6 +4231,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     confirm_saved_api_account_password_saved_post: {
@@ -2550,7 +4251,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PasswordSavedRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {
@@ -2558,6 +4263,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Supabase sign-in: the current password is wrong (`wrong_password`), or the body is missing (`bad_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             /** @description Not signed in */
             401: {
@@ -2577,7 +4291,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No new password is waiting (`nothing_pending`) */
+            /** @description No new password is waiting (`nothing_pending`), or Supabase or FinHive refused the new password (`password_refused`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2588,6 +4302,33 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: the new password IS set, but FinHive could not finish (`password_changed_unfinished`): sign in again with the new password */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2635,7 +4376,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Only the app's own sign-in can change passwords */
+            /** @description The sign-in provider keeps its own passwords (`unsupported_provider`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2646,6 +4387,291 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_member_api_account_team_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedPasswordResponse"];
+                };
+            };
+            /** @description The current password is wrong (`wrong_password`), or that is not an email address (`invalid_address`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description That email has an account (`email_exists`), the server has no Supabase admin key (`team_key_missing`), Supabase refused the password (`password_refused`), or another sign-in provider is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_member_off_api_account_team__user_id__off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such member of your organisation */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The owner and yourself are never switched (`not_switchable`), or another sign-in provider is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_member_on_api_account_team__user_id__on_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The current password is wrong (`wrong_password`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such member of your organisation */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The owner and yourself are never switched (`not_switchable`), or another sign-in provider is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong passwords; wait `Retry-After` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2708,7 +4734,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No such member of your organisation */
+            /** @description No such member of your organisation (`not_found`), or their account was deleted at Supabase (`account_missing`) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2717,7 +4743,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description That member's password is not reset here (`not_resettable`), or another sign-in provider is used */
+            /** @description That member's password is not reset here (`not_resettable`), the server has no Supabase admin key (`team_key_missing`), Supabase refused the password (`password_refused`), or another sign-in provider is used */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2735,8 +4761,17 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many wrong passwords; wait `Retry-After` */
+            /** @description Too many wrong passwords (`rate_limited`), or another change of this password is under way and may succeed (`password_change_busy`); wait `Retry-After` */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Supabase sign-in: no answer from it (`signin_unavailable`). Not counted as a wrong password */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2853,6 +4888,286 @@ export interface operations {
             };
             /** @description The backup failed or the ledger is busy (nothing changed), or the new key is in place and a restart finishes moving the ledger (`reencrypt_pending`) */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_key_reminders_api_account_key_reminders_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    write_key_reminders_api_account_key_reminders_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderAddressesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description An address is not valid (`invalid_address`) or there are more than 5 (`too_many_addresses`); the list is unchanged */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_key_reminder_api_account_key_reminders_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description The code is wrong, expired (24 hours), used up (5 wrong tries) or the address is not waiting (`confirmation_failed`); ask for a new code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resend_key_reminder_confirmation_api_account_key_reminders_resend_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderResendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderAddressesResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Your role cannot do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The address is not on the list (`not_on_list`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a hosted ledger (`not_hosted`), the address is already confirmed (`already_confirmed`) or no mail is set up on the server (`email_not_configured`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description One new code a minute per address (`too_soon`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The mail server refused it (`mail_failed`) */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2998,10 +5313,438 @@ export interface operations {
             };
         };
     };
-    list_loans_api_loans_get: {
+    read_state_api_key_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStateResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    note_activity_api_key_activity_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lock_now_api_key_lock_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key has no place of its own */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lock_down_api_key_lock_down_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key has no place of its own */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_place_api_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPlaceStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_places_api_key_places_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyPlaces"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_place_api_key_place_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceCheckResponse"];
+                };
+            };
+            /** @description The folder or the words are refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not possible as things are */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It failed, and nothing changed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    move_key_api_key_move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveResponse"];
+                };
+            };
+            /** @description The folder or the words are refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not possible as things are */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It failed, and nothing changed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_securities_api_securities_get: {
         parameters: {
             query?: {
-                status?: components["schemas"]["LoanStatus"] | null;
+                status?: components["schemas"]["SecurityStatus"] | null;
                 due_from?: string | null;
                 due_to?: string | null;
                 giving_from?: string | null;
@@ -3026,7 +5769,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_LoanSummary_"];
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
                 };
             };
             /** @description The cursor is not valid for this request */
@@ -3067,7 +5810,7 @@ export interface operations {
             };
         };
     };
-    create_loan_api_loans_post: {
+    create_security_api_securities_post: {
         parameters: {
             query?: never;
             header?: {
@@ -3078,21 +5821,21 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanCreateRequest"];
+                "application/json": components["schemas"]["SecurityCreateRequest"];
             };
         };
         responses: {
-            /** @description The new loan; `reference_id` names it, `ETag` is its version */
+            /** @description The new security; `reference_id` names it, `ETag` is its version */
             201: {
                 headers: {
-                    /** @description The loan's `"v<n>"` */
+                    /** @description The security's `"v<n>"` */
                     ETag?: string;
-                    /** @description /api/loans/{ref} */
+                    /** @description /api/securities/{ref} */
                     Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -3133,7 +5876,7 @@ export interface operations {
             };
         };
     };
-    search_loans_api_loans_search_post: {
+    search_securities_api_securities_search_post: {
         parameters: {
             query?: {
                 limit?: number;
@@ -3147,7 +5890,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanSearchRequest"];
+                "application/json": components["schemas"]["SecuritySearchRequest"];
             };
         };
         responses: {
@@ -3157,7 +5900,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_LoanSummary_"];
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
                 };
             };
             /** @description The cursor is not valid for this request */
@@ -3198,7 +5941,7 @@ export interface operations {
             };
         };
     };
-    loan_facets_api_loans_facets_get: {
+    security_facets_api_securities_facets_get: {
         parameters: {
             query: {
                 field: "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group" | "amount" | "giving_date" | "due_date";
@@ -3249,7 +5992,7 @@ export interface operations {
             };
         };
     };
-    export_loans_api_loans_export_get: {
+    export_securities_api_securities_export_get: {
         parameters: {
             query?: {
                 format?: "csv" | "xlsx";
@@ -3262,10 +6005,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A file of the active loans, as an attachment */
+            /** @description A file of the active securities, as an attachment */
             200: {
                 headers: {
-                    /** @description attachment; filename="loans_export_<time>.<csv|xlsx>" */
+                    /** @description attachment; filename="securities_export_<time>.<csv|xlsx>" */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
                 };
@@ -3303,7 +6046,7 @@ export interface operations {
             };
         };
     };
-    bulk_delete_loans_api_loans_bulk_delete_post: {
+    bulk_delete_securities_api_securities_bulk_delete_post: {
         parameters: {
             query?: never;
             header?: {
@@ -3347,7 +6090,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3356,7 +6099,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A loan is archived (paid off) */
+            /** @description A security is archived (paid off) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3376,7 +6119,7 @@ export interface operations {
             };
         };
     };
-    extend_loans_api_loans_extend_post: {
+    extend_securities_api_securities_extend_post: {
         parameters: {
             query?: never;
             header?: {
@@ -3420,7 +6163,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3429,7 +6172,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3438,7 +6181,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3449,7 +6192,7 @@ export interface operations {
             };
         };
     };
-    read_loan_api_loans__reference_id__get: {
+    read_security_api_securities__reference_id__get: {
         parameters: {
             query?: never;
             header?: {
@@ -3462,15 +6205,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The loan */
+            /** @description The security */
             200: {
                 headers: {
-                    /** @description The loan's version as `"v<n>"`: the `If-Match` of a later write */
+                    /** @description The security's version as `"v<n>"`: the `If-Match` of a later write */
                     ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -3491,7 +6234,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3511,7 +6254,7 @@ export interface operations {
             };
         };
     };
-    delete_loan_api_loans__reference_id__delete: {
+    delete_security_api_securities__reference_id__delete: {
         parameters: {
             query?: never;
             header?: {
@@ -3551,7 +6294,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3589,7 +6332,7 @@ export interface operations {
             };
         };
     };
-    patch_loan_api_loans__reference_id__patch: {
+    patch_security_api_securities__reference_id__patch: {
         parameters: {
             query?: never;
             header?: {
@@ -3604,7 +6347,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoanPatchRequest"];
+                "application/json": components["schemas"]["SecurityPatchRequest"];
             };
         };
         responses: {
@@ -3614,7 +6357,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoanDetail"];
+                    "application/json": components["schemas"]["SecurityDetail"];
                 };
             };
             /** @description Not signed in */
@@ -3635,7 +6378,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3644,7 +6387,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3653,7 +6396,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3673,7 +6416,7 @@ export interface operations {
             };
         };
     };
-    mark_paid_off_api_loans__reference_id__paid_off_post: {
+    mark_paid_off_api_securities__reference_id__paid_off_post: {
         parameters: {
             query?: never;
             header?: {
@@ -3719,7 +6462,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No loan with this reference id */
+            /** @description No security with this reference id */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3728,7 +6471,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan changed since it was read, or is archived */
+            /** @description The security changed since it was read, or is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3737,7 +6480,668 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is refused by a loan rule */
+            /** @description The request is refused by a security rule */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_deposits_api_deposits_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["SecurityStatus"] | null;
+                due_from?: string | null;
+                due_to?: string | null;
+                giving_from?: string | null;
+                giving_to?: string | null;
+                due_month?: number[] | null;
+                sort?: "reference_id" | "giving_date" | "due_date" | "amount" | "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group";
+                order?: "asc" | "desc";
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SecuritySummary_"];
+                };
+            };
+            /** @description The cursor is not valid for this request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_deposit_api_deposits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The new deposit; `ETag` is its version */
+            201: {
+                headers: {
+                    /** @description Its `"v<n>"` */
+                    ETag?: string;
+                    /** @description /api/deposits/{ref} */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No free reference id; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deposit_facets_api_deposits_facets_get: {
+        parameters: {
+            query: {
+                field: "status" | "borrower_name" | "borrower_group" | "depositor_name" | "depositor_group" | "amount" | "giving_date" | "due_date";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacetsResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    matches_api_deposits_matches_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchesResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_deposits_api_deposits_export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "xlsx";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A file of the deposits, as an attachment */
+            200: {
+                headers: {
+                    /** @description attachment; filename="deposits_export_<time>.<csv|xlsx>" */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_deposit_api_deposits__reference_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                reference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The security */
+            200: {
+                headers: {
+                    /** @description The security's version as `"v<n>"`: the `If-Match` of a later write */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_deposit_api_deposits__reference_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                reference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The record changed since it was read; `current_version` says to what */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_deposit_api_deposits__reference_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                reference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityDetail"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The deposit changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is refused by a rule */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    extend_deposits_api_deposits_extend_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepositExtendRequest"];
+            };
+        };
+        responses: {
+            /** @description Waiting for the owner's approval; `Location` is the approval's URL */
+            202: {
+                headers: {
+                    /** @description The approval: /api/approvals/{report_id} */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingApproval"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The deposit changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is refused by a rule */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mark_deposit_paid_off_api_deposits__reference_id__paid_off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                reference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaidOffRequest"];
+            };
+        };
+        responses: {
+            /** @description A Daily paid-off report now waits for approval */
+            201: {
+                headers: {
+                    /** @description /api/approvals/{id} */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaidOffResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No access to this organisation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No deposit with this reference id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The deposit changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is refused by a rule */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3750,7 +7154,9 @@ export interface operations {
     };
     upload_import_api_imports_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target?: "securities" | "deposits";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -3838,7 +7244,9 @@ export interface operations {
     };
     commit_import_api_imports__import_id__commit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target?: ("securities" | "deposits") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -3858,7 +7266,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportCommitApplied"];
                 };
             };
-            /** @description New rows were added; the rows that replace a loan wait for the owner. `Location` is the approval's URL */
+            /** @description New rows were added; the rows that replace a security wait for the owner. `Location` is the approval's URL */
             202: {
                 headers: {
                     /** @description /api/approvals/{id} */
@@ -3896,7 +7304,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan book changed since the preview: nothing was written */
+            /** @description Nothing was written: the ledger changed since the preview (`ledger_changed`), or `target` is not the preview's (`import_target_mismatch`; the preview is kept) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3923,7 +7331,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The loan book is busy (`ledger_busy`): nothing was written and the preview is kept. Try again after `Retry-After` seconds */
+            /** @description The ledger is busy (`ledger_busy`): nothing was written and the preview is kept. Try again after `Retry-After` seconds */
             503: {
                 headers: {
                     "Retry-After"?: string;
@@ -3974,6 +7382,574 @@ export interface operations {
                 };
             };
             /** @description No such preview: it is not yours, or it has expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_people_api_people_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_person_api_people_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonAddedResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer, or a bookkeeper with `allow_shared` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `person_exists` or `pan_used_by_other` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_pan_api_people_pan_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanSaved"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The PAN changed since it was read (`edit_conflict`), or another person has the same PAN (`pan_used_by_other`: send `allow_shared` to save it anyway) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reveal_pan_api_people__person_id__pan_reveal_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanRevealed"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer may not do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_pan_api_people__person_id__pan_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The PAN changed since it was read (`edit_conflict`), or another person has the same PAN (`pan_used_by_other`: send `allow_shared` to save it anyway) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_pan_events_api_people_pan_events_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanEventsResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    upload_pans_api_people_pan_imports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description A .csv or .xlsx file with a Party and a PAN column
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanImportPreview"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is over 5 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not multipart/form-data */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No usable `file` part, or the file cannot be read */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many previews are waiting */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commit_pans_api_people_pan_imports__import_id__commit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanImportCommit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanImportDone"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such preview: not yours, or it has expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The lists or PANs changed since the preview (`ledger_changed`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An accepted line cannot be saved (`row_cannot_be_accepted`), or two are for one person (`one_pan_per_person`). The preview is kept */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_pan_import_api_people_pan_imports__import_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner may do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such preview */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4185,7 +8161,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request is not valid, or a loan is unknown */
+            /** @description The request is not valid, or a security is unknown */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4490,6 +8466,389 @@ export interface operations {
             };
             /** @description If-Match is missing or not a version tag */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_setups_api_report_setups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupsResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_setup_api_report_setups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer may not do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `setup_exists` or `too_many_setups` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_setup_api_report_setups__setup_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                setup_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A viewer may not do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such setup */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_activity_api_security_activity_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_ask_key_api_security_ask_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskKeyStatus"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    save_ask_key_api_security_ask_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_ask_key_api_security_ask_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server keeps this key itself */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5037,6 +9396,268 @@ export interface operations {
             };
             /** @description Validation failed */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_status_api_agent_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskStatusResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_api_agent_turns_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited` (hosted: too many questions in a minute), `daily_limit_reached` (the daily model-call cap, Q21; `Retry-After` is the seconds to IST midnight), `personal_limit_reached` (this person's own share of the day's calls, Q204; same `Retry-After`) or `monthly_limit_reached` (the monthly spending cap). A question that had already drafted a change before it hit a cap answers 200 with the draft instead */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ask_not_set_up`: Ask FinHive is switched off here or has no model key. `ask_unavailable`: the model service did not answer (unless the question had already drafted a change: then 200, with the draft) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_proposal_api_agent_turns__turn_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApproveResult"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can approve, reject or revert */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description None of your questions drafted a change with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The record changed since it was read; `current_version` says to what */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_proposal_api_agent_turns__turn_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                /** @description The row version, as `"v<n>"` */
+                "if-match"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalActionResult"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the owner can approve, reject or revert */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description None of your questions drafted a change with that id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The record changed since it was read; `current_version` says to what */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing or not a version tag */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

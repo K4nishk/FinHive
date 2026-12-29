@@ -10,7 +10,7 @@ export class ApiError extends Error {
   readonly code: string;
   /** 409 `edit_conflict` carries the row's current version and nothing else (W0). */
   readonly currentVersion: number | null;
-  /** 409 `approval_conflicts` and `loans_not_active`: reference ids and report ids only. */
+  /** 409 `approval_conflicts` and `securities_not_active`: reference ids and report ids only. */
   readonly conflicts: ApprovalConflicts | null;
   /** 422 `validation_failed`: where and why, as codes (never the rejected value). */
   readonly errors: { loc: (string | number)[]; code: string }[];
@@ -58,6 +58,8 @@ export interface RequestOptions {
   form?: FormData;
   ifMatch?: string;
   signal?: AbortSignal;
+  /** Extra request headers (the locked screen's key routes ask for the page's own header). */
+  headers?: Record<string, string>;
 }
 
 function send(path: string, options: RequestOptions): Promise<Response> {
@@ -66,6 +68,7 @@ function send(path: string, options: RequestOptions): Promise<Response> {
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (__API_MOCK__) headers.set("X-Prototype-Role", prototypeRole);
   if (options.ifMatch) headers.set("If-Match", options.ifMatch);
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers.set(name, value);
   if (options.body !== undefined && !options.form) headers.set("Content-Type", "application/json");
   return transport(path, {
     method: options.method ?? "GET",
@@ -74,6 +77,13 @@ function send(path: string, options: RequestOptions): Promise<Response> {
     signal: options.signal,
     cache: "no-store",
   });
+}
+
+const lockedHooks = new Set<() => void>();
+/** Runs when an answer says that FinHive is locked, so the page shows it at once (Q243). */
+export function onKeyLocked(hook: () => void): () => void {
+  lockedHooks.add(hook);
+  return () => lockedHooks.delete(hook);
 }
 
 /**
@@ -101,7 +111,9 @@ export async function request(path: string, options: RequestOptions = {}): Promi
     }
   }
   if (!response.ok) {
-    throw new ApiError(await readProblem(response));
+    const error = new ApiError(await readProblem(response));
+    if (error.code === "key_locked") lockedHooks.forEach((hook) => hook());
+    throw error;
   }
   return response;
 }

@@ -21,11 +21,11 @@ updates:
         update-types: ["minor", "patch"]
 
   # Python: the repository root (pyproject.toml, the finhive package) and the desktop app
-  # (src/Loan Manager/requirements.txt). One entry with two folders, so one group spans both.
+  # (src/FinHive/requirements.txt). One entry with two folders, so one group spans both.
   - package-ecosystem: "pip"
     directories:
       - "/"
-      - "/src/Loan Manager"
+      - "/src/FinHive"
     target-branch: "development"
     schedule:
       interval: "weekly"

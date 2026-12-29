@@ -3,24 +3,24 @@
 // 3 notes record:
 //   - the edit token is the row's `row_version`; the ETag is `"v<n>"`; no If-Match is 428
 //     `if_match_required`; a stale one is 409 `edit_conflict` with `current_version` only;
-//   - an archived (paid off) loan refuses writes: 409 `loan_not_active` (Q50);
-//   - bulk delete, multi-loan extend and a replacing import answer 202 with a report in the queue;
+//   - an archived (paid off) security refuses writes: 409 `security_not_active` (Q50);
+//   - bulk delete, multi-security extend and a replacing import answer 202 with a report in the queue;
 //   - approve, reject and revert are owner only, each with If-Match on the report's row_version;
 //     409 `approval_conflicts` (reference ids and report ids only; `force: true` approves anyway),
-//     `loans_not_active`, `not_pending`, or the revert reasons; a rejected report keeps its rows (Q49);
+//     `securities_not_active`, `not_pending`, or the revert reasons; a rejected report keeps its rows (Q49);
 //   - preferences: the first PUT names `"v0"`; statuses recompute is owner only.
 // Mock data only. State lives in this module's memory and goes when the page closes (Q36).
 //
 // Demo triggers: an amount above 1,00,00,000 is refused with 422; a borrower name containing
-// "conflict" acts as if someone else edited the loan first (409); `simulateOtherEdit()` does it
+// "conflict" acts as if someone else edited the security first (409); `simulateOtherEdit()` does it
 // on purpose.
 import { outcomeFor, type Action } from "@/auth/permissions";
 import { addMonthsIst } from "@/features/reports/ReportLifecycle";
-import { IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
+import { copiesOf, IMPORT_COLUMNS, previewImport } from "@/features/imports/importPreview";
 import { parseCsv, toCsv } from "@/lib/csv";
 import { todayIso } from "@/lib/dates";
-import { calcRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
-import { DEMO_DELETED_ID, seedLoans, type Stored } from "./mockSeed";
+import { calcRow, depositRow, parseInterestInput, parseRate, totalRateOf, totalsOf, type Unit } from "@/lib/money";
+import { DEMO_DELETED_ID, seedSecurities, type Stored } from "./mockSeed";
 import {
   FEEDBACK_NOTE_MAX,
   type ApiReportStatus,
@@ -29,15 +29,19 @@ import {
   type ImportCommitAccepted,
   type ImportCommitApplied,
   type ImportCreated,
-  type Loan,
-  type LoanCreate,
-  type LoanDetail,
-  type LoanPatch,
+  type Security,
+  type SecurityCreate,
+  type SecurityDetail,
+  type SecurityPatch,
   type CalculatorBody,
   type Preferences,
   type ReportDetail,
+  type PanEvent,
+  type Person,
+  type ReportList,
   type ReportMode,
   type ReportRow,
+  type ReportSetup,
   type RowEdit,
   type RowOverride,
   type Role,
@@ -58,6 +62,7 @@ const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR",
 interface MockReport {
   report_id: string;
   mode: ReportMode;
+  list_name: ReportList;
   status: ApiReportStatus;
   actor: "FORM" | "AGENT";
   created_at: string;
@@ -71,20 +76,25 @@ interface MockReport {
   /** When it was decided (approved, rejected or reverted): the expiry counts from it (Q117 to Q123). */
   decided_at: string | null;
   /** Replace mode: the new field values per reference id. */
-  replacements: Record<string, Partial<Loan>>;
-  /** What each loan looked like before the report was applied, for a revert. */
-  before: Record<string, Pick<Loan, "due_date" | "due_period">>;
-  /** The loan's row_version right after the report was applied. A later edit blocks a revert. */
+  replacements: Record<string, Partial<Security>>;
+  /** What each security looked like before the report was applied, for a revert. */
+  before: Record<string, Pick<Security, "due_date" | "due_period">>;
+  /** The security's row_version right after the report was applied. A later edit blocks a revert. */
   after: Record<string, number>;
 }
 
 interface MockState {
-  loans: Stored[];
+  securities: Stored[];
+  deposits: Stored[];
   deleted: Set<string>;
   reports: MockReport[];
   reportCounter: number;
+  /** By lower-cased name: made-up PANs typed into the stand-in. */
+  pans: Map<string, { id: number; pan: string; version: number }>;
+  panEvents: PanEvent[];
   prefs: Preferences;
-  imports: Map<string, { table: string[][]; counts: [number, number, number] }>;
+  setups: ReportSetup[];
+  imports: Map<string, { table: string[][]; target: "securities" | "deposits"; counts: [number, number, number] }>;
   turns: Map<string, { answered: boolean }>;
 }
 
@@ -92,17 +102,21 @@ let state: MockState; // filled by resetMock() at the foot of the file, once eve
 
 function initialState(): MockState {
   state = {
-    loans: seedLoans(600),
+    securities: seedSecurities(600),
+    deposits: [],
     deleted: new Set([DEMO_DELETED_ID]),
     reports: [],
     reportCounter: 0,
+    pans: new Map(),
+    panEvents: [],
     prefs: { theme: "dark", status_colours: {}, row_version: 0 },
+    setups: [],
     imports: new Map(),
     turns: new Map(),
   };
   // A small queue to start with, so the Approvals view has something to show. The first two
-  // reports share a loan (the 12th): approving one of them hits the conflict flow.
-  const at = (n: number) => state.loans[n]!;
+  // reports share a security (the 12th): approving one of them hits the conflict flow.
+  const at = (n: number) => state.securities[n]!;
   queueExtend([at(4), at(5), at(11)], { months: 3, interest: "2" });
   queueDelete([at(11), at(20)]);
   const approved = queueExtend([at(12), at(13)], { months: 3, interest: "2" });
@@ -110,6 +124,11 @@ function initialState(): MockState {
   mark(approved, "approved");
   const rejected = queuePaidoff(at(16), { paidoff_date: todayIso(), interest_rate: "2" });
   mark(rejected, "rejected");
+  seedDeposits();
+  if (__DEMO_FILE__) {
+    seedPans();
+    seedSetups();
+  }
   return state;
 }
 
@@ -181,35 +200,35 @@ export const mockFetch: typeof fetch = async (input, init) => {
   return problem(404, "not_found", "Not found");
 };
 
-// ---- Loans ----------------------------------------------------------------------------------
+// ---- Securities ----------------------------------------------------------------------------------
 
-const findLoan = (ref: string) => state.loans.find((l) => l.reference_id === ref);
-const isArchived = (loan: Loan) => loan.status === "Paidoff";
+const findSecurity = (ref: string) => state.securities.find((l) => l.reference_id === ref);
+const isArchived = (security: Security) => security.status === "Paidoff";
 const etag = (version: number) => `"v${version}"`;
 
-function summary(loan: Stored): Loan {
-  const rest: Record<string, unknown> = { ...loan };
+function summary(security: Stored): Security {
+  const rest: Record<string, unknown> = { ...security };
   delete rest.created_at;
   delete rest.updated_at;
-  return rest as Loan;
+  return rest as Security;
 }
 
-function detail(loan: Stored): LoanDetail {
+function detail(security: Stored): SecurityDetail {
   return {
-    ...summary(loan),
-    is_active: !isArchived(loan),
-    created_at: loan.created_at,
-    updated_at: loan.updated_at,
-    paidoff_pending: pendingReports().some((r) => r.mode === "Paidoff" && refsOf(r).includes(loan.reference_id)),
+    ...summary(security),
+    is_active: !isArchived(security),
+    created_at: security.created_at,
+    updated_at: security.updated_at,
+    paidoff_pending: pendingReports().some((r) => r.mode === "Paidoff" && refsOf(r).includes(security.reference_id)),
   };
 }
 
-function loanResponse(status: number, loan: Stored): Response {
-  return json(status, detail(loan), { ETag: etag(loan.row_version) });
+function securityResponse(status: number, security: Stored): Response {
+  return json(status, detail(security), { ETag: etag(security.row_version) });
 }
 
-function touch(loan: Stored, change: Partial<Loan>): void {
-  Object.assign(loan, change, { row_version: loan.row_version + 1, updated_at: new Date().toISOString() });
+function touch(security: Stored, change: Partial<Security>): void {
+  Object.assign(security, change, { row_version: security.row_version + 1, updated_at: new Date().toISOString() });
 }
 
 /** null when the If-Match header names the current version; otherwise the refusal. */
@@ -224,69 +243,71 @@ function checkVersion(ifMatch: string | null, current: number): Response | null 
 
 // Two decimals at most, like the API: the ledger keeps NUMERIC(5, 2).
 const parseRateOrNull = (text: string) => parseInterestInput(text);
-const notFound = () => problem(404, "loan_not_found", "Loan not found");
-const notActive = () => problem(409, "loan_not_active", "The loan is paid off and archived");
+const notFound = () => problem(404, "security_not_found", "Security not found");
+const notActive = () => problem(409, "security_not_active", "The security is paid off and archived");
 
 function listPage({ query }: Ctx): Response {
   const limit = Math.min(Number(query.get("limit") ?? 100), 1000);
   const offset = query.get("cursor") ? Number(atob(query.get("cursor")!)) : 0;
-  const items = state.loans.slice(offset, offset + limit).map(summary);
-  const next = offset + limit < state.loans.length ? btoa(String(offset + limit)) : null;
-  return json(200, { items, total: state.loans.length, next_cursor: next });
+  const items = state.securities.slice(offset, offset + limit).map(summary);
+  const next = offset + limit < state.securities.length ? btoa(String(offset + limit)) : null;
+  return json(200, { items, total: state.securities.length, next_cursor: next });
 }
 
-function readLoan({ params }: Ctx): Response {
-  const loan = findLoan(params[0]!);
-  return loan ? loanResponse(200, loan) : notFound();
+function readSecurity({ params }: Ctx): Response {
+  const security = findSecurity(params[0]!);
+  return security ? securityResponse(200, security) : notFound();
 }
 
-function patchLoan({ params, body, ifMatch }: Ctx): Response {
-  const loan = findLoan(params[0]!);
-  if (!loan) return notFound();
-  const stale = checkVersion(ifMatch, loan.row_version);
+function patchSecurity({ params, body, ifMatch }: Ctx): Response {
+  const security = findSecurity(params[0]!);
+  if (!security) return notFound();
+  const stale = checkVersion(ifMatch, security.row_version);
   if (stale) return stale;
-  if (isArchived(loan)) return notActive();
-  const change = body as LoanPatch;
+  if (isArchived(security)) return notActive();
+  const change = body as SecurityPatch;
   if (change.amount != null && (change.amount < 0 || change.amount > 10_000_000)) {
     return problem(422, "validation_failed", "The request is not valid", {
       errors: [{ loc: ["body", "amount"], code: "out_of_range" }],
     });
   }
   if (change.borrower_name?.toLowerCase().includes("conflict")) {
-    touch(loan, {}); // someone else saved first
-    return problem(409, "edit_conflict", "The row changed since you loaded it", { current_version: loan.row_version });
+    touch(security, {}); // someone else saved first
+    return problem(409, "edit_conflict", "The row changed since you loaded it", {
+      current_version: security.row_version,
+    });
   }
-  touch(loan, normalise(change));
-  return loanResponse(200, loan);
+  touch(security, normalise(change));
+  return securityResponse(200, security);
 }
 
-function deleteLoan({ params, ifMatch }: Ctx): Response {
-  const loan = findLoan(params[0]!);
-  if (!loan) return notFound();
-  const stale = checkVersion(ifMatch, loan.row_version);
+function deleteSecurity({ params, ifMatch }: Ctx): Response {
+  const security = findSecurity(params[0]!);
+  if (!security) return notFound();
+  const stale = checkVersion(ifMatch, security.row_version);
   if (stale) return stale;
-  if (isArchived(loan)) return notActive();
-  removeLoan(loan);
+  if (isArchived(security)) return notActive();
+  removeSecurity(security);
   return new Response(null, { status: 204 });
 }
 
-function removeLoan(loan: Stored): void {
-  state.loans.splice(state.loans.indexOf(loan), 1);
-  state.deleted.add(loan.reference_id); // the id is held: never minted again (Q51)
+function removeSecurity(security: Stored): void {
+  state.securities.splice(state.securities.indexOf(security), 1);
+  state.deleted.add(security.reference_id); // the id is held: never minted again (Q51)
 }
 
-function createLoan({ body }: Ctx): Response {
-  const input = body as LoanCreate;
+function createSecurity({ body }: Ctx): Response {
+  const input = body as SecurityCreate;
   if (!input.borrower_name || !input.borrower_group || !input.depositor_name || input.amount < 0) {
     return problem(422, "validation_failed", "The request is not valid");
   }
-  return loanResponse(201, insertLoan(input, mintReferenceId(input.giving_date)));
+  return securityResponse(201, insertSecurity(input, mintReferenceId(input.giving_date)));
 }
 
-function insertLoan(input: LoanCreate, referenceId: string): Stored {
+function insertSecurity(input: SecurityCreate, referenceId: string): Stored {
   const now = new Date().toISOString();
   const normal = normalise(input);
-  const loan: Stored = {
+  const security: Stored = {
     reference_id: referenceId,
     borrower_name: normal.borrower_name,
     borrower_group: normal.borrower_group,
@@ -301,21 +322,21 @@ function insertLoan(input: LoanCreate, referenceId: string): Stored {
     created_at: now,
     updated_at: now,
   };
-  state.loans.unshift(loan);
-  return loan;
+  state.securities.unshift(security);
+  return security;
 }
 
 /** YYYY_MM_NNN, the next free number in the giving month (the server's job, never the client's). */
 function mintReferenceId(givingDate: string): string {
   const prefix = givingDate.slice(0, 7).replace("-", "_");
-  const used = [...state.loans.map((l) => l.reference_id), ...state.deleted]
+  const used = [...state.securities.map((l) => l.reference_id), ...state.deleted]
     .filter((id) => id.startsWith(prefix))
     .map((id) => Number(id.slice(8)));
   return `${prefix}_${String(Math.max(0, ...used) + 1).padStart(3, "0")}`;
 }
 
 /** Names and groups are stored lowercase (CLAUDE.md). */
-function normalise<T extends LoanPatch>(change: T): T {
+function normalise<T extends SecurityPatch>(change: T): T {
   const out = { ...change };
   for (const key of ["borrower_name", "borrower_group", "depositor_name", "depositor_group"] as const) {
     const value = out[key];
@@ -324,11 +345,11 @@ function normalise<T extends LoanPatch>(change: T): T {
   return out;
 }
 
-/** Plays the part of a second user: bumps a loan's version behind the page's back. */
+/** Plays the part of a second user: bumps a security's version behind the page's back. */
 export function simulateOtherEdit(referenceId: string): boolean {
-  const loan = findLoan(referenceId);
-  if (!loan) return false;
-  touch(loan, { amount: loan.amount + 1_000 });
+  const security = findSecurity(referenceId);
+  if (!security) return false;
+  touch(security, { amount: security.amount + 1_000 });
   return true;
 }
 
@@ -342,24 +363,27 @@ function requireRefs(body: { reference_ids?: unknown } | undefined): string[] | 
   return [...new Set(refs as string[])];
 }
 
-/** Resolves reference ids to loans, or the 404 or 409 that refuses the whole request. */
-function resolveActive(refs: string[]): Stored[] | Response {
-  const found = refs.map(findLoan);
+/** Resolves reference ids to securities, or the 404 or 409 that refuses the whole request. */
+function resolveActive(refs: string[], list: ReportList = "securities"): Stored[] | Response {
+  const found = refs.map(findIn(list));
   if (found.some((l) => !l)) return notFound();
-  const loans = found as Stored[];
-  return loans.some(isArchived) ? notActive() : loans;
+  const securities = found as Stored[];
+  return securities.some(isArchived) ? notActive() : securities;
 }
 
 function bulkDelete({ body }: Ctx): Response {
   const refs = requireRefs(body);
   if (refs instanceof Response) return refs;
-  const loans = resolveActive(refs);
-  if (loans instanceof Response) return loans;
-  return json(202, { report_id: queueDelete(loans).report_id, status: "pending" });
+  const securities = resolveActive(refs);
+  if (securities instanceof Response) return securities;
+  return json(202, { report_id: queueDelete(securities).report_id, status: "pending" });
 }
 
-/** Every extension goes to approval as a report, one loan or several (Q74: one id is 202, not 200). */
-function extendLoans({ body }: Ctx): Response {
+/** Every extension goes to approval as a report, one security or several (Q74: one id is 202, not 200). */
+const extendSecurities = (ctx: Ctx) => extendRows(ctx, "securities");
+const extendDeposits = (ctx: Ctx) => extendRows(ctx, "deposits");
+
+function extendRows({ body }: Ctx, list: ReportList): Response {
   const refs = requireRefs(body);
   if (refs instanceof Response) return refs;
   const period = Number(body.extension_period);
@@ -369,32 +393,45 @@ function extendLoans({ body }: Ctx): Response {
   const tds = body.tds_flag === true;
   const commission = body.commission_rate == null ? "0" : String(body.commission_rate);
   if (parseRateOrNull(commission) === null) return problem(422, "validation_failed", "The request is not valid");
-  const loans = resolveActive(refs);
-  if (loans instanceof Response) return loans;
+  const securities = resolveActive(refs, list);
+  if (securities instanceof Response) return securities;
+  const waits = (ref: string) =>
+    state.reports.some((r) => r.status === "pending" && r.records.some((row) => row.reference_id === ref));
+  if (list === "deposits" && securities.some((d) => waits(d.reference_id)))
+    return problem(409, "deposit_in_pending_report", "A report with this deposit is waiting for approval");
   const interest = body.interest_rate == null ? "0" : String(body.interest_rate);
-  const report = queueExtend(loans, { months: period, unit, interest, tds, commission });
+  const report = queueExtend(securities, { months: period, unit, interest, tds, commission }, list);
   return json(202, { report_id: report.report_id, status: "pending" });
 }
 
-function markPaidOff({ params, body }: Ctx): Response {
-  const loan = findLoan(params[0]!);
-  if (!loan) return notFound();
-  if (isArchived(loan)) return notActive();
+const markPaidOff = (ctx: Ctx) => paidOffRow(ctx, "securities");
+const markDepositPaidOff = (ctx: Ctx) => paidOffRow(ctx, "deposits");
+
+function paidOffRow({ params, body }: Ctx, list: ReportList): Response {
+  const security = findIn(list)(params[0]!);
+  if (!security) return notFound();
+  if (isArchived(security)) return notActive();
   if (typeof body?.paidoff_date !== "string" || body.interest_rate == null)
     return problem(422, "validation_failed", "The request is not valid");
-  const report = queuePaidoff(loan, { paidoff_date: body.paidoff_date, interest_rate: String(body.interest_rate) });
+  const terms = { paidoff_date: body.paidoff_date, interest_rate: String(body.interest_rate) };
+  const report = queuePaidoff(security, terms, list);
   return json(201, { report_id: report.report_id });
 }
 
 // ---- Reports and approvals -------------------------------------------------------------------
 
-function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): MockReport {
+function newReport(
+  mode: ReportMode,
+  records: (id: string) => ReportRow[],
+  list_name: ReportList = "securities",
+): MockReport {
   state.reportCounter += 1;
   const now = new Date().toISOString();
   const report_id = `RPT_${todayIso().replaceAll("-", "")}_${state.reportCounter}`;
   const report: MockReport = {
     report_id,
     mode,
+    list_name,
     status: "pending",
     actor: "FORM",
     created_at: now,
@@ -413,19 +450,19 @@ function newReport(mode: ReportMode, records: (id: string) => ReportRow[]): Mock
   return report;
 }
 
-function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<ReportRow> = {}): ReportRow {
+function baseRecord(reportId: string, security: Security, id: number, extra: Partial<ReportRow> = {}): ReportRow {
   const row: ReportRow = {
     id,
     report_id: reportId,
-    reference_id: loan.reference_id,
-    borrower_name: loan.borrower_name,
-    borrower_group: loan.borrower_group,
-    depositor_name: loan.depositor_name,
-    depositor_group: loan.depositor_group,
-    amount: loan.amount,
-    giving_date: loan.giving_date,
-    due_date: loan.due_date,
-    due_period: loan.due_period,
+    reference_id: security.reference_id,
+    borrower_name: security.borrower_name,
+    borrower_group: security.borrower_group,
+    depositor_name: security.depositor_name,
+    depositor_group: security.depositor_group,
+    amount: security.amount,
+    giving_date: security.giving_date,
+    due_date: security.due_date,
+    due_period: security.due_period,
     extension_period: 0,
     extension_period_unit: "months",
     interest_rate: "0",
@@ -438,15 +475,15 @@ function baseRecord(reportId: string, loan: Loan, id: number, extra: Partial<Rep
     post_extension_giving_date: null,
     post_extension_due_date: null,
     paidoff_date: null,
-    row_version: loan.row_version,
+    row_version: security.row_version,
     ...extra,
   };
   // Q131 (migration 0012): a row keeps the rate pair it was made with; Modify never changes it.
   return { ...row, original_interest_rate: row.interest_rate, original_commission_rate: row.commission_rate };
 }
 
-function queueDelete(loans: Stored[]): MockReport {
-  return newReport("Delete", (id) => loans.map((l, i) => baseRecord(id, l, i + 1)));
+function queueDelete(securities: Stored[]): MockReport {
+  return newReport("Delete", (id) => securities.map((l, i) => baseRecord(id, l, i + 1)));
 }
 
 interface ExtendTerms {
@@ -460,21 +497,37 @@ interface ExtendTerms {
   mode?: ReportMode;
 }
 
-/** One report row for a loan, with every figure worked out by the shared sums (lib/money.ts). */
-function extendRecord(reportId: string, loan: Loan, id: number, p: ExtendTerms, unit: Unit): ReportRow {
+/** Each list has its own sums: a deposits row counts days over 365, and its sums move no date. */
+const sumsOf = (list: ReportList) => (list === "deposits" ? depositRow : calcRow);
+const findIn = (list: ReportList) => (list === "deposits" ? findDeposit : findSecurity);
+/** The new dates of a deposits EXTENSION (Q222): the same rule as a security's. */
+const newDates = (row: Parameters<typeof calcRow>[0]) => {
+  const { newGiving, newDue } = calcRow(row);
+  return { post_extension_giving_date: newGiving, post_extension_due_date: newDue };
+};
+
+/** One report row for a security, with every figure worked out by the shared sums (lib/money.ts). */
+function extendRecord(
+  reportId: string,
+  security: Security,
+  id: number,
+  p: ExtendTerms,
+  unit: Unit,
+  list: ReportList = "securities",
+): ReportRow {
   const tds = p.tds === true;
   const commission = p.commission ?? "0"; // the rate stands whether or not TDS is ticked (Q77)
-  const out = calcRow({
-    amount: loan.amount,
+  const out = sumsOf(list)({
+    amount: security.amount,
     interestRate: p.interest,
     commissionRate: commission,
     tds,
     period: p.months,
     unit,
-    giving: loan.giving_date,
-    due: loan.due_date,
+    giving: security.giving_date,
+    due: security.due_date,
   });
-  return baseRecord(reportId, loan, id, {
+  return baseRecord(reportId, security, id, {
     extension_period: p.months,
     extension_period_unit: unit,
     interest_rate: p.interest,
@@ -484,22 +537,38 @@ function extendRecord(reportId: string, loan: Loan, id: number, p: ExtendTerms, 
     commission_amount: out.commission,
     tds_amount: out.tds,
     chq_amount: out.cheque,
+    balance_amount: out.balance ?? null,
     post_extension_giving_date: out.newGiving,
     post_extension_due_date: out.newDue,
   });
 }
 
-function queueExtend(loans: Stored[], p: ExtendTerms): MockReport {
+function queueExtend(securities: Stored[], p: ExtendTerms, list: ReportList = "securities"): MockReport {
   const unit = p.unit ?? "months";
-  return newReport(p.mode ?? (unit === "days" ? "Daily" : "Monthly"), (id) =>
-    loans.map((l, i) => extendRecord(id, l, i + 1, p, p.units?.[l.reference_id] ?? unit)),
+  return newReport(
+    p.mode ?? (unit === "days" ? "Daily" : "Monthly"),
+    (id) =>
+      securities.map((l, i) => {
+        const own = p.units?.[l.reference_id] ?? unit;
+        const row = extendRecord(id, l, i + 1, p, own, list);
+        if (list !== "deposits") return row;
+        const terms = { amount: l.amount, interestRate: p.interest, commissionRate: "0", tds: false };
+        return {
+          ...row,
+          ...newDates({ ...terms, period: p.months, unit: own, giving: l.giving_date, due: l.due_date }),
+        };
+      }),
+    list,
   );
 }
 
-function queuePaidoff(loan: Stored, p: { paidoff_date: string; interest_rate: string }): MockReport {
-  return newReport("Paidoff", (id) => [
-    baseRecord(id, loan, 1, { interest_rate: p.interest_rate, paidoff_date: p.paidoff_date }),
-  ]);
+function queuePaidoff(
+  security: Stored,
+  p: { paidoff_date: string; interest_rate: string },
+  list: ReportList = "securities",
+): MockReport {
+  const fields = { interest_rate: p.interest_rate, paidoff_date: p.paidoff_date };
+  return newReport("Paidoff", (id) => [baseRecord(id, security, 1, fields)], list);
 }
 
 const pendingReports = () => state.reports.filter((r) => r.status === "pending");
@@ -510,12 +579,14 @@ function conflictsOf(report: MockReport): ApprovalConflicts {
     const others = pendingReports().filter((r) => r.report_id !== report.report_id && refsOf(r).includes(ref));
     return others.length ? [{ reference_id: ref, report_ids: others.map((r) => r.report_id) }] : [];
   });
-  const named = refsOf(report).map((ref) => ({ ref, loan: findLoan(ref) }));
-  const writesLoan = report.mode !== "Paidoff" && report.mode !== "Delete";
+  const named = refsOf(report).map((ref) => ({ ref, security: findIn(report.list_name)(ref) }));
+  const writesSecurity = report.mode !== "Paidoff" && report.mode !== "Delete";
   return {
     shared_with_pending: shared,
-    deleted_reference_ids: named.filter((x) => !x.loan).map((x) => x.ref),
-    inactive_reference_ids: writesLoan ? named.filter((x) => x.loan && isArchived(x.loan)).map((x) => x.ref) : [],
+    deleted_reference_ids: named.filter((x) => !x.security).map((x) => x.ref),
+    inactive_reference_ids: writesSecurity
+      ? named.filter((x) => x.security && isArchived(x.security)).map((x) => x.ref)
+      : [],
     changed_reference_ids: [],
   };
 }
@@ -532,9 +603,11 @@ function summaryOf(report: MockReport): ApprovalSummary {
   return {
     report_id: report.report_id,
     mode: report.mode as ApprovalSummary["mode"],
+    list_name: report.list_name,
     status: report.status,
     actor: report.actor,
     record_count: report.records.length,
+    moves_due_dates: report.records.some((r) => r.post_extension_due_date),
     created_at: report.created_at,
     updated_at: report.updated_at,
     row_version: report.row_version,
@@ -555,19 +628,21 @@ function expiresAt(report: MockReport): string {
 function applyReport(report: MockReport): void {
   for (const record of report.records) {
     const ref = record.reference_id;
-    const loan = ref ? findLoan(ref) : undefined;
-    if (!ref || !loan) continue; // a deleted loan is skipped when an owner forces the approval
-    // A 0-day row ("Same day") is a record only: the loan keeps its dates and status (Q68).
+    const security = ref ? findIn(report.list_name)(ref) : undefined;
+    // A deposits interest report has no new dates: it changes no deposit (Q211).
+    if (report.list_name === "deposits" && isExtendMode(report.mode) && !record.post_extension_due_date) continue;
+    if (!ref || !security) continue; // a deleted security is skipped when an owner forces the approval
+    // A 0-day row ("Same day") is a record only: the security keeps its dates and status (Q68).
     if (isExtendMode(report.mode) && record.extension_period === 0) continue;
-    report.before[ref] = { due_date: loan.due_date, due_period: loan.due_period };
-    if (report.mode === "Delete") removeLoan(loan);
-    else if (report.mode === "Paidoff") touch(loan, { status: "Paidoff" });
-    else if (report.mode === "Replace") touch(loan, report.replacements[ref] ?? {});
+    report.before[ref] = { due_date: security.due_date, due_period: security.due_period };
+    if (report.mode === "Delete") removeSecurity(security);
+    else if (report.mode === "Paidoff") touch(security, { status: "Paidoff" });
+    else if (report.mode === "Replace") touch(security, report.replacements[ref] ?? {});
     else {
       const months = record.extension_period_unit === "months" ? record.extension_period : 0;
-      touch(loan, { due_date: record.post_extension_due_date, due_period: (loan.due_period ?? 0) + months });
+      touch(security, { due_date: record.post_extension_due_date, due_period: (security.due_period ?? 0) + months });
     }
-    report.after[ref] = loan.row_version;
+    report.after[ref] = security.row_version;
   }
 }
 
@@ -598,16 +673,20 @@ function approve(ctx: Ctx): Response {
   if (report.status !== "pending") return notPending();
   const conflicts = conflictsOf(report);
   if ((conflicts.inactive_reference_ids?.length ?? 0) > 0) {
-    return problem(409, "loans_not_active", "A loan in the report is paid off", { conflicts }); // `force` does not help
+    return problem(409, "securities_not_active", "A security in the report is paid off", { conflicts }); // `force` does not help
   }
   if (hasConflicts(conflicts) && ctx.body?.force !== true) {
     return problem(409, "approval_conflicts", "Another report or a deletion conflicts with this one", { conflicts });
   }
   applyReport(report);
   const result = mark(report, "approved", ctx.role);
-  return json(200, hasConflicts(conflicts) ? { ...result, overridden: conflicts } : result, {
-    ETag: etag(result.row_version),
-  });
+  return json(
+    200,
+    { ...result, overridden: conflicts },
+    {
+      ETag: etag(result.row_version),
+    },
+  );
 }
 
 function reject(ctx: Ctx): Response {
@@ -622,17 +701,19 @@ function revert(ctx: Ctx): Response {
   const report = loadForAction(ctx);
   if (report instanceof Response) return report;
   if (report.status !== "approved") return problem(409, "not_approved", "Only an approved report can be reverted");
-  if (report.mode === "Paidoff") return problem(409, "paidoff_not_undoable", "A paid-off report cannot be undone");
-  if (!isExtendMode(report.mode))
+  const deposits = report.list_name === "deposits";
+  if (report.mode === "Paidoff" && !deposits)
+    return problem(409, "paidoff_not_undoable", "A paid-off report cannot be undone");
+  if (!isExtendMode(report.mode) && report.mode !== "Paidoff")
     return problem(409, "unrecognized_report_mode", "This kind of report cannot be undone");
   const changed = refsOf(report).some((ref) => {
-    const loan = findLoan(ref);
-    return loan !== undefined && ref in report.after && loan.row_version !== report.after[ref];
+    const security = findIn(report.list_name)(ref);
+    return security !== undefined && ref in report.after && security.row_version !== report.after[ref];
   });
-  if (changed) return problem(409, "changed_since_approval", "A loan changed after the approval");
+  if (changed) return problem(409, "changed_since_approval", "A security changed after the approval");
   for (const ref of refsOf(report)) {
-    const loan = findLoan(ref);
-    if (loan && report.before[ref]) touch(loan, report.before[ref]!); // a 0-day row never touched its loan
+    const security = findIn(report.list_name)(ref);
+    if (security && report.before[ref]) touch(security, report.before[ref]!); // a 0-day row never touched its security
   }
   const result = mark(report, "reverted", ctx.role);
   return json(200, result, { ETag: etag(result.row_version) });
@@ -657,7 +738,7 @@ function listReports({ query }: Ctx): Response {
   return json(200, { items, next_cursor: null });
 }
 
-/** `DELETE /api/reports/{id}`: the owner's, a decided report only; 204. The loans are not touched (Q120). */
+/** `DELETE /api/reports/{id}`: the owner's, a decided report only; 204. The securities are not touched (Q120). */
 function deleteReport(ctx: Ctx): Response {
   const report = loadForAction(ctx);
   if (report instanceof Response) return report;
@@ -689,9 +770,9 @@ const invalid = (loc: (string | number)[] = []) =>
 
 type CalcBody = Partial<CalculatorBody> & { records?: RowOverride[] };
 
-/** One loan as a report line: its own overrides applied over the request's values (api/models/calculations.py). */
+/** One security as a report line: its own overrides applied over the request's values (api/models/calculations.py). */
 interface Resolved {
-  loan: Stored;
+  security: Stored;
   unit: Unit;
   period: number;
   interest: string;
@@ -719,14 +800,14 @@ function checkInputs(body: CalcBody | undefined, rows: RowOverride[] | undefined
   return null;
 }
 
-function resolveRows(body: CalcBody, loans: Stored[], rows: RowOverride[] = []): Resolved[] {
-  return loans.map((loan) => {
-    const own = rows.find((r) => r.reference_id === loan.reference_id);
+function resolveRows(body: CalcBody, securities: Stored[], rows: RowOverride[] = []): Resolved[] {
+  return securities.map((security) => {
+    const own = rows.find((r) => r.reference_id === security.reference_id);
     const asked = own?.extension_period_unit ?? body.extension_period_unit;
     const unit: Unit =
       body.mode === "Monthly" ? "months" : body.mode === "Daily" ? "days" : asked === "days" ? "days" : "months";
     return {
-      loan,
+      security,
       unit,
       period: own?.extension_period ?? body.extension_period!,
       interest: String(own?.interest_rate ?? body.interest_rate),
@@ -736,13 +817,15 @@ function resolveRows(body: CalcBody, loans: Stored[], rows: RowOverride[] = []):
   });
 }
 
-/** Active loans a filter picks: names and groups are exact matches, lower-cased (api: CalculationFilters). */
-function pickByFilters(filters: NonNullable<CalculatorBody["filters"]> | undefined): Stored[] {
+/** Active securities a filter picks: names and groups are exact matches, lower-cased (api: CalculationFilters). */
+function pickByFilters(body: CalcBody): Stored[] {
+  const { filters, reference_ids: ids } = body;
   const same = (have: string | null | undefined, want: string | null | undefined) =>
     want == null || (have ?? "").toLowerCase() === want.toLowerCase();
-  return state.loans.filter(
+  return state[body.list_name ?? "securities"].filter(
     (l) =>
       !isArchived(l) &&
+      (!ids || ids.includes(l.reference_id)) &&
       same(l.borrower_name, filters?.borrower_name) &&
       same(l.borrower_group, filters?.borrower_group) &&
       same(l.depositor_name, filters?.depositor_name) &&
@@ -752,13 +835,14 @@ function pickByFilters(filters: NonNullable<CalculatorBody["filters"]> | undefin
   );
 }
 
-function lineOf(r: Resolved, id: number): ReportRow {
+function lineOf(r: Resolved, id: number, list: ReportList = "securities"): ReportRow {
   return extendRecord(
     "calc",
-    r.loan,
+    r.security,
     id,
     { months: r.period, interest: r.interest, tds: r.tds, commission: r.commission },
     r.unit,
+    list,
   );
 }
 
@@ -766,17 +850,17 @@ function calculate({ body }: Ctx): Response {
   const typed = body as CalcBody | undefined;
   const bad = checkInputs(typed, typed?.overrides);
   if (bad) return bad;
-  const rows = resolveRows(typed!, pickByFilters(typed!.filters), typed!.overrides);
+  const rows = resolveRows(typed!, pickByFilters(typed!), typed!.overrides);
   const lines = rows.map((row, i) => {
-    const r = lineOf(row, i + 1);
-    const { loan } = row;
+    const r = lineOf(row, i + 1, typed!.list_name);
+    const { security } = row;
     return {
-      reference_id: loan.reference_id,
-      borrower_name: loan.borrower_name,
-      depositor_name: loan.depositor_name,
-      amount: loan.amount,
-      giving_date: loan.giving_date,
-      due_date: loan.due_date,
+      reference_id: security.reference_id,
+      borrower_name: security.borrower_name,
+      depositor_name: security.depositor_name,
+      amount: security.amount,
+      giving_date: security.giving_date,
+      due_date: security.due_date,
       extension_period: r.extension_period,
       extension_period_unit: r.extension_period_unit,
       interest_rate: r.interest_rate,
@@ -786,11 +870,12 @@ function calculate({ body }: Ctx): Response {
       commission_amount: r.commission_amount!,
       tds_amount: r.tds_amount!,
       chq_amount: r.chq_amount!,
+      balance_amount: r.balance_amount,
       post_extension_giving_date: r.post_extension_giving_date,
       post_extension_due_date: r.post_extension_due_date,
-      depositor_group: loan.depositor_group,
-      borrower_group: loan.borrower_group,
-      due_period: loan.due_period,
+      depositor_group: security.depositor_group,
+      borrower_group: security.borrower_group,
+      due_period: security.due_period,
     };
   });
   const totals = totalsOf(
@@ -814,17 +899,22 @@ function calculate({ body }: Ctx): Response {
   });
 }
 
-/** `POST /api/reports`: the loans named in `records`, each with its own overrides (201, `{report_id}` only). */
+/** `POST /api/reports`: the securities named in `records`, each with its own overrides (201, `{report_id}` only). */
 function generateReport({ body }: Ctx): Response {
   const typed = body as CalcBody | undefined;
   if (!Array.isArray(typed?.records) || typed.records.length === 0) return invalid(["records"]);
   const bad = checkInputs(typed, typed.records);
   if (bad) return bad;
-  const loans = resolveActive(typed.records.map((r) => r.reference_id));
-  if (loans instanceof Response) return loans;
-  const rows = resolveRows(typed, loans, typed.records);
-  const report = newReport(typed.mode as ReportMode, (id) =>
-    rows.map((row, i) => ({ ...lineOf(row, i + 1), report_id: id })),
+  const securities = resolveActive(
+    typed.records.map((r) => r.reference_id),
+    typed.list_name,
+  );
+  if (securities instanceof Response) return securities;
+  const rows = resolveRows(typed, securities, typed.records);
+  const report = newReport(
+    typed.mode as ReportMode,
+    (id) => rows.map((row, i) => ({ ...lineOf(row, i + 1, typed.list_name), report_id: id })),
+    typed.list_name,
   );
   return json(201, { report_id: report.report_id }, { Location: `/api/approvals/${report.report_id}` });
 }
@@ -838,7 +928,8 @@ const twoPlaces = (scaled: bigint): string => `${scaled / 10000n}.${String((scal
 
 /** Does this edit name an interest rate other than the row's own? */
 const rateMoved = (record: ReportRow, edit: RowEdit): boolean =>
-  edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate);
+  (edit.interest_rate != null && parseInterestInput(String(edit.interest_rate)) !== parseRate(record.interest_rate)) ||
+  (edit.commission_rate != null && parseRate(String(edit.commission_rate)) !== parseRate(record.commission_rate));
 
 /** One transaction: every row is checked first, and nothing is written unless all pass (Q69). */
 function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
@@ -865,7 +956,10 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
     const edit = raw as unknown as RowEdit;
     const record = report.records.find((r) => r.id === edit.record_id);
     if (!record || plan.some((p) => p.record === record)) return invalid(["rows", "record_id"]);
-    if (edit.interest_rate != null) {
+    if (edit.interest_rate != null && report.list_name === "deposits") {
+      const typed = [edit.interest_rate, edit.commission_rate ?? "0"].map((r) => parseInterestInput(String(r)));
+      if (typed.some((r) => r === null || r > 1000000n)) return problem(422, "rate_out_of_range", "A rate is 0 to 100");
+    } else if (edit.interest_rate != null) {
       const total = totalRateOf(record);
       const interest = parseInterestInput(String(edit.interest_rate));
       if (interest === null || total === null) return invalid(["rows", "interest_rate"]);
@@ -908,14 +1002,18 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       record.original_unit = record.extension_period_unit;
       record.original_tds = record.tds_flag;
     }
-    if (rateMoved(record, edit)) {
+    if (rateMoved(record, edit) && report.list_name === "deposits") {
+      record.interest_rate = twoPlaces(parseInterestInput(String(edit.interest_rate))!); // each rate on its own
+      if (edit.commission_rate != null)
+        record.commission_rate = twoPlaces(parseInterestInput(String(edit.commission_rate))!);
+    } else if (rateMoved(record, edit)) {
       // Q113: the total (interest + commission) stays; the commission follows the interest.
       const total = totalRateOf(record)!;
       const interest = parseInterestInput(String(edit.interest_rate))!;
       record.interest_rate = twoPlaces(interest);
       record.commission_rate = twoPlaces(total - interest);
     }
-    const out = calcRow({
+    const terms = {
       amount: record.amount,
       interestRate: record.interest_rate,
       commissionRate: record.commission_rate,
@@ -924,7 +1022,13 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       unit: edit.extension_period_unit,
       giving: record.giving_date,
       due: record.due_date,
-    });
+    };
+    const out = sumsOf(report.list_name)(terms);
+    // A deposits sum has no dates. An extension keeps moving them; an interest report still has none.
+    const dates =
+      report.list_name === "deposits" && record.post_extension_due_date
+        ? newDates(terms)
+        : { post_extension_giving_date: out.newGiving, post_extension_due_date: out.newDue };
     Object.assign(record, {
       extension_period: edit.extension_period,
       extension_period_unit: edit.extension_period_unit,
@@ -933,8 +1037,8 @@ function saveRecords({ params, body, ifMatch, role }: Ctx): Response {
       commission_amount: out.commission,
       tds_amount: out.tds,
       chq_amount: out.cheque,
-      post_extension_giving_date: out.newGiving,
-      post_extension_due_date: out.newDue,
+      balance_amount: out.balance ?? null,
+      ...dates,
       row_version: record.row_version + 1,
     });
   }
@@ -959,39 +1063,51 @@ export function simulateOtherReportEdit(reportId: string): boolean {
 
 // ---- Import ----------------------------------------------------------------------------------
 
-function ledgerView() {
+function ledgerView(target: ReportList) {
+  const rows: Stored[] = target === "deposits" ? state.deposits : state.securities;
   return {
-    active: new Set(state.loans.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
-    archived: new Set(state.loans.filter(isArchived).map((l) => l.reference_id)),
+    active: new Set(rows.filter((l) => !isArchived(l)).map((l) => l.reference_id)),
+    archived: new Set(rows.filter(isArchived).map((l) => l.reference_id)),
     deleted: state.deleted,
+    idShape: target === "deposits" ? /^D\d{4}_\d{2}_\d+$/ : undefined,
+    waiting: new Set(
+      state.reports
+        .filter((r) => r.mode === "Replace" && r.status === "pending")
+        .flatMap((r) => Object.keys(r.replacements)),
+    ),
+    copies: copiesOf(rows),
   };
 }
 
 const FILE_ERROR = (code: string, title: string) =>
   problem(422, "validation_failed", title, { errors: [{ loc: ["body", "file"], code }] });
 
-function createImport({ body }: Ctx): Response {
+function createImport({ body, query }: Ctx): Response {
   if (state.imports.size >= 5) return problem(429, "too_many_previews", "Too many previews are waiting", {});
   if (body === undefined || !("file" in body)) return problem(415, "unsupported_media_type", "Unsupported media type"); // the upload must be multipart
   if (typeof body.file !== "string") return FILE_ERROR("file_unreadable", "The file cannot be imported"); // .xlsx is not mocked
   const table = parseCsv(body.file);
-  const result = previewImport(table, ledgerView());
+  const target = query.get("target") === "deposits" ? "deposits" : "securities";
+  const result = previewImport(table, ledgerView(target));
   if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
   const created: ImportCreated = {
     import_id: crypto.randomUUID().replace(/-/g, ""),
     expires_in: 1800,
+    target,
     preview: result.preview,
   };
   const { total_new, total_replace, total_invalid } = result.preview;
-  state.imports.set(created.import_id, { table, counts: [total_new, total_replace, total_invalid] });
+  state.imports.set(created.import_id, { table, target, counts: [total_new, total_replace, total_invalid] });
   return json(201, created, { Location: `/api/imports/${created.import_id}` });
 }
 
-function commitImport({ params }: Ctx): Response {
+function commitImport({ params, query }: Ctx): Response {
   const entry = state.imports.get(params[0]!);
   if (!entry) return problem(404, "not_found", "Not found");
+  if (query.get("target") && query.get("target") !== entry.target)
+    return problem(409, "import_target_mismatch", "That preview was made for the other list");
   state.imports.delete(params[0]!); // a preview commits once
-  const result = previewImport(entry.table, ledgerView());
+  const result = previewImport(entry.table, ledgerView(entry.target));
   if (!result.ok) return FILE_ERROR(result.code, "The file cannot be imported");
   const now = result.preview;
   if (
@@ -999,11 +1115,7 @@ function commitImport({ params }: Ctx): Response {
     now.total_replace !== entry.counts[1] ||
     now.total_invalid !== entry.counts[2]
   ) {
-    return problem(
-      409,
-      "ledger_changed",
-      "The loan book changed since the preview; nothing was imported. Preview again",
-    );
+    return problem(409, "ledger_changed", "The ledger changed since the preview; nothing was imported. Preview again");
   }
   const [header = [], ...rows] = entry.table;
   const names = header.map((h) => h.trim().toLowerCase());
@@ -1011,12 +1123,12 @@ function commitImport({ params }: Ctx): Response {
   const refused = new Set(now.problems.map((p) => p.line));
   const replaceIds = new Set(result.replaceIds);
   let inserted = 0;
-  const replacements: { ref: string; change: Partial<Loan> }[] = [];
+  const replacements: { ref: string; change: Partial<Security> }[] = [];
   rows.forEach((row, i) => {
     if (refused.has(i + 2)) return;
     const given = cell(row, "reference_id");
-    const reference = /^\d{4}_\d{2}_\d{3,}$/.test(given) ? given : null; // a legacy id is replaced by a new one
-    const fields: LoanCreate = {
+    const reference = (ledgerView(entry.target).idShape ?? /^\d{4}_\d{2}_\d{3,}$/).test(given) ? given : null; // a legacy id is replaced by a new one
+    const fields: SecurityCreate = {
       borrower_name: cell(row, "borrower_name"),
       borrower_group: cell(row, "borrower_group"),
       depositor_name: cell(row, "depositor_name"),
@@ -1039,16 +1151,21 @@ function commitImport({ params }: Ctx): Response {
           due_date: fields.due_date ?? null,
         },
       });
+    } else if (entry.target === "deposits") {
+      insertDeposit(fields); // the stand-in mints every deposit id
+      inserted += 1;
     } else {
-      insertLoan(fields, reference ?? mintReferenceId(fields.giving_date));
+      insertSecurity(fields, reference ?? mintReferenceId(fields.giving_date));
       inserted += 1;
     }
   });
   const skipped = now.total_invalid;
   const common = { inserted, skipped, skipped_items: now.problems, skipped_truncated: now.problems_truncated };
   if (replacements.length > 0) {
-    const report = newReport("Replace", (id) =>
-      replacements.map((r, i) => baseRecord(id, { ...findLoan(r.ref)!, ...r.change }, i + 1)),
+    const report = newReport(
+      "Replace",
+      (id) => replacements.map((r, i) => baseRecord(id, { ...findIn(entry.target)(r.ref)!, ...r.change }, i + 1)),
+      entry.target,
     );
     for (const r of replacements) report.replacements[r.ref] = r.change;
     const accepted: ImportCommitAccepted = {
@@ -1071,9 +1188,9 @@ function cancelImport({ params }: Ctx): Response {
 
 // ---- Export, preferences, admin, feedback ------------------------------------------------------
 
-function exportLoans({ query }: Ctx): Response {
+function exportSecurities({ query }: Ctx): Response {
   if (query.get("format") === "xlsx") return problem(422, "validation_failed", "XLSX is not mocked here");
-  const csv = toCsv(IMPORT_COLUMNS, state.loans as unknown as Record<string, unknown>[]);
+  const csv = toCsv(IMPORT_COLUMNS, state.securities as unknown as Record<string, unknown>[]);
   return new Response(csv, {
     status: 200,
     headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="loans.csv"' },
@@ -1092,25 +1209,26 @@ function putPreferences({ body, ifMatch }: Ctx): Response {
   const theme = body?.theme;
   const colours = (body?.status_colours ?? {}) as StatusColours;
   const valid = Object.values(colours).every((c) => !c || (HEX.test(c.background) && HEX.test(c.text)));
-  if ((theme !== "dark" && theme !== "light") || !valid)
+  if ((theme !== "dark" && theme !== "light" && theme !== null) || !valid)
     return problem(422, "validation_failed", "The request is not valid");
   const lowered: StatusColours = {};
   for (const [status, c] of Object.entries(colours) as [keyof StatusColours, StatusColours[keyof StatusColours]][]) {
     if (c)
       lowered[status] = { background: c.background.toLowerCase(), text: c.text.toLowerCase(), bold: c.bold ?? true };
   }
-  state.prefs = { theme, status_colours: lowered, row_version: state.prefs.row_version + 1 };
+  const { value_size, heading_size } = body as Partial<Preferences>;
+  state.prefs = { theme, status_colours: lowered, value_size, heading_size, row_version: state.prefs.row_version + 1 };
   return json(200, state.prefs, { ETag: etag(state.prefs.row_version) });
 }
 
 function recompute(): Response {
   const today = todayIso();
   let changed = 0;
-  for (const loan of state.loans) {
-    if (loan.status !== "Active" && loan.status !== "Overdue") continue;
-    const wanted = loan.due_date && loan.due_date < today ? "Overdue" : "Active";
-    if (wanted !== loan.status) {
-      touch(loan, { status: wanted });
+  for (const security of state.securities) {
+    if (security.status !== "Active" && security.status !== "Overdue") continue;
+    const wanted = security.due_date && security.due_date < today ? "Overdue" : "Active";
+    if (wanted !== security.status) {
+      touch(security, { status: wanted });
       changed += 1;
     }
   }
@@ -1140,33 +1258,33 @@ export interface MockTurn {
 }
 
 export const CANNED_QUESTIONS = [
-  "How many loans are overdue?",
-  "What is the total amount of active loans?",
-  "Which borrower group has the most loans?",
-  "Which three loans are the largest?",
+  "How many securities are overdue?",
+  "What is the total amount of active securities?",
+  "Which borrower group has the most securities?",
+  "Which three securities are the largest?",
   "What will the repo rate be next year?",
 ] as const;
 
 function answerFor(question: string): string | null {
-  const loans = state.loans;
+  const securities = state.securities;
   switch (question) {
     case CANNED_QUESTIONS[0]:
-      return `${loans.filter((l) => l.status === "Overdue").length} of the ${loans.length} loans in the ledger are Overdue.`;
+      return `${securities.filter((l) => l.status === "Overdue").length} of the ${securities.length} securities in the ledger are Overdue.`;
     case CANNED_QUESTIONS[1]: {
-      const active = loans.filter((l) => l.status === "Active");
-      return `${active.length} active loans add up to ${inr.format(active.reduce((sum, l) => sum + l.amount, 0))}.`;
+      const active = securities.filter((l) => l.status === "Active");
+      return `${active.length} active securities add up to ${inr.format(active.reduce((sum, l) => sum + l.amount, 0))}.`;
     }
     case CANNED_QUESTIONS[2]: {
       const counts = new Map<string, number>();
-      for (const l of loans) counts.set(l.borrower_group, (counts.get(l.borrower_group) ?? 0) + 1);
+      for (const l of securities) counts.set(l.borrower_group, (counts.get(l.borrower_group) ?? 0) + 1);
       const [group, n] = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]!;
-      return `Borrower group ${group} has the most loans: ${n}.`;
+      return `Borrower group ${group} has the most securities: ${n}.`;
     }
     case CANNED_QUESTIONS[3]: {
-      const top = [...loans]
+      const top = [...securities]
         .sort((a, b) => b.amount - a.amount || a.reference_id.localeCompare(b.reference_id))
         .slice(0, 3);
-      return `The three largest loans are ${top.map((l) => `${l.reference_id} (${inr.format(l.amount)})`).join(", ")}.`;
+      return `The three largest securities are ${top.map((l) => `${l.reference_id} (${inr.format(l.amount)})`).join(", ")}.`;
     }
     default:
       return null;
@@ -1184,22 +1302,305 @@ export async function askFinHive(question: string): Promise<MockTurn> {
         turn_id,
         question,
         state: "abstained",
-        answer: "I can only answer from the loans in this ledger, so I will not guess at that.",
+        answer: "I can only answer from the securities in this ledger, so I will not guess at that.",
       };
+}
+
+// ---- Deposits (Q209): a second list with the same rows, kept apart ------------------------------
+// No approvals: an extension applies at once. The real API's rules, in small.
+
+const findDeposit = (ref: string) => state.deposits.find((d) => d.reference_id === ref);
+const noDeposit = () => problem(404, "security_not_found", "Security not found");
+
+function listDeposits({ query }: Ctx): Response {
+  const limit = Math.min(Number(query.get("limit") ?? 100), 1000);
+  const offset = query.get("cursor") ? Number(atob(query.get("cursor")!)) : 0;
+  const items = state.deposits.slice(offset, offset + limit).map(summary);
+  const next = offset + limit < state.deposits.length ? btoa(String(offset + limit)) : null;
+  return json(200, { items, total: state.deposits.length, next_cursor: next });
+}
+
+const depositResponse = (status: number, deposit: Stored) =>
+  json(
+    status,
+    {
+      ...summary(deposit),
+      is_active: true,
+      created_at: deposit.created_at,
+      updated_at: deposit.updated_at,
+      paidoff_pending: false,
+    },
+    { ETag: etag(deposit.row_version) },
+  );
+
+function readDeposit({ params }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  return deposit ? depositResponse(200, deposit) : noDeposit();
+}
+
+function patchDeposit({ params, body, ifMatch }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  if (!deposit) return noDeposit();
+  const stale = checkVersion(ifMatch, deposit.row_version);
+  if (stale) return stale;
+  const change = body as SecurityPatch;
+  if (change.status === "Paidoff" || (change.amount != null && change.amount < 0))
+    return problem(422, "validation_failed", "The request is not valid");
+  touch(deposit, normalise(change));
+  return depositResponse(200, deposit);
+}
+
+function deleteDeposit({ params, ifMatch }: Ctx): Response {
+  const deposit = findDeposit(params[0]!);
+  if (!deposit) return noDeposit();
+  const stale = checkVersion(ifMatch, deposit.row_version);
+  if (stale) return stale;
+  state.deposits.splice(state.deposits.indexOf(deposit), 1);
+  state.deleted.add(deposit.reference_id);
+  return new Response(null, { status: 204 });
+}
+
+/** `D2026_12_1`: the next free number in the giving month, not zero-padded. */
+function mintDepositId(givingDate: string): string {
+  const prefix = `D${givingDate.slice(0, 7).replace("-", "_")}_`;
+  const used = [...state.deposits.map((d) => d.reference_id), ...state.deleted]
+    .filter((id) => id.startsWith(prefix))
+    .map((id) => Number(id.slice(prefix.length)));
+  return `${prefix}${Math.max(0, ...used) + 1}`;
+}
+
+function insertDeposit(input: SecurityCreate, referenceId = mintDepositId(input.giving_date)): Stored {
+  const now = new Date().toISOString();
+  const normal = normalise(input);
+  const deposit: Stored = {
+    reference_id: referenceId,
+    borrower_name: normal.borrower_name,
+    borrower_group: normal.borrower_group,
+    depositor_name: normal.depositor_name,
+    depositor_group: normal.depositor_group ?? null,
+    amount: input.amount,
+    giving_date: input.giving_date,
+    due_period: input.due_period ?? null,
+    due_date: input.due_date ?? null,
+    status: "Active",
+    row_version: 1,
+    created_at: now,
+    updated_at: now,
+  };
+  state.deposits.unshift(deposit);
+  return deposit;
+}
+
+function createDeposit({ body }: Ctx): Response {
+  const input = body as SecurityCreate;
+  if (!input.borrower_name || !input.borrower_group || !input.depositor_name || input.amount < 0) {
+    return problem(422, "validation_failed", "The request is not valid");
+  }
+  return depositResponse(201, insertDeposit(input));
+}
+
+function exportDeposits(): Response {
+  const csv = toCsv(IMPORT_COLUMNS, state.deposits as unknown as Record<string, unknown>[]);
+  return new Response(csv, {
+    status: 200,
+    headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="deposits.csv"' },
+  });
+}
+
+/** Borrower, depositor, amount, giving date and due date all equal. */
+const twinKey = (row: Stored) =>
+  JSON.stringify([row.borrower_name, row.depositor_name, row.amount, row.giving_date, row.due_date]);
+
+function matches(): Response {
+  const securities = new Set(state.securities.map(twinKey));
+  const deposits = new Set(state.deposits.map(twinKey));
+  return json(200, {
+    securities: state.securities.filter((l) => deposits.has(twinKey(l))).map((l) => l.reference_id),
+    deposits: state.deposits.filter((d) => securities.has(twinKey(d))).map((d) => d.reference_id),
+  });
+}
+
+/** A few deposits to start with: two are twins of securities, the rest are their own. */
+function seedDeposits(): void {
+  for (const n of [1, 3]) insertDeposit({ ...state.securities[n]! });
+  for (let n = 1; n <= 10; n += 1) {
+    const like = state.securities[n * 5]!;
+    insertDeposit({ ...like, amount: like.amount + 1_000 * n });
+  }
+}
+
+// ---- Saved report setups (Q239) ----------------------------------------------------------------
+
+/** Two made-up setups, so the one-file demo has one to choose. */
+function seedSetups(): void {
+  const common = { interest_rate: "12", tds: true };
+  state.setups = [
+    {
+      ...common,
+      setup_id: 1,
+      list_name: "deposits",
+      name: "Quarterly, 12%",
+      mode: "Daily",
+      commission_rate: "0.15",
+      commission_per: "month",
+      period: 90,
+      unit: "days",
+    },
+    {
+      ...common,
+      setup_id: 2,
+      list_name: "securities",
+      name: "Three months, 12%",
+      mode: "Monthly",
+      commission_rate: "1",
+      commission_per: "year",
+      period: 3,
+      unit: "months",
+    },
+  ];
+}
+
+function saveSetup({ body }: Ctx): Response {
+  const { replace, ...typed } = body as ReportSetup & { replace?: boolean };
+  const name = typed.name.trim().replace(/\s+/g, " ");
+  if (!name) return problem(422, "validation_failed", "The request is not valid");
+  const same = state.setups.find((s) => s.list_name === typed.list_name && s.name.toLowerCase() === name.toLowerCase());
+  if (same && !replace) return problem(409, "setup_exists", "A setup with this name is already saved");
+  const saved: ReportSetup = {
+    ...typed,
+    name,
+    setup_id: same?.setup_id ?? Math.max(0, ...state.setups.map((s) => s.setup_id)) + 1,
+  };
+  state.setups = [...state.setups.filter((s) => s !== same), saved].sort((a, b) => a.name.localeCompare(b.name));
+  return json(201, saved);
+}
+
+function removeSetup({ params }: Ctx): Response {
+  const id = Number(params[0]);
+  if (!state.setups.some((s) => s.setup_id === id)) return problem(404, "not_found", "Not found");
+  state.setups = state.setups.filter((s) => s.setup_id !== id);
+  return new Response(null, { status: 204 });
+}
+
+// ---- People and PANs (Q215 to Q217). Reading a sheet is the real server's: here it answers 422. ----
+
+/** Made-up PANs for the first people in the list, so the one-file demo has one to show. */
+function seedPans(): void {
+  ["anil iyer", "anil kumar", "anil menon", "anil nair"].forEach((name, i) =>
+    state.pans.set(panKey(name), { id: i + 1, pan: `ABCP${name[5]!.toUpperCase()}000${i + 1}Z`, version: 1 }),
+  );
+}
+
+/** Only the last two characters (Q237), as the server does. */
+const maskPan = (pan: string) => "x".repeat(pan.length - 2) + pan.slice(-2);
+const panKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+
+function listPeople(): Response {
+  const people = new Map<string, Person>();
+  for (const list of ["securities", "deposits"] as const)
+    for (const row of state[list].filter((r) => !isArchived(r)))
+      for (const role of ["borrower", "depositor"] as const) {
+        const name = row[`${role}_name`];
+        const held = state.pans.get(panKey(name));
+        const person = people.get(panKey(name)) ?? {
+          name,
+          roles: [],
+          lists: [],
+          person_id: held?.id ?? null,
+          pan_masked: held ? maskPan(held.pan) : null,
+          row_version: held?.version ?? null,
+        };
+        if (!person.roles.includes(role)) person.roles.push(role);
+        if (!person.lists.includes(list)) person.lists.push(list);
+        people.set(panKey(name), person);
+      }
+  for (const [key, held] of state.pans)
+    // added by hand, in neither list (Q226)
+    if (!people.has(key))
+      people.set(key, {
+        name: key,
+        roles: [],
+        lists: [],
+        person_id: held.id,
+        pan_masked: maskPan(held.pan),
+        row_version: held.version,
+      });
+  return json(200, { items: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+}
+
+const panEvent = (name: string | null, action: PanEvent["action"], by_role: Role) =>
+  state.panEvents.unshift({ at: new Date().toISOString(), name, action, by_role });
+
+function savePan({ body, role }: Ctx): Response {
+  const pan = String(body?.pan ?? "")
+    .replace(/\s/g, "")
+    .toUpperCase();
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(pan))
+    return problem(422, "validation_failed", "The request is not valid", {
+      errors: [{ loc: ["body", "pan"], code: "pan_invalid" }],
+    });
+  const key = panKey(String(body.name));
+  const held = state.pans.get(key);
+  if ((held?.version ?? null) !== (body.row_version ?? null)) return problem(409, "edit_conflict", "Edited first");
+  if (!body.allow_shared && [...state.pans].some(([k, p]) => k !== key && p.pan === pan))
+    return problem(409, "pan_used_by_other", "Another person has the same PAN");
+  const next = { id: held?.id ?? state.panEvents.length + 1, pan, version: (held?.version ?? 0) + 1 };
+  state.pans.set(key, next);
+  panEvent(String(body.name), held ? "changed" : "added", role);
+  return json(200, { person_id: next.id, row_version: next.version });
+}
+
+function addPerson({ body, role }: Ctx): Response {
+  if (state.pans.has(panKey(String(body?.name))))
+    return problem(409, "person_exists", "This person is already in the list");
+  return savePan({ body: { ...body, row_version: null }, role } as unknown as Ctx);
+}
+
+function panAction(action: "revealed" | "removed") {
+  return ({ params, ifMatch, role }: Ctx): Response => {
+    const found = [...state.pans].find(([, p]) => p.id === Number(params[0]));
+    if (!found) return problem(404, "not_found", "Not found");
+    const [key, held] = found;
+    if (action === "revealed") {
+      panEvent(key, action, role);
+      return json(200, { pan: held.pan });
+    }
+    const stale = checkVersion(ifMatch, held.version);
+    if (stale) return stale;
+    state.pans.delete(key);
+    panEvent(null, action, role);
+    return new Response(null, { status: 204 });
+  };
 }
 
 // ---- Routes ------------------------------------------------------------------------------------
 
 const ROUTES: Route[] = [
-  ["GET", /^\/api\/loans$/, null, listPage],
-  ["POST", /^\/api\/loans$/, "loan.write", createLoan],
-  ["GET", /^\/api\/loans\/export$/, "export", exportLoans],
-  ["POST", /^\/api\/loans\/bulk-delete$/, "loan.bulk", bulkDelete],
-  ["POST", /^\/api\/loans\/extend$/, "loan.write", extendLoans],
-  ["GET", /^\/api\/loans\/([^/]+)$/, null, readLoan],
-  ["PATCH", /^\/api\/loans\/([^/]+)$/, "loan.write", patchLoan],
-  ["DELETE", /^\/api\/loans\/([^/]+)$/, "loan.delete", deleteLoan],
-  ["POST", /^\/api\/loans\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
+  ["GET", /^\/api\/deposits$/, null, listDeposits],
+  ["POST", /^\/api\/deposits$/, "security.write", createDeposit],
+  ["GET", /^\/api\/deposits\/export$/, "export", exportDeposits],
+  ["GET", /^\/api\/deposits\/matches$/, null, matches],
+  ["GET", /^\/api\/deposits\/([^/]+)$/, null, readDeposit],
+  ["PATCH", /^\/api\/deposits\/([^/]+)$/, "security.write", patchDeposit],
+  ["DELETE", /^\/api\/deposits\/([^/]+)$/, "security.delete", deleteDeposit],
+  ["POST", /^\/api\/deposits\/extend$/, "security.write", extendDeposits],
+  ["POST", /^\/api\/deposits\/([^/]+)\/paid-off$/, "report.write", markDepositPaidOff],
+  ["GET", /^\/api\/securities$/, null, listPage],
+  ["POST", /^\/api\/securities$/, "security.write", createSecurity],
+  ["GET", /^\/api\/securities\/export$/, "export", exportSecurities],
+  ["POST", /^\/api\/securities\/bulk-delete$/, "security.bulk", bulkDelete],
+  ["POST", /^\/api\/securities\/extend$/, "security.write", extendSecurities],
+  ["GET", /^\/api\/securities\/([^/]+)$/, null, readSecurity],
+  ["PATCH", /^\/api\/securities\/([^/]+)$/, "security.write", patchSecurity],
+  ["DELETE", /^\/api\/securities\/([^/]+)$/, "security.delete", deleteSecurity],
+  ["POST", /^\/api\/securities\/([^/]+)\/paid-off$/, "report.write", markPaidOff],
+  ["GET", /^\/api\/people$/, null, listPeople],
+  ["GET", /^\/api\/people\/pan-events$/, "pan.write", () => json(200, { items: state.panEvents })],
+  ["POST", /^\/api\/people$/, "pan.add", addPerson],
+  ["PUT", /^\/api\/people\/pan$/, "pan.add", savePan],
+  ["POST", /^\/api\/people\/(\d+)\/pan\/reveal$/, "pan.show", panAction("revealed")],
+  ["DELETE", /^\/api\/people\/(\d+)\/pan$/, "pan.write", panAction("removed")],
+  ["POST", /^\/api\/people\/pan-imports$/, "pan.write", () => problem(422, "validation_failed", "Not in the demo")],
   ["GET", /^\/api\/reports$/, null, listReports],
   ["DELETE", /^\/api\/reports\/([^/]+)$/, "approval.decide", deleteReport],
   ["GET", /^\/api\/approvals$/, null, listApprovals],
@@ -1213,6 +1614,9 @@ const ROUTES: Route[] = [
   ["POST", /^\/api\/imports$/, "import", createImport],
   ["POST", /^\/api\/imports\/([^/]+)\/commit$/, "import", commitImport],
   ["DELETE", /^\/api\/imports\/([^/]+)$/, "import", cancelImport],
+  ["GET", /^\/api\/report-setups$/, null, () => json(200, { items: state.setups })],
+  ["POST", /^\/api\/report-setups$/, "report.write", saveSetup],
+  ["DELETE", /^\/api\/report-setups\/(\d+)$/, "report.write", removeSetup],
   ["GET", /^\/api\/me\/preferences$/, null, readPreferences],
   ["PUT", /^\/api\/me\/preferences$/, "preferences", putPreferences],
   ["POST", /^\/api\/admin\/statuses\/recompute$/, "admin.recompute", recompute],

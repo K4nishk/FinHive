@@ -11,15 +11,15 @@ A step that did not run is a failure, never a pass — say so.
 ## 1. Environment
 
 ```bash
-export QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1
-export PATH="/home/user/FinHive/.venv_pg/bin:$PATH"      # absolute: lint-imports is run from a temp dir
+export PYTHONDONTWRITEBYTECODE=1
+export PATH="/path/to/your/venv/bin:$PATH"               # absolute: lint-imports is run from a temp dir
 export TEST_DATABASE_URL=postgresql://postgres@localhost:5433/finhive_test_disposable
 ```
 
 - `TEST_DATABASE_URL` must point at a **dedicated, disposable** database — never the
   dev ledger (the lane drops and recreates schemas; the dev ledger lives in `public`).
   Check which database before running anything that drops tables.
-- Never point anything at `src/Loan Manager/data/loans.db`.
+- Never point anything at `src/FinHive/data/finhive.db`.
 - No local Postgres? Integration tests must SKIP cleanly — say they skipped.
 
 ## 2. See it fail first
@@ -37,10 +37,11 @@ Paste: test name → mutation → the failing assertion line.
 ## 3. Run the gates the way CI does
 
 ```bash
-cd "src/Loan Manager" && python -m pytest tests/ -q -p no:cacheprovider --cov=loan_manager
+cd "src/FinHive" && python -m pytest tests/ -q -p no:cacheprovider --cov=finhive_app
 cd ../.. && pytest tests/unit -q -p no:cacheprovider && lint-imports
 pytest tests/integration -q -p no:cacheprovider
 ruff check <changed .py files>
+(cd web && npm run typecheck && npm test && npm run lint && npm run format:check && npm run build && npm run check:dist)
 ```
 
 Paste the summary line of each (passed / skipped / xfailed). Name every skip you
@@ -52,11 +53,11 @@ backstop, not the gate.
 
 Answer each against the diff (`git diff <base>...`):
 
-- [ ] Layers: `domain/` imports no infrastructure/presentation/PySide6/sqlalchemy;
-      `application/agent/` imports no PySide6, sqlalchemy, sqlite3 or mutating use
-      case; presentation imports infrastructure only for the logger.
+- [ ] Layers: `domain/` imports no infrastructure/api/sqlalchemy;
+      `application/agent/` imports no sqlalchemy, sqlite3 or mutating use
+      case; no new direct infrastructure import in an API router; no Qt anywhere.
 - [ ] No raw SQL outside `migrations/`; no `float` for money; no `datetime.utcnow()`;
-      no hex colours in `presentation/`; no new `QTableWidget`.
+      no hex colours in web components.
 - [ ] No plaintext NPI: a raw scan of a test DB (`-wal` too) shows no name, group or
       amount (principal or derived) in clear. No blind index on an amount.
 - [ ] Nothing sent to an LLM without tokenising; nothing logged with `str(exc)` on a

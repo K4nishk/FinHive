@@ -1,14 +1,16 @@
 // Account settings (lane W-ACCT, Q145): three sections, reached from "Account settings" in the top bar.
 //
-// 1. Your password (every role): FinHive makes a new password; it waits until you say you saved it
-//    and sign in with it once (Q136). The old one works until then.
-// 2. Team passwords (owner): an immediate reset of a bookkeeper's or a viewer's password (Q153).
+// 1. Your password (every role): FinHive makes a new password. Local sign-in: it waits until you say
+//    you saved it and sign in with it once (Q136). Supabase (Q230): it starts when you click Done.
+// 2. My team (owner): add a member, switch one off or on (Q226), and an immediate password reset (Q153).
 // 3. Encryption key (owner): its status and banner, "Rotate now" and "Download key backup" (Q139-Q151).
 //
-// A new password or passphrase is held in this page's state only while its dialog is open.
+// A new password or passphrase is held in this page's state only while its dialog is open. So is the
+// current password, and only with Supabase sign-in.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  addMember,
   changeMyPassword,
   confirmKeyBackupSaved,
   confirmPasswordSaved,
@@ -18,17 +20,36 @@ import {
   getTeam,
   resetMemberPassword,
   rotateKey,
+  setMemberActive,
+  type NewMemberRole,
   type PasswordKind,
   type TeamMember,
 } from "@/api/accountSettings";
 import type { Role } from "@/api/types";
 import { signOut } from "@/auth/session";
+import { KeyPlaceSection } from "@/features/key/KeyPlaceSection";
+import { clearNewKeyBackup } from "@/features/key/newKeyFlag";
+import { saveFile } from "@/features/key/saveFile";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, formatDate, formatWhen } from "@/lib/utils";
-import { backupBanner, failureText, keyBanner, ROTATED_NOTICE, ROTATION_GUIDE_URL, type Banner } from "./accountText";
+import {
+  backupBanner,
+  countdownText,
+  failureText,
+  keyBanner,
+  ROTATED_NOTICE,
+  ROTATION_GUIDE_URL,
+  savedFailureText,
+  SUPABASE_GUIDE_URL,
+  type Banner,
+} from "./accountText";
+import { AddMemberDialog } from "./AddMemberDialog";
 import { PasswordCheckDialog } from "./PasswordCheckDialog";
+import { ReminderAddresses } from "./ReminderAddresses";
+import { TextSize } from "@/features/settings/TextSize";
+import { AskKeySection, LockDownSection, SecurityRecord } from "./SecuritySections";
 import { ShowOnceDialog } from "./ShowOnceDialog";
 
 export const accountKeys = {
@@ -41,9 +62,14 @@ export function AccountSettings({ role }: { role: Role }) {
   return (
     <section className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto p-4" aria-label="Account settings">
       <h1 className="text-lg font-semibold">Account settings</h1>
+      <TextSize />
       <YourPassword />
       {role === "owner" ? <TeamPasswords /> : null}
       {role === "owner" ? <EncryptionKey /> : null}
+      {role === "owner" ? <KeyPlaceSection /> : null}
+      {role === "owner" ? <AskKeySection /> : null}
+      {role === "owner" ? <SecurityRecord /> : null}
+      {role === "owner" ? <LockDownSection /> : null}
     </section>
   );
 }
@@ -108,15 +134,24 @@ function KindChoice({
 
 // ---- 1. Your password ------------------------------------------------------------------------------
 
-function YourPassword() {
+export function YourPassword() {
   const client = useQueryClient();
   const me = useQuery({ queryKey: accountKeys.me, queryFn: getAccount });
   const [current, setCurrent] = useState("");
   const [kind, setKind] = useState<PasswordKind>("words");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [made, setMade] = useState<{ password: string; expires_at?: string | null } | null>(null);
+  const [made, setMade] = useState<{ password: string; supabase: boolean } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Supabase only: the current password, kept while the new one's dialog is open.
+  const held = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      held.current = null;
+    },
+    [],
+  );
   const [outcome, setOutcome] = useState<"confirmed" | "dropped" | null>(null);
 
   async function submit(event: FormEvent) {
@@ -125,7 +160,12 @@ function YourPassword() {
     setFailure(null);
     setOutcome(null);
     try {
-      setMade(await changeMyPassword(current, kind));
+      // Who keeps the passwords decides what Done does, so it must be known first.
+      const account = me.data ?? (await getAccount());
+      const supabase = account.sign_in === "supabase";
+      const answer = await changeMyPassword(current, kind);
+      held.current = supabase ? current : null;
+      setMade({ password: answer.password, supabase });
       setSaved(false);
     } catch (error) {
       setFailure(failureText(error));
@@ -135,7 +175,32 @@ function YourPassword() {
     }
   }
 
+  function close() {
+    if (saving) return; // the change is on its way: its answer closes the dialog
+    held.current = null;
+    setMade(null);
+    setOutcome("dropped");
+  }
+
+  async function doneAtSupabase(newPassword: string) {
+    const currentPassword = held.current;
+    if (currentPassword === null) return;
+    held.current = null;
+    setSaving(true);
+    try {
+      await confirmPasswordSaved({ current_password: currentPassword, new_password: newPassword });
+      setMade(null);
+      await signOut("Sign in with your new password."); // every session of this person has ended
+    } catch (error) {
+      setMade(null);
+      setFailure(savedFailureText(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function done() {
+    if (made?.supabase) return doneAtSupabase(made.password);
     try {
       await confirmPasswordSaved();
       setOutcome("confirmed");
@@ -146,7 +211,8 @@ function YourPassword() {
     void client.invalidateQueries({ queryKey: accountKeys.me });
   }
 
-  const pending = me.data?.pending_expires_at;
+  const supabase = me.data?.sign_in === "supabase";
+  const pending = supabase ? null : me.data?.pending_expires_at;
   return (
     <div className="flex max-w-xl flex-col gap-3">
       <Heading>Your password</Heading>
@@ -195,26 +261,29 @@ function YourPassword() {
       ) : null}
       {outcome === "dropped" ? (
         <p className="text-sm" role="status">
-          You closed it before you saved it, so it will not work. Make a new one when you are ready.
+          {supabase
+            ? "You closed it before you clicked Done, so nothing changed. Your old password still works."
+            : "You closed it before you saved it, so it will not work. Make a new one when you are ready."}
         </p>
       ) : null}
       {made ? (
         <ShowOnceDialog
           title="Your new password"
-          description="Save it in your password manager now. It is not your password until you sign in with it once."
+          description={
+            made.supabase
+              ? "Save it in your password manager now. Your new password starts when you tick “I saved it in a safe place” and click Done. If you close this first, nothing changes."
+              : "Save it in your password manager now. It is not your password until you sign in with it once."
+          }
           label="New password"
           secret={made.password}
-          onClose={() => {
-            setMade(null);
-            setOutcome("dropped");
-          }}
+          onClose={close}
         >
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I saved it in a safe
             place
           </label>
           <div className="flex justify-end">
-            <Button disabled={!saved} onClick={() => void done()}>
+            <Button disabled={!saved || saving} onClick={() => void done()}>
               Done
             </Button>
           </div>
@@ -224,20 +293,48 @@ function YourPassword() {
   );
 }
 
-// ---- 2. Team passwords (owner) ---------------------------------------------------------------------
+// ---- 2. My team (owner) ------------------------------------------------------------------------------
+
+/** Supabase may not give an email (no admin key, or no answer): the user number names them then. */
+const nameOf = (member: TeamMember) => member.email ?? `User ${member.user_number}`;
 
 function TeamPasswords() {
   const team = useQuery({ queryKey: accountKeys.team, queryFn: getTeam });
   const [target, setTarget] = useState<TeamMember | null>(null);
   const [kind, setKind] = useState<PasswordKind>("words");
   const [failure, setFailure] = useState<string | null>(null);
-  const [made, setMade] = useState<{ email: string; password: string } | null>(null);
+  const [made, setMade] = useState<{ who: string; password: string } | null>(null);
+  const canAdd = team.data?.can_add !== false;
+
+  const [adding, setAdding] = useState(false);
+  const [switching, setSwitching] = useState<TeamMember | null>(null);
+
+  async function add(email: string, role: NewMemberRole, ownerPassword: string) {
+    setFailure(null);
+    try {
+      const answer = await addMember(email, role, ownerPassword, kind);
+      setMade({ who: email, password: answer.password });
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    void team.refetch();
+  }
+
+  async function switchMember(member: TeamMember, ownerPassword: string) {
+    setFailure(null);
+    try {
+      await setMemberActive(member.user_id, !member.active, ownerPassword);
+    } catch (error) {
+      setFailure(failureText(error));
+    }
+    void team.refetch();
+  }
 
   async function reset(member: TeamMember, ownerPassword: string) {
     setFailure(null);
     try {
       const answer = await resetMemberPassword(member.user_id, ownerPassword, kind);
-      setMade({ email: member.email, password: answer.password });
+      setMade({ who: nameOf(member), password: answer.password });
     } catch (error) {
       setFailure(failureText(error));
     }
@@ -245,14 +342,28 @@ function TeamPasswords() {
 
   return (
     <div className="flex max-w-xl flex-col gap-3">
-      <Heading>Team passwords</Heading>
+      <Heading>My team</Heading>
       <p className="text-sm text-muted-foreground">
-        A reset works at once: the old password stops and that person is signed out. Give them the new one yourself.
+        {canAdd ? (
+          "A reset works at once: the old password stops and that person is signed out. Give them the new one yourself. They must change it when they sign in."
+        ) : (
+          <>
+            To add members or reset passwords here, the server needs a Supabase secret key.{" "}
+            <a className="underline" href={SUPABASE_GUIDE_URL} target="_blank" rel="noopener noreferrer">
+              How to do both without it
+            </a>
+          </>
+        )}
       </p>
-      <KindChoice kind={kind} onChange={setKind} name="team-kind" />
+      <div>
+        <Button size="sm" disabled={!canAdd} onClick={() => setAdding(true)}>
+          Add a member
+        </Button>
+      </div>
+      {canAdd ? <KindChoice kind={kind} onChange={setKind} name="team-kind" /> : null}
       {team.isError ? <Failure text={failureText(team.error)} /> : null}
       <table className="w-full text-left text-sm">
-        <thead className="text-muted-foreground">
+        <thead className="text-muted-foreground max-sm:sr-only">
           <tr>
             <th className="py-2 pr-3 font-medium">User</th>
             <th className="py-2 pr-3 font-medium">Email</th>
@@ -263,26 +374,63 @@ function TeamPasswords() {
           </tr>
         </thead>
         <tbody>
-          {(team.data ?? []).map((m) => (
-            <tr key={m.user_id} className="border-t border-border">
+          {(team.data?.members ?? []).map((m) => (
+            // On a phone a row wraps: number, email and role, then the buttons.
+            <tr key={m.user_id} className="border-t border-border max-sm:flex max-sm:flex-wrap">
               <td className="py-2 pr-3">{m.user_number}</td>
-              <td className="py-2 pr-3">{m.email}</td>
-              <td className="py-2 pr-3">{m.role}</td>
-              <td className="py-2 text-right">
-                {m.can_reset ? (
-                  <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
-                    Reset password
-                  </Button>
-                ) : null}
+              <td className="min-w-0 py-2 pr-3 [overflow-wrap:anywhere]">{nameOf(m)}</td>
+              <td className="py-2 pr-3">
+                {m.role}
+                {m.active ? null : " (switched off)"}
+              </td>
+              <td className="py-2 max-sm:w-full">
+                <div className="flex flex-wrap justify-end gap-2 max-sm:justify-start sm:flex-nowrap">
+                  {m.can_reset ? (
+                    <Button variant="outline" size="sm" onClick={() => setTarget(m)}>
+                      Reset password
+                    </Button>
+                  ) : null}
+                  {m.can_switch ? (
+                    <Button variant="outline" size="sm" onClick={() => setSwitching(m)}>
+                      {m.active ? "Switch off" : "Switch on"}
+                    </Button>
+                  ) : null}
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
       <Failure text={failure} />
+      {adding ? (
+        <AddMemberDialog
+          onCancel={() => setAdding(false)}
+          onAdd={(email, role, ownerPassword) => {
+            void add(email, role, ownerPassword);
+            setAdding(false);
+          }}
+        />
+      ) : null}
+      {switching ? (
+        <PasswordCheckDialog
+          title={`Switch ${switching.active ? "off" : "on"} ${nameOf(switching)}?`}
+          description={
+            switching.active
+              ? "They are signed out now and cannot sign in until you switch them on. Type your own password to go on."
+              : "They can sign in again with their password. Type your own password to go on."
+          }
+          confirmLabel={switching.active ? "Switch off" : "Switch on"}
+          destructive={switching.active}
+          onCancel={() => setSwitching(null)}
+          onConfirm={(ownerPassword) => {
+            void switchMember(switching, ownerPassword);
+            setSwitching(null);
+          }}
+        />
+      ) : null}
       {target ? (
         <PasswordCheckDialog
-          title={`Reset the password of ${target.email}?`}
+          title={`Reset the password of ${nameOf(target)}?`}
           description="Their current password stops working now and they are signed out. You see the new one once. Type your own password to go on."
           confirmLabel="Reset password"
           destructive
@@ -295,8 +443,8 @@ function TeamPasswords() {
       ) : null}
       {made ? (
         <ShowOnceDialog
-          title={`New password for ${made.email}`}
-          description="Give it to them in person or by phone. It works now."
+          title={`New password for ${made.who}`}
+          description="Give it to them in person or by phone. It works now, and they must change it when they sign in."
           label="New password"
           secret={made.password}
           onClose={() => setMade(null)}
@@ -307,16 +455,6 @@ function TeamPasswords() {
 }
 
 // ---- 3. Encryption key (owner) ---------------------------------------------------------------------
-
-function saveFile(filename: string, text: string) {
-  if (typeof URL.createObjectURL !== "function") return;
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 function EncryptionKey() {
   const client = useQueryClient();
@@ -361,6 +499,7 @@ function EncryptionKey() {
     setWords(null); // the words leave the page whatever the answer
     try {
       await confirmKeyBackupSaved(); // only this clears the fresh-backup banner (Q183)
+      clearNewKeyBackup();
     } catch (error) {
       setFailure(failureText(error));
     }
@@ -369,6 +508,8 @@ function EncryptionKey() {
 
   const s = status.data;
   const fromEnv = s?.source === "environment";
+  const hosted = s?.hosted === true;
+  const countdown = countdownText(s);
   const banner = keyBanner(s);
   const askBackup = backupBanner(s);
   return (
@@ -377,10 +518,15 @@ function EncryptionKey() {
       {banner ? <BannerLine banner={banner} /> : null}
       {askBackup ? <BannerLine banner={askBackup} /> : null}
       {status.isError ? <Failure text={failureText(status.error)} /> : null}
+      {countdown ? (
+        <p className="text-sm font-medium" data-testid="key-countdown">
+          {countdown}
+        </p>
+      ) : null}
       {s ? (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Kept in</dt>
-          <dd>{fromEnv ? ".env (set by hand)" : "the key file FinHive made"}</dd>
+          <dd>{hosted ? "the server's secret store" : fromEnv ? ".env (set by hand)" : "the key file FinHive made"}</dd>
           <dt className="text-muted-foreground">Version</dt>
           <dd>{s.version}</dd>
           <dt className="text-muted-foreground">Last rotated</dt>
@@ -388,12 +534,16 @@ function EncryptionKey() {
           <dt className="text-muted-foreground">Next rotation</dt>
           <dd>{s.due_on ? formatDate(s.due_on) : "Not automatic"}</dd>
           <dt className="text-muted-foreground">Last key backup</dt>
-          <dd>{s.backup_exported_on ? formatDate(s.backup_exported_on) : "Never"}</dd>
+          <dd>
+            {s.backup_exported_on ? formatDate(s.backup_exported_on) : "Never"}
+            {s.backup_outdated ? ". This backup is for the old key: it does not open the ledger as it is now." : null}
+          </dd>
         </dl>
       ) : null}
       <p className="text-sm text-muted-foreground">
-        FinHive rotates the key every 90 days when it starts, after a backup. Download a new key backup after each
-        rotation, and keep it away from this computer.
+        {hosted
+          ? "The hosted key is rotated once a year, by you, with the rotation job. FinHive does not rotate it."
+          : "FinHive rotates the key every 90 days when it starts, after a backup. Download a new key backup after each rotation, and keep it away from this computer."}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={busy || !s || fromEnv} onClick={() => setConfirming(true)}>
@@ -404,6 +554,7 @@ function EncryptionKey() {
         </Button>
       </div>
       <Failure text={failure} />
+      {hosted ? <ReminderAddresses /> : null}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

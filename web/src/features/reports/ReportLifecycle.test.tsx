@@ -92,7 +92,7 @@ describe("India's calendar (N3), as the server counts", () => {
     expect(countdown("approved", "2027-08-31T20:30:00Z", decided)?.text).toBe("Deletes in 6 mo");
   });
 
-  it("the print banner dates the expiry on India's calendar", () => {
+  it("the printed report carries no banner and no expiry date (Q190)", () => {
     const report = {
       report_id: "RPT_20270228_001",
       status: "pending",
@@ -102,24 +102,16 @@ describe("India's calendar (N3), as the server counts", () => {
       expires_at: "2027-05-31T20:30:00Z", // 1 Jun 02:00 IST
       records: [],
     } as unknown as ReportDetail;
-    const hostZone = process.env.TZ;
-    process.env.TZ = "UTC"; // a computer outside India still prints India's date
-    try {
-      render(<ReportSheet report={report} />);
-      expect(screen.getByText(/Pending approval: not final/).textContent).toBe(
-        "Pending approval: not final, expires 1/6/2027",
-      );
-    } finally {
-      if (hostZone === undefined) delete process.env.TZ;
-      else process.env.TZ = hostZone;
-    }
+    render(<ReportSheet report={report} />);
+    expect(screen.queryByText(/Pending approval/)).toBeNull();
+    expect(screen.getByRole("article").textContent).not.toMatch(/expire|1\/6\/2027|2027-05/i);
   });
 });
 
 describe("the confirm wording (Q120)", () => {
   it("is word for word per status", () => {
     expect(deleteQuestion({ report_id: "42", status: "approved" })).toBe(
-      "Delete report 42? Loans keep their new dates. Undo goes away here and on the desktop. This can't be undone.",
+      "Delete report 42? Securities keep their new dates. Undo goes away. This can't be undone.",
     );
     expect(deleteQuestion({ report_id: "42", status: "rejected" })).toBe("Delete report 42? This can't be undone.");
     expect(deleteQuestion({ report_id: "42", status: "reverted" })).toBe("Delete report 42? This can't be undone.");

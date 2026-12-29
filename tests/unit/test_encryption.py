@@ -154,7 +154,7 @@ def test_json_round_trip_dict() -> None:
 
 
 def test_json_round_trip_list() -> None:
-    obj = [{"step": 1, "tool": "get_loan"}, {"step": 2}]
+    obj = [{"step": 1, "tool": "get_security"}, {"step": 2}]
     blob = encrypt_json(obj, _KEY)
 
     assert decrypt_json(blob, _KEY) == obj

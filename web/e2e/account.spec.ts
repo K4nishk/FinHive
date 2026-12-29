@@ -52,7 +52,7 @@ test("a viewer sees only Your password, and a new password waits masked until Re
   const csp = await watchCsp(page);
   await signIn(page, "viewer");
   await openAccount(page);
-  await expect(page.getByRole("heading", { name: "Team passwords" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "My team" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Encryption key" })).toHaveCount(0);
 
   await page.getByLabel("Current password").fill(credentialsOf("viewer").password);
@@ -85,7 +85,7 @@ test("a wrong current password is refused and keeps the session", async ({ page 
 test("the owner sees the team, and a reset asks for the owner's password first (cancelled here)", async ({ page }) => {
   await signIn(page, "owner");
   await openAccount(page);
-  await expect(page.getByRole("heading", { name: "Team passwords" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My team" })).toBeVisible();
   const { email } = credentialsOf("bookkeeper");
   const row = page.getByRole("row", { name: new RegExp(email.replace(".", "\\.")) });
   await row.getByRole("button", { name: "Reset password" }).click();
@@ -112,7 +112,7 @@ test("Rotate now asks first, signs the owner out, then asks for a fresh key back
   await confirm.getByRole("button", { name: "Rotate now" }).click();
   await expect(page.getByText("The encryption key was rotated. Sign in again.")).toBeVisible();
   await signIn(page, "owner"); // the same password: a rotation changes none
-  await expect(page.getByText(/^Showing \d+ of \d+ loans\b/)).toBeVisible(); // the ledger still reads
+  await expect(page.getByText(/^Showing \d+ of \d+ securities\b/)).toBeVisible(); // the ledger still reads
 
   // Q149: the app-wide banner asks for a fresh key backup, and links to the guide (Q141, Q142).
   const ask = page.getByRole("status").filter({ hasText: "Download a new key backup" });

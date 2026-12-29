@@ -39,5 +39,7 @@ export async function actOnApproval(
     body: action === "approve" && options.force ? { force: true } : undefined,
   });
   const body = (await response.json()) as { status: ApiReportStatus; overridden?: unknown };
-  return { status: body.status, overridden: body.overridden != null };
+  // The server always names the three kinds of conflict; an empty one was not overridden.
+  const overridden = Object.values(body.overridden ?? {}).some((found) => Object.keys(found ?? {}).length > 0);
+  return { status: body.status, overridden };
 }

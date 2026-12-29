@@ -1,7 +1,8 @@
 // One client route besides the shell: the print view of a report, at `/reports/<report id>/print`
 // (Q36: the id, never a name, is all the path holds). No router library: the page listens for
 // `popstate` and for its own `navigate`. The desktop's server answers any path without a dot with
-// the single-page app, so a reload on this path still works.
+// the single-page app, so a reload on this path still works. The one-file demo is opened from a folder,
+// where a browser refuses a new path: there the route is behind the `#`.
 import { useSyncExternalStore } from "react";
 
 const CHANGED = "finhive-route";
@@ -15,7 +16,8 @@ export function printIdOf(path: string): string | null {
 }
 
 export function navigate(path: string): void {
-  window.history.pushState(null, "", path);
+  if (__DEMO_FILE__) window.location.hash = path === "/" ? "" : path;
+  else window.history.pushState(null, "", path);
   window.dispatchEvent(new Event(CHANGED));
 }
 
@@ -35,5 +37,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function usePath(): string {
-  return useSyncExternalStore(subscribe, () => window.location.pathname);
+  return useSyncExternalStore(subscribe, () =>
+    __DEMO_FILE__ ? window.location.hash.slice(1) || "/" : window.location.pathname,
+  );
 }

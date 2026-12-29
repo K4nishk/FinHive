@@ -3,7 +3,7 @@ import {
   createReport,
   detailOf,
   inr,
-  LOANS,
+  SECURITIES,
   openApproval,
   openScreen,
   pdfPageCount,
@@ -15,17 +15,17 @@ import {
 
 // Q97, lane 4b-2: Modify and save, approve, the viewer's read-only view, and the print view. Every
 // spec makes its OWN report (the first through the screens, the others through the API) from a pair
-// of loans of its own (LOANS in support.ts), so no spec depends on another (lane rule 21). Each also
+// of securities of its own (SECURITIES in support.ts), so no spec depends on another (lane rule 21). Each also
 // fails on any CSP violation.
 
 test("the bookkeeper sends a report, modifies one row and saves; the owner approves it", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const [first, second] = LOANS.approve.refs;
+  const [first, second] = SECURITIES.approve.refs;
 
-  // The bookkeeper picks the borrower group: exactly these two loans come back, and both are sent.
+  // The bookkeeper picks the borrower group: exactly these two securities come back, and both are sent.
   await signInAs(page, "bookkeeper");
   await openScreen(page, "Reports");
-  await page.getByLabel("Borrower group").fill(LOANS.approve.group);
+  await page.getByLabel("Borrower group").fill(SECURITIES.approve.group);
   // The rate boxes start empty (Q115): no rows are worked out until both are typed.
   await page.getByLabel("Annual Interest Rate (%)").fill("2");
   await page.getByLabel("Annual Commission Rate (%)").fill("0");
@@ -42,7 +42,8 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
   await openApproval(page, id);
   await page.getByRole("button", { name: /Modify/ }).click();
   await page.getByLabel(`Period for ${first}`).fill("10");
-  await page.getByLabel(`Unit for ${first}`).selectOption("days");
+  await page.getByLabel(`Unit for ${first}`).click();
+  await page.getByRole("menuitemradio", { name: "Days" }).click();
   await expect(page.locator(`tr[data-record="${first}"]`)).not.toContainText("…");
   const saved = page.waitForResponse(
     (r) => r.request().method() === "PUT" && r.url().includes(`/api/reports/${id}/records`),
@@ -87,7 +88,7 @@ test("the bookkeeper sends a report, modifies one row and saves; the owner appro
 
 test("the viewer sees the report and no control", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id } = await createReport(request, LOANS.viewer.refs);
+  const { id } = await createReport(request, SECURITIES.viewer.refs);
   await signInAs(page, "viewer");
   await openApproval(page, id);
   await expect(page.locator("tr[data-record]").first()).toBeVisible();
@@ -100,39 +101,46 @@ test("the viewer sees the report and no control", async ({ page, request }) => {
   expect(await csp()).toEqual([]);
 });
 
-test("the print view: A4 landscape page, the header and the rows, and no CSP violation", async ({ page, request }) => {
+test("the print view: A4 portrait page, the header and the rows, and no CSP violation", async ({ page, request }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.print.refs);
+  const { id, refs } = await createReport(request, SECURITIES.print.refs);
   await signInAs(page, "owner");
   await openApproval(page, id);
   await page.getByRole("button", { name: /^Print/ }).click();
   await expect(page).toHaveURL(new RegExp(`/reports/${id}/print$`)); // the id, nothing else
-  const sheet = page.getByRole("article", { name: "Loan interest report" });
+  const sheet = page.getByRole("article", { name: "Security interest report" });
   await expect(sheet).toBeVisible();
-  // One element in each section's header group (lane DEL adds the expiry date to it); this report has one borrower.
-  await expect(sheet.getByText("Pending approval: not final")).toHaveCount(
-    await sheet.getByTestId("section-header").count(),
-  );
-  // The reference block is small text AFTER the grand total, once, and carries no rate (Q109).
+  // Q190: the title, the one total rate, a centred borrower heading, the client's nine columns, a footer.
+  await expect(sheet.getByRole("heading", { level: 1 })).toHaveText(`Interest Report ${id}`);
+  await expect(sheet.getByTestId("report-rate")).toHaveText(/^Total Annual Interest rate = \d+(\.\d+)?%$/);
+  // SECURITIES.print is two securities of two borrowers (b7, b8) in the e2e ledger: one heading each.
+  const borrowers = sheet.getByTestId("print-borrower");
+  await expect(borrowers).toHaveText(["b7", "b8"]);
+  for (const heading of await borrowers.all()) await expect(heading).toHaveCSS("text-align", "center");
+  // No banner and no expiry date on paper.
+  await expect(sheet.getByText("Pending approval")).toHaveCount(0);
+  await expect(sheet).not.toContainText(/expire/i);
+  // Q190a: one subtotal for each borrower, then one grand total.
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(2);
+  await expect(sheet.getByTestId("totals-row")).toHaveCount(1);
+  // The footer is Mode, Modified and Status, once, and carries no rate.
   const reference = sheet.getByTestId("report-reference");
   await expect(reference).toHaveCount(1);
-  for (const label of ["Report", "Mode", "Status", "Created", "Last modified", "Approved"]) {
+  for (const label of ["Mode", "Modified", "Status"]) {
     await expect(reference.locator("dt", { hasText: new RegExp(`^${label}$`) })).toBeVisible();
   }
-  await expect(reference.getByText(id, { exact: true })).toBeVisible();
   await expect(reference).not.toContainText(/%|rate/i);
   for (const ref of refs) await expect(sheet.locator(`tr[data-record="${ref}"]`)).toBeVisible();
-  await expect(sheet.getByText("Grand total")).toBeVisible();
   await expect(sheet.locator("section.print-section").first().locator("thead tr:last-child th")).toHaveText([
-    "Depositor",
     "Amount",
-    "New Giving Date",
-    "New Due Date",
+    "Depositor",
+    "Date",
     "Period",
-    "Interest Amount",
-    "Commission Amount",
-    "CHQ Amount",
-    "TDS Amount",
+    "New_Due",
+    "Interest",
+    "TDS",
+    "CHQ",
+    "Commission",
   ]);
   for (const ref of refs) await expect(sheet).not.toContainText(ref); // no Ref ID on paper
   // On paper the toolbar is gone.
@@ -147,23 +155,23 @@ test("the print view: A4 landscape page, the header and the rows, and no CSP vio
   expect(await csp()).toEqual([]);
 });
 
-test("the print view's page size is A4 landscape, in the PDF Chromium makes from it", async ({
+test("the print view's page size is A4 portrait, in the PDF Chromium makes from it", async ({
   page,
   request,
   browserName,
 }) => {
   test.skip(browserName !== "chromium", "page.pdf() is Chromium only; WebKit's print is checked by hand (INSIGHTS)");
-  const { id } = await createReport(request, LOANS.pdf.refs);
+  const { id } = await createReport(request, SECURITIES.pdf.refs);
   await signInAs(page, "owner");
   await page.goto(`/reports/${id}/print`);
-  await expect(page.getByRole("article", { name: "Loan interest report" })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Security interest report" })).toBeVisible();
   const pdf = await page.pdf({ preferCSSPageSize: true });
   const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf.toString("latin1"));
   expect(box).not.toBeNull();
   const [width, height] = [Number(box![1]), Number(box![2])];
-  expect(width).toBeGreaterThan(height); // landscape
-  expect(Math.round(width)).toBeGreaterThanOrEqual(841); // A4: 841.9 x 595.3 points
-  expect(Math.round(width)).toBeLessThanOrEqual(842);
+  expect(height).toBeGreaterThan(width); // portrait
+  expect(Math.round(height)).toBeGreaterThanOrEqual(841); // A4: 595.3 x 841.9 points
+  expect(Math.round(height)).toBeLessThanOrEqual(842);
 });
 
 test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commission follows, the row is worked out again, and one PUT saves it", async ({
@@ -171,7 +179,7 @@ test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commiss
   request,
 }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.rate.refs); // 2 + 1: a total rate of 3
+  const { id, refs } = await createReport(request, SECURITIES.rate.refs); // 2 + 1: a total rate of 3
   const [first, second] = refs;
   const before = await detailOf(request, id);
   const amount = before.records.find((r) => r.reference_id === first)!.amount;
@@ -229,37 +237,44 @@ test("the bookkeeper changes a row's Annual Interest Rate in Modify: the commiss
   expect(await csp()).toEqual([]);
 });
 
-test("the print view of a three-borrower report: sections A to Z with their subtotals, the grand total, the reference block after it, and each borrower after the first on a new page", async ({
+test("the print view of a three-borrower report: a Borrower heading and subtotal per section A to Z, the grand total, the footer after it, and each borrower after the first on a new page", async ({
   page,
   request,
   browserName,
 }) => {
   const csp = await watchCsp(page);
-  const { id, refs } = await createReport(request, LOANS.sections.refs); // b9, b10, b6: one row each
+  const { id, refs } = await createReport(request, SECURITIES.sections.refs); // b9, b10, b6: one row each
   const detail = await detailOf(request, id);
   const names = detail.records
     .map((r) => r.borrower_name)
     .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
   await signInAs(page, "owner");
   await page.goto(`/reports/${id}/print`);
-  const sheet = page.getByRole("article", { name: "Loan interest report" });
+  const sheet = page.getByRole("article", { name: "Security interest report" });
   await expect(sheet).toBeVisible();
 
-  // One section per borrower, A to Z, each with the total rate (2 + 1) and a subtotal that ends it.
-  const headers = sheet.getByTestId("section-header");
-  await expect(headers).toHaveCount(3);
-  await expect(headers.locator("span:first-child")).toHaveText(names);
-  for (const text of await headers.allTextContents()) expect(text).toContain("Total Interest Rate 3% p.a.");
-  const subtotals = sheet.getByTestId("subtotal-row");
-  await expect(subtotals).toHaveCount(3);
+  // One section per borrower, A to Z, each under a centred heading of the name alone (Q190, Q191). The one
+  // total rate (2 + 1) is said once, under the title. Each section ends with a subtotal (Q190a).
+  const headings = sheet.getByTestId("print-borrower");
+  await expect(headings).toHaveCount(3);
+  await expect(headings).toHaveText(names); // the name alone, in capitals by CSS (Q191)
+  await expect(sheet.getByTestId("report-rate")).toHaveText("Total Annual Interest rate = 3%");
+  await expect(sheet.getByTestId("subtotal-row")).toHaveCount(3);
   for (const record of detail.records) {
     const section = sheet.locator("section.print-section", {
       has: page.locator(`tr[data-record="${record.reference_id}"]`),
     });
+    await expect(section.getByTestId("print-borrower")).toHaveText(record.borrower_name);
+    await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
+      inr(toPaise(record.interest_amount)),
+    );
+    await expect(section.locator(`tr[data-record="${record.reference_id}"]`)).toContainText(
+      inr(BigInt(record.amount) * 100n),
+    );
     await expect(section.getByTestId("subtotal-row")).toContainText(inr(toPaise(record.interest_amount)));
     await expect(section.getByTestId("subtotal-row")).toContainText(inr(BigInt(record.amount) * 100n));
   }
-  // The grand total is the sum, and the reference block comes once, after it.
+  // The grand total is the sum and ends the last table; the footer comes once, after it.
   const sum = (pick: (r: (typeof detail.records)[number]) => string) =>
     detail.records.reduce((total, r) => total + toPaise(pick(r)), 0n);
   const grand = sheet.getByTestId("totals-row");
@@ -270,16 +285,21 @@ test("the print view of a three-borrower report: sections A to Z with their subt
     const at = (selector: string) => root.querySelector(selector)!;
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const sections = [...root.querySelectorAll("section.print-section")];
+    const tables = [...root.querySelectorAll("table")];
+    const headings = [...root.querySelectorAll("[data-testid=print-borrower]")];
     return {
-      grandAfterSections:
-        follows([...root.querySelectorAll("[data-testid=subtotal-row]")].pop()!, at("[data-testid=totals-row]")) &&
-        sections[sections.length - 1]!.contains(at("[data-testid=totals-row]")),
+      headingAboveItsTable: headings.every((h, i) => follows(h, tables[i]!)),
+      grandEndsLastTable: tables[tables.length - 1]!.contains(at("[data-testid=totals-row]")),
       referenceAfterGrand: follows(at("[data-testid=totals-row]"), at("[data-testid=report-reference]")),
       referenceBeforeTitle: follows(at("[data-testid=report-reference]"), at("h1")),
     };
   });
-  expect(order).toEqual({ grandAfterSections: true, referenceAfterGrand: true, referenceBeforeTitle: false });
+  expect(order).toEqual({
+    headingAboveItsTable: true,
+    grandEndsLastTable: true,
+    referenceAfterGrand: true,
+    referenceBeforeTitle: false,
+  });
   for (const ref of refs) await expect(sheet).not.toContainText(ref);
 
   // The print rules, as the browser computes them (Chromium and WebKit): a break before each section

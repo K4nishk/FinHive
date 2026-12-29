@@ -16,7 +16,7 @@ beforeEach(async () => {
   });
   resetSessionForTests();
   await startSession();
-  queryClient.setQueryData(["loans"], [{ reference_id: "2026_01_001", borrower_name: "b1" }]);
+  queryClient.setQueryData(["securities"], [{ reference_id: "2026_01_001", borrower_name: "b1" }]);
 });
 afterEach(() => {
   queryClient.clear();
@@ -25,25 +25,25 @@ afterEach(() => {
 
 describe("the page's query cache", () => {
   it("is emptied on sign-out", async () => {
-    expect(queryClient.getQueryData(["loans"])).toBeDefined();
+    expect(queryClient.getQueryData(["securities"])).toBeDefined();
     await signOut();
-    expect(queryClient.getQueryData(["loans"])).toBeUndefined();
+    expect(queryClient.getQueryData(["securities"])).toBeUndefined();
   });
 
   it("is emptied when the session is lost", () => {
     sessionLost();
-    expect(queryClient.getQueryData(["loans"])).toBeUndefined();
+    expect(queryClient.getQueryData(["securities"])).toBeUndefined();
   });
 
   it("is emptied when another tab signs out", async () => {
     const other = new BroadcastChannel("finhive-session");
     other.postMessage({ type: "signed-out" });
-    await vi.waitFor(() => expect(queryClient.getQueryData(["loans"])).toBeUndefined());
+    await vi.waitFor(() => expect(queryClient.getQueryData(["securities"])).toBeUndefined());
     other.close();
   });
 
   it("is kept by an ordinary sign-in", async () => {
     await signIn("a@b.example", "pw").catch(() => undefined);
-    expect(queryClient.getQueryData(["loans"])).toBeDefined();
+    expect(queryClient.getQueryData(["securities"])).toBeDefined();
   });
 });

@@ -1,7 +1,7 @@
 [project]
 name = "finhive"
 version = "0.1.0"
-description = "FinHive Loan Manager — MVP2 API and domain"
+description = "FinHive — MVP2 API and domain"
 # One supported range (decisions Q24, Q25): CI tests 3.11, 3.12 and 3.13. 3.10 was declared
 # but never tested; 3.14 was never tested and the Postgres tooling has no 3.14 wheel.
 requires-python = ">=3.11,<3.14"
@@ -75,7 +75,7 @@ ignore = ["S101", "UP017"]
 "tests/*" = ["S", "B"]
 # The desktop app (src/) is not in CI's `ruff check finhive tests`; its `class X(str, Enum)`
 # is the repo-wide pattern for serialisable enums, and `Optional[X]` is its convention for
-# dataclass and ORM fields (loan-manager-conventions).
+# dataclass and ORM fields (finhive-conventions).
 "src/*" = ["UP042", "UP045"]
 
 # ── types ────────────────────────────────────────────────────────────────────

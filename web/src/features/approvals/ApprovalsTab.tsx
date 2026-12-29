@@ -15,8 +15,10 @@ import { useRole } from "@/auth/role";
 import { Button } from "@/components/ui/button";
 import { hold, until, useDemoTarget } from "@/demo/bus";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { loansKey } from "@/features/loans/useLoans";
+import { countOf, ledgerOf } from "@/features/securities/ledger";
+import { depositsKey, matchesKey, securitiesKey } from "@/features/securities/useSecurities";
 import { ReportLifecycle } from "@/features/reports/ReportLifecycle";
+import { modeLabel } from "@/features/reports/ReportPrintPage";
 import { ReportTable } from "@/features/reports/ReportTable";
 import {
   blockingMessage,
@@ -28,8 +30,9 @@ import {
 } from "@/features/reports/modifyDraft";
 import { useRowPreviews } from "@/features/reports/useRowPreviews";
 import { navigate, printPathOf } from "@/lib/route";
-import { cn, formatDate, formatInr, formatWhen } from "@/lib/utils";
-import { conflictLines, describeChange, interpretApprovalError, MODE_LABEL } from "./approvalFlow";
+import { cn, formatDate, formatWhen } from "@/lib/utils";
+import { ChangeTable } from "./ChangeTable";
+import { conflictLines, interpretApprovalError, isInterestOnly, reportLabel } from "./approvalFlow";
 import { approvalsKey, useApproval, useApprovalList } from "./useApprovals";
 
 const STATUS_CLASS: Record<ApiReportStatus, string> = {
@@ -54,23 +57,38 @@ interface Asking {
 const COPY: Record<ApprovalAction, { title: string; text: string; label: string; destructive: boolean }> = {
   approve: {
     title: "Approve this report?",
-    text: "The loans change as the rows say. A deleted loan is gone for good.",
+    text: "The securities change as the rows say. A deleted security is gone for good.",
     label: "Approve",
     destructive: false,
   },
   reject: {
     title: "Reject this report?",
-    text: "No loan changes. The rows stay on this page for reference.",
+    text: "No security changes. The rows stay on this page for reference.",
     label: "Reject",
     destructive: true,
   },
   revert: {
     title: "Revert this report?",
-    text: "The loans go back to how they were before the approval.",
+    text: "The securities go back to how they were before the approval.",
     label: "Revert",
     destructive: true,
   },
 };
+
+/** A deposits report is figures only: deciding it changes no deposit and moves no due date (Q211). */
+const DEPOSITS_TEXT: Record<ApprovalAction, string> = {
+  approve: "The figures are locked as they are shown. No deposit changes and no due date moves.",
+  reject: "No deposit changes. The rows stay on this page for reference.",
+  revert: "The report is marked Reverted. No deposit changes, because the approval changed none.",
+};
+
+function confirmText({ action, force }: Asking, interestOnly: boolean, nouns: string): string {
+  if (interestOnly)
+    return force ? `The conflicts above are overridden. ${DEPOSITS_TEXT.approve}` : DEPOSITS_TEXT[action];
+  return force
+    ? `The conflicts above are overridden. A ${nouns === "deposits" ? "deposit" : "security"} that was deleted is skipped; the others change as the rows say.`
+    : COPY[action].text.replace("securities", nouns).replace("security", nouns === "deposits" ? "deposit" : "security");
+}
 
 /** Modify is for Monthly, Daily and Both reports only: never Paid-off (Q102), Create, Update, Delete or Replace. */
 const MODIFIABLE: readonly ApprovalSummary["mode"][] = ["Monthly", "Daily", "Both"];
@@ -104,7 +122,8 @@ export function ApprovalsTab() {
   const blocked = report && draft ? blockingMessage(report.records, draft) : null;
   const changes = report && draft ? changedRecords(report.records, draft).length : 0;
   const unsaved = changes > 0; // Q81: only an unsaved CHANGE holds Approve and Reject back; an open draft with none does not
-  const previews = useRowPreviews(report?.records ?? [], draft);
+  const list_name = report?.list_name ?? "securities";
+  const previews = useRowPreviews(report?.records ?? [], draft, list_name);
 
   async function saveDraft() {
     if (!report || !draft) return;
@@ -145,7 +164,7 @@ export function ApprovalsTab() {
           : `${summary.report_id} ${action === "reject" ? "rejected" : "reverted"}.`,
       );
     } catch (error) {
-      const outcome = interpretApprovalError(error);
+      const outcome = interpretApprovalError(error, summary.list_name);
       if (outcome.kind === "conflicts") setConflict(outcome);
       else if (outcome.kind === "stale")
         toast.error("Someone else decided this report first. The latest version is shown.");
@@ -155,7 +174,10 @@ export function ApprovalsTab() {
       setBusy(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: approvalsKey }),
-        client.invalidateQueries({ queryKey: loansKey }),
+        // A decision can change either list, and with it the matches and the people.
+        ...[securitiesKey, depositsKey, matchesKey, ["people"]].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
       ]);
     }
   }
@@ -166,7 +188,7 @@ export function ApprovalsTab() {
 
   async function openConflicting() {
     setStatus("pending");
-    // The extension that shares a loan with a pending deletion is the story; any overlap will do after it.
+    // The extension that shares a security with a pending deletion is the story; any overlap will do after it.
     const item = await until(() => {
       const overlapping = live.current.list?.filter(
         (r) => r.status === "pending" && (r.conflict_ref_ids?.length ?? 0) > 0,
@@ -177,12 +199,12 @@ export function ApprovalsTab() {
     return until(() => (live.current.report?.report_id === item.report_id ? live.current.report : null), "The request");
   }
 
-  /** Opens the seven-loan report the Reports step sent (pending, seven rows). */
-  async function openSevenLoanReport() {
+  /** Opens the seven-security report the Reports step sent (pending, seven rows). */
+  async function openSevenSecurityReport() {
     setStatus("pending");
     const item = await until(
       () => live.current.list?.find((r) => r.status === "pending" && r.record_count === 7),
-      "The seven-loan report",
+      "The seven-security report",
     );
     if (live.current.report?.report_id !== item.report_id) live.current.select(item.report_id);
     return until(() => (live.current.report?.report_id === item.report_id ? live.current.report : null), "The report");
@@ -194,7 +216,7 @@ export function ApprovalsTab() {
       ? async (command) => {
           if (command === "modifySeven") {
             // Modify three rows: 10 days, 0 days (same day), and TDS ticked (commission stays as entered). Then Save.
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             await hold(1200);
             if (!live.current.draft) setDraft(startDraft(target.records));
             await until(() => live.current.draft, "The Modify draft");
@@ -218,14 +240,14 @@ export function ApprovalsTab() {
             return;
           }
           if (command === "printModified") {
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             navigate(printPathOf(target.report_id));
             await hold(4000);
             window.history.back();
             return;
           }
           if (command === "approveModified") {
-            const target = await openSevenLoanReport();
+            const target = await openSevenSecurityReport();
             setAsking({ action: "approve", force: false });
             await hold(2400);
             await live.current.decide(target, { action: "approve", force: false });
@@ -295,7 +317,8 @@ export function ApprovalsTab() {
                 </span>
                 <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
-                    {MODE_LABEL[item.mode]} · {item.record_count} {item.record_count === 1 ? "loan" : "loans"}
+                    {reportLabel(item.mode, item.list_name, item.moves_due_dates)} ·{" "}
+                    {countOf(item.record_count, item.list_name)}
                   </span>
                   {item.conflict_ref_ids?.length ? (
                     <span className="flex items-center gap-1 text-destructive">
@@ -331,11 +354,11 @@ export function ApprovalsTab() {
               <h2 className="text-base font-semibold">{report.report_id}</h2>
               <span className={cn("chip", STATUS_CLASS[report.status])}>{STATUS_LABEL[report.status]}</span>
               <span className="chip border border-border" aria-label="Report mode">
-                {report.mode}
+                {modeLabel(report.mode)}
               </span>
               <span className="text-sm text-muted-foreground">
-                {MODE_LABEL[report.mode]} · proposed by {report.actor === "AGENT" ? "the agent" : "a form"} on{" "}
-                {formatDate(report.created_at.slice(0, 10))}
+                {reportLabel(report.mode, report.list_name, report.moves_due_dates)} · proposed by{" "}
+                {report.actor === "AGENT" ? "Ask FinHive" : "a person"} on {formatDate(report.created_at.slice(0, 10))}
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
                 {canDecide && report.status === "pending" ? (
@@ -356,7 +379,7 @@ export function ApprovalsTab() {
                   <Button
                     variant="outline"
                     disabled={busy || draft !== null}
-                    onClick={() => setDraft(startDraft(report.records))}
+                    onClick={() => setDraft(startDraft(report.records, report.list_name))}
                   >
                     <Pencil /> Modify
                   </Button>
@@ -388,9 +411,9 @@ export function ApprovalsTab() {
             {draft ? (
               <div className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
                 <p className="text-muted-foreground">
-                  Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server;
-                  nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its
-                  commission rate follows, because the report's total rate stays the same.
+                  {report.list_name === "deposits"
+                    ? "Editing a draft. Each changed row shows its new amounts now, worked out by the server, and an extension its new due date; nothing is saved until you press Save changes. The interest rate and the commission rate change on their own, both as yearly rates."
+                    : "Editing a draft. Each changed row shows its new amounts and dates now, worked out by the server; nothing is saved until you press Save changes. A row's Annual Interest Rate (%) can change; its commission rate follows, because the report's total rate stays the same."}
                 </p>
                 {blocked ? (
                   <p role="alert" className="text-destructive">
@@ -420,7 +443,7 @@ export function ApprovalsTab() {
                   <span className="text-muted-foreground">
                     {changes} {changes === 1 ? "row" : "rows"} changed
                   </span>
-                  {__API_MOCK__ ? (
+                  {__API_MOCK__ && !__DEMO_FILE__ ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -436,7 +459,9 @@ export function ApprovalsTab() {
               </div>
             ) : null}
             {report.status === "rejected" ? (
-              <p className="text-sm text-muted-foreground">Rejected: no loan changed. The rows are kept (Q49).</p>
+              <p className="text-sm text-muted-foreground">
+                Rejected: no {ledgerOf(report.list_name).noun} changed. The rows are kept (Q49).
+              </p>
             ) : null}
 
             {conflict ? (
@@ -445,7 +470,7 @@ export function ApprovalsTab() {
                   <AlertTriangle className="size-4" /> This report conflicts with something else
                 </p>
                 <ul className="list-disc pl-5">
-                  {conflictLines(conflict.conflicts).map((line) => (
+                  {conflictLines(conflict.conflicts, ledgerOf(report.list_name).Noun).map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
@@ -461,7 +486,7 @@ export function ApprovalsTab() {
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    A paid-off loan blocks this report. Approving anyway does not help.
+                    A paid-off {ledgerOf(report.list_name).noun} blocks this report. Approving anyway does not help.
                   </p>
                 )}
               </div>
@@ -470,36 +495,14 @@ export function ApprovalsTab() {
             {isRowTable(report.mode) ? (
               <ReportTable
                 records={report.records}
+                list={report.list_name}
                 draft={draft}
                 onRow={(id, row) => setDraft((d) => (d ? { ...d, [id]: row } : d))}
                 previews={previews}
                 label={`Rows of ${report.report_id}`}
               />
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
-                <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">
-                    <tr>
-                      <th className="p-2 font-medium">Reference</th>
-                      <th className="p-2 font-medium">Borrower</th>
-                      <th className="p-2 text-right font-medium">Amount</th>
-                      <th className="p-2 font-medium">Due on</th>
-                      <th className="p-2 font-medium">Change</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.records.map((record, i) => (
-                      <tr key={`${record.reference_id}-${i}`} className="border-t border-border">
-                        <td className="whitespace-nowrap p-2">{record.reference_id}</td>
-                        <td className="p-2">{record.borrower_name}</td>
-                        <td className="whitespace-nowrap p-2 text-right">{formatInr(record.amount)}</td>
-                        <td className="whitespace-nowrap p-2">{formatDate(record.due_date)}</td>
-                        <td className="p-2">{describeChange(report.mode, record)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ChangeTable report={report} />
             )}
           </>
         )}
@@ -509,11 +512,11 @@ export function ApprovalsTab() {
         open={asking !== null}
         onOpenChange={(open) => (open ? undefined : setAsking(null))}
         title={asking?.force ? "Approve anyway?" : COPY[asking?.action ?? "approve"].title}
-        description={
-          asking?.force
-            ? "The conflicts above are overridden. A loan that was deleted is skipped; the others change as the rows say."
-            : COPY[asking?.action ?? "approve"].text
-        }
+        description={confirmText(
+          asking ?? { action: "approve", force: false },
+          isInterestOnly(report?.mode ?? "Monthly", list_name, report?.moves_due_dates),
+          ledgerOf(list_name).nouns,
+        )}
         confirmLabel={asking?.force ? "Approve anyway" : COPY[asking?.action ?? "approve"].label}
         destructive={asking?.force || COPY[asking?.action ?? "approve"].destructive}
         onConfirm={() => asking && report && void decide(report, asking)}

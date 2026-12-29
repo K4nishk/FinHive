@@ -24,6 +24,8 @@ export interface SessionState {
   role: Role | null;
   /** Why the sign-in screen is showing, when it is not just "not signed in yet". */
   notice: string | null;
+  /** From `GET /api/me` (Q226): a temporary password, so only the change screen shows. */
+  mustChangePassword?: boolean;
 }
 
 /** What the page says when the server could not be asked. The session is kept. */
@@ -33,12 +35,13 @@ export const SESSION_HEADER = "X-FinHive-Session";
 const JSON_HEADERS = { Accept: "application/json, application/problem+json", [SESSION_HEADER]: "cookie" };
 
 let accessToken: string | null = null; // memory only
+let mustChange = false; // the last answer of `/api/me`
 let state: SessionState = { status: "loading", role: null, notice: null };
 const listeners = new Set<() => void>();
 const signedOutHooks = new Set<() => void>();
 
 function publish(next: SessionState): void {
-  state = next;
+  state = next.status === "signedIn" && mustChange ? { ...next, mustChangePassword: true } : next;
   listeners.forEach((listener) => listener());
 }
 
@@ -128,8 +131,9 @@ async function readRole(token: string): Promise<Role | "forbidden" | "unavailabl
     });
     if (response.status === 403) return "forbidden";
     if (!response.ok) return "unavailable";
-    const role = ((await response.json()) as { role?: Role }).role;
-    return role ?? "unavailable";
+    const me = (await response.json()) as { role?: Role; must_change?: boolean };
+    mustChange = me.must_change === true;
+    return me.role ?? "unavailable";
   } catch {
     return "unavailable";
   }
@@ -143,7 +147,8 @@ let inFlight: Promise<RefreshResult> | null = null;
 /**
  * Trades the cookie for a new access token. One call at a time: requests that fail together share
  * it, so the cookie is rotated once. Only a 401 means the session is over; a network error, a 429
- * (the shared body limit) or a 5xx leaves the cookie as it was, so the caller may try again.
+ * (the shared body limit) or a 5xx (503 `signin_unavailable` too) leaves the cookie as it was, so
+ * the caller may try again.
  */
 export function refreshOnce(): Promise<RefreshResult> {
   inFlight ??= (async (): Promise<RefreshResult> => {
@@ -202,6 +207,14 @@ function retryAfter(response: Response): string {
   return Number.isFinite(seconds) && seconds > 0 ? ` Try again in ${Math.ceil(seconds)} seconds.` : " Try again later.";
 }
 
+async function problemCode(response: Response): Promise<unknown> {
+  try {
+    return ((await response.json()) as { code?: unknown }).code;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function signIn(email: string, password: string): Promise<SignInResult> {
   let response: Response;
   try {
@@ -212,10 +225,13 @@ export async function signIn(email: string, password: string): Promise<SignInRes
       cache: "no-store",
     });
   } catch {
-    return { ok: false, message: "Cannot reach FinHive. Is the desktop app running?" };
+    return { ok: false, message: "Cannot reach FinHive. Is it still running?" };
   }
   if (response.status === 401) return { ok: false, message: "Email or password is wrong." };
   if (response.status === 429) return { ok: false, message: `Too many sign-in attempts.${retryAfter(response)}` };
+  if (response.status === 503 && (await problemCode(response)) === "signin_unavailable") {
+    return { ok: false, message: "The sign-in service did not answer. Wait a minute, then try again." };
+  }
   if (!response.ok) return { ok: false, message: "Sign-in failed. Try again." };
   accessToken = ((await response.json()) as AccessAnswer).access_token;
   const role = await readRole(accessToken);
@@ -246,8 +262,8 @@ export async function signOut(notice: string | null = null): Promise<void> {
 }
 
 /** A request could not be refreshed: the session is over. */
-export function sessionLost(): void {
-  if (state.status === "signedIn") endSession("Your session ended. Sign in again.");
+export function sessionLost(notice = "Your session ended. Sign in again."): void {
+  if (state.status === "signedIn") endSession(notice);
 }
 
 /** Tests only: back to a page that has just loaded. */

@@ -1,15 +1,44 @@
 # Local Setup — Windows
 
-## Desktop app (Loan Manager)
+Starting from nothing? Use [Build FinHive on Windows, and use it](BUILD_AND_USE_WINDOWS.md). This page is the reference.
 
-This is what most people need. Run the launcher from `cmd.exe`, or double-click it:
+## FinHive on this PC
+
+This is what most people need. FinHive runs on your PC and you use it in the browser. Run the
+launcher from `cmd.exe`, or double-click it:
 
 ```bat
 run_local_windows.bat
 ```
 
-or `src\Loan Manager\run_windows.bat`. Both start the same app. Add `demo` to use the
-synthetic demo ledger, or `demo-reset` to reseed it.
+or `src\FinHive\run_windows.bat`. Both start the same app. Add `demo` to use the
+synthetic demo ledger, or `demo-reset` to make the demo ledger new again. Close FinHive before
+`demo-reset`. The accounts stay.
+
+FinHive starts in a minimised window titled **FinHive Web - close to stop**, and the browser
+opens at http://127.0.0.1:8765/ . Close that window to stop FinHive. Only this PC can reach it.
+
+A checkout needs the web app built once, with Node 22: `cd web`, `npm ci`, `npm run build`.
+A release zip already has it.
+
+### First start: make the owner's account
+
+The first time, the browser shows **Create the owner's account**. Type your email and a
+password of at least 12 characters, two times, then click **Continue**. No command is needed.
+The screen appears only when no account exists, and only on this computer.
+
+To add a bookkeeper or a viewer, open **Account settings**, then click **Add a member**. FinHive
+shows a temporary password once. They change it when they first sign in.
+
+There is also an account command, for a PC where nobody can sign in as the owner. Close FinHive,
+then run it from `src\FinHive`. It refuses while FinHive is open.
+
+```bat
+.venv\Scripts\python.exe -m finhive_app.infrastructure.auth.seed
+```
+
+It skips the owner when the ledger has one. It asks for each password; nothing is shown while
+you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
 
 What the launcher does, in order. Each step checks its result. On a failure it stops,
 names the step, and keeps the window open.
@@ -22,42 +51,63 @@ names the step, and keeps the window open.
 3. Reads a `.env` file next to the launcher, if there is one (see below).
 4. Uses the existing `.venv`. If it does not run, the launcher deletes it and builds a new one.
 5. Installs `requirements.txt` and the `finhive` package. pip errors show in the window.
-6. Checks that `PySide6`, `sqlalchemy` and `cryptography` import. If they do not, it
+6. Checks that `sqlalchemy`, `cryptography` and `uvicorn` import. If they do not, it
    rebuilds `.venv` once, then stops.
-7. Starts the app.
+7. Starts FinHive and opens the browser.
 
-Every step is written to `src\Loan Manager\data\logs\launcher.log`. The log holds no
+Every step is written to `src\FinHive\data\logs\launcher.log`. The log holds no
 secrets. If the app does not start, send that file.
 
 ### The `.env` file
 
-Put `KEY=VALUE` lines in `src\Loan Manager\.env`. Lines that start with `#` are skipped.
+Put `KEY=VALUE` lines in `src\FinHive\.env`. Lines that start with `#` are skipped.
 Example:
 
 ```
 OPENROUTER_API_KEY=your-key-here
 ```
 
+- `OPENROUTER_API_KEY` switches on Ask FinHive. In FinHive Web the owner can save it in **Account
+  settings** instead: it is encrypted there, and it wins over this file. Make a key at https://openrouter.ai/keys, add this
+  line, then close FinHive and start it again. Each question costs a little money.
 - Git ignores `.env`. Never commit it.
 - A variable that is already set in your environment wins over the file.
 - The launcher never prints or logs the values. You do not need `setx`.
 
-### Check a new machine without opening the app
+### Check a new machine without opening FinHive
 
 ```bat
 run_windows.bat --smoke
 ```
 
-This builds `.venv`, installs the packages, then starts the app offscreen against a
-throwaway data folder. It exits 0 if the app starts. It never reads or writes your real
+This builds `.venv`, installs the packages, then starts FinHive against a
+throwaway data folder, on a free port, and stops it again. It exits 0 if the app starts. It never reads or writes your real
 `data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
 runs this on a clean Windows machine every night.
 
+### Update from a version in the `Loan Manager` folder
+
+The folder `src\Loan Manager` is now `src\FinHive`, and the ledger `loans.db` is now
+`finhive.db`. Your data moves by itself, once:
+
+1. Close the older FinHive.
+2. Put the new version over the old one, in the same folder. Do not delete `src\Loan Manager`.
+3. Run `src\FinHive\run_windows.bat`. It says "Your data from the older version was brought along."
+
+The ledger, key, accounts, backups and `.env` move. FinHive deletes and overwrites nothing. If both
+folders hold data, it stops and changes nothing.
+
+If the new version is in another folder, copy the whole old `data` folder into `src\FinHive` first.
+After the move, an older version starts empty: the data is in the new folder. Make a new shortcut to
+the new `run_windows.bat`.
+
 ### If the app says there is no key for a ledger
 
-You copied `loans.db` without its key file. Copy `data\encryption\master_key.key` from
-the old machine to the same place on this one. Do not delete it and let the app make a new
-one: a new key cannot read old data.
+You copied `finhive.db` without its key file. If the old machine still has
+`data\encryption\master_key.key`, copy it to the same place on this one. If the owner gave the key
+a place, the file is in that folder: restore it here from the key backup and its 6 words
+(`docs/KEY_MANAGEMENT.md`). Do not delete the key and let the app make a new one: a new key
+cannot read old data.
 
 ### If the app says the ledger must be encrypted or migrated
 
@@ -80,7 +130,7 @@ The rest of this page covers the paused MVP2 web app only.
 One command brings up the FinHive web app locally: backend, frontend, and a
 local database.
 
-> **Without `--web` this script starts the Loan Manager desktop app** (MVP1 / MVP1.1), which is what you want for testing Ask FinHive — see `docs/AskFinHive_instructions.md`. This guide covers the paused MVP2 web app only.
+> **Without `--web` this script starts FinHive (the FinHive)**, as described at the top of this page. The rest of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites
 

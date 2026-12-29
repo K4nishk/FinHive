@@ -1,9 +1,9 @@
 // How the demo panel reaches into a screen. A screen registers a handler for its name; a demo step
-// calls it with a command ("loans", "edit"). The call waits for the screen to mount, so a step can
-// switch screen and act on it in one go. Nothing here knows about loans or the server.
+// calls it with a command ("securities", "edit"). The call waits for the screen to mount, so a step can
+// switch screen and act on it in one go. Nothing here knows about securities or the server.
 import { useEffect, useRef } from "react";
 
-export type DemoTarget = "loans" | "approvals" | "reports" | "import" | "ask" | "preferences";
+export type DemoTarget = "securities" | "approvals" | "reports" | "import" | "ask" | "preferences";
 type Handler = (command: string, arg?: unknown) => unknown | Promise<unknown>;
 
 const handlers = new Map<DemoTarget, Handler>();

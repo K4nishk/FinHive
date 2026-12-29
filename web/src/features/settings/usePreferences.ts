@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { getPreferences } from "@/api/account";
-import { applyStatusColours, applyTheme } from "./preferences";
+import { applyStatusColours, applyTextSizes, applyTheme } from "./preferences";
 
 export const preferencesKey = ["preferences"] as const;
 
@@ -16,8 +16,10 @@ export function usePreferences() {
 export function useApplySavedPreferences(): void {
   const { data } = usePreferences();
   useEffect(() => {
-    if (!data || data.row_version === 0) return;
-    applyTheme(data.theme);
+    if (!data) return;
+    applyTextSizes(data);
+    if (data.row_version === 0) return;
+    applyTheme(data.theme ?? null);
     applyStatusColours(data.status_colours ?? {});
   }, [data]);
 }

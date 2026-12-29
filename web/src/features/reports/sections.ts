@@ -4,8 +4,8 @@
 // inside a section run by new due date, then depositor. Each section has one total rate (interest +
 // commission, Q113); if the rows ever disagree, every distinct total is shown. Money is the exact
 // bigint arithmetic of `lib/money.ts`, never a float.
-import type { ReportRow, ReportUnit } from "@/api/types";
-import { formatRate, totalRateOf, totalsOf, type Totals } from "@/lib/money";
+import type { ReportList, ReportRow, ReportUnit } from "@/api/types";
+import { formatRate, parseRate, totalRateOf, totalsOf, type Totals } from "@/lib/money";
 
 export interface Section {
   /** The grouping key: the borrower name trimmed and lower-cased. */
@@ -32,9 +32,17 @@ const tidy = (name: string): string => name.trim().replace(/\s+/g, " ");
 
 export const borrowerKey = (name: string): string => tidy(name).toLowerCase();
 
-/** `3M` for months, `10D` for days; a 0-day row keeps "Same day" (Q106). */
-export const periodShort = (period: number, unit: ReportUnit): string =>
-  period === 0 ? "Same day" : `${period}${unit === "months" ? "M" : "D"}`;
+/**
+ * The Period as the client reads it (Q196): `3M` for months, `10D` for days; a 0-day row keeps "Same day"; a
+ * Paid-off row has no period, so it shows a dash. A negative stored period (a security paid before its due
+ * date) reads as its size, never with a minus sign. Screen and print both call this one function.
+ */
+export const periodShort = (period: number, unit: ReportUnit, paidOff = false): string => {
+  if (paidOff) return "-";
+  const size = Math.abs(period);
+  if (size === 0) return "Same day";
+  return `${size}${unit === "months" ? "M" : "D"}`;
+};
 
 /** The row's saved figures, as a subtotal counts them. */
 export const savedFigures = (r: ReportRow): Figures => ({
@@ -47,10 +55,14 @@ export const savedFigures = (r: ReportRow): Figures => ({
 
 const text = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
 
+/** The new due date; a deposits row (the only one with a balance) moves no date, so its own due date. */
+const sortDate = (r: ReportRow): string =>
+  r.post_extension_due_date ?? (r.balance_amount != null ? r.due_date : null) ?? "";
+
 /** New due date (a row without one last), then depositor, then reference id so the order is always the same. */
 export function compareRows(a: ReportRow, b: ReportRow): number {
-  const dueA = a.post_extension_due_date ?? "";
-  const dueB = b.post_extension_due_date ?? "";
+  const dueA = sortDate(a);
+  const dueB = sortDate(b);
   if (dueA !== dueB) return dueA === "" ? 1 : dueB === "" ? -1 : dueA < dueB ? -1 : 1;
   const depositor = text(a.depositor_name).localeCompare(text(b.depositor_name), "en");
   if (depositor !== 0) return depositor;
@@ -96,22 +108,26 @@ function mostCommonSpelling(rows: ReportRow[]): string {
   return best;
 }
 
-function rateTotalsOf(rows: ReportRow[]): string[] {
-  const totals = new Set<bigint>();
-  for (const row of rows) {
-    const total = totalRateOf(row);
-    if (total !== null) totals.add(total);
-  }
-  return [...totals].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
+/** Each distinct total rate (interest + commission) of the rows, ascending, without trailing zeros. A report has one. */
+export const rateTotalsOf = (rows: ReportRow[]): string[] => distinctRates(rows.map(totalRateOf));
+
+function distinctRates(rates: (bigint | null)[]): string[] {
+  const known = new Set(rates.filter((rate): rate is bigint => rate !== null));
+  return [...known].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(formatRate);
 }
 
-/** "Total Interest Rate 15% p.a." The word total is the interest rate plus the commission rate. Several totals are all shown. */
-export function rateTotalLabel(section: Pick<Section, "rateTotals">): string {
-  const { rateTotals } = section;
-  if (rateTotals.length === 0) return "Total Interest Rate not available";
-  const shown = rateTotals.map((t) => `${t}%`);
-  const list = shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-  return `Total Interest Rate ${list} p.a.`;
+/** `Total Annual Interest rate = 15%`: the report's one total rate (interest + commission), shown once at the top (Q196). */
+export function reportRateLine(rows: ReportRow[], list: ReportList = "securities"): string {
+  if (list === "deposits") {
+    // A deposit's two rates are set apart (no shared total), so both are shown.
+    const rates = (pick: (r: ReportRow) => string) =>
+      distinctRates(rows.map((r) => parseRate(pick(r))))
+        .map((rate) => `${rate}%`)
+        .join(" and ") || "not available";
+    return `Annual Interest rate = ${rates((r) => r.interest_rate)} · Annual Commission rate = ${rates((r) => r.commission_rate)}`;
+  }
+  const totals = rateTotalsOf(rows).map((t) => `${t}%`);
+  return `Total Annual Interest rate = ${totals.length > 0 ? totals.join(" and ") : "not available"}`;
 }
 
 /** Subtotal of a section or the grand total of a report: the same exact sum over whichever rows are given. */

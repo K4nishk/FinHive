@@ -12,7 +12,10 @@ const mock = process.env.VITE_API_MOCK === "1" || process.env.VITEST === "true";
 
 export default defineConfig({
   base: "/",
-  define: { __API_MOCK__: JSON.stringify(mock) },
+  define: {
+    __API_MOCK__: JSON.stringify(mock),
+    __DEMO_FILE__: JSON.stringify(process.env.VITE_DEMO_FILE === "1"),
+  },
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {

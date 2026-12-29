@@ -66,9 +66,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     await hold(1200);
     patch(second.turn_id, { asking: true });
     await hold(1000);
-    patch(second.turn_id, { note: "Please also show each loan's due date." });
+    patch(second.turn_id, { note: "Please also show each security's due date." });
     await hold(1800);
-    await send(second.turn_id, "down", "Please also show each loan's due date.");
+    await send(second.turn_id, "down", "Please also show each security's due date.");
   });
 
   return (
@@ -87,7 +87,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <div className="flex flex-col gap-2">
-          <p className="text-xs text-muted-foreground">Questions the mock ledger can answer</p>
+          <p className="text-xs text-muted-foreground">
+            {__DEMO_FILE__
+              ? "Questions to try. Here the answers are prepared."
+              : "Questions the mock ledger can answer"}
+          </p>
           <div className="flex flex-wrap gap-2">
             {CANNED_QUESTIONS.map((q) => (
               <Button key={q} size="sm" variant="outline" disabled={thinking !== null} onClick={() => void ask(q)}>

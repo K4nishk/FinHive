@@ -1,6 +1,6 @@
 // The report routes this screen uses: the calculator, report generation, the history, and the batch
 // save of a modify. Every shape is from the OpenAPI snapshot (src/api/openapi.json).
-import { etagOf, requestJson } from "./client";
+import { etagOf, request, requestJson } from "./client";
 import type {
   CalculationResponse,
   CalculatorBody,
@@ -8,6 +8,8 @@ import type {
   Page,
   ReportDetail,
   ReportListStatus,
+  ReportSetup,
+  ReportSetupBody,
   ReportSummary,
   RowEdit,
 } from "./types";
@@ -43,4 +45,16 @@ export function saveModifications(
     body: { rows },
     ifMatch: etagOf(report.row_version),
   });
+}
+
+/** The saved report setups of both lists, by name (Q239). Everybody on the ledger shares them. */
+export const listSetups = async (): Promise<ReportSetup[]> =>
+  (await requestJson<{ items: ReportSetup[] }>("/api/report-setups")).items;
+
+/** 409 `setup_exists` when the name is taken in that list and `replace` is not set. */
+export const saveSetup = (body: ReportSetupBody): Promise<ReportSetup> =>
+  requestJson("/api/report-setups", { method: "POST", body });
+
+export async function removeSetup(id: number): Promise<void> {
+  await request(`/api/report-setups/${id}`, { method: "DELETE" });
 }

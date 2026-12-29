@@ -270,7 +270,7 @@ def test_rotating_a_subset_leaves_the_ring_able_to_read_both_versions(
             1,
         ),
         "verma": (
-            encrypt_field("Verma Loans", two_version_ring.key_data(1)),
+            encrypt_field("Verma Securities", two_version_ring.key_data(1)),
             1,
         ),
     }
@@ -292,5 +292,5 @@ def test_rotating_a_subset_leaves_the_ring_able_to_read_both_versions(
     assert decrypted == {
         "sharma": "Sharma Traders",
         "gupta": "Gupta Finance",
-        "verma": "Verma Loans",
+        "verma": "Verma Securities",
     }

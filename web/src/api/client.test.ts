@@ -45,7 +45,7 @@ afterEach(() => {
 
 describe("request after the access token ran out", () => {
   it("refreshes once, repeats the request once with the new token, and answers", async () => {
-    const response = await request("/api/loans");
+    const response = await request("/api/securities");
 
     expect(await response.json()).toEqual({ ok: true });
     expect(sent.map((s) => s.authorization)).toEqual(["Bearer tok-old", "Bearer tok-new"]);
@@ -53,14 +53,14 @@ describe("request after the access token ran out", () => {
   });
 
   it("shares one refresh between requests that fail together", async () => {
-    await Promise.all([request("/api/loans"), request("/api/lookups/groups"), request("/api/loans/export")]);
+    await Promise.all([request("/api/securities"), request("/api/lookups/groups"), request("/api/securities/export")]);
     expect(refreshes).toBe(2);
     expect(sent.filter((s) => s.authorization === "Bearer tok-new")).toHaveLength(3);
   });
 
   it("does not repeat a second time when the new token is refused too: the session is over", async () => {
     serverAccepts = "nothing";
-    const failed = await request("/api/loans").catch((e: unknown) => e);
+    const failed = await request("/api/securities").catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(ApiError);
     expect((failed as ApiError).status).toBe(401);
@@ -71,7 +71,7 @@ describe("request after the access token ran out", () => {
 
   it("ends the session without repeating when the server says the cookie is no good (401)", async () => {
     refreshAnswer = () => json({ code: "invalid_token" }, 401);
-    const failed = await request("/api/loans").catch((e: unknown) => e);
+    const failed = await request("/api/securities").catch((e: unknown) => e);
 
     expect((failed as ApiError).status).toBe(401);
     expect(sent).toHaveLength(1);
@@ -84,7 +84,7 @@ describe("request after the access token ran out", () => {
     ["a 500", () => json({ code: "boom" }, 500)],
   ])("keeps the session and says to try again when the refresh answers %s", async (_name, answer) => {
     refreshAnswer = answer;
-    const failed = await request("/api/loans").catch((e: unknown) => e);
+    const failed = await request("/api/securities").catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(ApiError);
     expect((failed as ApiError).code).toBe(SESSION_UNAVAILABLE);
@@ -97,7 +97,7 @@ describe("request after the access token ran out", () => {
     refreshAnswer = () => {
       throw new TypeError("network down");
     };
-    const failed = await request("/api/loans").catch((e: unknown) => e);
+    const failed = await request("/api/securities").catch((e: unknown) => e);
 
     expect((failed as ApiError).code).toBe(SESSION_UNAVAILABLE);
     expect(getSessionState().status).toBe("signedIn");
@@ -111,10 +111,10 @@ describe("request otherwise", () => {
       sent.push({ url: String(url), authorization: new Headers(init?.headers).get("Authorization") });
       return json({ code: "forbidden", title: "Your role cannot do this", status: 403 }, 403);
     });
-    const failed = await request("/api/loans", { method: "POST", body: {} }).catch((e: unknown) => e);
+    const failed = await request("/api/securities", { method: "POST", body: {} }).catch((e: unknown) => e);
 
     expect((failed as ApiError).code).toBe("forbidden");
-    expect(sent).toEqual([{ url: "/api/loans", authorization: "Bearer tok-old" }]);
+    expect(sent).toEqual([{ url: "/api/securities", authorization: "Bearer tok-old" }]);
     expect(refreshes).toBe(1); // the page load's
     expect(getSessionState().status).toBe("signedIn");
   });

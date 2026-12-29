@@ -58,6 +58,7 @@ _CURRENT_VERSION_ENV = "FINHIVE_KEY_VERSION"
 # this project derives a key with -- the whole point is that `key_data` can
 # never be recomputed as, or confused with, any other derived key.
 _KEY_DATA_INFO = b"finhive-aes-gcm-key-v1"
+_KEY_SIGN_IN_INFO = b"finhive-sign-in-key-v1"
 
 
 class ConfigError(Exception):
@@ -83,6 +84,22 @@ def derive_key_data(master_key: bytes) -> bytes:
         length=KEY_LENGTH,
         salt=None,
         info=_KEY_DATA_INFO,
+    ).derive(master_key)
+
+
+def derive_key_sign_in(master_key: bytes, salt: bytes) -> bytes:
+    """The key that signs FinHive's own sign-in tokens (Q241), from the master and a random salt.
+    Only the salt is stored, so a copy of the data folder cannot make a session. A new salt is a
+    new key: that is how every session is ended."""
+    if len(master_key) != KEY_LENGTH:
+        raise ValueError(
+            f"master key must be {KEY_LENGTH} bytes, got {len(master_key)}"
+        )
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=KEY_LENGTH,
+        salt=salt,
+        info=_KEY_SIGN_IN_INFO,
     ).derive(master_key)
 
 
@@ -122,6 +139,10 @@ class KeyRing:
         this.
         """
         return derive_key_index(self._master(self._resolve(version)))
+
+    def key_sign_in(self, salt: bytes) -> bytes:
+        """See `derive_key_sign_in`. Always the current master: a rotation ends every session."""
+        return derive_key_sign_in(self._master(self.current_version), salt)
 
     def _resolve(self, version: int | None) -> int:
         return self.current_version if version is None else version

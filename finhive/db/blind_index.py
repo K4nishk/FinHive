@@ -23,7 +23,7 @@ chaining key material like that would let the blind index leak information
 about the encryption key's use -- ADR-2.3 "Key management".
 
 CRITICAL (ADR-2.4): a blind index must NEVER be computed for an amount
-column. Loan amounts cluster on round numbers (INR 10,000, 15,000, 20,000), so
+column. Security amounts cluster on round numbers (INR 10,000, 15,000, 20,000), so
 a deterministic index over them is reversible by frequency analysis without
 the key -- worse than the equality leakage a blind index already accepts on
 identity fields. `compute_blind_index` enforces this at runtime by rejecting

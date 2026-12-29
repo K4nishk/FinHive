@@ -7,7 +7,7 @@ at `http://127.0.0.1:8765/` and it talks to the desktop's own API on the same ad
 with `POST /api/auth/token`. The access token stays in the page's memory. The refresh token stays
 in an HttpOnly cookie that the page cannot read.
 
-Wave 4b, lane 4b-1 built the shell and sign-in, and the Loans, Import and Export screens. The
+Wave 4b, lane 4b-1 built the shell and sign-in, and the Securities, Import and Export screens. The
 Approvals, Reports, Ask, Preferences and Admin screens stay hidden until their lanes finish.
 
 ## In plain words

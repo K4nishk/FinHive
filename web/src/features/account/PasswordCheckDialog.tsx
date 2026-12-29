@@ -29,6 +29,7 @@ export function PasswordCheckDialog(props: {
       onOpenChange={(open) => (open ? undefined : props.onCancel())}
       title={props.title}
       description={props.description}
+      className="[overflow-wrap:anywhere]"
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
         <label className="flex flex-col gap-1 text-sm">

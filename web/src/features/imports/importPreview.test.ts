@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import openapi from "@/api/openapi.json";
 import { parseCsv } from "@/lib/csv";
-import { previewImport, type LedgerView } from "./importPreview";
+import { copiesOf, MESSAGE_TEXT, messageText, previewImport, type LedgerView } from "./importPreview";
 import { buildSampleCsv } from "./sample";
 
 const ledger: LedgerView = {
@@ -28,6 +29,14 @@ const check = (...rows: string[]) => {
   return result.preview;
 };
 
+describe("the words for a code", () => {
+  it("has a sentence for every code the API can send, and shows no raw code for one it does not know", () => {
+    const codes: string[] = openapi.components.schemas.ImportMessageCode.enum;
+    expect(codes.filter((code) => !(code in MESSAGE_TEXT))).toEqual([]);
+    expect(messageText("a_new_code")).not.toContain("a_new_code");
+  });
+});
+
 describe("import preview: W-I's shape (counts, then problems as code + line + field)", () => {
   it("a row with no id, or an unused id, is new", () => {
     expect(check(row(), row({ ref: "2026_03_050" }))).toMatchObject({
@@ -38,7 +47,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
     });
   });
 
-  it("a row that names an active loan replaces it, and the sample lists the id", () => {
+  it("a row that names an active security replaces it, and the sample lists the id", () => {
     expect(check(row({ ref: "2026_01_001" }))).toMatchObject({
       total_new: 0,
       total_replace: 1,
@@ -55,7 +64,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
     ["date_unreadable", "giving_date", row({ giving: "2026-02-30" })],
     ["date_unreadable", "due_date", row({ due: "tomorrow" })],
     ["reference_id_retired", "reference_id", row({ ref: "2026_01_009" })], // Q51
-    ["loan_not_active", "reference_id", row({ ref: "2026_01_002" })], // Q50
+    ["security_not_active", "reference_id", row({ ref: "2026_01_002" })], // Q50
     ["value_out_of_range", "amount", row({ amount: "9999999999999" })],
   ])("skips the row with %s on %s", (code, field, line) => {
     const preview = check(line);
@@ -70,9 +79,23 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
   });
 
   it("a legacy id is a note and the row is new; a blank giving date is a note too", () => {
-    const preview = check(row({ ref: "LOAN-7" }), row({ giving: "" }));
+    const preview = check(row({ ref: "SECURITY-7" }), row({ giving: "" }));
     expect(preview).toMatchObject({ total_new: 2, total_invalid: 0 });
     expect(preview.notes.map((n) => n.code)).toEqual(["legacy_reference_id", "giving_date_blank"]);
+  });
+
+  it("a blank giving date matches an entry, or a row of the file, of any date", () => {
+    const entry = { borrower_name: "ravi", depositor_name: "meera", amount: 1000, giving_date: "2026-01-05" };
+    const copies = copiesOf([{ ...entry, reference_id: "2026_01_001" }]);
+    const warned = (view: LedgerView, ...rows: string[]) => {
+      const result = previewImport(parseCsv([HEADER, ...rows].join("\n")), view);
+      if (!result.ok) throw new Error(result.code);
+      return result.preview.warnings.map((w) => [w.code, w.line, w.reference_id ?? w.other_line]);
+    };
+    expect(warned({ ...ledger, copies }, row({ giving: "" }), row())).toEqual([["same_as_existing", 2, "2026_01_001"]]);
+    expect(warned(ledger, row(), row({ giving: "" }))).toEqual([["same_as_row", 3, 2]]);
+    expect(warned(ledger, row({ giving: "" }), row())).toEqual([["same_as_row", 2, 3]]);
+    expect(warned(ledger, row({ giving: "" }), row({ giving: "" }))).toEqual([["same_as_row", 3, 2]]);
   });
 
   it("never carries cell text: only codes, lines and our field names", () => {
@@ -113,7 +136,7 @@ describe("import preview: W-I's shape (counts, then problems as code + line + fi
         "date_unreadable",
         "reference_id_repeated",
         "reference_id_retired",
-        "loan_not_active",
+        "security_not_active",
         "value_out_of_range",
       ]),
     );
