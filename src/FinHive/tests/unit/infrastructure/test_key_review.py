@@ -11,6 +11,7 @@ import ntpath
 import os
 import shutil
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -388,7 +389,11 @@ def _listed(monkeypatch, *drives):
 def _came_back_as(w, tmp_path, monkeypatch, name="driveC"):
     (tmp_path / "driveB").rename(tmp_path / name)
     _listed(monkeypatch, tmp_path / name)
-    return tmp_path / name / "FinHive key"
+    now = tmp_path / name / "FinHive key"
+    if sys.platform == "win32":  # both folders are on C:, so no letter changes here
+        # `test_a_new_drive_letter_is_tried_on_windows` tests how the letters are tried.
+        monkeypatch.setattr(key_places, "same_folder_elsewhere", lambda *_: [str(now)])
+    return now
 
 
 def _saved_path(w) -> str:

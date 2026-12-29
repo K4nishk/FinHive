@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from types import SimpleNamespace
 
 import finhive_app.api.app as app_module
@@ -70,6 +71,20 @@ def _move_the_key_away(folder) -> None:
     config.KEY_FILE.unlink()
 
 
+def _rename(old, new) -> None:
+    """Windows refuses to rename a folder while a file in it is being read, and the lock looks at
+    the key file again and again. A handle that is never closed still fails, after 5 seconds."""
+    end = time.monotonic() + 5
+    while True:
+        try:
+            old.rename(new)
+            return
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.005)
+
+
 @pytest.fixture
 def drive(tmp_path):
     """A ledger with a security in it whose key has moved to a pretend drive; `drive.unplug()`."""
@@ -83,8 +98,8 @@ def drive(tmp_path):
     away = tmp_path / "in-a-drawer"
     return SimpleNamespace(
         folder=root / "FinHive key",
-        unplug=lambda: root.rename(away),
-        plug=lambda: away.rename(root),
+        unplug=lambda: _rename(root, away),
+        plug=lambda: _rename(away, root),
     )
 
 
