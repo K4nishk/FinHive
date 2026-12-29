@@ -114,6 +114,10 @@ Ask FinHive uses a paid AI service. Make a key at https://openrouter.ai/keys and
 
 ## Get a newer version
 
+**The simplest way is the zip.** It needs no Git, no Node.js and no build. Follow [Part 9 of the user guide](USE_ON_WINDOWS.md): it takes this folder, `E:\FinHive`, to the zip and keeps your data.
+
+To stay with GitHub instead:
+
 Close FinHive first. This copies your data, gets the new code and builds it. Your ledger stays where it is.
 
 ```powershell

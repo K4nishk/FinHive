@@ -446,6 +446,16 @@ Do these before the client's data goes in. `USE_ON_WINDOWS.md`, Part 1, has the 
 | N52 ★ | Open **Account settings** | The key is on the pendrive, and no line at the top asks for a new key |
 | N53 ★ | Close FinHive, take the pendrive out, and start FinHive again | FinHive asks for the key drive. No name and no amount shows |
 
+#### From a GitHub folder to the zip
+
+Do these with made-up data first, on the test PC. `USE_ON_WINDOWS.md`, Part 9, has the steps.
+
+| # | Do this | Expected result |
+|---|---|---|
+| N54 ★ | Do Part 9 from a folder that you made with `git clone` or `git pull` | The block says `OK: your data is copied`. The same people can sign in, and both lists have the same number of rows as before |
+| N55 ★ | Run the block of Part 9 a second time | `STOP: FinHive is open`, or, with FinHive closed, `STOP: this FinHive already has a ledger`. Nothing changes |
+| N56 | Look in the old folder | `FinHive-old\src\FinHive\data\finhive.db` is still there |
+
 #### Text size and names in capitals
 
 | # | Do this | Expected result |

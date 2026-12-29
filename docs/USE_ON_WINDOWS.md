@@ -82,6 +82,8 @@ You now have two different keys: the **recovery key** opens the Windows drive, a
 
 ### Part 2: unzip and check
 
+**Is FinHive on this PC already, from an older zip or from `git pull`?** Do not unzip yet. Go to Part 9: it tells you when to do this part.
+
 1. In Downloads, right-click `FinHive-web-mvp.zip` and click **Properties**. If **Unblock** shows, tick it. Click **OK**.
 2. Right-click the zip and click **Extract All**. Type the drive that you want, for example `E:\` or `C:\`. Click **Extract**. You now have a folder such as `E:\FinHive`.
 3. Open that folder, then `src`, then `FinHive`. Click in the address bar at the top, type `powershell` and press Enter. A PowerShell window opens in the right folder.
@@ -94,8 +96,6 @@ You now have two different keys: the **recovery key** opens the Windows drive, a
 You must see `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few minutes. It does not touch your data.
 
 **Caution:** keep the folder on a normal Windows drive (`NTFS`), not on a pendrive, and not inside OneDrive.
-
-**Do you use an older FinHive?** Do Part 9 now, before Part 3.
 
 ### Part 3: start FinHive
 
@@ -270,7 +270,7 @@ Test-Path "$to\finhive.db"
 
 The copy is encrypted, so it needs the key too. Keep the key backup file and its 6 words, but not in the same place.
 
-**Do you have the FinHive zip from before 28 December 2026?** Copy your data as above, then do Part 9. Everybody signs in again one time after the update.
+**Do you change to a newer FinHive?** Copy your data as above, then do Part 9. Everybody signs in again one time after the change.
 
 #### If the drive is not encrypted yet
 
@@ -278,28 +278,82 @@ Did you start to use FinHive before you did this? Do **Switch on Windows drive e
 
 **Caution:** your ledger is in `src\FinHive\data`. Never delete the FinHive folder while you need that data.
 
-### Part 9: bring the data of an older version
+### Part 9: change from an older FinHive to this zip
 
-1. Close the older FinHive.
-2. If the old folder has the same place as the new one, rename the old folder first, for example to `FinHive-old`. Never unzip over the old folder.
-3. Do Part 2 for the new zip. Do not start the new FinHive yet.
-4. Open PowerShell in the **new** `src\FinHive` and run this block. Paste the path of the **old** folder when it asks, for example `E:\FinHive-old`:
+Use this when FinHive is on this PC already, from an older zip or from GitHub with `git clone` or `git pull`. Your entries, accounts, passwords and key stay the same. The old folder is only read, so you can go back.
+
+After this you do not need Git or Node.js for FinHive: a new version is a new zip.
+
+**Example:** FinHive is in `E:\FinHive`, from `git pull`. That folder becomes `E:\FinHive-old`, the zip makes a new `E:\FinHive`, and your data is copied from the one to the other.
+
+#### 1. Get ready
+
+1. In the old FinHive, write down how many rows **Securities** and **Deposits** show. The number is at the bottom of each list.
+2. Close the window **FinHive Web - close to stop**.
+3. Make the backup in Part 8, in the old folder.
+4. Is Windows drive encryption still off? Do that step of Part 1 now.
+5. Close every PowerShell window and every File Explorer window that shows the old folder.
+
+#### 2. Rename the old folder, then unzip
+
+1. Open a new PowerShell window. Change the path if your folder is in another place:
 
 ```powershell
-$old = (Read-Host "The old FinHive folder").Trim().Trim('"')
-$from = @("$old\src\FinHive") + @(Get-ChildItem "$old\src" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Test-Path "$_\data" } | Select-Object -First 1
-if (-not $from) { "STOP: no data folder found in $old" }
-elseif (Test-Path .\data\finhive.db) { "STOP: this FinHive already has a ledger. Nothing was copied." }
-else {
-  robocopy "$from\data" .\data /E /XF settings.json /NFL /NDL /NJH /NJS
+Rename-Item "E:\FinHive" "FinHive-old"
+```
+
+If it says that the folder is in use, a window is still open on it. Close it and run the line again.
+
+2. Do Part 2 for the new zip, and extract it to the same drive. You now have `E:\FinHive` (new) and `E:\FinHive-old`. **Do not start the new FinHive yet.**
+
+**Caution:** never unzip over the old folder, and do not run `git pull` in the new one.
+
+#### 3. Copy your data
+
+1. Open PowerShell in the **new** `src\FinHive`, as in Part 2.
+2. Say where the old folder is. Change the path if yours is another one:
+
+```powershell
+$old = "E:\FinHive-old"
+```
+
+3. Run this block:
+
+```powershell
+& {
+  $from = @("$old\src\FinHive") + @(Get-ChildItem "$old\src" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) |
+    Where-Object { (Test-Path "$_\data\finhive.db") -or (Test-Path "$_\data\loans.db") } | Select-Object -First 1
+  if (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue) { "STOP: FinHive is open. Close it, then run this again."; return }
+  if (-not (Test-Path .\run_windows.bat)) { "STOP: this is not the new src\FinHive folder."; return }
+  if ((Test-Path "$old\src\FinHive\.env") -and (Select-String -Path "$old\src\FinHive\.env" -Pattern '^\s*FINHIVE_(DATA_DIR|DB_PATH)\s*=' -Quiet)) { "STOP: the old .env file keeps the ledger in another place. Nothing was copied. Ask for help."; return }
+  if (-not $from) { "STOP: no ledger found in $old. Check the path."; return }
+  if ((Test-Path .\data\finhive.db) -or (Test-Path .\data\loans.db)) { "STOP: this FinHive already has a ledger. Nothing was copied."; return }
+  robocopy "$from\data" .\data /E /XF settings.json /NFL /NDL /NJH /NJS | Out-Null
   if ((Test-Path "$from\.env") -and -not (Test-Path .\.env)) { Copy-Item "$from\.env" .\.env }
-  "Copied from $from"
+  $name = if (Test-Path "$from\data\finhive.db") { "finhive.db" } else { "loans.db" }
+  $copy = Get-FileHash ".\data\$name" -ErrorAction SilentlyContinue
+  if ($copy -and $copy.Hash -eq (Get-FileHash "$from\data\$name").Hash) { "OK: your data is copied, and the ledger is the same as the old one." }
+  else { "STOP: the copy is not complete. Do not start FinHive. Ask for help." }
 }
 ```
 
-5. It must say `Copied from`. Now start FinHive, as in Part 3. Your accounts, passwords and entries are the same as before. The first start renames an old `loans.db` to `finhive.db`.
+4. It must say `OK: your data is copied`. If it says `STOP`, do what the line says. The old folder has not changed.
 
-**Caution:** if the page says **Create the owner's account**, your data did not come across. Create nothing. Close FinHive and do this Part again. Keep the old folder until you have checked your entries.
+#### 4. Start it and check
+
+1. Plug in the key pendrive, if your key is on one. Start FinHive, as in Part 3. The first start takes a few minutes.
+2. Sign in with the same email and password as before.
+3. Compare the number of rows in **Securities** and **Deposits** with the numbers that you wrote down. Open one entry and check it.
+4. Does a line at the top ask you to make a new key? Open **Account settings** and click **Rotate now**. Save the new key backup, write down its 6 new words, and copy the key to the second pendrive again.
+5. The desktop icon works as before if the new folder has the same place. If not, delete it and make a new one, as in Part 3.
+
+**Caution:** if the page says **Create the owner's account**, your data did not come across. Create nothing. Close FinHive and tell the person who helps you with FinHive.
+
+#### 5. Afterwards
+
+- **Use only the new FinHive.** What you add there is not in the old folder.
+- **To go back:** close FinHive, rename `FinHive` to `FinHive-new`, and rename `FinHive-old` to `FinHive`. Entries that you made after the change are not in it.
+- **Keep the old folder for a month.** It holds an older copy of your ledger, so treat it like a backup. Before you delete it, check that a newer backup from Part 8 is on another drive.
 
 ### Part 10: switch on Ask FinHive (if you want it)
 

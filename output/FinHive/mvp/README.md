@@ -8,7 +8,7 @@ FinHive runs on your PC, and you use it at http://127.0.0.1:8765/ . Only that PC
 
 1. Click `FinHive-web-mvp.zip` above, then click the download button (↓).
 2. In Downloads, right-click the zip, then click **Properties**. If **Unblock** shows, tick it. Click **OK**.
-3. Right-click the zip, then click **Extract All**. Type a drive, for example `E:\` or `C:\`, then click **Extract**. **Do you use an older version?** Rename its folder first, for example to `FinHive-old`. Never unzip over it.
+3. Right-click the zip, then click **Extract All**. Type a drive, for example `E:\` or `C:\`, then click **Extract**. **Is FinHive on this PC already, from an older zip or from `git pull`?** Do Part 9 of the [guide](../../../docs/USE_ON_WINDOWS.md) instead. Never unzip over the old folder.
 4. Open `START-HERE.html` in the new `FinHive` folder with Edge or Chrome, and follow its parts. It covers the install, the key, the import of your lists, the daily work, the backup and the data of an older version. The same guide is [FinHive on your Windows PC](../../../docs/USE_ON_WINDOWS.md).
 
 > **Caution:** without the master key, or its backup file and the 6 words, nobody can read your data. Keep the backup apart from the key.
