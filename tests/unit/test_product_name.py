@@ -16,13 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # Also finds a name that a line break splits, in prose or in a `#` comment.
 OLD_NAME = re.compile(r"loan(?:[ _-]?|\s*\n[\s#]*)manager", re.IGNORECASE)
 
-# Whole files: this test, the secret scan's fingerprints, which hold old commits' own paths, and
-# the release of 7 December 2026, which stays as it was sent.
-EXEMPT = (
-    ".gitleaksignore",
-    "output/FinHive/mvp/FinHive-web-mvp-2026-12-07.zip",
-    "tests/unit/test_product_name.py",
-)
+# Whole files: this test, and the secret scan's fingerprints, which hold old commits' own paths.
+EXEMPT = (".gitleaksignore", "tests/unit/test_product_name.py")
 
 # Only these exact phrases. A client's PC can still have the old folder: these move its data.
 KEPT = {
