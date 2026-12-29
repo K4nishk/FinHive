@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from fnmatch import fnmatch
 from pathlib import Path
 
 import yaml
@@ -162,13 +163,41 @@ def test_the_mvp1_matrix_has_room_for_the_whole_suite() -> None:
     assert workflow["jobs"]["mvp1-regression-matrix"]["timeout-minutes"] >= 35
 
 
+def _windows_parts() -> list[str]:
+    nightly = yaml.safe_load(WORKFLOW.with_name("desktop-nightly.yml").read_text())
+    return [p["tests"] for p in nightly["jobs"]["windows"]["strategy"]["matrix"]["include"]]
+
+
+def _mvp1_parts() -> list[str]:
+    matrix = _job("mvp1-regression-matrix")["strategy"]["matrix"]
+    return [p["tests"] for p in matrix["part"]]
+
+
+def test_the_parts_of_the_suite_leave_no_test_file_out() -> None:
+    app = ROOT / "src" / "FinHive"
+    files = {p.relative_to(app).as_posix() for p in (app / "tests").rglob("test_*.py")}
+    assert len(files) > 300
+    for parts in (_mvp1_parts(), _windows_parts()):
+        run: set[str] = set()
+        for part in parts:
+            folder, *skips = part.split()
+            kept = {f for f in files if f.startswith(folder.rstrip("/") + "/")}
+            for skip in skips:
+                kind, _, what = skip.partition("=")
+                assert kind in ("--ignore", "--ignore-glob"), skip
+                pattern = what if kind == "--ignore-glob" else f"{what}/*"
+                kept = {f for f in kept if not fnmatch(f, pattern)}
+            run |= kept
+        assert files - run == set()
+
+
 def test_the_finhive_app_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_sqlite() -> None:
     """Lane PG: `tests/api` of the FinHive app on a Postgres 16 service, Python 3.12.
 
     Without FINHIVE_TEST_POSTGRES_URL the harness runs every test on SQLite and the job would
     report green having proved nothing about Postgres; with it, a wrong URL fails at the first
     connection, never skips."""
-    job = _job("loan-manager-postgres")
+    job = _job("finhive-postgres")
     assert job.get("if") is None, "the Postgres suite must run unconditionally"
     assert not job.get("continue-on-error", False), "it must not tolerate failure"
     service = (job.get("services") or {}).get("postgres") or {}

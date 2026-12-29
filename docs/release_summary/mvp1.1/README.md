@@ -1,4 +1,4 @@
-# FinHive Loan Manager — MVP1.1 release summary
+# FinHive — MVP1.1 release summary
 
 MVP1.1 keeps everything MVP1 did and adds **Ask FinHive**: ask questions about your
 ledger in plain English and let the assistant draft changes for you to approve. It also
@@ -73,7 +73,7 @@ Full detail for each step: [`docs/AskFinHive_instructions.md`](../../AskFinHive_
    [§3.2](../../AskFinHive_instructions.md#32-openrouter-key-ai-set-once).
    *macOS:* put it in `ops/.env.local`. *Windows:* `setx`, then **open a new
    PowerShell window**. The **encryption key needs no setup**: the first launch creates
-   `src/Loan Manager/data/encryption/master_key.key` and says so. **Back that file up**
+   `src/FinHive/data/encryption/master_key.key` and says so. **Back that file up**
    ([§3.1](../../AskFinHive_instructions.md#31-master-key-encryption-nothing-to-set-up-but-back-it-up)).
 3. **Start on the demo ledger** from the `FinHive` folder:
 
@@ -101,7 +101,7 @@ terminal:
 | Start on the demo ledger | `.\run_local_windows.bat demo` | `./run_local_mac.sh demo` |
 | Start the demo over | `.\run_local_windows.bat demo-reset` | `./run_local_mac.sh demo-reset` |
 | Start on your real ledger | `.\run_local_windows.bat` (or double-click it) | `./run_local_mac.sh` |
-| Encryption key | `src\Loan Manager\data\encryption\master_key.key` (created on first launch; back it up) | `src/Loan Manager/data/encryption/master_key.key` (same) |
+| Encryption key | `src\FinHive\data\encryption\master_key.key` (created on first launch; back it up) | `src/FinHive/data/encryption/master_key.key` (same) |
 | OpenRouter key | your user environment (`setx`, then a **new** window) | `ops/.env.local` |
 | Python command (only if you need one) | `py` | `python3` (there is no `python`) |
 | Demo ledger location | `%USERPROFILE%\finhive-demo\demo.db` | `~/finhive-demo/demo.db` |

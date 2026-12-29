@@ -25,7 +25,7 @@ Read with ARB M1.1: D-4a, D-15, D-16, OQ-01 (as amended).
 |---|---|---|
 | Inference runs locally on the user's machine | `data/settings.json` `llm.base_url = https://openrouter.ai/api/v1`, model `qwen/qwen-2.5-72b-instruct`. No `torch`, `transformers`, `llama` or `vllm` in any requirements file. ARB D-4a | **False.** Inference has always been remote |
 | The MacBook (18 GB) lacks memory to run models alongside its normal work | Measured 2026-10-09: the desktop app, offscreen, on the 27-loan demo, peaks at **129 MiB RSS** (`VmHWM`, Linux) | **Not a constraint.** No model is loaded; 129 MiB is about 0.7% of 18 GB |
-| The desktop uses local Postgres/pgvector | `src/Loan Manager` runs SQLite with SQLAlchemy. The `pgvector/pgvector:pg16` image is in MVP2's `docker-compose.yml` only, with the extension not enabled (D-16) | **Partly false** |
+| The desktop uses local Postgres/pgvector | `src/FinHive` runs SQLite with SQLAlchemy. The `pgvector/pgvector:pg16` image is in MVP2's `docker-compose.yml` only, with the extension not enabled (D-16) | **Partly false** |
 | The agent loop is heavy | `run_agent_turn.py` is 487 lines of pure Python. `openai` is the only AI dependency, and it is an HTTP client | **Light.** Moving the loop off the desktop saves nothing measurable |
 | A "Laya judge model" | No reference in the repo, the ARB, the Linear CSV or the spec | **Unknown** `[REVIEW REQUIRED]` |
 | RAG pipelines | No retrieval corpus exists. Every question is answered by structured tools over the ledger | **No use case yet.** D-16 keeps `CREATE EXTENSION vector` as a one-line migration for when one appears |

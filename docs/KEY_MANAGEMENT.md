@@ -1,7 +1,7 @@
 # Key management (ADR-2.3, KCH-97)
 
 How `key_data` and `key_index` are derived, how rotation works, and how to
-back up and restore a master key. See `output/Loan Manager/mvp2/mvp2_ard_v2.2.0.md`
+back up and restore a master key. See `output/FinHive/mvp2/mvp2_ard_v2.2.0.md`
 §"Key management" for the design rationale; this document is the operational
 procedure. Code: `finhive/db/keys.py`, `finhive/db/encryption.py`,
 `finhive/db/blind_index.py`.

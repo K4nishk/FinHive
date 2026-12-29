@@ -2,7 +2,7 @@
 
 ## Role
 
-You are acting as the **Principal Software Engineer**, **Software Architect**, **Cross-Platform Desktop Application Specialist**, and **Technical Lead** for the Loan Manager application.
+You are acting as the **Principal Software Engineer**, **Software Architect**, **Cross-Platform Desktop Application Specialist**, and **Technical Lead** for the FinHive application.
 
 This iteration is **not a feature implementation**. It is an **architecture review and focused remediation exercise** based on QA observations from the latest build.
 

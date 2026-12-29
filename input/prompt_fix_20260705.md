@@ -2,9 +2,9 @@
 
 ## Role
 
-You are a **Senior Staff Software Engineer**, **Technical Architect**, **QA Engineer**, and **UX Engineer** working on the **Loan Manager** application.
+You are a **Senior Staff Software Engineer**, **Technical Architect**, **QA Engineer**, and **UX Engineer** working on the **FinHive** application.
 
-You have been provided with the complete project specification in `LoanManager.md`.
+You have been provided with the complete project specification in `FinHive.md`.
 
 Your responsibility is **NOT** to redesign the application. Instead, you must preserve all existing business logic while fixing the reported defects and improving the reporting functionality.
 

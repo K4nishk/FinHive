@@ -79,9 +79,10 @@ fi
 # sourced or eval'd, so `$(...)`, backticks and `;` in a value are plain text.
 # Like the Windows launcher, a value is taken as written (quotes are not stripped).
 ENV_FILE="$APP_DIR/.env"
-# The app folder was called "Loan Manager" before: bring its .env along, never over a newer one.
-if [ ! -e "$ENV_FILE" ] && [ -f "$APP_DIR/../Loan Manager/.env" ]; then
-    mv "$APP_DIR/../Loan Manager/.env" "$ENV_FILE"
+# The app folder had another name before: bring its .env along, never over a newer one.
+OLD_ENV="$APP_DIR/../Loan Manager/.env"
+if [ ! -e "$ENV_FILE" ] && [ -f "$OLD_ENV" ]; then
+    mv "$OLD_ENV" "$ENV_FILE"
 fi
 ENV_N=0
 ENV_SKIPPED=0
@@ -129,7 +130,7 @@ fi
 # Run the application
 cd "$APP_DIR"
 
-# Move ledger, key and accounts from "src/Loan Manager/data" once; else this does nothing.
+# Move ledger, key and accounts from the older version's folder once; else this does nothing.
 python -m finhive_app.infrastructure.moved_data
 
 # Demo ledger (MVP1.1): `./run_mac.sh demo` seeds a synthetic 27-ledger

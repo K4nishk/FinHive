@@ -38,7 +38,7 @@ from pathlib import Path
 
 API = "https://api.linear.app/graphql"
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_CSV = REPO / "output" / "Loan Manager" / "mvp2" / "linear_import.csv"
+DEFAULT_CSV = REPO / "output" / "FinHive" / "mvp2" / "linear_import.csv"
 
 DIM, RED, GRN, YEL, RST = "\033[2m", "\033[31m", "\033[32m", "\033[33m", "\033[0m"
 
@@ -190,7 +190,7 @@ UNKNOWN_RANK = len(MILESTONE_ORDER)  # unrecognised/missing project sorts last, 
 def _milestone_token(project_name: str | None) -> str:
     """Pull the milestone token ('M0', 'M1.1', ...) out of a Linear project name
     shaped 'FinHive <milestone> · <description>' (see ops/gen_m11_csv.py and
-    output/Loan Manager/*/linear_import.csv). Anything else, including no project
+    output/FinHive/*/linear_import.csv). Anything else, including no project
     at all, returns '' — which MILESTONE_RANK does not contain, so it ranks last.
     """
     m = re.match(r"^FinHive\s+(\S+)", project_name or "")

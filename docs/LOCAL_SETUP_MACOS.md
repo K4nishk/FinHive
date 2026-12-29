@@ -32,17 +32,17 @@ To add a bookkeeper and a viewer, close FinHive, then run the account command fr
 It skips the owner when the ledger has one. It asks for each password; nothing is shown while
 you type. For the demo ledger, set `FINHIVE_DB_PATH` to the demo database first.
 
-### Update from a version in the `Loan Manager` folder
+### Update from an older version
 
 Close the older FinHive, get the new version, then run `src/FinHive/run_mac.sh`. The ledger, key,
-accounts, backups and `.env` move from `src/Loan Manager` once, and `loans.db` becomes `finhive.db`.
+accounts, backups and `.env` move from the older version's folder under `src` once, and `loans.db` becomes `finhive.db`.
 Nothing is deleted or overwritten. After that, an older branch starts empty: its data has moved.
 
 ## MVP2 cloud prototype (paused)
 
 One command brings up the prototype locally: backend, frontend, and a local database.
 
-> **Without `--web` the script starts FinHive (the FinHive)**, as described above. The rest
+> **Without `--web` the script starts FinHive**, as described above. The rest
 > of this page covers the paused MVP2 cloud prototype only.
 
 ## Prerequisites

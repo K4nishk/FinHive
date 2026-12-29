@@ -25,10 +25,10 @@ testing, prohibitions.
 - **Input**: `/input/REQUIREMENTS.md` (authoritative business spec — only its storage
   claims are superseded; `src/` is the truth there), `/input/prompt*.md` (build/fix
   prompts)
-- **Output**: `/output/Loan Manager/` (design artefacts; the folder keeps its old name)
-- **WIKI**: `/output/Loan Manager/run_8/WIKI.md` — written for the legacy desktop app.
+- **Output**: `/output/FinHive/` (design artefacts)
+- **WIKI**: `/output/FinHive/run_8/WIKI.md` — written for the legacy desktop app.
   The business rules still apply; its file index does not.
-- **ARD**: `/output/Loan Manager/run_8/ARD.md` — the desktop-era architecture.
+- **ARD**: `/output/FinHive/run_8/ARD.md` — the desktop-era architecture.
 
 ### FinHive source (`/src/FinHive/finhive_app/`)
 
@@ -141,9 +141,9 @@ Invoke the `write-linear-issue` skill first; it carries the team-wide convention
   `frontend`, `agent`, `auth`, `testing`, `observability`, `docs`.
 - **Source of truth**, split by milestone. Row order is build order in both; never
   re-sort either.
-  - `output/Loan Manager/mvp1.1/linear_import.csv` — **M1.1** (KCH-222…253), generated
+  - `output/FinHive/mvp1.1/linear_import.csv` — **M1.1** (KCH-222…253), generated
     by `ops/gen_m11_csv.py`. Edit the generator, not the CSV.
-  - `output/Loan Manager/mvp2/linear_import.csv` — M0 and M1a…M5.
+  - `output/FinHive/mvp2/linear_import.csv` — M0 and M1a…M5.
   - KCH-99, 100, 105 and 114 still live in the mvp2 CSV under the old M1a project name.
     They were re-milestoned in Linear, not moved between files.
   - Issues created directly in Linear (e.g. KCH-254) and descriptions rewritten there

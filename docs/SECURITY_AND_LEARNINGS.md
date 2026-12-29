@@ -92,7 +92,7 @@
 
 ### OWASP Top 10:2025 (the web app)
 
-The web app is the React page the desktop serves at `http://127.0.0.1:8765/`. It is covered by the API table above for everything the server does, and by this table for what the page and the browser add. Source: the check of 2026-12-07 (`output/Loan Manager/csv-import-review/wave-4/OWASP_WEB_TOP10_2026-12-07.md`), closed by wave 4b lane W-SEC. Not done: a penetration test, a dynamic scanner (such as ZAP), a check of the hosted phase.
+The web app is the React page the desktop serves at `http://127.0.0.1:8765/`. It is covered by the API table above for everything the server does, and by this table for what the page and the browser add. Source: the check of 2026-12-07 (`output/FinHive/csv-import-review/wave-4/OWASP_WEB_TOP10_2026-12-07.md`), closed by wave 4b lane W-SEC. Not done: a penetration test, a dynamic scanner (such as ZAP), a check of the hosted phase.
 
 | Item | Control | Test | Status | Checked by |
 |---|---|---|---|---|

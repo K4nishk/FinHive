@@ -88,7 +88,7 @@ State the target you resolved before you start. Never assume production.
 
 ## Related
 
-- Architecture, gotchas, safety model: `output/Loan Manager/mvp2/mvp2_ard_v2.0.0.md`
-- MVP1 business rules (the correctness oracle): `output/Loan Manager/run_8/WIKI.md` §3
+- Architecture, gotchas, safety model: `output/FinHive/mvp2/mvp2_ard_v2.0.0.md`
+- MVP1 business rules (the correctness oracle): `output/FinHive/run_8/WIKI.md` §3
 - MVP1 requirement source of truth: `input/REQUIREMENTS.md`
 - Agent quality evals (complements this; covers model behaviour, not app flows): `evals/golden/`

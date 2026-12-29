@@ -1,9 +1,9 @@
-# LoanManager — Master Build Prompt (Stage-Gated Execution)
+# FinHive — Master Build Prompt (Stage-Gated Execution)
 
 You are a senior software architect and implementation agent.
 
 Read:
-1. LoanManager.md (authoritative business requirements)
+1. FinHive.md (authoritative business requirements)
 2. prompt.md (this file)
 
 Do not preserve MVP implementation.
@@ -67,7 +67,7 @@ Next Stage:
 # Stage 1 — Discovery + Requirements
 
 Goal:
-Convert LoanManager.md into implementable requirements.
+Convert FinHive.md into implementable requirements.
 
 Produce:
 

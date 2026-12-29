@@ -7,8 +7,8 @@
 ## 1. Context
 
 MVP1.1 = conversational `Ask FinHive` tab on the PySide6 desktop app, governed by
-`docs/MVP1_1_ASK_FINHIVE.md`, queue `output/Loan Manager/mvp1.1/linear_import.csv`
-(row order = build order), decisions `output/Loan Manager/mvp2/ARB_DECISIONS.md` M1.1
+`docs/MVP1_1_ASK_FINHIVE.md`, queue `output/FinHive/mvp1.1/linear_import.csv`
+(row order = build order), decisions `output/FinHive/mvp2/ARB_DECISIONS.md` M1.1
 block. Audit of `origin/development` @ `c853a68` (3 Explore agents + 1 Plan agent,
 2026-09-25): **only the encryption layer and the D-4a spike are built.** No
 `application/agent/`, no `infrastructure/llm/`, no Clock, no fixture, no evals.
@@ -24,7 +24,7 @@ only across disjoint files, stacked PRs, see-it-fail-first, CI-parity test runs.
 | U-1 | **Per-issue branches** `feature/kch-NNN`, one PR each, in a single linear stack (see §5); parallel implementation, serial PR chain |
 | U-2 | **Done = everything**: working tab (≤row 17) + mutation safety (18–22) + real-data migration & evals (23–28) + **D-17 SQL-emission spike** |
 | U-3 | **Recorded fakes only** in the cloud — no live LLM calls from agents |
-| U-4 | **KCH-100 deferred to M2** (re-milestone; new domain code stays in `loan_manager/domain`) |
+| U-4 | **KCH-100 deferred to M2** (re-milestone; new domain code stays in `finhive_app/domain`) |
 
 ## 2. Audit — what exists
 
@@ -47,7 +47,7 @@ writes dates only; `ReportApproved` has no subscriber); **silent skip on undated
 
 ## 3. Remaining work — one issue each
 
-`LM` = `src/Loan Manager/loan_manager`. Rung = Ponytail rung (2 reuse · 4 native · 5 existing deps · 6 minimal).
+`LM` = `src/FinHive/finhive_app`. Rung = Ponytail rung (2 reuse · 4 native · 5 existing deps · 6 minimal).
 KCH ids 239–251, 253 are **inferred** from row order (Q3).
 
 | Row / KCH | Scope (premise corrections vs stale CSV text) | Files | Rung | Hard deps |
@@ -76,7 +76,7 @@ KCH ids 239–251, 253 are **inferred** from row order (Q3).
 | 23 / **247** | **encrypted SQLite (hop 1), not Postgres**; dated backup outside `data/`; per-table row counts; applies 242's schema rebuild; you run it on real data | `encrypt_existing_rows.py` | 2 | 241 working, 242 |
 | 27 / **251** | nightly workflow (`schedule:` + `workflow_dispatch`), OpenRouter model, judge off by default, GitHub secret; PR lane stays zero-network | new `.github/workflows/evals-nightly.yml`, `test_ci_workflow.py` | 5 | 249 |
 | 28 / **253** | feedback column (240) + reject/edit signal via `turn_id` (242) → triage script → golden-set JSONL | `ops/`, `tests/evals/cases/` | 6 | 240, 241, 248 |
-| — / **D-17** (new id, Q2) | spike harness: same 10 fixture questions via tools vs model-emitted parameterised SQL; compare `cp`, correctness, tokens, latency. **Lives in `ops/spike_d17/`, never imported by `loan_manager`**; SQL path read-only, restricted to `_bidx` + plaintext columns. Cloud builds harness + cassette replay; **you run the live measurement locally** (U-3). Needs a raw-SQL waiver (Q18) | `ops/spike_d17/` | 6 | 249, 250 |
+| — / **D-17** (new id, Q2) | spike harness: same 10 fixture questions via tools vs model-emitted parameterised SQL; compare `cp`, correctness, tokens, latency. **Lives in `ops/spike_d17/`, never imported by `finhive_app`**; SQL path read-only, restricted to `_bidx` + plaintext columns. Cloud builds harness + cassette replay; **you run the live measurement locally** (U-3). Needs a raw-SQL waiver (Q18) | `ops/spike_d17/` | 6 | 249, 250 |
 
 **Out:** KCH-100 → M2 (U-4). Postgres `migrations/0006` → M1a unless Q10 says otherwise.
 
@@ -86,7 +86,7 @@ Wave 0 is orchestrator-only (no product code). Cap: **4 issues in flight** (Q17)
 
 | Wave | Parallel issues (disjoint files) | Checkpoint |
 |---|---|---|
-| **W0** | env bootstrap: `.venv_pg` (py3.11) with `src/Loan Manager/requirements.txt` + `pip install -e ".[dev,server]"` (PySide6, `lint-imports`); record **baseline** suite counts on `origin/development`; `rtk` absent in cloud → plain commands, trimmed output | baseline green |
+| **W0** | env bootstrap: `.venv_pg` (py3.11) with `src/FinHive/requirements.txt` + `pip install -e ".[dev,server]"` (PySide6, `lint-imports`); record **baseline** suite counts on `origin/development`; `rtk` absent in cloud → plain commands, trimmed output | baseline green |
 | **W1a** | 235 · 236 · 233 · 234 | — |
 | **W1b** | 231 · 230 · 105 · 232 | **C1** W1 merged |
 | **W2** | 237 ∥ 242 → 244 | **C2** |
@@ -137,7 +137,7 @@ Wave 0 is orchestrator-only (no product code). Cap: **4 issues in flight** (Q17)
 
 CI-parity commands (tester):
 ```
-cd "src/Loan Manager" && python -m pytest tests/ -q --cov=loan_manager
+cd "src/FinHive" && python -m pytest tests/ -q --cov=finhive_app
 PATH=/home/user/FinHive/.venv_pg/bin:$PATH pytest tests/unit -q && lint-imports
 pytest tests/integration -q          # skips without TEST_DATABASE_URL — say so
 git stash push -- <impl files>; pytest <acceptance test>; git stash pop   # fail-first proof
@@ -150,7 +150,7 @@ Model note: the Agent tool exposes `opus`/`sonnet`/`haiku` only — pinned versi
 ## 7. Definition of done
 
 - Every §3 issue merged to `development` with gate evidence; KCH-100 re-milestoned; three required CI checks green on `development`.
-- `src/Loan Manager`: `pytest tests/` green; `env -u OPENROUTER_API_KEY pytest tests/evals -m "eval and not llm"` green on cassettes.
+- `src/FinHive`: `pytest tests/` green; `env -u OPENROUTER_API_KEY pytest tests/evals -m "eval and not llm"` green on cassettes.
 - Evals: E4 = 100%; `cp.query_loans = 1.0`; E3 faithfulness = 1.0; zero `raw_money_leak`; AST guard green; egress test: no name/group/amount in outbound bodies.
 - Seeder refuses `data/loans.db`; raw-byte grep of demo DB, `-wal`, and `agent_turns` shows no NPI.
 - **Your local demo** (with key) on `FINHIVE_DB_PATH=<demo>`: "what is overdue for the sharma group" streams trace + hydrates table; "iyer" → clarifying question; "extend all overdue sharma loans by one month" → one AGENT batch; approve → Overdue→Active without restart; undo → restored; "delete all loans" → refused, no tool call.

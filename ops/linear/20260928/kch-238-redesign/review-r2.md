@@ -6,8 +6,8 @@ Scratch: `/tmp/claude-0/-home-user-FinHive/c2cf79a7-e479-5303-814c-46d460e117b4/
 (`tree/` = gate copy, `mut/lm` + `mut2.py` + `mut2_results.txt` = cycle-1 mutants, `mutB/lm` + `mut_r.py` +
 `mut_r_results.txt` = review-1 mutants rerun, `probes/p2_*.py` = new attacks, `out/`, `out2/` = probe output).
 
-Refs: EI = `src/Loan Manager/loan_manager/application/agent/entity_index.py`, TK = `.../agent/tokeniser.py`,
-SW = `.../agent/safe_words.py`, TA = `src/Loan Manager/tests/unit/application/agent/test_tokeniser_acceptance.py`.
+Refs: EI = `src/FinHive/finhive_app/application/agent/entity_index.py`, TK = `.../agent/tokeniser.py`,
+SW = `.../agent/safe_words.py`, TA = `src/FinHive/tests/unit/application/agent/test_tokeniser_acceptance.py`.
 
 ## VERDICT: PASS
 
@@ -199,7 +199,7 @@ must raise on an issued N text. **Fold in before merge. If deferred, DEBT owner 
 | `lint-imports` | **3 kept, 0 broken** |
 | integration `…:5433/finhive_test_disposable` | **17 passed, 1 skipped** (`test_seed_service_account.py:47`, needs Supabase env) |
 | `ruff check` 7 changed files | All checks passed |
-| `src/Loan Manager/data/` | `settings.json` only |
+| `src/FinHive/data/` | `settings.json` only |
 | env | `QT_QPA_PLATFORM=offscreen`, `PATH=/home/user/FinHive/.venv_pg/bin:$PATH`, `PYTHONDONTWRITEBYTECODE=1` |
 
 Performance (`p_perf`, a busy 4-CPU box, median of 5): DEMO build 1.0 ms, worst case 26.8 ms (500 comma-separated

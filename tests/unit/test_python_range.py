@@ -51,7 +51,8 @@ def test_mvp1_regression_runs_the_whole_suite_on_each_supported_python() -> None
     assert job["strategy"]["fail-fast"] is False  # one red version must not hide another
     assert _python_versions(job) == ["${{ matrix.python-version }}"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "pytest tests/ -v --cov=finhive_app" in runs
+    # test_ci_workflow.py checks that the parts together leave no test file out
+    assert "pytest ${{ matrix.part.tests }} -v --cov=finhive_app" in runs
 
 
 def test_fast_gates_and_postgres_integration_run_on_313() -> None:
@@ -84,7 +85,7 @@ def test_the_gate_job_needs_the_matrix_and_fails_if_any_version_failed() -> None
 def test_the_matrix_job_names_never_collide_with_a_required_check() -> None:
     name = _jobs()["mvp1-regression-matrix"]["name"]
 
-    assert name == "MVP1 regression (${{ matrix.python-version }})"
+    assert name == "MVP1 regression (${{ matrix.python-version }}, ${{ matrix.part.name }})"
     assert name not in REQUIRED_CHECKS
 
 

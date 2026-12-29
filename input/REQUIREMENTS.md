@@ -1,4 +1,4 @@
-# Loan Manager
+# FinHive
 
 > ### ⚠ Storage mechanism in this document is SUPERSEDED
 >
@@ -200,7 +200,7 @@ recordN
   - Possible alternate theme choices for the user to try out amd provide preference.
 
 - **Requirement 10**:
-  - A user guide for the application run steps on both Mac OS and Windows should prepared under `/src/Loan Manager/user_guides/*`
+  - A user guide for the application run steps on both Mac OS and Windows should prepared under `/src/FinHive/user_guides/*`
   - Assume user has atleast python v3.10 installed, the Bash script should have a fallback message to request for upgrade. Python version check should not be absent from `run_windows.bat` and `run_mac.sh`.
   - Adding batch write option to avoid O(N^2) write operations on startup.
   - Add a non-blocking informational warning on startup if `approval_recovery.tmp` exists: "An approval was in progress when the application last closed. Please check the Pending Approval queue and verify loan records."
@@ -210,7 +210,7 @@ recordN
   - While testing the Inline Cell edit for date fields i.e. `giving_date` and `due_date` in View Tab or even the Entry Tab. The user expects the Date-picker dialog box to show up as soon as he Tabs into the date cells during Entry or View Tabs. The following error shows up: 
 ```
 Error calling Python override of QDateEdit::mousePressEvent(): Traceback (most recent call last):
-  File "/Users/ishq_kan/Documents/Github/FinHive/src/Loan Manager/ui/widgets.py", line 33, in mousePressEvent
+  File "/Users/ishq_kan/Documents/Github/FinHive/src/FinHive/ui/widgets.py", line 33, in mousePressEvent
     self.showCalendarWidget()
     ^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: 'ClickableDateEdit' object has no attribute 'showCalendarWidget'. Did you mean: 'setCalendarWidget'?
@@ -253,6 +253,6 @@ b15,bg8,20000,14-03-2026,d15,,14-07-2026
 
 ## Usage Scope
 - Single-System End-user (Windows)
-- Single-System Human-in-the-loop Product i.e. Loan Manager Tester (Mac OS)
+- Single-System Human-in-the-loop Product i.e. FinHive Tester (Mac OS)
   - Does the Mac user need to run the full application (requires cross-platform packaging + shared CSV via network/cloud)? .csv can be shared via git and application should run on both Windows and Mac OS
   - Mac user bridges the gap for the end-user's git management.

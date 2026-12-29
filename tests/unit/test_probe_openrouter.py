@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = ROOT / "ops" / "probe_openrouter.py"
 SETTINGS = ROOT / "src" / "FinHive" / "data" / "settings.json"
-ARB = ROOT / "output" / "Loan Manager" / "mvp2" / "ARB_DECISIONS.md"
+ARB = ROOT / "output" / "FinHive" / "mvp2" / "ARB_DECISIONS.md"
 
 
 def _load_probe():

@@ -85,13 +85,13 @@ throwaway data folder, on a free port, and stops it again. It exits 0 if the app
 `data\` folder, your real ledger or your real key. The `desktop-nightly` GitHub workflow
 runs this on a clean Windows machine every night.
 
-### Update from a version in the `Loan Manager` folder
+### Update from an older version
 
-The folder `src\Loan Manager` is now `src\FinHive`, and the ledger `loans.db` is now
+The app's folder is now `src\FinHive`, and the ledger `loans.db` is now
 `finhive.db`. Your data moves by itself, once:
 
 1. Close the older FinHive.
-2. Put the new version over the old one, in the same folder. Do not delete `src\Loan Manager`.
+2. Put the new version over the old one, in the same folder. Do not delete the older folder under `src`.
 3. Run `src\FinHive\run_windows.bat`. It says "Your data from the older version was brought along."
 
 The ledger, key, accounts, backups and `.env` move. FinHive deletes and overwrites nothing. If both

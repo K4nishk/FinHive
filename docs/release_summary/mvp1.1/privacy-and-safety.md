@@ -10,7 +10,7 @@
 (interest, commission, TDS, CHQ) are stored **encrypted** in the database file. Opening
 the file with another tool shows unreadable bytes.
 
-The key lives in `src/Loan Manager/data/encryption/master_key.key`. The first launch
+The key lives in `src/FinHive/data/encryption/master_key.key`. The first launch
 creates it and prints its path; every later launch reuses it. **Back that file up** (USB
 drive or password manager, apart from your database backups). Lose it and the data
 cannot be recovered. A key set in the environment (`FINHIVE_MASTER_KEY_V1`) takes
@@ -26,12 +26,12 @@ Close the app first. This moves the key file aside for one run and puts it back.
 
 **Windows (PowerShell)**, from the `FinHive` folder:
 ```powershell
-$k = "src\Loan Manager\data\encryption\master_key.key"
+$k = "src\FinHive\data\encryption\master_key.key"
 Move-Item $k "$k.off"; .\run_local_windows.bat demo; Move-Item "$k.off" $k
 ```
 **macOS**, from the `FinHive` folder:
 ```bash
-k="src/Loan Manager/data/encryption/master_key.key"
+k="src/FinHive/data/encryption/master_key.key"
 mv "$k" "$k.off"; ./run_local_mac.sh demo; mv "$k.off" "$k"
 ```
 **Expect:** "No master key was found, but this database already holds data encrypted

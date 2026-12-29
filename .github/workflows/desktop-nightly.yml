@@ -40,13 +40,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
-      # Four parts side by side: on 2026-12-28 the suite in one job hit the 30 minute limit.
-      # "rest" runs whatever the other three do not, so a new test folder is never left out.
+      # Five parts side by side: on 2026-12-28 the suite in one job hit the 30 minute limit.
+      # "rest" runs whatever the other four do not, so a new test folder is never left out.
       fail-fast: false
       matrix:
         include:
-          - part: api
-            tests: tests/api
+          - part: api-1
+            tests: "tests/api --ignore-glob=tests/api/test_api_[e-z]*"
+          - part: api-2
+            tests: "tests/api --ignore-glob=tests/api/test_api_[a-d]*"
           - part: integration
             tests: tests/integration
           - part: security

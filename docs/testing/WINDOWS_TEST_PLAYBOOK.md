@@ -434,6 +434,18 @@ Do these with the key on a pendrive.
 | N43 | Under **Ask FinHive's key**, paste your OpenRouter key and click **Save the key** | It says that a key is saved, encrypted. If the `.env` file has one too, it tells you which line to delete |
 | N44 | Click **Lock down**, then **Lock down now** | The page shows six next steps. Every person must sign in again |
 
+#### The four locks
+
+Do these before the client's data goes in. `USE_ON_WINDOWS.md`, Part 1, has the steps.
+
+| # | Do this | Expected result |
+|---|---|---|
+| N49 ★ | Open PowerShell **as administrator** and run `manage-bde -status` | `C:` and the drive with FinHive say `Fully Encrypted` or `Used Space Only Encrypted`, and `Protection On` |
+| N50 ★ | Open the drive's recovery key on another device, or on the printed page | You can read all 48 digits |
+| N51 ★ | Restart the PC. Plug in the key pendrive and start FinHive | FinHive opens. Windows did not ask you to unlock the drive with FinHive |
+| N52 ★ | Open **Account settings** | The key is on the pendrive, and no line at the top asks for a new key |
+| N53 ★ | Close FinHive, take the pendrive out, and start FinHive again | FinHive asks for the key drive. No name and no amount shows |
+
 #### Text size and names in capitals
 
 | # | Do this | Expected result |
@@ -514,14 +526,15 @@ This makes the folders look like the client's older version, then updates them. 
 
    ```powershell
    cd E:\FinHive\src\FinHive
-   New-Item -ItemType Directory -Force "..\Loan Manager" | Out-Null
-   Move-Item "data" "..\Loan Manager\data"
-   Rename-Item "..\Loan Manager\data\finhive.db" "loans.db"
+   $older = "..\" + (.\.venv\Scripts\python.exe -c "from finhive_app.infrastructure.moved_data import OLD_APP_FOLDER; print(OLD_APP_FOLDER)")
+   New-Item -ItemType Directory -Force $older | Out-Null
+   Move-Item "data" "$older\data"
+   Rename-Item "$older\data\finhive.db" "loans.db"
    New-Item -ItemType Directory -Force "data" | Out-Null
-   Copy-Item "..\Loan Manager\data\settings.json" "data\settings.json"
+   Copy-Item "$older\data\settings.json" "data\settings.json"
    .\run_windows.bat
    Test-Path "data\finhive.db"
-   Test-Path "..\Loan Manager\data\loans.db"
+   Test-Path "$older\data\loans.db"
    ```
 
 3. **Expected result:** "Your data from the older version was brought along." The two last lines say `True`, then `False`. You sign in with the same account, and "Update Test" is there.
