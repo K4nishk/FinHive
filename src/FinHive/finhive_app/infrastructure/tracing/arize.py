@@ -45,7 +45,7 @@ def clean_credential(value: str | None) -> str | None:
 
 ARIZE_API_KEY_ENV = "ARIZE_API_KEY"
 ARIZE_SPACE_ID_ENV = "ARIZE_SPACE_ID"
-DEFAULT_PROJECT = "finhive-loan-manager"
+DEFAULT_PROJECT = "finhive"
 INSTRUMENTATION_NAME = "finhive.ask_finhive"
 
 
@@ -154,7 +154,7 @@ class ArizeTurnTracer(TurnTracerBase):
         self._provider = TracerProvider(
             resource=Resource.create(
                 {
-                    "service.name": "finhive-loan-manager",
+                    "service.name": "finhive",
                     "openinference.project.name": project,
                     "model_id": project,
                 }

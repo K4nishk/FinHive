@@ -19,7 +19,7 @@ pytestmark = pytest.mark.sqlite_only("a ledger file and its folder")
 @pytest.fixture
 def folders(tmp_path, monkeypatch) -> tuple[Path, Path]:
     """(old, new) data folders, as an update leaves them: the new one has settings and a log."""
-    old, app = tmp_path / "src/Loan Manager/data", tmp_path / "src/FinHive"
+    old, app = tmp_path / "src" / moved_data.OLD_APP_FOLDER / "data", tmp_path / "src/FinHive"
     new = app / "data"
     (old / "encryption").mkdir(parents=True)
     (old / "auth").mkdir()
@@ -77,7 +77,7 @@ def test_data_in_both_folders_is_refused_and_nothing_changes(folders, name):
     (new / name).parent.mkdir(exist_ok=True)
     (new / name).write_text("mine")
     before = _files(old), _files(new)
-    with pytest.raises(MovedDataError, match="both the old folder"):
+    with pytest.raises(MovedDataError, match="both the folder of the older version"):
         bring_data()
     assert (_files(old), _files(new)) == before
 

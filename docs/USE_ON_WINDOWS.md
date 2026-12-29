@@ -2,7 +2,7 @@
 
 ## What it is
 
-FinHive keeps your securities and deposits on your own PC. You use it in the browser. This page takes you from the zip to your first report, on any Windows 10 or 11 PC. Allow about 30 minutes for the first time.
+FinHive keeps your securities and deposits on your own PC. You use it in the browser. This page takes you from the zip to your first report, on any Windows 10 or 11 PC. Allow about 30 minutes for the first time, and some hours for Windows to encrypt the drives.
 
 Only this PC can open FinHive. Another PC or phone cannot.
 
@@ -25,7 +25,7 @@ Commands go into **PowerShell**. Use the Copy button of each block.
 | Windows 10 or 11 | |
 | Python 3.13, from https://www.python.org/downloads/windows/ | FinHive runs on it. In the installer, tick **Add python.exe to PATH** and **py launcher** |
 | The internet, for the first start | FinHive downloads its packages one time |
-| A pendrive, or a second folder outside FinHive | The key is kept there |
+| Two pendrives | The key is kept on one. The other holds a spare copy |
 | About 1 GB free on the drive that you choose | |
 
 Open PowerShell and check Python:
@@ -35,6 +35,50 @@ py -3.13 --version
 ```
 
 You must see `Python 3.13` and a number.
+
+#### Your data has four locks
+
+Two are on from the start. **You switch on the other two.**
+
+| Lock | What it protects | Who switches it on | When |
+|---|---|---|---|
+| 1. Windows drive encryption | Everything on the PC's drives, if the PC or its disk is stolen | **You** | Now, before you unzip FinHive |
+| 2. FinHive's encryption | The names, amounts and PANs in the ledger, also in a copy of the file | Always on | |
+| 3. The key on a pendrive | A copy of the FinHive folder does not have the key with it | **You**, with **Rotate now** | Part 4 |
+| 4. FinHive's own lock | The open ledger, when you leave the PC. FinHive forgets the key | On after 15 minutes. Use **Lock** to do it at once | Part 6 |
+
+Each lock stops a different thing, so use all four. No lock helps while FinHive is open and somebody else controls the PC: lock FinHive and take the pendrive out when you stop work.
+
+#### Switch on Windows drive encryption
+
+Do this first. Then everything that FinHive writes later is on an encrypted drive.
+
+1. Plug the PC into power.
+2. Open **Settings**, then **Privacy & security**, then **Device encryption**. On Windows 10 it is **Settings**, **Update & Security**, **Device encryption**.
+
+| What you see | What to do |
+|---|---|
+| **Device encryption** with a switch | Switch it on. Sign in with a Microsoft account if Windows asks: the recovery key is saved there |
+| No such page, and the PC has Windows Pro | Use BitLocker, below |
+| No such page, and the PC has Windows Home | This PC cannot encrypt its drives by itself. Use another PC for FinHive, or change to Windows Pro |
+
+**With BitLocker (Windows Pro):**
+
+1. Click **Start**, type `Manage BitLocker` and open it.
+2. Next to `C:`, click **Turn on BitLocker**. Save the recovery key to a pendrive, and print it. If the PC is not new, choose **Encrypt entire drive**.
+3. Does FinHive go on another drive, such as `E:`? Wait until `C:` is ready. Do the same for `E:`, then click **Turn on auto-unlock** for it. Without that, FinHive cannot start until you unlock `E:` by hand.
+
+**Check it.** Click **Start**, type `PowerShell`, right-click it and click **Run as administrator**. Run this line:
+
+```powershell
+manage-bde -status
+```
+
+For `C:`, and for the drive where FinHive goes, you must see `Fully Encrypted` (or `Used Space Only Encrypted`) and `Protection On`. The encryption can take some hours. You can use the PC during that time, but wait for this result before you bring in your data.
+
+**Caution:** Windows can ask for the recovery key after a repair or an update. Without it, you lose everything on the drive. Save it where you can reach it without this PC, and check that you can read it. A key in a Microsoft account is at https://account.microsoft.com/devices/recoverykey .
+
+You now have two different keys: the **recovery key** opens the Windows drive, and the **master key** from Part 4 opens the FinHive ledger. Keep both, apart from the PC.
 
 ### Part 2: unzip and check
 
@@ -62,6 +106,8 @@ You must see `SELFCHECK OK`, then `Smoke run passed.` The first run takes a few 
 A small window named **FinHive Web - close to stop** stays open while FinHive runs. Close it to stop FinHive.
 
 ### Part 4: make the owner, and move the key
+
+Drive encryption must be on before this: see Part 1.
 
 1. The page shows **Create the owner's account**. Type an email and a password of at least 12 characters, two times. Click **Continue**. The email is only your sign-in name: FinHive sends nothing to it.
 2. FinHive asks **Where should the master key live?** Choose the pendrive. No pendrive? Choose **Another folder** and type a folder outside FinHive, for example `E:\FinHive-key`.
@@ -226,14 +272,9 @@ The copy is encrypted, so it needs the key too. Keep the key backup file and its
 
 **Do you have the FinHive zip from before 28 December 2026?** Copy your data as above, then do Part 9. Everybody signs in again one time after the update.
 
-#### Encrypt the whole drive
+#### If the drive is not encrypted yet
 
-FinHive encrypts the names, amounts and PANs in your ledger. Windows can also encrypt everything on the drive, which protects you if the PC is stolen.
-
-1. Open **Settings**, then **Privacy & security**, then **Device encryption**. If you see it, switch it on. On Windows Pro, search for **Manage BitLocker** and switch it on for `C:` and for the drive with FinHive.
-2. Save the recovery key where you can reach it without this PC, and check that you can read it.
-
-**Caution:** without the recovery key, a repair of the PC can lock you out of the whole drive.
+Did you start to use FinHive before you did this? Do **Switch on Windows drive encryption** in Part 1 now. First make the backup above. Your entries stay the same.
 
 **Caution:** your ledger is in `src\FinHive\data`. Never delete the FinHive folder while you need that data.
 
@@ -246,7 +287,7 @@ FinHive encrypts the names, amounts and PANs in your ledger. Windows can also en
 
 ```powershell
 $old = (Read-Host "The old FinHive folder").Trim().Trim('"')
-$from = @("$old\src\FinHive", "$old\src\Loan Manager") | Where-Object { Test-Path "$_\data" } | Select-Object -First 1
+$from = @("$old\src\FinHive") + @(Get-ChildItem "$old\src" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Test-Path "$_\data" } | Select-Object -First 1
 if (-not $from) { "STOP: no data folder found in $old" }
 elseif (Test-Path .\data\finhive.db) { "STOP: this FinHive already has a ledger. Nothing was copied." }
 else {

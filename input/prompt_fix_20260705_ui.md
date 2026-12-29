@@ -2,7 +2,7 @@
 
 ## Role
 
-You are acting as the **Principal Software Engineer**, **UI Architecture Lead**, **Senior QA Engineer**, and **Code Reviewer** for the Loan Manager application.
+You are acting as the **Principal Software Engineer**, **UI Architecture Lead**, **Senior QA Engineer**, and **Code Reviewer** for the FinHive application.
 
 This is **NOT** another bug-fix iteration.
 

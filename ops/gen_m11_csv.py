@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit output/Loan Manager/mvp1.1/linear_import.csv — the M1.1 build order.
+"""Emit output/FinHive/mvp1.1/linear_import.csv — the M1.1 build order.
 
 Row order IS build order (write-linear-issue skill). Never re-sort this file.
 Estimates are Fibonacci only; Linear silently drops anything else.
@@ -36,7 +36,7 @@ import csv
 from pathlib import Path
 
 PROJECT = "FinHive M1.1 · Ask FinHive"
-OUT = Path(__file__).resolve().parents[1] / "output/Loan Manager/mvp1.1/linear_import.csv"
+OUT = Path(__file__).resolve().parents[1] / "output/FinHive/mvp1.1/linear_import.csv"
 
 ABSORBED = ["KCH-99", "KCH-100", "KCH-105", "KCH-114"]
 
@@ -195,7 +195,7 @@ ROWS = [
      "database. Add an explicit selector (FINHIVE_DB_PATH, defaulting to today's "
      "path) and make the seeder REFUSE to write to data/loans.db.\n\n"
      "TRAP 2: the repository is public. data/loans.db was untracked on 2026-09-25, "
-     "and .gitignore now ignores *.db and everything under src/Loan Manager/data/ "
+     "and .gitignore now ignores *.db and everything under src/FinHive/data/ "
      "except settings.json, so a demo database there cannot be committed by accident. "
      "Never force-add one (git add -f).\n\n"
      "Acceptance: one command creates a populated, encrypted SQLite demo database at a "
@@ -320,7 +320,7 @@ ROWS = [
      "sqlalchemy, sqlite3 or any mutating use case. This is the port-forward contract "
      "to MVP2 (finhive/agent) and the only thing keeping it true — the root "
      "pyproject.toml import-linter contract covers finhive/ only, never "
-     "loan_manager/.\n\n"
+     "finhive_app/.\n\n"
      "Acceptance: an undeclared field raises ValidationError, "
      "calculate_interest(rate=0.12) raises ValidationError naming the unit, and the "
      "guard test fails if an agent module imports PySide6 or sqlalchemy.",

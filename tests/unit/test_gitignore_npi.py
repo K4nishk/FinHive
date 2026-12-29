@@ -23,11 +23,11 @@ DATA = "src/FinHive/data"
 
 PLAINTEXT_OUTPUTS = [
     f"{DATA}/finhive.db",
-    # an old copy keeps the folder's earlier name, with the real files in it
-    "src/Loan Manager/data/loans.db",
-    "src/Loan Manager/data/settings.json",
-    "src/Loan Manager/data/encryption/master_key.key",
-    "src/Loan Manager/.env",
+    # an older version has a folder of its own, with the real files in it
+    "src/An older version/data/loans.db",
+    "src/An older version/data/settings.json",
+    "src/An older version/data/encryption/master_key.key",
+    "src/An older version/.env",
     f"{DATA}/demo.db",
     f"{DATA}/finhive.db.pre-encryption-backup",
     f"{DATA}/exports/securities_export_20260925_000000.csv",

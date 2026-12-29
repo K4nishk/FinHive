@@ -168,7 +168,7 @@ def test_the_finhive_app_api_suite_runs_on_postgres_16_and_cannot_fall_back_to_s
     Without FINHIVE_TEST_POSTGRES_URL the harness runs every test on SQLite and the job would
     report green having proved nothing about Postgres; with it, a wrong URL fails at the first
     connection, never skips."""
-    job = _job("loan-manager-postgres")
+    job = _job("finhive-postgres")
     assert job.get("if") is None, "the Postgres suite must run unconditionally"
     assert not job.get("continue-on-error", False), "it must not tolerate failure"
     service = (job.get("services") or {}).get("postgres") or {}

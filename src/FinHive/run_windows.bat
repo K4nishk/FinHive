@@ -111,8 +111,9 @@ goto :die
 
 REM ---- Step 3: .env next to this launcher ------------------------------------
 set "ENV_N=0"
-REM The app folder was called "Loan Manager" before: bring its .env along, never over a newer one.
-if not exist "%APP_DIR%\.env" if exist "%APP_DIR%\..\Loan Manager\.env" move "%APP_DIR%\..\Loan Manager\.env" "%APP_DIR%\.env" >nul
+REM The app folder had another name before: bring its .env along, never over a newer one.
+set "OLD_ENV=%APP_DIR%\..\Loan Manager\.env"
+if not exist "%APP_DIR%\.env" if exist "%OLD_ENV%" move "%OLD_ENV%" "%APP_DIR%\.env" >nul
 if not exist "%APP_DIR%\.env" goto :env_done
 REM KEY=VALUE per line; lines starting with # are skipped. A variable already set
 REM in the environment wins. Values are never echoed or logged.
@@ -199,7 +200,7 @@ if not defined FINHIVE_KEY_VERSION echo Back up your encryption key, master_key.
 echo Ask FinHive needs an OpenRouter key: the owner saves it in Account settings.
 
 REM ---- Step 8b: data of an older version ------------------------------------
-REM Moves ledger, key and accounts from "src\Loan Manager\data" once; else does nothing.
+REM Moves ledger, key and accounts from the older version's folder once; else does nothing.
 "%VPY%" -m finhive_app.infrastructure.moved_data
 if errorlevel 1 set "FAIL_STEP=bringing along the data of the older version (the message above says why)" & goto :die
 

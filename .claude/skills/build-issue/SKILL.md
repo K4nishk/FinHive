@@ -9,8 +9,8 @@ description: Build one FinHive KCH-* Linear issue end to end in a single session
 policy). Opus is called in only for an unclear plan or a security-critical review.
 
 Scope: `docs/MVP1_1_ASK_FINHIVE.md`. Issues:
-`output/Loan Manager/mvp1.1/linear_import.csv`, row order = build order.
-Decisions: `output/Loan Manager/mvp2/ARB_DECISIONS.md` — read the M1.1 block before
+`output/FinHive/mvp1.1/linear_import.csv`, row order = build order.
+Decisions: `output/FinHive/mvp2/ARB_DECISIONS.md` — read the M1.1 block before
 starting anything; several are conditional and one (D-17) is deliberately unresolved.
 
 **CodeRabbit is removed** (2026-09-25): the GitHub App is uninstalled and

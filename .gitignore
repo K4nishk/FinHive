@@ -208,8 +208,8 @@ marimo/_lsp/
 __marimo__/
 .DS_Store
 output/.DS_Store
-output/Loan Manager/.DS_Store
-output/Loan Manager/run_8/.DS_Store
+output/FinHive/.DS_Store
+output/FinHive/run_8/.DS_Store
 .DS_Store
 
 # ops — autonomous build orchestration (local state, never committed)
@@ -253,7 +253,7 @@ dbt/logs/
 *.tmp
 
 # SQLite databases hold loan data, and this repository is PUBLIC.
-# `src/Loan Manager/data/loans.db` was tracked from 2026-06-30 to 2026-09-25; it held
+# A `loans.db` was tracked from 2026-06-30 to 2026-09-25; it held
 # only test tokens, but real data must never follow it in. Includes SQLite's sidecar
 # files and the plaintext backup the encryption migration writes beside the database.
 *.db
@@ -267,8 +267,9 @@ dbt/logs/
 # logs and the approval recovery file. settings.json is the only file tracked there.
 /src/FinHive/data/*
 !/src/FinHive/data/settings.json
-# The folder's name before the rename: an old copy may still hold a real ledger, key or .env.
-/src/Loan Manager/
+# Only the app lives under src/. An older version's folder may still hold a real ledger, key or .env.
+/src/*
+!/src/FinHive/
 # the root `lib/` rule above would hide the web app's own source folder
 !web/src/lib/
 web/test-results/

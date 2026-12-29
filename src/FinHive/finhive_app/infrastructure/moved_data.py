@@ -1,6 +1,6 @@
 """Bring the data of an older version along (the folder and file names changed, Q207).
 
-The app lived in `src/Loan Manager` and its ledger was `loans.db`. It is `src/FinHive` and
+The app lived in `OLD_APP_FOLDER` and its ledger was `loans.db`. It is `src/FinHive` and
 `finhive.db` now. Git and the release zip move the program, never `data/`: without this, an update
 would start an empty FinHive beside the real ledger, key and accounts.
 
@@ -28,7 +28,7 @@ from finhive_app.infrastructure import single_instance
 
 logger = logging.getLogger(__name__)
 
-OLD_APP_FOLDER = "Loan Manager"
+OLD_APP_FOLDER = "Loan Manager"  # on a PC that has not updated yet
 OLD_LEDGER = "loans.db"
 MARKER = ".moving-to-finhive"
 # What makes a data folder somebody's: a ledger, a key or where it is kept, or accounts.
@@ -36,7 +36,7 @@ _PRECIOUS = (OLD_LEDGER, "finhive.db", "encryption", "key_location.json", "auth"
 _SIDECARS = ("-wal", "-journal")
 
 BOTH = (
-    "both the old folder (src/Loan Manager/data) and the new one (src/FinHive/data) hold FinHive "
+    "both the folder of the older version and the new one (src/FinHive/data) hold FinHive "
     "data. Nothing was changed. Ask for help before you start it again: only one of them is right"
 )
 OLD_OPEN = "the older FinHive is still open. Close its window, then start again"

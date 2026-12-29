@@ -18,10 +18,10 @@
 - **Writing, moving or reviewing FinHive code, touching the UI, or filing a Linear
   issue? Load the `finhive-conventions` skill** — layers in detail, DI, UI rules,
   coding conventions, library constraints, repo map, Linear specifics.
-- **Decisions**: `/output/Loan Manager/mvp2/ARB_DECISIONS.md` is LIVE and
+- **Decisions**: `/output/FinHive/mvp2/ARB_DECISIONS.md` is LIVE and
   authoritative. Read the M1.1 block before any architectural choice — several
   decisions are conditional and one (D-17) is deliberately unresolved. The run_8
-  WIKI (`/output/Loan Manager/run_8/WIKI.md`) describes the desktop app: use it for
+  WIKI (`/output/FinHive/run_8/WIKI.md`) describes the desktop app: use it for
   the business rules, not for file locations.
 - **Data layer truth**: **SQLAlchemy 2.0** on SQLite (Postgres when
   `FINHIVE_DATABASE_URL` is set), not CSV.

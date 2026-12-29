@@ -6,7 +6,7 @@ Scratch: `/tmp/claude-0/-home-user-FinHive/c2cf79a7-e479-5303-814c-46d460e117b4/
 (`tree/` = copy for gates, `mut/lm/` = mutant copy, `mut.py`, `mut_results.txt`, `probes/p_*.py` = new attacks,
 `probes/*.py` = review 1-4 reproducers rerun, `run_probe.sh` = runner).
 
-Refs: EI = `src/Loan Manager/loan_manager/application/agent/entity_index.py`, TK = `.../agent/tokeniser.py`,
+Refs: EI = `src/FinHive/finhive_app/application/agent/entity_index.py`, TK = `.../agent/tokeniser.py`,
 SW = `.../agent/safe_words.py`.
 
 ## VERDICT: STOP-AND-REPLAN
@@ -193,7 +193,7 @@ Devanagari script boundary, R21 Cf kept, R22 typed-token reject removed.
 | `lint-imports` | 3 kept, 0 broken |
 | integration (`…:5433/finhive_test_disposable`) | 17 passed, 1 skipped (`test_seed_service_account.py:47`) |
 | `ruff check` 13 changed files | All checks passed |
-| `src/Loan Manager/data/` | `settings.json` only |
+| `src/FinHive/data/` | `settings.json` only |
 
 ## Verdict on the implementer's two interpretations
 

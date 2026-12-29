@@ -27,7 +27,6 @@
 **/*.env
 /data
 src/FinHive/data
-src/Loan Manager
 **/*.db
 **/*.db-wal
 **/*.db-shm

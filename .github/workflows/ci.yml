@@ -370,8 +370,8 @@ jobs:
   # would run on SQLite and this job would prove nothing, so the URL is pinned by
   # tests/unit/test_ci_workflow.py. A wrong URL fails at the first connection, never skips.
   # Locally tests/api took 5.5 minutes on Postgres (8 SQLite-only tests skipped, each named).
-  loan-manager-postgres:
-    name: Loan Manager on Postgres
+  finhive-postgres:
+    name: FinHive on Postgres
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
